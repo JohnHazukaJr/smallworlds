@@ -57,6 +57,45 @@ export interface StreamResult {
   sawReasoning?: boolean;
   /** The read went silent. Text already on the page is kept; this was not a length stop. */
   stalled?: boolean;
+  /** Token counts, when the provider reported them. */
+  usage?: TokenUsage;
+}
+
+/** What one request cost in tokens. `cachedInput` is the part of `input` served from the provider's prompt cache. */
+export interface TokenUsage {
+  input: number;
+  output: number;
+  cachedInput: number;
+}
+
+export interface UsageEvent extends TokenUsage {
+  job: ChatJob;
+  model: string;
+  providerId: string;
+}
+
+const usageListeners = new Set<(e: UsageEvent) => void>();
+
+/** Hear the token count of every finished request: for a cost meter, diagnostics, or the eval. */
+export function onTokenUsage(listener: (e: UsageEvent) => void): () => void {
+  usageListeners.add(listener);
+  return () => { usageListeners.delete(listener); };
+}
+
+function num(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
+
+/** OpenAI-style usage. OpenAI and OpenRouter report cache hits in prompt_tokens_details; DeepSeek's own API as prompt_cache_hit_tokens. */
+export function openAIUsage(u: unknown): TokenUsage | undefined {
+  if (!u || typeof u !== 'object') return undefined;
+  const r = u as Record<string, unknown>;
+  const details = (r.prompt_tokens_details ?? {}) as Record<string, unknown>;
+  return {
+    input: num(r.prompt_tokens),
+    output: num(r.completion_tokens),
+    cachedInput: num(details.cached_tokens) || num(r.prompt_cache_hit_tokens)
+  };
 }
 
 export interface AIErrorProviderTag {
@@ -316,6 +355,10 @@ export function buildOpenAIChatBody(req: StreamRequest): Record<string, unknown>
   };
   if (profile.usesMaxCompletionTokens) body.max_completion_tokens = req.maxTokens;
   else body.max_tokens = req.maxTokens;
+  // Token counts, cache hits included, in the last chunk. Only where the field is known to be
+  // accepted: an unknown body field is a 400 on some OpenAI-compatible hosts.
+  if (isOpenRouter(req.provider)) body.usage = { include: true };
+  else if (req.provider.baseUrl.includes('api.openai.com')) body.stream_options = { include_usage: true };
 
   if (isOpenRouter(req.provider)) {
     // OpenRouter ignores Z.ai's `thinking` field. Without this, hybrid models (GLM, Qwen,
@@ -358,11 +401,18 @@ function openaiHeaders(provider: ProviderConfig): Record<string, string> {
 }
 
 async function streamChatOnce(req: StreamRequest): Promise<StreamResult> {
-  switch (req.provider.kind) {
-    case 'openai': return streamOpenAI(req);
-    case 'anthropic': return streamAnthropic(req);
-    case 'gemini': return streamGemini(req);
+  const result = await (req.provider.kind === 'anthropic'
+    ? streamAnthropic(req)
+    : req.provider.kind === 'gemini'
+      ? streamGemini(req)
+      : streamOpenAI(req));
+  if (result.usage && usageListeners.size > 0) {
+    const event: UsageEvent = { ...result.usage, job: req.job ?? 'prose', model: req.model, providerId: req.provider.id };
+    for (const listener of usageListeners) {
+      try { listener(event); } catch { /* a listener must never break a reply */ }
+    }
   }
+  return result;
 }
 
 function resultEmpty(r: StreamResult): boolean {
@@ -600,12 +650,14 @@ async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
   let truncated = false;
   let finishReason = '';
   let sawReasoning = false;
+  let usage: TokenUsage | undefined;
   const toolBuf: Record<number, { name: string; arguments: string }> = {};
   try {
   await readSSE(res, (data) => {
     req.onActivity?.();
     try {
       const json = JSON.parse(data);
+      if (json.usage) usage = openAIUsage(json.usage) ?? usage;
       const choice = json.choices?.[0];
       const delta = choice?.delta;
       const piece = firstPresentText(delta?.content, delta?.text, choice?.text, choice?.message?.content);
@@ -638,19 +690,21 @@ async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
     return partialStream(e, full, {
       finishReason,
       sawReasoning,
-      ...(toolCalls.length ? { toolCalls } : {})
+      ...(toolCalls.length ? { toolCalls } : {}),
+      ...(usage ? { usage } : {})
     });
   }
   const toolCalls = Object.values(toolBuf).filter((t) => t.name || t.arguments);
   if (!full.trim() && toolCalls.length === 0) {
-    return { text: '', truncated, finishReason, sawReasoning };
+    return { text: '', truncated, finishReason, sawReasoning, ...(usage ? { usage } : {}) };
   }
   return {
     text: full,
     truncated,
     finishReason,
     sawReasoning,
-    ...(toolCalls.length ? { toolCalls } : {})
+    ...(toolCalls.length ? { toolCalls } : {}),
+    ...(usage ? { usage } : {})
   };
 }
 
@@ -679,11 +733,19 @@ async function streamAnthropic(req: StreamRequest): Promise<StreamResult> {
   let full = '';
   let truncated = false;
   let finishReason = '';
+  let usage: TokenUsage | undefined;
   try {
   await readSSE(res, (data) => {
     req.onActivity?.();
     try {
       const json = JSON.parse(data);
+      if (json.type === 'message_start' && json.message?.usage) {
+        const u = json.message.usage;
+        // Anthropic counts cache reads and writes apart from input_tokens.
+        const cached = num(u.cache_read_input_tokens);
+        usage = { input: num(u.input_tokens) + cached + num(u.cache_creation_input_tokens), output: num(u.output_tokens), cachedInput: cached };
+      }
+      if (json.type === 'message_delta' && json.usage && usage) usage = { ...usage, output: num(json.usage.output_tokens) || usage.output };
       if (json.type === 'content_block_delta' && json.delta?.type === 'text_delta') {
         full += json.delta.text;
         req.onDelta?.(json.delta.text);
@@ -703,10 +765,10 @@ async function streamAnthropic(req: StreamRequest): Promise<StreamResult> {
     }
   }, proseReadOpts(req));
   } catch (e) {
-    return partialStream(e, full, { finishReason });
+    return partialStream(e, full, { finishReason, ...(usage ? { usage } : {}) });
   }
-  if (!full.trim()) return { text: '', truncated, finishReason };
-  return { text: full, truncated, finishReason };
+  if (!full.trim()) return { text: '', truncated, finishReason, ...(usage ? { usage } : {}) };
+  return { text: full, truncated, finishReason, ...(usage ? { usage } : {}) };
 }
 
 async function streamGemini(req: StreamRequest): Promise<StreamResult> {
@@ -732,6 +794,7 @@ async function streamGemini(req: StreamRequest): Promise<StreamResult> {
   let truncated = false;
   let finishReason = '';
   let sawThought = false;
+  let usage: TokenUsage | undefined;
   try {
   await readSSE(res, (data) => {
     req.onActivity?.();
@@ -756,13 +819,15 @@ async function streamGemini(req: StreamRequest): Promise<StreamResult> {
       const reason: string | undefined = json.candidates?.[0]?.finishReason;
       if (reason) finishReason = reason;
       if (isLengthStop(reason)) truncated = true;
+      const meta = json.usageMetadata;
+      if (meta) usage = { input: num(meta.promptTokenCount), output: num(meta.candidatesTokenCount), cachedInput: num(meta.cachedContentTokenCount) };
     } catch { /* ignore malformed chunk */ }
   }, proseReadOpts(req));
   } catch (e) {
-    return partialStream(e, full, { finishReason, sawReasoning: sawThought });
+    return partialStream(e, full, { finishReason, sawReasoning: sawThought, ...(usage ? { usage } : {}) });
   }
-  if (!full.trim()) return { text: '', truncated, finishReason, sawReasoning: sawThought };
-  return { text: full, truncated, finishReason, sawReasoning: sawThought };
+  if (!full.trim()) return { text: '', truncated, finishReason, sawReasoning: sawThought, ...(usage ? { usage } : {}) };
+  return { text: full, truncated, finishReason, sawReasoning: sawThought, ...(usage ? { usage } : {}) };
 }
 
 export async function testConnection(provider: ProviderConfig, model: string): Promise<{ ok: true; ms: number }> {

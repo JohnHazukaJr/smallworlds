@@ -151,6 +151,22 @@ function utilityFailures(log) {
   return out;
 }
 
+/** Input tokens per job across the run, and how much of it the provider served from cache. */
+function usageLine(results) {
+  const by = {};
+  for (const r of results) {
+    for (const [job, u] of Object.entries(r.usage ?? {})) {
+      const row = by[job] ?? (by[job] = { calls: 0, input: 0, output: 0, cachedInput: 0 });
+      row.calls += u.calls; row.input += u.input; row.output += u.output; row.cachedInput += u.cachedInput;
+    }
+  }
+  const entries = Object.entries(by);
+  if (!entries.length) return 'Tokens: not reported by this provider';
+  return 'Tokens: ' + entries.map(([job, u]) =>
+    `${job} ${u.calls} calls, ${Math.round(u.input / 1000)}k in (${u.input ? Math.round((u.cachedInput / u.input) * 100) : 0}% cached), ${Math.round(u.output / 1000)}k out`
+  ).join(' · ');
+}
+
 function utilityLine(failures) {
   const entries = Object.entries(failures ?? {});
   if (!entries.length) return 'Utility passes: no parse failures';
@@ -207,6 +223,7 @@ function report(meta, results, baseline) {
     '',
     `**Judge mean ${fmt(overall)}/5${delta(overall, baseOverall)}** · rule checks: ${allChecks.filter((c) => c.status === 'fail').length} failed, ${allChecks.filter((c) => c.status === 'warn').length} warned, ${allChecks.filter((c) => c.status === 'pass').length} passed · ${results.filter((r) => r.error).length} errored`,
     utilityLine(meta.utilityFailures),
+    usageLine(results),
     '',
     `| Scene | Fail | Warn | ${DIMS.join(' | ')} | Mean |`,
     `|---|---|---|${DIMS.map(() => '---').join('|')}|---|`,

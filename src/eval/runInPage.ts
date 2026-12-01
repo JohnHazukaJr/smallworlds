@@ -10,7 +10,7 @@ import { db, uid } from '../db';
 import { createWorld, emptyCharacter, emptyLocation } from '../worldOps';
 import { useSettings } from '../store/settings';
 import { waitForPostTurn, writeTurn } from '../ai/engine';
-import { streamChat } from '../ai/client';
+import { onTokenUsage, streamChat, type TokenUsage } from '../ai/client';
 import { extractJson } from '../ai/utilityCall';
 import { composeOutgoingLine } from '../ai/composeLine';
 import { beatsToProse, scenePiecesOf, validBeats } from '../ai/beatProtocol';
@@ -42,6 +42,8 @@ export interface EvalRunResult {
   notices: string[];
   /** Multi-turn scenes: the live replies before the graded one. */
   earlier?: EarlierReply[];
+  /** Tokens the scene spent, by job (prose, utility, wrap). The judge is not counted. */
+  usage?: Record<string, TokenUsage & { calls: number }>;
 }
 
 /** World, place, and cast text: phrases from here are topic, not repetition. */
@@ -232,6 +234,14 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
   const provider = installProvider(cfg);
   const notices: string[] = [];
   const started = performance.now();
+  const usage: Record<string, TokenUsage & { calls: number }> = {};
+  const stopUsage = onTokenUsage((e) => {
+    const row = usage[e.job] ?? (usage[e.job] = { calls: 0, input: 0, output: 0, cachedInput: 0 });
+    row.calls += 1;
+    row.input += e.input;
+    row.output += e.output;
+    row.cachedInput += e.cachedInput;
+  });
   try {
     const seeded = await seedScene(scenario);
 
@@ -274,7 +284,9 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
       ...(earlier.length ? { earlier, background: sceneBackground(scenario) } : {})
     });
 
-    const result: EvalRunResult = { scenarioId: id, ms, pieces, checks, notices, ...(earlier.length ? { earlier } : {}) };
+    // The judge's tokens are the eval's cost, not the app's.
+    stopUsage();
+    const result: EvalRunResult = { scenarioId: id, ms, pieces, checks, notices, usage, ...(earlier.length ? { earlier } : {}) };
     if (!cfg.noJudge) {
       try {
         result.verdict = await judge(cfg, provider, scenario, pieces, earlier);
@@ -284,6 +296,7 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
     }
     return result;
   } catch (e) {
+    stopUsage();
     return {
       scenarioId: id,
       ms: Math.round(performance.now() - started),
