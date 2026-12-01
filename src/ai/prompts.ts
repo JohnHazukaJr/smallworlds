@@ -1364,14 +1364,16 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
     recapImmediateChars: tight ? 400 : 700
   });
   if (prior) sections.push(prior);
-  const targets = plotTargetsSection(ctx.episode, ctx.season);
-  if (targets) sections.push(targets);
+  // Everything below changes from turn to turn: moods, recalled memories, facts ranked against
+  // this line, the room's ledger. It goes after the transcript, not in the system prompt, so the
+  // system prompt and the transcript stay a stable prefix the provider can serve from its cache.
+  const scene: string[] = [];
   const threads = threadsBlock(ctx, 'narrator', 'narrator', tight ? 4 : 8, query);
-  if (threads) sections.push(threads);
+  if (threads) scene.push(threads);
   const ledger = sceneLedgerSection(ctx.episode, tight ? 4 : 8);
-  if (ledger) sections.push(ledger);
+  if (ledger) scene.push(ledger);
   const running = runningSummaryFor(ctx.episode, tight ? 700 : PRIOR_CAPS.narrator.runningCap);
-  if (running) sections.push(running);
+  if (running) scene.push(running);
   const answererNames = new Set((opts.answerers ?? []).map((a) => a.name.trim().toLowerCase()));
   const ordered = [...opts.speakers].sort((a, b) => {
     const ar = answererNames.has(a.name.trim().toLowerCase()) ? 0 : 1;
@@ -1419,9 +1421,15 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   const carriesLine = carried
     ? `${playerName || 'The player'} carries: ${carried}. They have nothing else unless the story gives it to them.`
     : '';
+  // Who the player is barely changes, so it stays in the cached system prompt.
+  sections.push(`## The player\n${playerLine}`);
+  // Plot targets and currents change only when a chapter's currents are drafted or one resolves.
+  // Last in the system prompt, so a change costs only what follows. Not beside the cue: right
+  // before the reply they pulled the plot into small talk ("currents-ignored" in the NPC eval).
+  const targets = plotTargetsSection(ctx.episode, ctx.season);
+  if (targets) sections.push(targets);
   const here = [
     '## Here',
-    playerLine,
     goalBlock,
     carriesLine,
     cards.length > 0 ? cards.join('\n\n') : 'Nobody has a speaking part on this turn.',
@@ -1431,12 +1439,13 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
         : `Also here: ${alsoShown}.`
       : ''
   ].filter(Boolean).join('\n\n');
-  sections.push(here);
+  scene.push(here);
   const facts = continuityBlock(ctx, 'narrator', 'hard', tight ? 6 : 12, query);
-  if (facts) sections.push(facts);
-  sections.push(...currentLocationBlock(ctx));
+  if (facts) scene.push(facts);
+  scene.push(...currentLocationBlock(ctx));
 
   const system = sections.join('\n\n');
+  const sceneNow = `# The scene now\n\n${scene.filter(Boolean).join('\n\n')}`;
   // The cue below carries this turn's move. Leaving it in the history too sends it twice.
   const lastTurn = ctx.turns[ctx.turns.length - 1];
   const cueCarriesMove = !opts.rewrite && !!opts.playerText.trim() && lastTurn?.role === 'user';
@@ -1445,7 +1454,8 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
     ctx.characters,
     ctx.episode.guests ?? [],
     ctx.episode,
-    system.length,
+    // The scene block shares the same budget, so the transcript shrinks for it as before.
+    system.length + sceneNow.length,
     {
       totalCap: opts.totalCap,
       historyTailChars: opts.historyTailChars,
@@ -1453,5 +1463,5 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
     }
   );
   const cue = sceneTurnCue(opts);
-  return { system, messages: mergeMessages([...history, { role: 'user', content: cue }]) };
+  return { system, messages: mergeMessages([...history, { role: 'user', content: `${sceneNow}\n\n---\n\n${cue}` }]) };
 }

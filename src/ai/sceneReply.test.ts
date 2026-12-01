@@ -5,6 +5,10 @@ import { tiesInRoom } from './engine';
 import { buildSceneReply, type PromptContext } from './prompts';
 import { splitSceneReply, type SceneSpeaker } from './sceneReply';
 
+/** Everything the writer reads: the system prompt, the transcript, and the scene block with the cue. */
+const promptText = (b: { system: string; messages: Array<{ content: string }> }) =>
+  `${b.system}\n${b.messages.map((m) => m.content).join('\n')}`;
+
 const npc = (id: string, name: string): Character => ({
   id, worldId: 'w', name, role: 'registrar', age: '', appearance: '', mannerisms: '', summary: 'Keeps the books.',
   backstory: '', speechStyle: 'clipped', exampleLines: ['"Ledger says otherwise."'], traits: '', desires: '',
@@ -103,15 +107,15 @@ describe('buildSceneReply', () => {
     expect(cue.lastIndexOf('Where is the ledger?')).toBeLessThan(cue.indexOf('Ada answers'));
     expect(cue).toContain('Do not restate, re-ask, or paraphrase');
     expect(cue).not.toContain('Only Ada may speak');
-    expect(built.system).toContain('## Here');
-    expect(built.system).toContain('### Ada');
-    expect(built.system).toContain('Also here, and they may speak if the moment needs them: Ben (clerk).');
-    expect(built.system).not.toContain('do not get a line');
-    expect(built.system).toContain('Narration has no quoted dialogue.');
-    expect(built.system).toContain('@narration');
-    expect(built.system).toContain('@Name opens that person\'s beat');
-    expect(built.system).not.toContain('name the speaker in that same sentence');
-    const blob = `${built.system}\n${built.messages.map((m) => m.content).join('\n')}`;
+    expect(promptText(built)).toContain('## Here');
+    expect(promptText(built)).toContain('### Ada');
+    expect(promptText(built)).toContain('Also here, and they may speak if the moment needs them: Ben (clerk).');
+    expect(promptText(built)).not.toContain('do not get a line');
+    expect(promptText(built)).toContain('Narration has no quoted dialogue.');
+    expect(promptText(built)).toContain('@narration');
+    expect(promptText(built)).toContain('@Name opens that person\'s beat');
+    expect(promptText(built)).not.toContain('name the speaker in that same sentence');
+    const blob = `${promptText(built)}\n${built.messages.map((m) => m.content).join('\n')}`;
     expect(blob).not.toMatch(/plan_turn|castDelta/);
   });
 
@@ -127,7 +131,7 @@ describe('buildSceneReply', () => {
       }],
       present: [{ name: 'Ada' }]
     });
-    expect(built.system).toContain('Remembers (let it colour what they do; do not recite it):\n- The player pulled her from the warehouse fire');
+    expect(promptText(built)).toContain('Remembers (let it colour what they do; do not recite it):\n- The player pulled her from the warehouse fire');
   });
 
   it('ends the cue with a settled check and lists what the player carries', () => {
@@ -151,7 +155,7 @@ describe('buildSceneReply', () => {
     });
     const cue = built.messages[built.messages.length - 1]?.content ?? '';
     expect(cue.trim().endsWith('Partial success: it works, at a cost.')).toBe(true);
-    expect(built.system).toContain('Rowan carries: lantern.');
+    expect(promptText(built)).toContain('Rowan carries: lantern.');
   });
 
   it('tells a pinned answerer the line is said to them', () => {
@@ -227,10 +231,10 @@ describe('buildSceneReply', () => {
     expect(cue).toContain('Anyone else already here may cut in');
     expect(cue).not.toContain('Only Ada');
     expect(cue).not.toContain('do not get a line');
-    expect(built.system).toContain('### Ada');
-    expect(built.system).toContain('### Ben');
-    expect(built.system.indexOf('### Ada')).toBeLessThan(built.system.indexOf('### Ben'));
-    expect(built.system).not.toContain('do not get a line');
+    expect(promptText(built)).toContain('### Ada');
+    expect(promptText(built)).toContain('### Ben');
+    expect(promptText(built).indexOf('### Ada')).toBeLessThan(promptText(built).indexOf('### Ben'));
+    expect(promptText(built)).not.toContain('do not get a line');
   });
 
   it('gives the writer the memory, the player, and the live room', () => {
@@ -280,20 +284,20 @@ describe('buildSceneReply', () => {
         { name: 'Sam', role: 'the player' }
       ]
     });
-    expect(built.system).toContain('Story stance: wander.');
-    expect(built.system).toContain('Rain is already on the window.');
-    expect(built.system).toContain('They argued about the missing page.');
-    expect(built.system).toContain('Ada hid the real ledger under the desk.');
-    expect(built.system).toContain('Meanwhile, elsewhere');
-    expect(built.system).toContain('- Ben: Bribed the night watch. (Heard: Sam found the page, from a dockhand)');
-    expect(built.system).toContain('Find who forged the page');
-    expect(built.system).toContain('The harbour still owes Ada');
-    expect(built.system).toContain('The player is Sam.');
-    expect(built.system).toContain('Now: wary');
-    expect(built.system).toContain('Condition: ink on her cuff');
-    expect(built.system).toContain('With the people here: Ben, rival: she will not share the desk');
-    expect(built.system).not.toContain('Sam (the player)');
-    expect(built.system).not.toContain('they may speak if the moment needs them: Sam');
+    expect(promptText(built)).toContain('Story stance: wander.');
+    expect(promptText(built)).toContain('Rain is already on the window.');
+    expect(promptText(built)).toContain('They argued about the missing page.');
+    expect(promptText(built)).toContain('Ada hid the real ledger under the desk.');
+    expect(promptText(built)).toContain('Meanwhile, elsewhere');
+    expect(promptText(built)).toContain('- Ben: Bribed the night watch. (Heard: Sam found the page, from a dockhand)');
+    expect(promptText(built)).toContain('Find who forged the page');
+    expect(promptText(built)).toContain('The harbour still owes Ada');
+    expect(promptText(built)).toContain('The player is Sam.');
+    expect(promptText(built)).toContain('Now: wary');
+    expect(promptText(built)).toContain('Condition: ink on her cuff');
+    expect(promptText(built)).toContain('With the people here: Ben, rival: she will not share the desk');
+    expect(promptText(built)).not.toContain('Sam (the player)');
+    expect(promptText(built)).not.toContain('they may speak if the moment needs them: Sam');
   });
 
   it('asks for a rewrite without also asking to continue', () => {
@@ -513,10 +517,10 @@ describe('bond meanings in the scene prompt', () => {
     expect(ties).toContain('she will share the ledger');
     expect(ties).toContain('Do not skip to the next meaning in this scene.');
     expect(ties).not.toMatch(/\b73\b/);
-    expect(built.system).toContain('she will share the ledger');
-    expect(built.system).toContain('you know the office has a second book');
-    expect(built.system).toContain('Do not skip to the next meaning in this scene.');
-    expect(built.system).not.toMatch(/\b73\b/);
+    expect(promptText(built)).toContain('she will share the ledger');
+    expect(promptText(built)).toContain('you know the office has a second book');
+    expect(promptText(built)).toContain('Do not skip to the next meaning in this scene.');
+    expect(promptText(built)).not.toMatch(/\b73\b/);
   });
 });
 
@@ -548,7 +552,7 @@ describe('the player in the story text', () => {
     return { ...base, world: { ...base.world, ai: { ...base.world.ai, pov } }, characters: [...base.characters, rowan] };
   };
   const system = (c: PromptContext, speakers = [{ id: 'c1', name: 'Ada', kind: 'cast' as const, pronouns: 'she/her' }]) =>
-    buildSceneReply({ ctx: c, mode: 'speak', playerText: 'Where is it?', length: 'beat', speakers, present: [] }).system;
+    promptText(buildSceneReply({ ctx: c, mode: 'speak', playerText: 'Where is it?', length: 'beat', speakers, present: [] }));
 
   it('names them by POV and forbids writing "the player"', () => {
     expect(system(withPlayer('third'))).toContain('In the story text, the player is "Rowan".');
@@ -566,5 +570,30 @@ describe('the player in the story text', () => {
 
   it('puts pronouns on a speaker card', () => {
     expect(system(withPlayer('third'))).toMatch(/### Ada\nRole: .*\nPronouns: she\/her|### Ada\nPronouns: she\/her/);
+  });
+});
+
+describe('a prompt the provider can cache', () => {
+  const build = (emotion: string, line: string) => {
+    const c = ctx();
+    c.characters = c.characters.map((x) => x.id === 'c1' ? { ...x, state: { ...x.state, emotion } } : x);
+    return buildSceneReply({
+      ctx: c, mode: 'speak', playerText: line, length: 'beat',
+      speakers: [{ id: 'c1', name: 'Ada', kind: 'cast', emotion }], present: [{ name: 'Ada' }]
+    });
+  };
+
+  it('keeps the system prompt identical when the room changes between turns', () => {
+    const a = build('wary', 'Where is the ledger?');
+    const b = build('furious', 'Who signed this page?');
+    expect(a.system).toBe(b.system);
+    expect(a.system).not.toContain('### Ada');
+  });
+
+  it('puts the live room after the transcript, just before the cue', () => {
+    const last = build('wary', 'Where is the ledger?').messages.at(-1)!.content;
+    expect(last.startsWith('# The scene now')).toBe(true);
+    expect(last.indexOf('### Ada')).toBeLessThan(last.indexOf('---'));
+    expect(last.indexOf('Where is the ledger?')).toBeGreaterThan(last.indexOf('---'));
   });
 });

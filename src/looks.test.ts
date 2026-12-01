@@ -5,6 +5,10 @@ import { intimateAllowed, subjectAgeReading } from './ai/portrait';
 import { buildSceneReply, characterLooksLine, type PromptContext } from './ai/prompts';
 import type { Character, World } from './types';
 
+/** Everything the writer reads: the system prompt, the transcript, and the scene block with the cue. */
+const promptText = (b: { system: string; messages: Array<{ content: string }> }) =>
+  `${b.system}\n${b.messages.map((m) => m.content).join('\n')}`;
+
 const ada = (patch: Partial<Character> = {}): Character => emptyCharacter('w', {
   id: 'c1', name: 'Ada', age: '30', role: 'registrar',
   appearance: 'Tall, weathered, carries herself like she owns the room.',
@@ -94,10 +98,10 @@ describe('the story sees how people look', () => {
       ctx: ctx(false, [dressed]), mode: 'speak', playerText: 'Hello', length: 'beat',
       speakers: [{ id: 'c1', name: 'Ada', kind: 'cast' }], present: [{ name: 'Ada' }]
     });
-    expect(built.system).toMatch(/Looks \(keep consistent; mention only what the moment notices\): Tall, weathered/);
-    expect(built.system).toMatch(/Hair: Black with a silver streak/);
-    expect(built.system).toMatch(/Wearing now: a soaked oilskin/);
-    expect(built.system).not.toMatch(/Intimate/);
+    expect(promptText(built)).toMatch(/Looks \(keep consistent; mention only what the moment notices\): Tall, weathered/);
+    expect(promptText(built)).toMatch(/Hair: Black with a silver streak/);
+    expect(promptText(built)).toMatch(/Wearing now: a soaked oilskin/);
+    expect(promptText(built)).not.toMatch(/Intimate/);
   });
 
   it('describes the player too, and includes intimate details only in an adult world', () => {
@@ -106,8 +110,8 @@ describe('the story sees how people look', () => {
       ctx: ctx(true, [player, ada()]), mode: 'speak', playerText: 'Hello', length: 'beat',
       speakers: [{ id: 'c1', name: 'Ada', kind: 'cast' }], present: [{ name: 'Ada' }]
     });
-    expect(built.system).toMatch(/How Rowan looks \(keep consistent\): Hair: Shaved/);
-    expect(built.system).toMatch(/Intimate: adult detail/);
+    expect(promptText(built)).toMatch(/How Rowan looks \(keep consistent\): Hair: Shaved/);
+    expect(promptText(built)).toMatch(/Intimate: adult detail/);
     expect(characterLooksLine(world(false), player)).not.toMatch(/Intimate/);
   });
 });
