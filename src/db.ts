@@ -8,6 +8,7 @@ import {
   SEALED_IMPORT_MESSAGE, STORY_TABLES, installStorySeal, isSealedRecord, openRecord, sealRecord
 } from './security/storySeal';
 import { isQuotaError, markStoragePressure } from './storage/quota';
+import { DIAGNOSTICS_KEY } from './diagnostics';
 import type {
   World, Season, Episode, Turn, Character, Location, ContinuityFact, OpenThread, SeasonWrap,
   CalendarEvent
@@ -407,6 +408,7 @@ export async function wipeAllData(): Promise<void> {
   localStorage.removeItem('small-worlds-sync-meta');
   localStorage.removeItem('small-worlds-auth');
   localStorage.removeItem('small-worlds-storage-pressure');
+  localStorage.removeItem(DIAGNOSTICS_KEY);
   location.reload();
 }
 

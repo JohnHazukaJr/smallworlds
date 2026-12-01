@@ -12,6 +12,8 @@ import { useAuth } from '../cloud/authStore';
 import { isCloudConfigured } from '../cloud/supabase';
 import { db, safeWrite, uid, wipeAllData } from '../db';
 import { formatUserError } from '../errors';
+import { clearProblems, diagnosticsReport, readProblems, type ProblemEntry } from '../diagnostics';
+import { downloadJson } from '../ui/download';
 import { useVault } from '../security/vault';
 import { useApp } from '../store/app';
 import { useSettings } from '../store/settings';
@@ -151,6 +153,7 @@ export function Settings() {
       </Section>
 
       <SecuritySection />
+      <DiagnosticsSection />
       <div style={{ marginTop: 28 }}><LegalLinks /></div>
     </div>
   );
@@ -290,6 +293,46 @@ function HostedSection() {
 }
 
 // ---------- security ----------
+
+/** The local problem log: what failed, for a bug report. Never sent anywhere by the app. */
+function DiagnosticsSection() {
+  const [entries, setEntries] = useState<ProblemEntry[]>(readProblems);
+  const total = entries.reduce((n, e) => n + e.count, 0);
+  const recent = [...entries].reverse().slice(0, 5);
+  const exportLog = () => {
+    const s = useSettings.getState();
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadJson(diagnosticsReport({
+      providers: s.providers,
+      proseModel: s.proseModel,
+      utilityModel: s.utilityModel,
+      imageModel: s.imageModel
+    }), `small-worlds-diagnostics-${stamp}.json`);
+  };
+  return (
+    <Section title="Diagnostics" note="kept on this device — no story text, no keys">
+      <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+        {total === 0
+          ? 'No problems recorded.'
+          : `${total} problem${total === 1 ? '' : 's'} recorded. Export the log to attach it to a bug report.`}
+      </div>
+      {recent.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {recent.map((e) => (
+            <Mono key={`${e.at}-${e.code}`} style={{ fontSize: 11, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+              {new Date(e.lastAt ?? e.at).toLocaleString()} · {e.code}{e.context ? ` · ${e.context}` : ''}{e.count > 1 ? ` ×${e.count}` : ''} — {e.message}
+            </Mono>
+          ))}
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button className="btn-ghost" style={{ fontSize: 12 }} onClick={exportLog}>Export log</button>
+        <button className="btn-quiet" style={{ fontSize: 12 }} disabled={total === 0}
+          onClick={() => { clearProblems(); setEntries([]); }}>Clear</button>
+      </div>
+    </Section>
+  );
+}
 
 function SecuritySection() {
   const vault = useVault();

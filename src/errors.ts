@@ -4,6 +4,7 @@
  */
 
 import { isContextOverflowError, isEmptyModelResponse, isStreamStall } from './ai/client';
+import { recordProblem } from './diagnostics';
 
 export type AppErrorCode =
   | 'aborted'
@@ -441,15 +442,19 @@ export function formatUserError(e: unknown): string {
   return classifyError(e).userMessage;
 }
 
-/** Dev-only breadcrumb; no analytics. */
+/**
+ * Kept in the local diagnostics log (Settings → Diagnostics), in production too, so a failure
+ * that never reaches the screen can still be found. No analytics: nothing leaves the device.
+ * The console line, with what the model sent, is dev only: that can quote the story.
+ */
 export function logAppError(e: unknown, context?: string): void {
-  if (!import.meta.env.DEV) return;
   const err = classifyError(e);
+  recordProblem({ code: err.code, context, message: err.detail || err.userMessage });
+  if (!import.meta.env.DEV) return;
   const raw = (e as { raw?: unknown })?.raw;
   console.warn(
     `[${err.code}]${context ? ` ${context}` : ''}`, err.userMessage, err.detail ?? '',
-    ...(typeof raw === 'string' ? [`
-  model sent: ${JSON.stringify(raw)}`] : [])
+    ...(typeof raw === 'string' ? [`\n  model sent: ${JSON.stringify(raw)}`] : [])
   );
 }
 
