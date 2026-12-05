@@ -103,3 +103,14 @@ describe('normalizeWorldPlan', () => {
     expect(worldPlanContext(plan, 'The ship is late.')).toContain('Ada Vey → Ben Hollis: rival, The crane tax.');
   });
 });
+
+describe('sheet fields from any model', () => {
+  it('turns lists, numbers, and missing values into the text a sheet expects', async () => {
+    const { normalizeSheetFields, sheetText } = await import('./engine');
+    expect(sheetText(['fire', ' debt ', ''])).toBe('fire; debt');
+    expect(sheetText(46)).toBe('46');
+    expect(sheetText(null)).toBe('');
+    const sheet = normalizeSheetFields({ fears: ['fire', 'the sea'], age: 46, exampleLines: 'Read it again.', anchors: [['Never lies'], 7], summary: '  Keeps the books. ' });
+    expect(sheet).toMatchObject({ fears: 'fire; the sea', age: '46', exampleLines: ['Read it again.'], anchors: ['Never lies', '7'], summary: 'Keeps the books.' });
+  });
+});

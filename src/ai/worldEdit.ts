@@ -245,6 +245,9 @@ export async function proposeWorldEdit(opts: {
       'You edit a story world at its author\'s request. Call return_json with this shape:\n' + EDIT_SHAPE + '\n' +
       'Rules:\n' +
       '- Make what is asked, and every change it forces elsewhere: a renamed group is renamed wherever it appears; a new law shows in the people and places it touches. Use "Where names appear" to find them.\n' +
+      '- Before you answer, go through every person and place once and ask: does this change alter what they want, fear, hide, or do? ' +
+      'A secret or fear that only makes sense under the old way (a crime, a law, a debt, a death) must be rewritten to fit the new one. ' +
+      'Say in "why" which link you followed.\n' +
       '- Touch nothing the request does not need. Each text is the complete new field, keeping everything the request does not change.\n' +
       '- Fields listed in authorWrote are the author\'s own words: change them only as far as the request needs.\n' +
       '- Remove a person or place only when the request asks for it.\n' +
@@ -254,7 +257,9 @@ export async function proposeWorldEdit(opts: {
       '- Bible section keys: ' + BIBLE_SECTIONS.map((d) => `${d.key} (${d.title})`).join(', ') + '.\n' +
       '- Character fields: ' + CHARACTER_TEXT_FIELDS.filter((f) => f !== 'name').join(', ') + '. Place fields: ' + PLACE_TEXT_FIELDS.filter((f) => f !== 'name').join(', ') + '.\n' +
       (snap.played
-        ? '- The story has been played. Established facts are what happened. If the request contradicts one, list it under conflicts with both versions; never rewrite what happened through other changes.\n'
+        ? '- The story has been played. Established facts are what happened. If the request contradicts one, list it under conflicts with both versions: ' +
+          '"retcon" rewrites the fact as if it had always been so; "forward" keeps it true and adds what changed since. The author chooses. ' +
+          'Changes to sheets must not settle that choice: write them so they hold under the forward version (what is true now), and let the conflict carry the history.\n'
         : '- The story has not been played yet: conflicts stays empty.\n') +
       '- Names stay consistent with the world. Be concrete, never generic.',
     user:

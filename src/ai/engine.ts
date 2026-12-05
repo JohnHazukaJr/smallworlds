@@ -3542,13 +3542,14 @@ export async function draftCharacter(
   );
   const state: CharacterState | undefined = result.state
     ? {
-        goal: (result.state.goal ?? '').trim(),
-        emotion: (result.state.emotion ?? '').trim(),
-        location: (result.state.location ?? '').trim(),
-        condition: (result.state.condition ?? '').trim()
+        goal: sheetText(result.state.goal),
+        emotion: sheetText(result.state.emotion),
+        location: sheetText(result.state.location),
+        condition: sheetText(result.state.condition)
       }
     : undefined;
-  const { state: _s, importance: rawImportance, looks: rawLooks, ...rest } = result;
+  const { state: _s, importance: rawImportance, looks: rawLooks, ...raw } = result;
+  const rest = normalizeSheetFields(raw as Record<string, unknown>);
   // The intimate section is kept only for an adult in an adult world.
   const allowIntimate = intimateAllowed(world, {
     age: result.age ?? '', appearance: result.appearance, role: result.role,
@@ -3559,9 +3560,35 @@ export async function draftCharacter(
     ...rest,
     ...(looks ? { looks } : {}),
     importance: parseCharacterImportance(rawImportance) ?? 'regular',
-    mustNotKnow: (result.mustNotKnow ?? '').trim(),
+    mustNotKnow: sheetText(result.mustNotKnow),
     ...(state ? { state } : {})
   };
+}
+
+/**
+ * A sheet field as text, whatever shape the model sent: some models answer a text field with a
+ * list ("fears": ["fire", "debt"]) or a number. A list reads as a sentence-like run.
+ */
+export function sheetText(v: unknown): string {
+  if (typeof v === 'string') return v.trim();
+  if (Array.isArray(v)) return v.map((x) => sheetText(x)).filter(Boolean).join('; ');
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  return '';
+}
+
+const SHEET_TEXT_FIELDS = ['name', 'role', 'age', 'pronouns', 'appearance', 'mannerisms', 'backstory', 'summary', 'speechStyle', 'traits', 'desires', 'fears', 'flaws', 'secrets', 'mustNotKnow'] as const;
+const SHEET_LIST_FIELDS = ['exampleLines', 'anchors'] as const;
+
+/** The model's sheet with every text field a string and every list a list of strings. */
+export function normalizeSheetFields(raw: Record<string, unknown>): Partial<Character> {
+  const out: Record<string, unknown> = { ...raw };
+  for (const k of SHEET_TEXT_FIELDS) if (k in out) out[k] = sheetText(out[k]);
+  for (const k of SHEET_LIST_FIELDS) {
+    if (!(k in out)) continue;
+    const v = out[k];
+    out[k] = Array.isArray(v) ? v.map(sheetText).filter(Boolean) : sheetText(v) ? [sheetText(v)] : [];
+  }
+  return out as Partial<Character>;
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
@@ -3572,7 +3599,7 @@ function missingDepth(c: Character): string[] {
   const out: string[] = [];
   if (!hasLooks(c.looks)) out.push('looks');
   for (const k of ['mannerisms', 'backstory', 'fears', 'flaws', 'secrets'] as const) {
-    if (!c[k].trim()) out.push(k);
+    if (!sheetText(c[k])) out.push(k);
   }
   // One anchor can be the stand-in the write-ready repair adds; real ones come in threes.
   if (c.anchors.filter((a) => a.trim()).length < 2) out.push('anchors');
@@ -3615,7 +3642,7 @@ export async function fillCharacterDepth(world: World, characterIds: string[]): 
         if (looks) patch.looks = looks;
       }
       for (const k of ['mannerisms', 'backstory', 'fears', 'flaws', 'secrets'] as const) {
-        if (!fresh[k].trim() && str(result[k])) patch[k] = str(result[k]);
+        if (!sheetText(fresh[k]) && str(result[k])) patch[k] = str(result[k]);
       }
       const anchors = strList(result.anchors);
       const kept = fresh.anchors.filter((a) => a.trim());
@@ -3800,14 +3827,17 @@ function castRosterEntry(c: Character, summaryLen = 200) {
 }
 
 /** Union two line lists without ever dropping an existing line (case-insensitive de-dupe). */
-function mergeLines(existing: string[], incoming: string[]): string[] {
+function mergeLines(existing: string[], incoming: unknown): string[] {
+  // A model may send one line as a bare string, or lines that are not strings.
+  const lines = (Array.isArray(incoming) ? incoming : [incoming]).map(sheetText);
   const seen = new Set(existing.map((s) => s.trim().toLowerCase()));
-  return [...existing, ...incoming.filter((s) => s.trim() && !seen.has(s.trim().toLowerCase()))];
+  return [...existing, ...lines.filter((s) => s && !seen.has(s.toLowerCase()))];
 }
 
 /** Defensive fallback: never let a blank AI response wipe out existing text. */
-function keepIfBlank(existing: string, incoming: string | undefined): string {
-  return incoming && incoming.trim() ? incoming : existing;
+function keepIfBlank(existing: string, incoming: unknown): string {
+  const text = sheetText(incoming);
+  return text ? text : existing;
 }
 
 function resolveRelationshipsByName(

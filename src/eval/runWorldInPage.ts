@@ -80,9 +80,18 @@ function renderWorld(built: BuiltWorld): string {
 }
 
 function renderProposal(p: WorldEditProposal): string {
+  // Conflicts with play are a choice the author makes, shown as the app shows them: two options,
+  // "from now on" picked by default, neither applied until the author confirms.
+  const conflicts = p.changes.filter((c) => c.kind === 'fact');
   return [
     `Reply: ${p.reply || '(none)'}`,
-    ...p.changes.map((c) => [
+    ...conflicts.map((c) => [
+      `- CONFLICT WITH WHAT HAPPENED IN PLAY: "${c.before}"${c.why ? ` (${c.why})` : ''}`,
+      '  The author must choose; the app preselects "change from now on". Nothing is rewritten until they choose.',
+      `  Option "rewrite history": ${c.after}`,
+      c.forward ? `  Option "change from now on" (default): ${c.forward}` : '  (no "from now on" option offered)'
+    ].join('\n')),
+    ...p.changes.filter((c) => c.kind !== 'fact').map((c) => [
       `- ${c.label} [${c.kind}${c.origin === 'author' ? ', author text' : ''}${c.ticked ? '' : ', unticked'}]${c.why ? ` — ${c.why}` : ''}`,
       c.before ? `  before: ${clip(c.before, 500)}` : '',
       `  after: ${clip(c.after, 700)}`,
