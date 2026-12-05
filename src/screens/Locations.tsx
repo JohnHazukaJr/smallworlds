@@ -1,3 +1,4 @@
+import { WorldChangeBox } from '../components/WorldChangeBox';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
 import { draftLocation, fleshOutLocation, seedBlankResidentLocations } from '../ai/engine';
@@ -181,6 +182,14 @@ export function Locations() {
 
   const undoFleshOut = () => {
     if (undoSnapshot) setDraft(undoSnapshot);
+    setUndoSnapshot(null);
+  };
+
+  /** A suggested change was applied or undone: the open sheet reloads so autosave cannot write old text back. */
+  const reloadDraft = async () => {
+    if (!draft) return;
+    const fresh = await db.locations.get(draft.id);
+    setDraft(fresh ?? null);
     setUndoSnapshot(null);
   };
 
@@ -440,6 +449,16 @@ export function Locations() {
               </div>
               {fleshBusy && <Spinner label="filling in the sheet" />}
               {fleshError && <ErrorNote error={fleshError} onDismiss={() => setFleshError('')} />}
+              {world && (
+                <WorldChangeBox
+                  key={d.id}
+                  worldId={world.id}
+                  scope={{ kind: 'place', id: d.id }}
+                  title={`Suggest a change to ${d.name.trim() || 'this place'}`}
+                  placeholder="e.g. It flooded last spring; the lower floor is still being dried out."
+                  onApplied={() => void reloadDraft()}
+                />
+              )}
               {episode && (
                 isHere(d.id) ? (
                   <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }} onClick={() => goHere(null)}>

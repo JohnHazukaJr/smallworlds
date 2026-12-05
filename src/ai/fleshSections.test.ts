@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { fleshSectionsToRun } from './engine';
-import { BIBLE_MIN_CHARS } from '../worldOps';
+import { BIBLE_SECTIONS } from './worldBible';
+
+/** A bible with every section written. */
+const SECTIONED = BIBLE_SECTIONS.map((d) => `## ${d.title}\nThe harbour keeps its own ${d.key}.`).join('\n\n');
 
 const empty = {
   bible: '',
@@ -23,7 +26,7 @@ describe('fleshSectionsToRun', () => {
 
   it('skips lore, premise, rules, and you once each one is already written', () => {
     expect(fleshSectionsToRun({
-      bible: 'x'.repeat(BIBLE_MIN_CHARS),
+      bible: SECTIONED,
       premise: 'The ledger is open on the long table.',
       narratorRules: ['Never skip time without asking.'],
       hasPlayer: true,
@@ -40,7 +43,7 @@ describe('fleshSectionsToRun', () => {
   it('still fleshes you when summary and goal are both empty', () => {
     expect(fleshSectionsToRun({
       ...empty,
-      bible: 'x'.repeat(BIBLE_MIN_CHARS),
+      bible: SECTIONED,
       premise: 'The harbour is awake.',
       narratorRules: ['Stay in the room.']
     }).player).toBe(true);
@@ -58,5 +61,9 @@ describe('fleshSectionsToRun', () => {
       ...empty,
       narratorRules: ['', '   ']
     }).rules).toBe(true);
+  });
+
+  it('fills out a long bible the author wrote without sections, around their text', () => {
+    expect(fleshSectionsToRun({ ...empty, bible: 'A port where every debt is public record. '.repeat(10) }).lore).toBe(true);
   });
 });

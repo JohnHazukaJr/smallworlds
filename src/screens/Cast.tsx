@@ -1,3 +1,4 @@
+import { WorldChangeBox } from '../components/WorldChangeBox';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
 import { characterImportance } from '../ai/characterWeight';
@@ -194,6 +195,14 @@ export function Cast() {
 
   const undoFleshOut = () => {
     if (undoSnapshot) setDraft(undoSnapshot);
+    setUndoSnapshot(null);
+  };
+
+  /** A suggested change was applied or undone: the open sheet reloads so autosave cannot write old text back. */
+  const reloadDraft = async () => {
+    if (!draft) return;
+    const fresh = await db.characters.get(draft.id);
+    setDraft(fresh ?? null);
     setUndoSnapshot(null);
   };
 
@@ -421,6 +430,16 @@ export function Cast() {
                   {fleshBusy && <Spinner label="the utility model is fleshing out the sheet" />}
                   {fleshError && <ErrorNote error={fleshError} onDismiss={() => setFleshError('')} />}
                 </div>
+                {world && (
+                  <WorldChangeBox
+                    key={d.id}
+                    worldId={world.id}
+                    scope={{ kind: 'character', id: d.id }}
+                    title={`Suggest a change to ${d.name.trim() || 'this person'}`}
+                    placeholder="e.g. Make her secretly in debt to the harbour guild."
+                    onApplied={() => void reloadDraft()}
+                  />
+                )}
                 {!d.isPlayer && (
                   <button
                     className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }}

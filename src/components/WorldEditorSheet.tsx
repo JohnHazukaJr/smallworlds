@@ -14,6 +14,7 @@ import type {
 import { TrackedScoreSection, WorldBondPaceChips } from './BondScores';
 import { StoryDateFields } from './StoryDateFields';
 import { GameRulesSection } from './GameRulesSection';
+import { WorldChangeBox } from './WorldChangeBox';
 import { AppearanceFields } from './AppearanceFields';
 import { placeTree, setScenePlace } from '../places';
 import { Bar, Chip, ErrorNote, Field, Mono, Sheet, Spinner, Toggle } from '../ui/bits';
@@ -55,7 +56,7 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
   const [flesh, setFlesh] = useState<{ busy: 'lore' | 'plot' | 'rules' | null; error: string; errorFor: 'lore' | 'plot' | 'rules' | null }>(
     { busy: null, error: '', errorFor: null }
   );
-  const [undoLore, setUndoLore] = useState<{ title: string; line: string; bible: string } | null>(null);
+  const [undoLore, setUndoLore] = useState<Pick<World, 'title' | 'line' | 'bible' | 'aiDraft'> | null>(null);
   const [undoPlot, setUndoPlot] = useState<string | null>(null);
   const [undoRules, setUndoRules] = useState<string[] | null>(null);
   const [saveError, setSaveError] = useState('');
@@ -112,8 +113,8 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
 
   const handleFleshLore = () => void runFlesh('lore', async () => {
     const result = await fleshOutWorldLore(world);
-    setUndoLore({ title: world.title, line: world.line, bible: world.bible });
-    patchWorld(result);
+    setUndoLore({ title: world.title, line: world.line, bible: world.bible, aiDraft: world.aiDraft });
+    patchWorld({ title: result.title, line: result.line, bible: result.bible, aiDraft: result.aiDraft });
   });
   const handleFleshPlot = () => void runFlesh('plot', async () => {
     const premise = await fleshOutPremise(world, season);
@@ -152,6 +153,7 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
       {saveError && <ErrorNote error={saveError} onDismiss={() => setSaveError('')} />}
 
       <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 16, paddingRight: 2 }}>
+        {tab === 'context' && <WorldChangeBox worldId={world.id} onApplied={() => setAiVersion((v) => v + 1)} />}
         <TrackedScoreSection
           characters={characters}
           castIds={episode.castIds}

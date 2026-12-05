@@ -30,6 +30,9 @@ import {
 import { AIError, streamChat, isPromptPackRetryError, type ChatMessage } from './client';
 import { contextWindowFor, imageModelFor, proseModelFor, utilityModelFor } from './models';
 import { LIVE_MEMORY_TOOL, utilityCall, type ToolSpec } from './utilityCall';
+import { BIBLE_SECTIONS, bibleFor, composeBible, isSectionedBible, missingSections, parseBible, type BibleSectionKey } from './worldBible';
+import { characterTexts, placeTexts, seasonTexts, stampAiWrite, stampDrafted, worldTexts } from '../provenance';
+import { auditWorld, repairPatches, reviewWorld } from './worldCheck';
 import { promptCharBudget } from './contextBudget';
 import { paddedMaxTokens, proseCompletionTokens } from './modelProfile';
 import { applyDeliveryTone, deliveryPhrase, parseDeliveryTone } from './deliveryTone';
@@ -236,6 +239,8 @@ export interface CreateCall {
   timeoutMs?: number;
   /** Bulk drafting: leave optional detail (looks) for a later, smaller call. */
   lean?: boolean;
+  /** The rest of the world being built: the draft must fit it and may name what it names. */
+  context?: string;
 }
 
 /** A shared pool: at most `n` jobs in flight across every caller; the rest queue in order. */
@@ -3433,7 +3438,7 @@ export async function seedSeasonCalendarEvents(
     '- Soft is default; hard only for events that should pressure the director while due.\n' +
     `- Propose at most ${Math.min(room, 10)} events.`,
     `World: ${world.title} — ${world.line}\n` +
-    `Bible excerpt: ${(world.bible || '').slice(0, 1200)}\n` +
+    `Bible excerpt: ${bibleFor(world.bible, 'premise', 1600)}\n` +
     `Season ${season.number} premise: ${season.premise || '(unwritten)'}\n` +
     `Calendar: ${cal.system || '(unnamed)'} · months: ${months}\n` +
     `Open day ${openDay} (${formatStoryDate(cal, openDay)}) through day ${endDay}.\n` +
@@ -3528,7 +3533,9 @@ export async function draftCharacter(
     'Make them specific, contradictory in believable ways, never generic. ' +
     'speechStyle is how they sound when heard. exampleLines are lines they would actually say, not narration. ' +
     'importance is how often they belong: lead carries the story, regular when the place fits, occasional when the moment needs them, background unless called on. Default regular.',
-    `${world ? `World: ${world.title} — ${world.line}\nWorld bible: ${world.bible.slice(0, 1200)}\n\n` : ''}Character to create: ${description}`,
+    `${world ? `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'character', 2600)}\n\n` : ''}` +
+    `${call.context ? `The rest of the world (fit it; use its names; do not contradict it):\n${call.context}\n\n` : ''}` +
+    `Character to create: ${description}`,
     call.lean ? 900 : 2000,
     call.signal,
     call.timeoutMs ?? CREATE_TIMEOUT_MS
@@ -3593,7 +3600,7 @@ export async function fillCharacterDepth(world: World, characterIds: string[]): 
         '"fears":string,"flaws":string,"secrets":"<something they hide>",' +
         '"anchors":[<3-4 hard behavioural rules they never break>]}. ' +
         'Stay consistent with the sheet. Concrete and specific, never generic.',
-        `World: ${world.title} — ${world.line}\n` +
+        `World: ${world.title} — ${world.line}\n${bibleFor(world.bible, 'character', 1600)}\n\n` +
         `Character: ${character.name} — ${character.role}. Age: ${character.age || 'unknown'}.\n` +
         `Appearance: ${character.appearance}\nSummary: ${character.summary.slice(0, 500)}\n` +
         `Traits: ${character.traits.slice(0, 200)}\nWants: ${character.desires.slice(0, 200)}\n` +
@@ -3613,7 +3620,10 @@ export async function fillCharacterDepth(world: World, characterIds: string[]): 
       const anchors = strList(result.anchors);
       const kept = fresh.anchors.filter((a) => a.trim());
       if (kept.length < 2 && anchors.length > 0) patch.anchors = [...new Set([...anchors, ...kept])].slice(0, 5);
-      if (Object.keys(patch).length > 0) await db.characters.update(fresh.id, { ...patch, updatedAt: Date.now() });
+      if (Object.keys(patch).length > 0) {
+        patch.aiDraft = stampAiWrite(fresh.aiDraft, characterTexts(fresh), characterTexts({ ...fresh, ...patch }));
+        await db.characters.update(fresh.id, { ...patch, updatedAt: Date.now() });
+      }
     } catch {
       // Optional detail. The author can fill it from the Cast sheet.
     }
@@ -3710,7 +3720,8 @@ export async function draftLocation(
     `${PLACE_SHEET_SHAPE}\nMake it specific and concrete, never generic. ` +
     'inside names an existing place this one is within (a room inside a building, a building inside a district), or stays empty.' +
     (world ? ` ${stancePlaybook(storyStanceOf(world))}` : ''),
-    `${world ? `World: ${world.title} — ${world.line}\nWorld bible: ${world.bible.slice(0, 1200)}\n\n` : ''}` +
+    `${world ? `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'place', 2200)}\n\n` : ''}` +
+    `${call.context ? `The rest of the world (fit it; use its names; do not contradict it):\n${call.context}\n\n` : ''}` +
     `${guidance}\n\nLocation to create: ${description}`,
     1000,
     call.signal,
@@ -3771,7 +3782,7 @@ function worldFleshPreamble(world: World | null): string {
   return (
     `World: ${world.title}\n` +
     `World logline (addresses the player protagonist in ${povPersonLabel(world.ai.pov)}; does NOT describe the Subject): ${world.line}\n` +
-    `World bible: ${world.bible.slice(0, 1200)}\n\n`
+    `World bible:\n${bibleFor(world.bible, 'character', 2200)}\n\n`
   );
 }
 
@@ -3989,6 +4000,7 @@ export async function fleshOutRelationships(
     `Call return_json with this shape: {"relationships":[{"targetName":"<exact name from roster>","kind":"ally|rival|lover|debt|family|mentor|…","note":"<concrete one-line history or tension>"}]}\n` +
     `${RELATIONSHIP_POV_RULES} Prefer roster members the Subject is not yet linked to. Never invent cast names not in the roster.`,
     worldFleshPreamble(world) +
+    (call.context ? `The rest of the world (fit it; use its names):\n${call.context}\n\n` : '') +
     `SUBJECT (the character whose outbound relationships you are writing — not the player unless isPlayer is true):\n` +
     `${JSON.stringify(subject, null, 2)}\n\n` +
     `Other cast roster:\n${JSON.stringify(roster, null, 2)}`,
@@ -4114,7 +4126,7 @@ export async function fleshOutLocation(
     `You flesh out location sheets for longform interactive fiction. ${NON_DESTRUCTIVE_RULE}\n` +
     `Call return_json with this shape: ${PLACE_SHEET_SHAPE}\n` +
     'inside names an existing place this one is within, or stays empty.',
-    `${world ? `World: ${world.title} — ${world.line}\nWorld bible: ${world.bible.slice(0, 1200)}\n\n` : ''}` +
+    `${world ? `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'place', 2200)}\n\n` : ''}` +
     `${guidance}\n\nCurrent location sheet (JSON, blank strings/arrays mean unset):\n${JSON.stringify(current, null, 2)}`,
     1000,
     call.signal,
@@ -4128,31 +4140,134 @@ export async function fleshOutLocation(
   return filled;
 }
 
-/** AI-assisted flesh-out of the world's title/logline/bible. */
-export async function fleshOutWorldLore(world: World, call: CreateCall = {}): Promise<{
-  title: string; line: string; bible: string; calendarSystem?: string;
-}> {
-  const result = await utilityJson<{
-    title: string; line: string; bible: string; calendarSystem?: string;
-  }>(
+/** What the person told the creator, beyond the world sheet itself. */
+export interface WorldSeedHints {
+  /** "A place", "A rule", "A situation", "Notes I already have". */
+  seedKind?: string;
+  /** The story shape they picked. */
+  shape?: string;
+  /** Answers to the creator's questions, one "Q: … A: …" per line. */
+  answers?: string;
+}
+
+export interface WorldLoreResult {
+  title: string;
+  line: string;
+  bible: string;
+  calendarSystem?: string;
+  /** The world's draft marks after this write. Save them with the rest. */
+  aiDraft: Record<string, string>;
+}
+
+export interface WorldQuestion {
+  question: string;
+  /** The answer used when the person leaves it as is. */
+  suggestion: string;
+}
+
+/** A seed shorter than this gets a few questions before the bible is written. */
+export const THIN_SEED_CHARS = 400;
+
+/**
+ * Two or three sharp questions about a thin seed, each with a suggested answer, so the bible
+ * is built on the author's choices instead of the model's guesses. Skipping them still works.
+ */
+export async function askWorldQuestions(world: World, hints: WorldSeedHints = {}, call: CreateCall = {}): Promise<WorldQuestion[]> {
+  const result = await utilityJson<{ questions?: unknown }>(
     world,
-    `You flesh out the lore of a story world for longform interactive fiction. ${playbookFor(world)} ${NON_DESTRUCTIVE_RULE}\n` +
-    `Call return_json with this shape: {"title": string, "line": "<one-sentence logline in ${povPersonLabel(world.ai.pov)}>", ` +
-    `"bible": "<setting, atmosphere, rules of the world — prose the narrator will follow>", ` +
-    `"calendarSystem": "<optional short flavor for how time is named here, e.g. 'harbor reckoning' — omit or empty if Earth-like>"}`,
-    `Current world sheet (JSON, blank strings mean unset):\n${JSON.stringify({
-      title: world.title, line: world.line, bible: world.bible,
-      calendarSystem: world.calendar?.system ?? ''
-    }, null, 2)}`,
-    1400,
+    'You help an author start a story world. Ask the 2-3 questions whose answers would change the world the most: ' +
+    'how its central law or power works, who holds power, what the protagonist is to the place, what the story is about. ' +
+    'Never ask what the notes already answer. Each question is short and concrete, with a specific suggested answer that fits the notes. ' +
+    'Call return_json with this shape: {"questions":[{"question":"<one line>","suggestion":"<one line, a real choice, not \'it depends\'>"}]}',
+    `Title: ${world.title.trim() || '(unset)'}\n` +
+    (hints.seedKind ? `They started from: ${hints.seedKind}\n` : '') +
+    (hints.shape ? `Story shape: ${hints.shape}\n` : '') +
+    `Notes:\n${world.bible.trim() || '(none yet)'}`,
+    600,
     call.signal,
     call.timeoutMs ?? CREATE_TIMEOUT_MS
   );
-  return {
-    title: keepIfBlank(world.title, result.title),
+  return rowList<{ question?: string; suggestion?: string }>(result.questions, 'question')
+    .map((q) => ({ question: (q.question ?? '').trim(), suggestion: (q.suggestion ?? '').trim() }))
+    .filter((q) => q.question)
+    .slice(0, 3);
+}
+
+/** Answered questions as the lore pass reads them. */
+export function worldAnswersText(answers: Array<{ question: string; answer: string }>): string {
+  return answers
+    .filter((a) => a.question.trim() && a.answer.trim())
+    .map((a) => `Q: ${a.question.trim()} A: ${a.answer.trim()}`)
+    .join('\n');
+}
+
+/**
+ * The world bible, in sections. The author's own text is kept word for word as the notes at
+ * the top, and sections they already wrote are kept; only missing sections are drafted.
+ */
+export async function fleshOutWorldLore(world: World, call: CreateCall = {}, hints: WorldSeedHints = {}): Promise<WorldLoreResult> {
+  const parsed = parseBible(world.bible);
+  // A bible with no known headings is the author's own notes, whole.
+  const hasKnown = parsed.sections.some((s) => s.key);
+  const notes = hasKnown ? parsed.preamble : world.bible.trim();
+  const kept = hasKnown ? parsed.sections : [];
+  const missing = hasKnown ? missingSections(world.bible) : BIBLE_SECTIONS.map((d) => d.key);
+  const asks = BIBLE_SECTIONS.filter((d) => missing.includes(d.key))
+    .map((d) => `"${d.key}": "<${d.title}: ${d.ask}>"`)
+    .join(', ');
+  const written = kept.filter((s) => s.body.trim()).map((s) => `## ${s.title}\n${s.body.trim()}`).join('\n\n');
+  // The placeholder a new world gets is not a title.
+  const titleSet = !!world.title.trim() && world.title.trim() !== 'Untitled world';
+  const lineSet = !!world.line.trim();
+  const heads = [
+    titleSet ? '' : '"title": "<the world\'s name: short, specific, from its places or laws>"',
+    lineSet ? '' : `"line": "<one-sentence logline in ${povPersonLabel(world.ai.pov)}>"`
+  ].filter(Boolean).map((h) => `${h}, `).join('');
+  const result = await utilityJson<{
+    title?: string; line?: string; calendarSystem?: string; sections?: Partial<Record<BibleSectionKey, string>>;
+  }>(
+    world,
+    `You write the bible of a story world for longform interactive fiction: the reference the narrator and every character draw on. ${playbookFor(world, hints.shape)}\n` +
+    `Call return_json with this shape: {${heads}` +
+    `"calendarSystem": "<how time is named here, e.g. 'harbor reckoning'; empty if Earth-like>", "sections": {${asks}}}\n` +
+    'Rules:\n' +
+    '- The author\'s notes and any sections already written are canon. Build on them; never contradict or repeat them.\n' +
+    '- Concrete and named: real place names, group names, prices, customs, dates. A writer must be able to put each line in a scene.\n' +
+    '- Every law has a cost or a limit. Every faction wants something it does not have.\n' +
+    '- Sections agree with each other: the tensions come from the factions, the history explains the customs.\n' +
+    '- No generic filler ("ancient evil", "shrouded in mystery", "a land of contrasts"). Plain prose, no lists of adjectives.\n' +
+    `- Write only the sections asked for.${heads ? ' The title and logline asked for are required.' : ''}`,
+    `World title: ${titleSet ? world.title.trim() : '(unset: write one)'}\nLogline: ${lineSet ? world.line.trim() : '(unset: write one)'}\n` +
+    (hints.seedKind ? `The author started from: ${hints.seedKind}\n` : '') +
+    (hints.shape ? `Story shape: ${hints.shape}\n` : '') +
+    `\nAuthor's notes (canon):\n${notes || '(none)'}\n` +
+    (hints.answers?.trim() ? `\nThe author's answers (canon):\n${hints.answers.trim()}\n` : '') +
+    (written ? `\nSections already written (canon, keep):\n${written}\n` : '') +
+    `\nWrite the missing sections: ${missing.join(', ')}.`,
+    2800,
+    call.signal,
+    call.timeoutMs ?? CREATE_TIMEOUT_MS
+  );
+  const drafted = result.sections ?? {};
+  const sections = [
+    ...kept,
+    ...BIBLE_SECTIONS
+      .filter((d) => missing.includes(d.key) && typeof drafted[d.key] === 'string' && drafted[d.key]!.trim())
+      .map((d) => ({ key: d.key, title: d.title, body: drafted[d.key]!.trim() }))
+  ];
+  const bible = composeBible({ preamble: notes, sections });
+  const next = {
+    title: titleSet ? world.title : (result.title?.trim() || world.title),
     line: keepIfBlank(world.line, result.line),
-    bible: keepIfBlank(world.bible, result.bible),
-    calendarSystem: (result.calendarSystem ?? '').trim() || undefined
+    bible,
+    ai: world.ai
+  };
+  return {
+    title: next.title,
+    line: next.line,
+    bible,
+    calendarSystem: (result.calendarSystem ?? '').trim() || undefined,
+    aiDraft: stampAiWrite(world.aiDraft, worldTexts(world), worldTexts(next))
   };
 }
 
@@ -4167,7 +4282,7 @@ export async function fleshOutPremise(world: World, season: Season, call: Create
     system: `You flesh out season premises for longform interactive fiction. ${playbookFor(world)} ${NON_DESTRUCTIVE_RULE} If the premise is blank, write one from the world context. One paragraph, 2-5 sentences, present tense, concrete situation. Return only the premise.`,
     messages: [{
       role: 'user',
-      content: `World: ${world.title} — ${world.line}\nWorld bible: ${world.bible.slice(0, 1200)}\n\nSeason ${season.number} current premise (may be blank):\n${season.premise || '(blank)'}`
+      content: `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'premise', 3200)}\n\nSeason ${season.number} current premise (may be blank):\n${season.premise || '(blank)'}`
     }],
     maxTokens: paddedMaxTokens(model, 500), temperature: 0.7
   }).catch((e) => {
@@ -4184,7 +4299,7 @@ export async function fleshOutNarratorRules(world: World, call: CreateCall = {})
   const result = await utilityJson<{ rules: string[] }>(
     world,
     `You propose hard narrator rules for longform interactive fiction — non-negotiable behavioural constraints the narrator must never break. ${NON_DESTRUCTIVE_RULE} Call return_json with this shape: {"rules": string[]}. Include every existing rule (reworded for clarity if needed) plus 2-5 new ones suited to this world.`,
-    `World: ${world.title} — ${world.line}\nWorld bible: ${world.bible.slice(0, 1200)}\n\nExisting narrator rules (may be empty):\n${world.ai.narratorRules.join('\n') || '(none)'}`,
+    `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'rules', 2000)}\n\nExisting narrator rules (may be empty):\n${world.ai.narratorRules.join('\n') || '(none)'}`,
     700,
     call.signal,
     call.timeoutMs ?? CREATE_TIMEOUT_MS
@@ -4196,77 +4311,208 @@ const EMPTY_WORLD_DRAFT =
   'The model did not draft a world. Try again or switch models.';
 
 export function isEmptyRosterProposal(
-  roster: Pick<WorldRosterProposal, 'characters' | 'locations'>,
+  roster: { characters: readonly unknown[]; locations: readonly unknown[] },
   counts: { characters: number; locations: number }
 ): boolean {
   if (counts.characters <= 0 && counts.locations <= 0) return false;
   return roster.characters.length === 0 && roster.locations.length === 0;
 }
 
-export interface WorldRosterProposal {
-  /** `name` is assigned here, where the whole cast is seen at once, so parallel drafts cannot collide. */
-  characters: { description: string; name?: string }[];
-  locations: { description: string }[];
+export interface PlannedPerson {
+  name: string;
+  role: string;
+  /** Who they are and what they are doing as the story opens. */
+  description: string;
+  faction: string;
+  want: string;
+  secret: string;
+  /** Where they are usually found: a planned or existing place name. */
+  place: string;
+}
+
+export interface PlannedPlace {
+  name: string;
+  description: string;
+  /** A planned or existing place it sits within. */
+  inside: string;
+  /** Planned or existing cast who live or work here. */
+  people: string[];
+}
+
+export interface PlannedLink {
+  from: string;
+  to: string;
+  kind: string;
+  note: string;
+}
+
+/**
+ * The whole opening at once: people, places, and who is tied to whom. Drafting each sheet
+ * against this plan is what keeps a cast from being strangers to each other and the world.
+ */
+export interface WorldPlan {
+  characters: PlannedPerson[];
+  locations: PlannedPlace[];
+  links: PlannedLink[];
   openingLocationIndex: number;
 }
 
-/** Propose opening cast + place one-liners for a world (does not persist). */
-export async function proposeWorldRoster(
+/** Kept for callers of the old name. */
+export type WorldRosterProposal = WorldPlan;
+
+const planStr = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+const planClip = (text: string, max: number) => (text.trim().length <= max ? text.trim() : `${text.trim().slice(0, max - 1).trimEnd()}…`);
+
+/** Model output → a plan with unique names and links only between known people. */
+export function normalizeWorldPlan(
+  raw: unknown,
+  counts: { characters: number; locations: number },
+  known: { people: string[]; places: string[] }
+): WorldPlan {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const taken = new Set(known.people.map((n) => n.toLowerCase()));
+  const characters: PlannedPerson[] = [];
+  for (const row of rowList<Record<string, unknown>>(r.characters, 'description')) {
+    const name = planStr(row.name);
+    const description = planStr(row.description);
+    if (!description && !name) continue;
+    if (name && taken.has(name.toLowerCase())) continue;
+    if (name) taken.add(name.toLowerCase());
+    characters.push({
+      name, description, role: planStr(row.role), faction: planStr(row.faction), want: planStr(row.want), secret: planStr(row.secret), place: planStr(row.place)
+    });
+    if (characters.length >= counts.characters) break;
+  }
+  const placeNames = new Set(known.places.map((n) => n.toLowerCase()));
+  const locations: PlannedPlace[] = [];
+  for (const row of rowList<Record<string, unknown>>(r.locations, 'description')) {
+    const name = planStr(row.name);
+    const description = planStr(row.description);
+    if (!description && !name) continue;
+    if (name && placeNames.has(name.toLowerCase())) continue;
+    if (name) placeNames.add(name.toLowerCase());
+    locations.push({ name, description, inside: planStr(row.inside), people: textList(row.people).map((p) => p.trim()).filter(Boolean) });
+    if (locations.length >= counts.locations) break;
+  }
+  const people = new Set([...known.people, ...characters.map((c) => c.name)].filter(Boolean).map((n) => n.toLowerCase()));
+  const seen = new Set<string>();
+  const links: PlannedLink[] = [];
+  for (const row of rowList<Record<string, unknown>>(r.links, 'note')) {
+    const from = planStr(row.from);
+    const to = planStr(row.to);
+    const key = `${from.toLowerCase()}→${to.toLowerCase()}`;
+    if (!from || !to || from.toLowerCase() === to.toLowerCase()) continue;
+    if (!people.has(from.toLowerCase()) || !people.has(to.toLowerCase()) || seen.has(key)) continue;
+    seen.add(key);
+    links.push({ from, to, kind: planStr(row.kind) || 'linked', note: planStr(row.note) });
+  }
+  const idx = Number(r.openingLocationIndex);
+  const openingLocationIndex = locations.length === 0 || !Number.isFinite(idx)
+    ? 0
+    : Math.max(0, Math.min(locations.length - 1, Math.floor(idx)));
+  return { characters, locations, links, openingLocationIndex };
+}
+
+/** The plan as text, for each sheet drafted from it. */
+export function worldPlanContext(plan: WorldPlan, premise: string): string {
+  const people = plan.characters.map((c) =>
+    `- ${c.name}${c.role ? ` (${c.role})` : ''}: ${c.description}` +
+    `${c.faction ? ` Faction: ${c.faction}.` : ''}${c.place ? ` Usually at: ${c.place}.` : ''}`
+  );
+  const places = plan.locations.map((l) =>
+    `- ${l.name}${l.inside ? ` (inside ${l.inside})` : ''}: ${l.description}${l.people.length ? ` People: ${l.people.join(', ')}.` : ''}`
+  );
+  const links = plan.links.map((l) => `- ${l.from} → ${l.to}: ${l.kind}${l.note ? `, ${l.note}` : ''}`);
+  return [
+    premise.trim() ? `Opening premise: ${premise.trim()}` : '',
+    people.length ? `People:\n${people.join('\n')}` : '',
+    places.length ? `Places:\n${places.join('\n')}` : '',
+    links.length ? `Ties:\n${links.join('\n')}` : ''
+  ].filter(Boolean).join('\n\n');
+}
+
+/** Plan the opening cast and places together, against the bible and the premise. Does not save. */
+export async function planWorld(
   world: World,
+  premise: string,
   shape: string,
   counts: { characters: number; locations: number },
-  call: CreateCall = {},
-  takenNames: string[] = []
-): Promise<WorldRosterProposal> {
+  existing: { characters: Character[]; locations: Location[] },
+  call: CreateCall = {}
+): Promise<WorldPlan> {
   const nChars = Math.max(0, Math.min(6, counts.characters));
   const nPlaces = Math.max(0, Math.min(5, counts.locations));
-  if (nChars === 0 && nPlaces === 0) {
-    return { characters: [], locations: [], openingLocationIndex: 0 };
-  }
-  const pull = async (): Promise<WorldRosterProposal> => {
-    const result = await utilityJson<WorldRosterProposal>(
-      world,
-      `You propose an opening cast and places for a longform interactive story world. ${playbookFor(world, shape)} Call return_json with this shape:\n` +
-      `{"characters":[{"name":"<full name that fits this world>","description":"<one specific sentence: who they are to the protagonist>"}],` +
-      `"locations":[{"description":"<one specific sentence: what the place is and why it matters>"}],` +
-      `"openingLocationIndex":<0-based index into locations for where episode 1 opens>}\n` +
-      `Return exactly ${nChars} character description(s) and ${nPlaces} location description(s). ` +
-      (nPlaces > 1
-        ? 'Make the first location the broad setting (a town, ship, school, district) and the rest specific places inside or near it. '
-        : '') +
-      `Use empty arrays when the count is 0. No player/protagonist. ` +
-      `Every character gets a different name: no two may share a first name or a surname, and none may reuse a name already taken. ` +
-      `Every description must be concrete and rooted in THIS world's weather, rules, and situation — never generic fantasy filler.`,
-      `World: ${world.title} — ${world.line}\nWorld bible: ${world.bible.slice(0, 1600)}\n` +
-      `Story shape the player wants: ${shape}\n` +
-      (takenNames.length > 0 ? `Names already taken: ${takenNames.join(', ')}\n` : '') +
-      `\nPropose the roster.`,
-      800,
-      call.signal,
-      call.timeoutMs ?? CREATE_TIMEOUT_MS
-    );
-    // A plain list of strings is a list of descriptions.
-    const characters = rowList<{ description: string; name?: string }>(result.characters, 'description')
-      .filter((c) => c.description?.trim())
-      .slice(0, nChars)
-      .map((c) => ({ description: c.description.trim(), ...(c.name?.trim() ? { name: c.name.trim() } : {}) }));
-    const locations = rowList<{ description: string }>(result.locations, 'description').filter((l) => l.description?.trim()).slice(0, nPlaces);
-    const openingLocationIndex = locations.length === 0
-      ? 0
-      : Number.isFinite(result.openingLocationIndex)
-        ? Math.max(0, Math.min(locations.length - 1, Math.floor(result.openingLocationIndex)))
-        : 0;
-    return { characters, locations, openingLocationIndex };
+  if (nChars === 0 && nPlaces === 0) return { characters: [], locations: [], links: [], openingLocationIndex: 0 };
+  const known = {
+    people: existing.characters.map((c) => c.name.trim()).filter(Boolean),
+    places: existing.locations.map((l) => l.name.trim()).filter(Boolean)
   };
+  const player = existing.characters.find((c) => c.isPlayer);
+  const cast = existing.characters
+    .filter((c) => c.name.trim())
+    .map((c) => `- ${c.name}${c.isPlayer ? ' (the protagonist, played by the person)' : ''}${c.role ? `, ${c.role}` : ''}: ${planClip(c.summary, 160)}`)
+    .join('\n');
+  const minLinks = Math.min(2, nChars - 1 + (existing.characters.length > 0 ? 1 : 0));
+  const pull = async () => normalizeWorldPlan(await utilityJson<unknown>(
+    world,
+    `You plan the opening people and places of a story world so that every part connects. ${playbookFor(world, shape)}\n` +
+    'Call return_json with this shape:\n' +
+    '{"characters":[{"name":"<full name that fits this world>","role":"<role · what they are to the protagonist>",' +
+    '"description":"<two sentences: who they are, and what they are doing as the story opens>",' +
+    '"faction":"<a group named in the bible, or empty>","want":"<what they are working toward>","secret":"<what they hide>",' +
+    '"place":"<exact name of a place below or already in the world where they are usually found>"}],' +
+    '"locations":[{"name":"<name>","description":"<two sentences: what it is, and why the story goes there>",' +
+    '"inside":"<exact name of a place it sits within, or empty>","people":["<names who live or work here>"]}],' +
+    '"links":[{"from":"<name>","to":"<name>","kind":"ally|rival|debt|family|lover|mentor|employer|…","note":"<one concrete line of shared history or tension>"}],' +
+    '"openingLocationIndex":<0-based index into locations where the story opens>}\n' +
+    `Exactly ${nChars} new character(s) and ${nPlaces} new place(s); empty arrays when 0. No player or protagonist among them.\n` +
+    'Rules:\n' +
+    '- Use the bible by name: its factions, laws, customs, and tensions. Nothing generic.\n' +
+    `- Every new character has at least ${Math.max(1, minLinks)} links to other people (new or existing), and a want or secret drawn from the tensions.\n` +
+    '- At least one new character has a reason to need, fear, or owe the protagonist.\n' +
+    '- Every place has someone in it and a reason to go there.' +
+    (nPlaces > 1 ? ' The first is the broad setting (a town, ship, school, district); the rest sit inside or near it.' : '') + '\n' +
+    '- No two people share a first name or a surname, and none reuses a name already taken.\n' +
+    '- Links name only people in this plan or already in the world.',
+    `World: ${world.title} — ${world.line}\nBible:\n${bibleFor(world.bible, 'plan', 4200)}\n\n` +
+    `Opening premise: ${premise.trim() || '(not written yet)'}\nStory shape: ${shape}\n\n` +
+    `Already in the world:\n${cast || '(nobody yet)'}\n` +
+    (known.places.length ? `Places already in the world: ${known.places.join(', ')}\n` : '') +
+    (player?.name.trim() ? `The protagonist is ${player.name.trim()}.\n` : '') +
+    `Names already taken: ${known.people.join(', ') || '(none)'}\n\nPlan the opening.`,
+    2600,
+    call.signal,
+    call.timeoutMs ?? CREATE_TIMEOUT_MS
+  ), { characters: nChars, locations: nPlaces }, known);
 
-  let roster = await pull();
-  if (isEmptyRosterProposal(roster, { characters: nChars, locations: nPlaces })) {
-    roster = await pull();
-  }
-  if (isEmptyRosterProposal(roster, { characters: nChars, locations: nPlaces })) {
-    throw new AIError(EMPTY_WORLD_DRAFT);
-  }
-  return roster;
+  let plan = await pull();
+  if (isEmptyRosterProposal(plan, { characters: nChars, locations: nPlaces })) plan = await pull();
+  if (isEmptyRosterProposal(plan, { characters: nChars, locations: nPlaces })) throw new AIError(EMPTY_WORLD_DRAFT);
+  return plan;
+}
+
+/** A planned person as the brief their sheet is drafted from. */
+function plannedBrief(p: PlannedPerson): string {
+  return [
+    p.name ? `${p.name}${p.role ? `, ${p.role}` : ''}.` : p.role,
+    p.description,
+    p.faction ? `Faction: ${p.faction}.` : '',
+    p.want ? `Working toward: ${p.want}.` : '',
+    p.secret ? `Hides: ${p.secret}.` : '',
+    p.place ? `Usually found at: ${p.place}.` : '',
+    p.name ? `(Their name is ${p.name}; keep it exactly.)` : ''
+  ].filter(Boolean).join(' ');
+}
+
+/** A planned place as the brief its sheet is drafted from. */
+function plannedPlaceBrief(p: PlannedPlace): string {
+  return [
+    p.name ? `${p.name}.` : '',
+    p.description,
+    p.inside ? `It sits inside ${p.inside}.` : '',
+    p.people.length ? `Who belongs here: ${p.people.join(', ')}.` : '',
+    p.name ? `(Its name is ${p.name}; keep it exactly.)` : ''
+  ].filter(Boolean).join(' ');
 }
 
 export interface FleshOutEverythingOpts {
@@ -4277,6 +4523,8 @@ export interface FleshOutEverythingOpts {
   onProgress?: (label: string) => void;
   /** Cancels every call still running or waiting. What finished stays saved. */
   signal?: AbortSignal;
+  /** What the person started from and told the creator. */
+  hints?: WorldSeedHints;
 }
 
 /** Four at a time: a whole cast in one round, and few enough for provider rate limits (429s retry once). */
@@ -4284,7 +4532,8 @@ const CREATE_PARALLEL = 4;
 
 /**
  * Which opening sections still need a model call.
- * A filled bible, premise, rule, or player summary/goal is left as written.
+ * A premise, rule, or player summary/goal is left as written; a bible is filled out
+ * around the author's text until it has its sections.
  */
 export function fleshSectionsToRun(input: {
   bible: string;
@@ -4296,7 +4545,8 @@ export function fleshSectionsToRun(input: {
 }): { lore: boolean; premise: boolean; rules: boolean; player: boolean } {
   const playerBlank = !input.playerSummary.trim() && !input.playerGoal.trim();
   return {
-    lore: input.bible.trim().length < BIBLE_MIN_CHARS,
+    // A bible without its sections is the author's notes: it gets the rest written around it.
+    lore: !isSectionedBible(input.bible),
     premise: !input.premise.trim(),
     rules: !input.narratorRules.some((rule) => rule.trim()),
     player: input.hasPlayer && playerBlank
@@ -4323,6 +4573,8 @@ export interface FleshOutEverythingResult {
   threadIds: string[];
   /** Steps that failed and were skipped. Pressing again fills them. */
   missed: string[];
+  /** What the final check repaired, and what it found but left alone (the author's own text). */
+  checked: { repaired: number; flagged: string[] };
 }
 
 /**
@@ -4356,7 +4608,7 @@ export async function seedOpeningMemory(
     '"threads":[<2-4 unresolved tensions or live situations already true as the story opens>]}\n' +
     'Facts are things that will still be true next episode (debts, alliances, injuries, public rules). ' +
     'Threads are unresolved tensions or live situations, not resolved. Be concrete and rooted in THIS world — no generic filler.',
-    `World: ${world.title} — ${world.line}\nBible:\n${world.bible.slice(0, 1600)}\n\n` +
+    `World: ${world.title} — ${world.line}\nBible:\n${bibleFor(world.bible, 'memory', 2400)}\n\n` +
     `Season ${season.number} premise:\n${season.premise || '(blank)'}\n\n` +
     `Opening location: ${episode.location || '(unset)'}\n` +
     `Cast:\n${JSON.stringify(castBrief, null, 2)}`,
@@ -4416,7 +4668,7 @@ export async function draftColdOpenNarration(
     messages: [{
       role: 'user',
       content:
-        `World: ${world.title} — ${world.line}\nBible:\n${world.bible.slice(0, 1200)}\n\n` +
+        `World: ${world.title} — ${world.line}\nBible:\n${bibleFor(world.bible, 'opening', 2000)}\n\n` +
         `Premise:\n${season.premise}\n\n` +
         `Opening location: ${episode.location || '(unnamed)'}\n` +
         `${sceneDateContextLine(narrationSceneDate(world, episode))}\n` +
@@ -4439,9 +4691,25 @@ export async function draftColdOpenNarration(
 }
 
 /**
- * Flesh whatever is still blank: lore, premise, rules, you, then opening cast
- * and places in one round, relationships in one round, then opening memory.
- * A cold open stays on the memory-step button.
+ * One more try when the provider went silent. Only for the build's gating steps (the bible and
+ * the plan): everything else waits on them, so one stall there would sink the whole build.
+ */
+async function onceMoreOnStall<T>(job: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  try {
+    return await job();
+  } catch (e) {
+    if (signal?.aborted || isAbortError(e) || !/timed out/i.test((e as Error)?.message ?? '')) throw e;
+    return job();
+  }
+}
+
+/**
+ * Build whatever is still missing, in the order each part needs the last:
+ * bible → premise (rules and your sheet alongside) → one plan for the whole opening →
+ * people and places drafted against that plan → the ties it names → opening memory →
+ * any missing depth → a check for contradictions and loose ends, repaired where the AI
+ * wrote the text. Each part is saved as it lands; a failed part is noted and skipped,
+ * and pressing again fills only what is missing.
  */
 export async function fleshOutWorldEverything(
   world: World,
@@ -4458,37 +4726,25 @@ export async function fleshOutWorldEverything(
   let live: World = world;
   let liveSeason: Season = season;
 
-  const opening = fleshSectionsToRun({
-    bible: world.bible,
-    premise: season.premise,
-    narratorRules: world.ai.narratorRules,
-    hasPlayer: false,
-    playerSummary: '',
-    playerGoal: ''
-  });
-
-  if (opening.lore) {
-    progress('Fleshing lore…');
-    const lore = await fleshOutWorldLore(world, call);
+  // 1. The bible comes first: every later step reads it.
+  if (!isSectionedBible(world.bible)) {
+    progress('Writing the world bible…');
+    const lore = await onceMoreOnStall(
+      () => fleshOutWorldLore(world, call, { ...opts.hints, shape: opts.hints?.shape ?? opts.shape }),
+      opts.signal
+    );
     const calPatch =
       lore.calendarSystem && !(world.calendar?.system ?? '').trim()
         ? calendarPatch(world, { system: lore.calendarSystem })
         : undefined;
-    await db.worlds.update(world.id, {
-      title: lore.title,
-      line: lore.line,
-      bible: lore.bible,
-      ...(calPatch ? { calendar: calPatch } : {}),
-      updatedAt: Date.now()
-    });
-    live = {
-      ...world,
-      title: lore.title,
-      line: lore.line,
-      bible: lore.bible,
+    const patch: Partial<World> = {
+      title: lore.title, line: lore.line, bible: lore.bible, aiDraft: lore.aiDraft,
       ...(calPatch ? { calendar: calPatch } : {})
     };
+    await db.worlds.update(world.id, { ...patch, updatedAt: Date.now() });
+    live = { ...world, ...patch };
   }
+  stopIfCancelled();
 
   let allChars = await db.characters.where('worldId').equals(live.id).toArray();
   const player = allChars.find((c) => c.isPlayer);
@@ -4506,9 +4762,7 @@ export async function fleshOutWorldEverything(
   });
   const needRoster = charSlots > 0 || placeSlots > 0;
 
-  // One pool for every call, so later steps start the moment a slot frees up instead of
-  // waiting for a whole stage. A failed person, place, or link is noted and skipped:
-  // the rest still gets built, and pressing again fills only what is missing.
+  // One pool for every call. A failed person, place, or link is noted and skipped.
   const slot = createLimiter(CREATE_PARALLEL);
   const missed: string[] = [];
   const soft = async (label: string, job: () => Promise<void>) => {
@@ -4520,26 +4774,16 @@ export async function fleshOutWorldEverything(
       missed.push(label);
     }
   };
+  const settle = (...jobs: Promise<unknown>[]) => Promise.all(jobs.map((j) => j.catch(() => {})));
 
-  progress(
-    needRoster ? 'Planning cast & places…'
-      : sections.premise ? 'Fleshing premise…'
-        : sections.rules ? 'Fleshing narrator rules…'
-          : 'Fleshing you…'
-  );
-  // The roster gates everything after it, so it takes the first slot.
-  const rosterJob: Promise<WorldRosterProposal | null> = needRoster
-    ? slot(() => proposeWorldRoster(
-        live, opts.shape, { characters: charSlots, locations: placeSlots }, call,
-        allChars.map((c) => c.name.trim()).filter(Boolean)
-      ))
-    : Promise.resolve(null);
-  // Each section is saved the moment it lands, so a later failure keeps it.
+  // 2. The premise: the plan builds the cast around it. Rules and your sheet run alongside.
+  progress(sections.premise ? 'Writing the premise…' : needRoster ? 'Planning people and places…' : 'Finishing the opening…');
   const premiseJob = sections.premise
     ? soft('the premise', async () => {
         const premise = await fleshOutPremise(live, liveSeason, call);
-        await db.seasons.update(season.id, { premise });
-        liveSeason = { ...liveSeason, premise };
+        const aiDraft = stampAiWrite(liveSeason.aiDraft, seasonTexts(liveSeason), seasonTexts({ premise }));
+        await db.seasons.update(season.id, { premise, aiDraft });
+        liveSeason = { ...liveSeason, premise, aiDraft };
       })
     : Promise.resolve();
   const rulesJob = sections.rules
@@ -4547,63 +4791,74 @@ export async function fleshOutWorldEverything(
         const rules = await fleshOutNarratorRules(live, call);
         // Read fresh: the author may have edited AI settings while this ran.
         const fresh = (await db.worlds.get(live.id)) ?? live;
-        await db.worlds.update(live.id, { ai: { ...fresh.ai, narratorRules: rules }, updatedAt: Date.now() });
-        live = { ...live, ai: { ...fresh.ai, narratorRules: rules } };
+        const ai = { ...fresh.ai, narratorRules: rules };
+        const aiDraft = stampAiWrite(fresh.aiDraft, worldTexts(fresh), worldTexts({ ...fresh, ai }));
+        await db.worlds.update(live.id, { ai, aiDraft, updatedAt: Date.now() });
+        live = { ...live, ai, aiDraft };
       })
     : Promise.resolve();
   const playerJob = sections.player && player
     ? soft('your character', async () => {
         const sheet = await fleshOutCharacter(live, player, allChars, call);
-        await db.characters.update(player.id, { ...sheet, isPlayer: true, updatedAt: Date.now() });
+        const aiDraft = stampAiWrite(player.aiDraft, characterTexts(player), characterTexts({ ...player, ...sheet }));
+        await db.characters.update(player.id, { ...sheet, aiDraft, isPlayer: true, updatedAt: Date.now() });
       })
     : Promise.resolve();
-  // Keep the opening sections running even if the roster throws, so their work is saved.
   const openingJobs = Promise.all([premiseJob, rulesJob, playerJob]);
-  const settle = (...jobs: Promise<unknown>[]) => Promise.all(jobs.map((j) => j.catch(() => {})));
-
-  const createdCharacterIds: string[] = [];
-  const createdLocationIds: string[] = [];
-
-  let plan: WorldRosterProposal | null;
-  try {
-    plan = await rosterJob;
-  } catch (e) {
-    await settle(openingJobs);
-    throw e;
-  }
+  await premiseJob;
   stopIfCancelled();
 
+  // 3. One plan for the whole opening.
+  let plan: WorldPlan | null = null;
+  if (needRoster) {
+    progress('Planning people and places…');
+    try {
+      plan = await slot(() => onceMoreOnStall(() => planWorld(
+        live, liveSeason.premise, opts.shape, { characters: charSlots, locations: placeSlots },
+        { characters: allChars, locations: existingPlaces }, call
+      ), opts.signal));
+    } catch (e) {
+      await settle(openingJobs);
+      throw e;
+    }
+  }
+  stopIfCancelled();
+  const context = plan ? worldPlanContext(plan, liveSeason.premise) : '';
+
+  const createdCharacterIds: string[] = [];
   let castDone = 0;
   let placesDone = 0;
   let linksDone = 0;
   let linksTotal = 0;
   let seeding = false;
-  const charDescs = plan ? plan.characters.slice(0, charSlots) : [];
-  const placeDescs = plan ? plan.locations.slice(0, placeSlots) : [];
+  const people = plan ? plan.characters.slice(0, charSlots) : [];
+  const placePlans = plan ? plan.locations.slice(0, placeSlots) : [];
   const report = () => {
     const parts: string[] = [];
-    if (castDone < charDescs.length) parts.push(`cast ${castDone}/${charDescs.length}`);
-    if (placesDone < placeDescs.length) parts.push(`places ${placesDone}/${placeDescs.length}`);
-    if (linksTotal > 0 && linksDone < linksTotal) parts.push(`links ${linksDone}/${linksTotal}`);
+    if (castDone < people.length) parts.push(`people ${castDone}/${people.length}`);
+    if (placesDone < placePlans.length) parts.push(`places ${placesDone}/${placePlans.length}`);
+    if (linksTotal > 0 && linksDone < linksTotal) parts.push(`ties ${linksDone}/${linksTotal}`);
     if (seeding) parts.push('opening memory');
     if (parts.length > 0) progress(`Building the world: ${parts.join(' · ')}…`);
   };
 
-  // Places. The first one is the broad setting (a town, a ship, a school). It needs no cast,
-  // so it is drafted alongside the people; the rest wait for it so they can sit inside it.
-  const placeIds = new Array<string>(placeDescs.length);
+  // 4. People and places, each drafted whole against the plan. The first place is the broad
+  // setting and needs nobody, so it runs alongside the people; the rest wait to sit inside it.
+  const placeIds = new Array<string>(placePlans.length);
   const knownPlaces = existingPlaces.map((place) => ({ id: place.id, name: place.name }));
   const knownAreas = [...new Set(existingPlaces.map((place) => place.area?.trim() ?? '').filter(Boolean))];
   let castForPlaces: Character[] = allChars;
-  const draftPlace = (description: string, index: number) => soft(`a place (${description.slice(0, 48)})`, async () => {
+  const draftPlace = (p: PlannedPlace, index: number) => soft(`a place (${p.name || p.description.slice(0, 48)})`, async () => {
     stopIfCancelled();
-    const draft = await draftLocation(live, description, {
+    const draft = await draftLocation(live, plannedPlaceBrief(p), {
       cast: castForPlaces,
       areas: [...knownAreas],
       places: [...knownPlaces]
-    }, call);
+    }, { ...call, context });
     const l = emptyLocation(live.id, { ...draft, updatedAt: Date.now() });
-    if (!l.name.trim()) l.name = description.slice(0, 40);
+    if (p.name) l.name = p.name;
+    if (!l.name.trim()) l.name = p.description.slice(0, 40);
+    l.aiDraft = stampDrafted(undefined, placeTexts(l));
     await db.locations.add(l);
     placeIds[index] = l.id;
     knownPlaces.push({ id: l.id, name: l.name });
@@ -4613,17 +4868,17 @@ export async function fleshOutWorldEverything(
   }).finally(() => { placesDone += 1; report(); });
 
   report();
-  const castJob = Promise.all(charDescs.map(({ description, name }) => soft(`a character (${name ?? description.slice(0, 48)})`, async () => {
+  const castJob = Promise.all(people.map((p) => soft(`a character (${p.name || p.description.slice(0, 48)})`, async () => {
     stopIfCancelled();
-    const brief = name ? `${name}: ${description} (Their name is ${name}; keep it exactly.)` : description;
-    const draft = await draftCharacter(live, brief, { ...call, lean: true });
+    const draft = await draftCharacter(live, plannedBrief(p), { ...call, context });
     const c = emptyCharacter(live.id, { ...draft, isPlayer: false, updatedAt: Date.now() });
-    if (name) c.name = name;
-    if (!c.name.trim()) c.name = description.slice(0, 40);
+    if (p.name) c.name = p.name;
+    if (!c.name.trim()) c.name = p.description.slice(0, 40);
+    c.aiDraft = stampDrafted(undefined, characterTexts(c));
     await db.characters.add(c);
     createdCharacterIds.push(c.id);
   }).finally(() => { castDone += 1; report(); })));
-  const firstPlaceJob = placeDescs.length > 0 ? draftPlace(placeDescs[0].description, 0) : Promise.resolve();
+  const firstPlaceJob = placePlans.length > 0 ? draftPlace(placePlans[0], 0) : Promise.resolve();
   try {
     await castJob;
   } catch (e) {
@@ -4641,20 +4896,46 @@ export async function fleshOutWorldEverything(
       : EMPTY_WORLD_DRAFT);
   }
   castForPlaces = allChars;
-
-  // The remaining places and the relationship links need only the cast, so they run side by side.
   const placeJobs: Promise<void>[] = [
     firstPlaceJob,
-    ...placeDescs.slice(1).map(({ description }, i) => firstPlaceJob.then(() => draftPlace(description, i + 1)))
+    ...placePlans.slice(1).map((p, i) => firstPlaceJob.then(() => draftPlace(p, i + 1)))
   ];
   const placesJob = Promise.all(placeJobs);
 
-  // Only people without links yet, so pressing again after a failure finishes the rest.
-  const unlinked = npcs.filter((npc) => npc.relationships.length === 0);
+  // 5. Ties. The plan's links are saved as written; only people it left unlinked get a call.
+  if (plan && plan.links.length > 0) {
+    const byName = new Map<string, Character>();
+    for (const c of allChars) {
+      const full = c.name.trim().toLowerCase();
+      if (full) byName.set(full, c);
+    }
+    for (const c of allChars) {
+      const first = c.name.trim().split(/\s+/)[0]?.toLowerCase();
+      if (first && !byName.has(first) && allChars.filter((x) => x.name.trim().split(/\s+/)[0]?.toLowerCase() === first).length === 1) {
+        byName.set(first, c);
+      }
+    }
+    const incoming = new Map<string, Relationship[]>();
+    for (const link of plan.links) {
+      const from = byName.get(link.from.toLowerCase());
+      const to = byName.get(link.to.toLowerCase());
+      if (!from || !to || from.id === to.id) continue;
+      incoming.set(from.id, [...(incoming.get(from.id) ?? []), { targetId: to.id, kind: link.kind, note: link.note }]);
+    }
+    const castIds = allChars.map((c) => c.id);
+    for (const [id, rels] of incoming) {
+      const c = allChars.find((x) => x.id === id)!;
+      const relationships = normalizeRelationships(mergeRelationships(c.relationships, rels), castIds, c.id);
+      await db.characters.update(id, { relationships, updatedAt: Date.now() });
+      c.relationships = relationships;
+    }
+  }
+  // The player too: the cast's ties to them are not theirs to the cast.
+  const unlinked = allChars.filter((c) => c.relationships.length === 0 && (!c.isPlayer || npcs.length > 0));
   linksTotal = unlinked.length;
-  const linksJob = Promise.all(unlinked.map((npc) => soft(`${npc.name.trim() || 'a character'}: relationships`, async () => {
+  const linksJob = Promise.all(unlinked.map((npc) => soft(`${npc.isPlayer ? 'your' : npc.name.trim() || 'a character'}: relationships`, async () => {
     stopIfCancelled();
-    const relationships = await fleshOutRelationships(live, npc, allChars, call);
+    const relationships = await fleshOutRelationships(live, npc, allChars, { ...call, context });
     await db.characters.update(npc.id, { relationships, updatedAt: Date.now() });
   }).finally(() => { linksDone += 1; report(); })));
   const rest = () => settle(placesJob, linksJob, openingJobs);
@@ -4667,8 +4948,8 @@ export async function fleshOutWorldEverything(
   }
 
   // Opening memory needs only where chapter 1 opens, so it waits for that one place.
-  const openIdx = plan && placeDescs.length > 0
-    ? Math.max(0, Math.min(placeDescs.length - 1, plan.openingLocationIndex))
+  const openIdx = plan && placePlans.length > 0
+    ? Math.max(0, Math.min(placePlans.length - 1, plan.openingLocationIndex))
     : 0;
   try {
     await (placeJobs[openIdx] ?? Promise.resolve());
@@ -4681,7 +4962,6 @@ export async function fleshOutWorldEverything(
     const open = openId ? await db.locations.get(openId) : undefined;
     if (open) liveEpisode = await linkEpisodeOpening(liveEpisode, open);
   }
-  // Ensure episode has an opening location if places exist but none linked.
   existingPlaces = await db.locations.where('worldId').equals(live.id).toArray();
   if (!liveEpisode.locationId && existingPlaces.length > 0) {
     liveEpisode = await linkEpisodeOpening(liveEpisode, existingPlaces[0]);
@@ -4694,7 +4974,7 @@ export async function fleshOutWorldEverything(
     }
   }
 
-  // It also reads the premise and your sheet.
+  // 6. Opening memory reads the premise and your sheet too.
   try {
     await openingJobs;
   } catch (e) {
@@ -4718,18 +4998,59 @@ export async function fleshOutWorldEverything(
     await settle(memoryJob, placesJob, linksJob);
     throw e;
   }
-  // Roster order, so the list matches the plan.
-  createdLocationIds.push(...placeIds.filter(Boolean));
+  const createdLocationIds = placeIds.filter(Boolean);
   if (!liveEpisode.locationId) {
     existingPlaces = await db.locations.where('worldId').equals(live.id).toArray();
     if (existingPlaces.length > 0) liveEpisode = await linkEpisodeOpening(liveEpisode, existingPlaces[0]);
   }
 
-  // Looks and depth were left out of the bulk drafts to keep them fast. Fill them quietly afterwards.
-  void fillCharacterDepth(live, createdCharacterIds);
+  // 7. Whatever depth a sheet still lacks (a model that cut a draft short).
+  stopIfCancelled();
+  await fillCharacterDepth(live, createdCharacterIds);
+
+  // 8. The whole world, checked before anyone plays it.
+  stopIfCancelled();
+  progress('Checking the world for contradictions…');
+  const checked: FleshOutEverythingResult['checked'] = { repaired: 0, flagged: [] };
+  await soft('the final check', async () => {
+    const fresh = {
+      world: (await db.worlds.get(live.id)) ?? live,
+      season: (await db.seasons.get(season.id)) ?? liveSeason,
+      characters: await db.characters.where('worldId').equals(live.id).toArray(),
+      locations: await db.locations.where('worldId').equals(live.id).toArray()
+    };
+    let issues = auditWorld({ bible: fresh.world.bible, premise: fresh.season.premise, characters: fresh.characters, locations: fresh.locations });
+    // People tied to nobody are fixed with a links call; the review handles the rest.
+    const isolated = issues
+      .filter((i) => i.kind === 'isolated')
+      .map((i) => fresh.characters.find((c) => `character:${c.id}` === i.target))
+      .filter((c): c is Character => !!c);
+    if (isolated.length > 0) {
+      await runLimited(isolated, CREATE_PARALLEL, async (npc) => {
+        try {
+          const relationships = await fleshOutRelationships(fresh.world, npc, fresh.characters, { ...call, context });
+          await db.characters.update(npc.id, { relationships, updatedAt: Date.now() });
+          npc.relationships = relationships;
+        } catch (e) {
+          if (isAbortError(e)) throw e;
+        }
+      });
+      issues = auditWorld({ bible: fresh.world.bible, premise: fresh.season.premise, characters: fresh.characters, locations: fresh.locations });
+    }
+    const review = await reviewWorld({ ...fresh, issues, signal: opts.signal });
+    const patches = repairPatches(review, fresh);
+    const now = Date.now();
+    await db.transaction('rw', db.worlds, db.seasons, db.characters, db.locations, async () => {
+      if (patches.world) await db.worlds.update(fresh.world.id, { ...patches.world, updatedAt: now });
+      if (patches.season) await db.seasons.update(fresh.season.id, patches.season);
+      for (const p of patches.characters) await db.characters.update(p.id, { ...p.patch, updatedAt: now });
+      for (const p of patches.locations) await db.locations.update(p.id, { ...p.patch, updatedAt: now });
+    });
+    checked.repaired = review.repairs.length;
+    checked.flagged = review.flagged;
+  });
 
   await db.worlds.update(live.id, { updatedAt: Date.now() });
-
   await repairWriteReadyFields(live, liveEpisode);
 
   return {
@@ -4737,7 +5058,8 @@ export async function fleshOutWorldEverything(
     locationIds: createdLocationIds,
     continuityIds: memory.continuityIds,
     threadIds: memory.threadIds,
-    missed
+    missed,
+    checked
   };
 }
 
@@ -4755,16 +5077,12 @@ async function repairWriteReadyFields(world: World, episode: Episode): Promise<v
     }
     let bible = row.bible.trim();
     if (bible.length < BIBLE_MIN_CHARS) {
-      const extra = [line, world.line.trim()].filter(Boolean);
-      bible = [bible, ...extra].filter((s, i, arr) => s && arr.indexOf(s) === i).join('\n\n').trim();
-      if (bible.length < BIBLE_MIN_CHARS && !bible.includes('The first scene will name what this world holds.')) {
-        bible = `${bible}${bible ? '\n\n' : ''}The first scene will name what this world holds.`.trim();
-      }
-      const filler = 'What is true as it opens is already in the room.';
-      while (bible.length < BIBLE_MIN_CHARS) {
-        bible = `${bible}${bible ? ' ' : ''}${filler}`.trim();
-      }
-      patch.bible = bible;
+      // Real text only. A bible still short after this shows up on the checklist instead.
+      const season = await db.seasons.get(liveEpisode.seasonId);
+      const extra = [line, season?.premise?.trim() ?? ''].filter(Boolean);
+      const next = [bible, ...extra].filter((s, i, arr) => s && arr.indexOf(s) === i).join('\n\n').trim();
+      if (next !== bible) patch.bible = next;
+      bible = next;
     }
     if (patch.title || patch.bible) await db.worlds.update(row.id, patch);
   }

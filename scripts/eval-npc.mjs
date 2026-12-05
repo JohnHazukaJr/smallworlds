@@ -6,6 +6,9 @@
  *
  *   EVAL_API_KEY=... EVAL_MODEL=z-ai/glm-5.2 npm run eval
  *
+ * With --world (npm run eval:world) it runs the world eval instead: world builds from fixed
+ * seeds and "Suggest a change" requests on a fixed world (src/eval/worldScenarios.ts).
+ *
  * Settings (environment, or KEY=value lines in .env.eval.local):
  *   EVAL_API_KEY        required. Sent only to the provider below.
  *   EVAL_MODEL          required. The prose model under test.
@@ -65,10 +68,15 @@ const cfg = {
   judgeModel: env.EVAL_JUDGE_MODEL || utilityModel,
   noJudge: env.EVAL_NO_JUDGE === '1'
 };
+const WORLD = process.argv.includes('--world');
+/** The page module that runs one scenario, and what the report calls the suite. */
+const SUITE = WORLD
+  ? { module: '/src/eval/runWorldInPage.ts', run: 'runWorldScenario', title: 'World eval', unit: 'scenario' }
+  : { module: '/src/eval/runInPage.ts', run: 'runScenario', title: 'NPC eval', unit: 'scene' };
 const RUNS = Math.max(1, Number(env.EVAL_RUNS || 1));
 const CONCURRENCY = Math.max(1, Number(env.EVAL_CONCURRENCY || 2));
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-const OUT = env.EVAL_OUT || join('eval-results', stamp);
+const OUT = env.EVAL_OUT || join('eval-results', `${process.argv.includes('--world') ? 'world-' : ''}${stamp}`);
 
 function fail(message) {
   console.error(message);
@@ -110,10 +118,10 @@ async function runOne(browser, id, run) {
       timer = setTimeout(() => reject(new Error(`scene timed out after ${SCENE_TIMEOUT_MS / 60_000} min`)), SCENE_TIMEOUT_MS);
     });
     const result = await Promise.race([
-      page.evaluate(async ({ id, cfg }) => {
-        const mod = await import('/src/eval/runInPage.ts');
-        return mod.runScenario(id, cfg);
-      }, { id, cfg }),
+      page.evaluate(async ({ id, cfg, suite }) => {
+        const mod = await import(suite.module);
+        return mod[suite.run](id, cfg);
+      }, { id, cfg, suite: SUITE }),
       cap
     ]).finally(() => clearTimeout(timer));
     return { ...result, run, pageErrors: errors.slice(0, 3) };
@@ -173,7 +181,8 @@ function utilityLine(failures) {
   return `**Utility parse failures:** ${entries.map(([k, n]) => `${k} ×${n}`).join(', ')} — story memory is not updating on this utility model`;
 }
 
-const DIMS = ['voice', 'character', 'address', 'walls', 'agency', 'craft'];
+const NPC_DIMS = ['voice', 'character', 'address', 'walls', 'agency', 'craft'];
+let DIMS = NPC_DIMS;
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN);
 const fmt = (x) => (Number.isFinite(x) ? x.toFixed(1) : '–');
 const delta = (now, then) => {
@@ -216,7 +225,7 @@ function report(meta, results, baseline) {
   const baseOverall = baseline ? mean([...base.values()].map((r) => r.overall).filter(Number.isFinite)) : NaN;
 
   const lines = [
-    `# NPC eval — ${meta.date}`,
+    `# ${SUITE.title} — ${meta.date}`,
     '',
     `Prose \`${meta.proseModel}\` · utility \`${meta.utilityModel}\` · judge \`${meta.judgeModel}\` · ${meta.runs} run(s) each · commit \`${meta.commit}\`${meta.dirty ? ' (uncommitted changes)' : ''}`,
     baseline ? `Compared with ${baseline.meta.date} (commit \`${baseline.meta.commit}\`, prose \`${baseline.meta.proseModel}\`).` : '',
@@ -258,6 +267,7 @@ function report(meta, results, baseline) {
         }
         lines.push('```', 'Graded reply:');
       }
+      if (r.artifact) lines.push('', '<details><summary>What was built or proposed</summary>', '', '```', r.artifact, '```', '', '</details>');
       if (r.pieces?.length) {
         lines.push('', '```');
         for (const p of r.pieces) lines.push(`[${p.role === 'character' ? (p.name ?? p.who ?? '?') : 'Narrator'}] ${p.text.trim()}`);
@@ -291,7 +301,12 @@ try {
 
   const probe = await browser.newPage();
   await probe.goto(BASE);
-  const all = await probe.evaluate(async () => (await import('/src/eval/runInPage.ts')).scenarioIds());
+  const probed = await probe.evaluate(async (path) => {
+    const mod = await import(path);
+    return { ids: mod.scenarioIds(), dims: mod.dimensions ? mod.dimensions() : null };
+  }, SUITE.module);
+  const all = probed.ids;
+  if (probed.dims) DIMS = probed.dims;
   await probe.close();
   const only = (env.EVAL_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean);
   const unknown = only.filter((id) => !all.includes(id));
@@ -299,7 +314,7 @@ try {
   const ids = only.length ? only : all;
 
   const jobs = ids.flatMap((id) => Array.from({ length: RUNS }, (_, run) => ({ id, run: run + 1 })));
-  console.log(`Running ${jobs.length} scene(s) on ${cfg.proseModel} (judge: ${cfg.noJudge ? 'off' : cfg.judgeModel})…`);
+  console.log(`Running ${jobs.length} ${SUITE.unit}(s) on ${cfg.proseModel} (judge: ${cfg.noJudge ? 'off' : cfg.judgeModel})…`);
   let done = 0;
   const results = await pool(jobs, CONCURRENCY, async (job) => {
     const r = await runOne(browser, job.id, job.run);

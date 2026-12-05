@@ -608,3 +608,38 @@ describe('a prompt the provider can cache', () => {
     expect(built.messages.at(-1)!.content).not.toContain('They argued about the missing page.');
   });
 });
+
+describe('the world in the scene prompt', () => {
+  const sectioned = [
+    'A port of public debts.',
+    '## Setting\nSaltmere clings to a tidal shelf.',
+    '## How the world works\nA spoken oath binds; breaking one costs your name in the ledger.',
+    '## Power and factions\nThe Crane Lords own the docks and hate the Registry.',
+    '## Tone and texture\nWet stone and ink.'
+  ].join('\n\n');
+  const build = (line: string) => {
+    const c = ctx();
+    c.world = { ...c.world, bible: sectioned };
+    c.season = { ...c.season, bible: { recap: 'Last season the ledger burned.', carriedBeats: [], offscreenChanges: '' } };
+    return buildSceneReply({
+      ctx: c, mode: 'speak', playerText: line, length: 'beat',
+      speakers: [{ id: 'c1', name: 'Ada', kind: 'cast' }], present: [{ name: 'Ada' }]
+    });
+  };
+
+  it('gives the writer the world and its laws in the cached system prompt', () => {
+    const built = build('Where is the ledger?');
+    expect(built.system).toContain('## The world');
+    expect(built.system).toContain('A spoken oath binds');
+    expect(built.system).toContain('A port of public debts.');
+    expect(built.system).toContain('Last season the ledger burned.');
+    expect(built.system).toBe(build('Who runs the cranes now?').system);
+  });
+
+  it('brings in the factions only when the moment touches them, after the transcript', () => {
+    const touching = build('Do the Crane Lords still own the docks?').messages.at(-1)!.content;
+    expect(touching).toContain('The Crane Lords own the docks');
+    const quiet = build('Pass the bread.').messages.at(-1)!.content;
+    expect(quiet).not.toContain('The Crane Lords own the docks');
+  });
+});

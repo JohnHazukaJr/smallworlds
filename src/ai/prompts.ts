@@ -15,6 +15,7 @@ import { stancePlaybook } from './storyStance';
 import { offscreenLines } from './offscreenLife';
 import { currentsWriterSection, isCurrent } from './currents';
 import { placesAround, placeWhereLine, resolveScenePlace } from '../places';
+import { bibleFor, rankedBibleSections } from './worldBible';
 
 
 /** Shared anti-generic-prose rules for narrator and speak agents. */
@@ -680,6 +681,38 @@ function formatPriorEpisodesSection(
   return `## Earlier chapters\n${blocks.join('\n\n')}`;
 }
 
+
+/** The world itself: the author's notes, its laws, setting, and tone. Stable, so it stays in the cached prefix. */
+export function worldSection(world: World, cap: number): string | null {
+  const body = bibleFor(world.bible, 'scene', cap) || world.line.trim();
+  return body ? `## The world\n${body}` : null;
+}
+
+/** The world's situational sections that bear on this moment: factions, custom, history, tensions. */
+function worldNowSection(world: World, query: string, tight: boolean): string | null {
+  const body = rankedBibleSections(world.bible, query, tight ? 1 : 2, tight ? 700 : 1400);
+  return body ? `## The world, where it touches this moment\n${body}` : null;
+}
+
+const SEASON_RECAP_CAP = 1600;
+
+/** What came before this season: its recap, carried beats, and what changed in the gap. */
+export function seasonBibleSection(season: Season, recapCap = SEASON_RECAP_CAP): string | null {
+  const bible = season.bible;
+  if (!bible || !(bible.recap?.trim() || bible.carriedBeats?.length || bible.offscreenChanges?.trim())) return null;
+  const beats = (bible.carriedBeats ?? [])
+    .filter((b) => b.disposition !== 'drop')
+    .slice(0, 8)
+    .map((b) => `- [${b.disposition.toUpperCase()}] ${clipText(b.text, 200)}${b.consequence ? ` → ${clipText(b.consequence, 160)}` : ''}`)
+    .join('\n');
+  return (
+    `## Previously (before this season)\n${clipText(bible.recap ?? '', recapCap)}` +
+    (beats
+      ? `\n\nCarried forward (RAISE = hot background, KEEP = alive, SOFTEN = distant echo; background, not a checklist):\n${beats}`
+      : '') +
+    (bible.offscreenChanges?.trim() ? `\n\nWhat changed during the gap:\n${clipText(bible.offscreenChanges, 800)}` : '')
+  ).trim();
+}
 
 function plotTargetsSection(episode: Episode, season: Season): string | null {
   // The author's targets. Currents are drafted by the AI and listed apart, below.
@@ -1358,7 +1391,13 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   if (ai.customInstructions.trim() && !isGeneratedShapeTag(ai.customInstructions.trim())) {
     sections.push(`## Author's instructions (follow verbatim)\n${ai.customInstructions.trim()}`);
   }
+  // The world was missing from this prompt after the engine rewrite (0424b53), so play never saw
+  // the setting or its laws. Stable between turns, so it sits in the cached prefix.
+  const worldBlock = worldSection(ctx.world, tight ? 1600 : 3200);
+  if (worldBlock) sections.push(worldBlock);
   sections.push(situationPremise(ctx));
+  const seasonBlock = seasonBibleSection(ctx.season, tight ? 600 : SEASON_RECAP_CAP);
+  if (seasonBlock) sections.push(seasonBlock);
   const prior = formatPriorEpisodesSection(ctx, {
     beatCapImmediate: tight ? 2 : 3,
     beatCapDigest: 1,
@@ -1370,6 +1409,8 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   // this line, the room's ledger. It goes after the transcript, not in the system prompt, so the
   // system prompt and the transcript stay a stable prefix the provider can serve from its cache.
   const scene: string[] = [];
+  const worldNow = worldNowSection(ctx.world, query, tight);
+  if (worldNow) scene.push(worldNow);
   const threads = threadsBlock(ctx, 'narrator', 'narrator', tight ? 4 : 8, query);
   if (threads) scene.push(threads);
   const ledger = sceneLedgerSection(ctx.episode, tight ? 4 : 8);

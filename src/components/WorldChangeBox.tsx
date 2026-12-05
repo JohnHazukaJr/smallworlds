@@ -1,0 +1,260 @@
+import { useLiveQuery } from 'dexie-react-hooks';
+import { useRef, useState } from 'react';
+import {
+  applyWorldEdit, proposeWorldEdit, undoWorldEdit,
+  type WorldChange, type WorldEditProposal, type WorldEditScope
+} from '../ai/worldEdit';
+import { db } from '../db';
+import { formatUserError } from '../errors';
+import { resolveModel, useSettings } from '../store/settings';
+import { ErrorNote, Spinner } from '../ui/bits';
+
+/** Tag for whose text a change replaces. */
+function originTag(c: WorldChange): string | null {
+  if (c.kind === 'new-character' || c.kind === 'new-place') return 'new';
+  if (c.kind === 'remove-character' || c.kind === 'remove-place') return 'removes';
+  if (c.origin === 'play') return 'happened in play';
+  if (c.origin === 'author') return 'your text';
+  return null;
+}
+
+const muted = { fontSize: 12, lineHeight: 1.55, color: 'var(--ink-muted)' } as const;
+
+function ChangeRow(props: {
+  change: WorldChange;
+  checked: boolean;
+  onToggle: () => void;
+  factChoice: 'retcon' | 'forward';
+  onFactChoice: (v: 'retcon' | 'forward') => void;
+}) {
+  const { change: c, checked, onToggle, factChoice, onFactChoice } = props;
+  const [open, setOpen] = useState(false);
+  const tag = originTag(c);
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 0', borderTop: '1px solid var(--line, rgba(127,127,127,0.18))' }}>
+      <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer' }}>
+        <input type="checkbox" checked={checked} onChange={onToggle} style={{ marginTop: 3, width: 'auto' }} />
+        <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-heading)' }}>
+            {c.label}
+            {tag && <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 500, color: 'var(--ink-muted)' }}>{tag}</span>}
+          </span>
+          {c.why && <span style={muted}>{c.why}</span>}
+        </span>
+      </label>
+      {c.kind === 'fact' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 26 }}>
+          <div style={muted}>What happened: {c.before}</div>
+          <label style={{ display: 'flex', gap: 8, fontSize: 12.5, lineHeight: 1.5 }}>
+            <input type="radio" checked={factChoice === 'retcon'} onChange={() => onFactChoice('retcon')} style={{ width: 'auto' }} />
+            <span><b>Rewrite history:</b> {c.after}</span>
+          </label>
+          {c.forward && (
+            <label style={{ display: 'flex', gap: 8, fontSize: 12.5, lineHeight: 1.5 }}>
+              <input type="radio" checked={factChoice === 'forward'} onChange={() => onFactChoice('forward')} style={{ width: 'auto' }} />
+              <span><b>Change from now on:</b> {c.forward}</span>
+            </label>
+          )}
+        </div>
+      ) : c.kind === 'remove-character' || c.kind === 'remove-place' ? (
+        <div style={{ ...muted, paddingLeft: 26 }}>Deletes {c.name} and every link to them. Undo brings them back.</div>
+      ) : (
+        <div style={{ paddingLeft: 26, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {open || !c.before ? (
+            <>
+              {c.before && <div style={{ ...muted, textDecoration: 'line-through', whiteSpace: 'pre-wrap' }}>{c.before}</div>}
+              <div style={{ fontSize: 12.5, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{c.after}</div>
+            </>
+          ) : (
+            <div style={{ fontSize: 12.5, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
+              {c.after.length > 220 ? `${c.after.slice(0, 220)}…` : c.after}
+            </div>
+          )}
+          {c.before && (
+            <button className="btn-quiet" style={{ fontSize: 11, alignSelf: 'flex-start', padding: 0 }} onClick={() => setOpen(!open)}>
+              {open ? 'hide before' : 'show before and after'}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * "Suggest a change": describe a change in plain words, review what the AI proposes,
+ * apply the ticked changes at once, and undo them at once.
+ */
+export function WorldChangeBox(props: {
+  worldId: string;
+  scope?: WorldEditScope;
+  /** "Suggest a change to Ada". */
+  title?: string;
+  placeholder?: string;
+  /** After an apply or undo: a screen holding its own copy of a sheet reloads it. */
+  onApplied?: () => void;
+}) {
+  const { worldId, scope, title = 'Suggest a change', placeholder, onApplied } = props;
+  const proseModel = useSettings((s) => s.proseModel);
+  const utilityModel = useSettings((s) => s.utilityModel);
+  const hasAI = !!resolveModel(utilityModel ?? proseModel);
+  const [request, setRequest] = useState('');
+  const [followUp, setFollowUp] = useState('');
+  const [proposal, setProposal] = useState<WorldEditProposal | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [facts, setFacts] = useState<Record<string, 'retcon' | 'forward'>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const abortRef = useRef<AbortController | null>(null);
+  const history = useLiveQuery(
+    async () => (await db.worldEdits.where('worldId').equals(worldId).toArray()).sort((a, b) => b.createdAt - a.createdAt).slice(0, 6),
+    [worldId]
+  ) ?? [];
+  const undoable = history.find((h) => !h.undoneAt);
+
+  const run = async (label: string, job: (signal: AbortSignal) => Promise<void>) => {
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setBusy(label);
+    setError('');
+    setNotice('');
+    try {
+      await job(ctrl.signal);
+    } catch (e) {
+      if (!ctrl.signal.aborted) setError(formatUserError(e));
+    } finally {
+      abortRef.current = null;
+      setBusy(null);
+    }
+  };
+
+  const show = (next: WorldEditProposal) => {
+    setProposal(next);
+    setSelected(new Set(next.changes.filter((c) => c.ticked).map((c) => c.id)));
+    setFacts(Object.fromEntries(next.changes.filter((c) => c.kind === 'fact').map((c) => [c.id, c.forward ? 'forward' : 'retcon'])));
+  };
+
+  const suggest = () => void run('Reading the world and drafting changes…', async (signal) => {
+    const next = await proposeWorldEdit({ worldId, request: request.trim(), scope, signal });
+    show(next);
+    if (next.changes.length === 0) setNotice(next.reply || 'No changes came back. Try saying it another way.');
+  });
+
+  const refine = () => void run('Revising…', async (signal) => {
+    if (!proposal) return;
+    const next = await proposeWorldEdit({ worldId, request: followUp.trim(), scope, previous: proposal, signal });
+    show(next);
+    setFollowUp('');
+  });
+
+  const apply = () => void run('Applying…', async (signal) => {
+    if (!proposal) return;
+    const result = await applyWorldEdit({
+      worldId, proposal, selected, choice: { facts }, signal,
+      onProgress: (label) => setBusy(label)
+    });
+    setProposal(null);
+    setRequest('');
+    onApplied?.();
+    const n = result.edit.summary.length;
+    setNotice(
+      `Applied ${n} ${n === 1 ? 'change' : 'changes'}.` +
+      (result.skipped.length ? ` Skipped: ${result.skipped.join('; ')}.` : '')
+    );
+  });
+
+  const undo = (id: string) => void run('Undoing…', async () => {
+    await undoWorldEdit(id);
+    onApplied?.();
+    setNotice('Undone.');
+  });
+
+  if (!hasAI) return null;
+
+  return (
+    <div className="craft-row" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>{title}</div>
+      {!proposal && (
+        <>
+          <textarea
+            rows={2}
+            value={request}
+            onChange={(e) => setRequest(e.target.value)}
+            placeholder={placeholder ?? 'e.g. Magic should cost the caster a memory. Or: add a rival smuggler who wants the ledger.'}
+            style={{ fontSize: 14, lineHeight: 1.55 }}
+          />
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <button className="btn-ghost" style={{ fontSize: 12, padding: '7px 14px' }} disabled={!!busy || !request.trim()} onClick={suggest}>
+              Suggest changes
+            </button>
+          </div>
+        </>
+      )}
+      {busy && (
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+          <Spinner label={busy} />
+          <button className="btn-quiet" style={{ fontSize: 11 }} onClick={() => abortRef.current?.abort()}>Cancel</button>
+        </div>
+      )}
+      {error && <ErrorNote error={error} onDismiss={() => setError('')} />}
+      {notice && <div style={muted}>{notice}</div>}
+
+      {proposal && proposal.changes.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {proposal.reply && <div style={{ fontSize: 13, lineHeight: 1.6 }}>{proposal.reply}</div>}
+          {proposal.changes.map((c) => (
+            <ChangeRow
+              key={c.id}
+              change={c}
+              checked={selected.has(c.id)}
+              onToggle={() => {
+                const next = new Set(selected);
+                if (next.has(c.id)) next.delete(c.id);
+                else next.add(c.id);
+                setSelected(next);
+              }}
+              factChoice={facts[c.id] ?? 'retcon'}
+              onFactChoice={(v) => setFacts({ ...facts, [c.id]: v })}
+            />
+          ))}
+          {proposal.dropped.length > 0 && (
+            <div style={muted}>Left out, because they did not match anything in the world: {proposal.dropped.join('; ')}</div>
+          )}
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
+            <input
+              value={followUp}
+              onChange={(e) => setFollowUp(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && followUp.trim() && !busy) refine(); }}
+              placeholder="Refine it: less grim, keep Ada out of it…"
+              style={{ flex: 1, minWidth: 0 }}
+            />
+            <button className="btn-quiet" style={{ fontSize: 12 }} disabled={!!busy || !followUp.trim()} onClick={refine}>Revise</button>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn-ghost" style={{ fontSize: 12, padding: '7px 14px' }} disabled={!!busy || selected.size === 0} onClick={apply}>
+              Apply {selected.size} {selected.size === 1 ? 'change' : 'changes'}
+            </button>
+            <button className="btn-quiet" style={{ fontSize: 12 }} disabled={!!busy} onClick={() => setProposal(null)}>Discard</button>
+          </div>
+        </div>
+      )}
+
+      {history.length > 0 && !proposal && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
+          <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-muted)' }}>Recent changes</div>
+          {history.map((h) => (
+            <div key={h.id} style={{ display: 'flex', gap: 8, alignItems: 'baseline', ...muted, opacity: h.undoneAt ? 0.55 : 1 }}>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                {h.request}{h.undoneAt ? ' (undone)' : ` · ${h.summary.length} ${h.summary.length === 1 ? 'change' : 'changes'}`}
+              </span>
+              {undoable?.id === h.id && (
+                <button className="btn-quiet" style={{ fontSize: 11 }} disabled={!!busy} onClick={() => undo(h.id)}>undo</button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

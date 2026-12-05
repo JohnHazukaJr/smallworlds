@@ -16,6 +16,7 @@
  * Pure helpers. engine.ts makes the calls and writes the results.
  */
 
+import { bibleFor } from './worldBible';
 import type { CalendarEvent, Character, CurrentKind, Episode, PlotTarget, StoryStance, World } from '../types';
 import { characterImportance } from './characterWeight';
 
@@ -119,7 +120,7 @@ export function currentsPrompt(input: CurrentsInput): string {
     });
   const earlier = input.earlierCurrents.map((t) => `- ${clip(t.text, 200)}${t.note ? ` (lately: ${clip(t.note, 120)})` : ''}`);
   return [
-    `World: ${input.world.title}. ${clip(input.world.bible, 1400)}`,
+    `World: ${input.world.title}. ${bibleFor(input.world.bible, 'memory', 1800)}`,
     input.premise ? `Season premise: ${clip(input.premise, 400)}` : '',
     `Today: ${input.today}. ${input.timeOfYear}`,
     events.length ? `Dated events coming up:\n${events.join('\n')}` : 'No dated events coming up.',

@@ -1,9 +1,10 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ChangeEvent, type MutableRefObject } from 'react';
 import {
-  draftColdOpenNarration, draftGoalMeanings, draftPlayerGoals, fleshOutCharacter, fleshOutLocation,
+  askWorldQuestions, draftColdOpenNarration, draftGoalMeanings, draftPlayerGoals, fleshOutCharacter, fleshOutLocation,
   fleshOutNarratorRules, fleshOutPremise, fleshOutRelationships, fleshOutWorldEverything,
-  fleshOutWorldLore, fleshSectionsToRun, seedBlankResidentLocations, seedOpeningMemory
+  fleshOutWorldLore, fleshSectionsToRun, seedBlankResidentLocations, seedOpeningMemory,
+  THIN_SEED_CHARS, worldAnswersText, type WorldSeedHints
 } from '../ai/engine';
 import { characterImportance } from '../ai/characterWeight';
 import { PlayerGoalsEditor, WorldBondPaceChips } from '../components/BondScores';
@@ -63,6 +64,37 @@ const LANES = [
 
 
 /** A not-yet-persisted world shape, just enough context for AI drafting before the world exists in the DB. */
+/** The creator's questions about a thin seed, each with a suggested answer the person can keep or change. */
+function QuestionsPanel(props: {
+  questions: Array<{ question: string; answer: string }>;
+  busy: boolean;
+  onChange: (next: Array<{ question: string; answer: string }>) => void;
+  onUse: () => void;
+  onSkip: () => void;
+}) {
+  const { questions, busy, onChange, onUse, onSkip } = props;
+  return (
+    <div className="craft-row" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>A few questions first</div>
+      <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+        Your answers shape the world. Each has a suggestion; keep it, change it, or clear it.
+      </div>
+      {questions.map((q, i) => (
+        <Field key={i} label={q.question}>
+          <input
+            value={q.answer}
+            onChange={(e) => onChange(questions.map((x, j) => (j === i ? { ...x, answer: e.target.value } : x)))}
+          />
+        </Field>
+      ))}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button className="btn-ghost" disabled={busy} onClick={onUse}>Fill in with these answers</button>
+        <button className="btn-quiet" disabled={busy} onClick={onSkip}>Skip the questions</button>
+      </div>
+    </div>
+  );
+}
+
 function previewWorld(title: string, seed: string, ai: WorldAISettings, storyStance?: World['storyStance']): World {
   return {
     id: '', title: title || 'Untitled world', line: seed.slice(0, 140), bible: seed,
@@ -111,6 +143,8 @@ export function Onboard() {
   const placeDismissedById = useRef(new Map<string, string[]>());
   const [expandedPlaceId, setExpandedPlaceId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  /** The creator's questions about a thin seed. Null until asked; empty once skipped. */
+  const [questions, setQuestions] = useState<Array<{ question: string; answer: string }> | null>(null);
   const [error, setError] = useState('');
   const [gateNote, setGateNote] = useState('');
   const [reviewBanner, setReviewBanner] = useState('');
@@ -263,16 +297,50 @@ export function Onboard() {
     return { ...base, bible: `${base.bible}\n\n${bits.join(' ')}`.trim() };
   };
 
-  const fleshOutSeed = async () => {
+  /** What the person started from, for the lore pass and the build. */
+  const seedHints = (answered = questions): WorldSeedHints => ({
+    seedKind: ideaLane ? 'An idea for a roleplay' : SEED_KINDS[seedKind]?.label,
+    shape: shapeTag(shape),
+    answers: answered ? worldAnswersText(answered) : ''
+  });
+
+  /** The world sheet as the person typed it: no shape tag or cast list folded into the bible. */
+  const seedWorld = async (): Promise<World> => {
+    const base = previewWorld(title.trim(), seed.trim(), ai, storyStance);
+    const saved = worldId ? await db.worlds.get(worldId) : undefined;
+    return saved ? { ...saved, title: base.title, bible: base.bible, ai } : base;
+  };
+
+  /** A thin seed gets a few questions first; their answers are canon for the bible. */
+  const askQuestions = async () => {
+    setBusy('Thinking of questions…');
+    setError('');
+    try {
+      const asked = await askWorldQuestions(await seedWorld(), seedHints());
+      setQuestions(asked.map((q) => ({ question: q.question, answer: q.suggestion })));
+      return asked.length > 0;
+    } catch (e) {
+      setError(formatUserError(e));
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** `answered` overrides the questions in state: an empty list skips them. */
+  const fleshOutSeed = async (answered = questions) => {
+    if (answered === null && seed.trim().length < THIN_SEED_CHARS) {
+      if (await askQuestions()) return;
+    }
     setBusy('Fleshing out the world…');
     setError('');
     try {
-      const result = await fleshOutWorldLore(worldContext());
+      const result = await fleshOutWorldLore(await seedWorld(), {}, seedHints(answered));
       setTitle(result.title);
       setSeed(result.bible);
       if (worldId) {
         const patch: Partial<World> = {
-          title: result.title, line: result.line, bible: result.bible, updatedAt: Date.now()
+          title: result.title, line: result.line, bible: result.bible, aiDraft: result.aiDraft, updatedAt: Date.now()
         };
         if (result.calendarSystem) {
           const w = await db.worlds.get(worldId);
@@ -782,10 +850,14 @@ export function Onboard() {
         targetCharacters: targets.characters,
         targetLocations: targets.locations,
         onProgress: (label) => { if (!ctrl.signal.aborted) setBusy(label); },
-        signal: ctrl.signal
+        signal: ctrl.signal,
+        hints: seedHints()
       });
+      const { repaired, flagged } = built.checked;
       setReviewBanner(
-        'Generated from your idea — review You, Cast, Place, and Memory. Edit anything, then Enter when the checklist is green.'
+        'Generated from your idea — review You, Cast, Place, and Memory. Edit anything, then Enter when the checklist is green.' +
+        (repaired > 0 ? ` The final check fixed ${repaired} ${repaired === 1 ? 'problem' : 'problems'}.` : '') +
+        (flagged.length > 0 ? ` It also noticed, in text you wrote: ${flagged.slice(0, 3).join(' · ')}` : '')
       );
       if (built.missed.length > 0) {
         setError(`Most of the world is built, but ${built.missed.length === 1 ? 'one step' : `${built.missed.length} steps`} did not finish: ${built.missed.join('; ')}. Press Fill in everything to finish just those.`);
@@ -819,7 +891,7 @@ export function Onboard() {
     <div className="craft-row" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>Fill in everything</div>
       <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
-        Optional. Fills bible, premise, narrator rules, you, cast, places, relationships, and opening memory.
+        Optional. Fills bible, premise, narrator rules, you, cast, places, relationships, and opening memory, then checks the whole world for contradictions and loose ends. Your own text is kept as written.
         Leave it and write each section yourself — Story opens only when the checklist passes.
       </div>
       {!utilityModel && (
@@ -883,6 +955,15 @@ export function Onboard() {
                   </button>
                 </div>
               )}
+              {questions && questions.length > 0 && (
+                <QuestionsPanel
+                  questions={questions}
+                  busy={!!busy}
+                  onChange={setQuestions}
+                  onUse={() => void fleshOutSeed()}
+                  onSkip={() => { setQuestions([]); void fleshOutSeed([]); }}
+                />
+              )}
             </div>
           )
         }
@@ -910,6 +991,15 @@ export function Onboard() {
                     {busy === 'Fleshing out the world…' ? 'Working…' : 'Fill in with AI'}
                   </button>
                 </div>
+              )}
+              {questions && questions.length > 0 && (
+                <QuestionsPanel
+                  questions={questions}
+                  busy={!!busy}
+                  onChange={setQuestions}
+                  onUse={() => void fleshOutSeed()}
+                  onSkip={() => { setQuestions([]); }}
+                />
               )}
             </div>
           )

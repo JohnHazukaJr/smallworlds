@@ -11,7 +11,7 @@ import { isQuotaError, markStoragePressure } from './storage/quota';
 import { DIAGNOSTICS_KEY } from './diagnostics';
 import type {
   World, Season, Episode, Turn, Character, Location, ContinuityFact, OpenThread, SeasonWrap,
-  CalendarEvent
+  CalendarEvent, WorldEdit
 } from './types';
 
 /** Sync entity tables that support soft-delete tombstones. */
@@ -43,6 +43,8 @@ export const db = new Dexie('small-worlds') as Dexie & {
   wraps: EntityTable<SeasonWrap, 'id'>;
   calendarEvents: EntityTable<CalendarEvent, 'id'>;
   tombstones: EntityTable<Tombstone, 'key'>;
+  /** Local undo history for "Suggest a change". Not synced. */
+  worldEdits: EntityTable<WorldEdit, 'id'>;
 };
 
 db.version(1).stores({
@@ -66,6 +68,10 @@ db.version(3).stores({
 
 db.version(4).stores({
   calendarEvents: 'id, worldId, seasonId, storyDay'
+});
+
+db.version(5).stores({
+  worldEdits: 'id, worldId, createdAt'
 });
 
 installStorySeal(db);
@@ -423,7 +429,7 @@ export async function deleteWorld(
 ): Promise<void> {
   await guardStorage(async () => {
     await db.transaction('rw',
-      [db.worlds, db.seasons, db.episodes, db.turns, db.characters, db.locations, db.continuity, db.threads, db.wraps, db.calendarEvents, db.tombstones],
+      [db.worlds, db.seasons, db.episodes, db.turns, db.characters, db.locations, db.continuity, db.threads, db.wraps, db.calendarEvents, db.tombstones, db.worldEdits],
       async () => {
         if (!opts?.fromRemote) {
           const [world, seasons, episodes, turns, characters, locations, continuity, threads, wraps, calendarEvents] = await Promise.all([
@@ -480,6 +486,7 @@ export async function deleteWorld(
         await db.threads.where('worldId').equals(worldId).delete();
         await db.wraps.where('worldId').equals(worldId).delete();
         await db.calendarEvents.where('worldId').equals(worldId).delete();
+        await db.worldEdits.where('worldId').equals(worldId).delete();
       });
   });
   useApp.getState().closeWorldIf(worldId);

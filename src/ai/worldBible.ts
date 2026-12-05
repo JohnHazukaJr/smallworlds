@@ -1,0 +1,296 @@
+/**
+ * The world bible, in sections.
+ *
+ * It stays one text field, so the editor, sync, and import keep working. Sections are
+ * "## Heading" blocks in a fixed order. Text before the first heading is the author's own
+ * notes: kept word for word, never rewritten, and always sent first.
+ *
+ * Each caller asks for the sections it needs (bibleFor) instead of the first N characters,
+ * and the scene writer ranks the situational ones against the moment (rankedBibleSections).
+ */
+
+export type BibleSectionKey = 'setting' | 'laws' | 'powers' | 'life' | 'history' | 'tensions' | 'tone';
+
+export interface BibleSectionDef {
+  key: BibleSectionKey;
+  title: string;
+  /** What the drafter is asked to write. */
+  ask: string;
+  /** Other headings an author might use for the same thing. */
+  aliases: string[];
+}
+
+export const BIBLE_SECTIONS: readonly BibleSectionDef[] = [
+  {
+    key: 'setting', title: 'Setting',
+    ask: 'where and when: the land, the town or ship or city, climate, era, technology level, what a stranger notices first. 90-160 words.',
+    aliases: ['the world', 'world', 'place', 'geography', 'overview']
+  },
+  {
+    key: 'laws', title: 'How the world works',
+    ask: 'the rules that truly hold: magic, technology, faith, law, or nature. For each: what it allows, what it costs, and what is impossible. Concrete, so a scene can obey or break it. 100-180 words.',
+    aliases: ['rules', 'rules of the world', 'laws', 'magic', 'magic system', 'technology', 'how it works']
+  },
+  {
+    key: 'powers', title: 'Power and factions',
+    ask: '2-4 named groups or institutions, what each wants, what it controls, and who they are at odds with. 90-160 words.',
+    aliases: ['factions', 'power', 'politics', 'groups', 'institutions']
+  },
+  {
+    key: 'life', title: 'Daily life and custom',
+    ask: 'work, money, food, greetings, taboos, holidays, what people swear by. Small specific customs a scene can show. 80-140 words.',
+    aliases: ['daily life', 'custom', 'customs', 'culture', 'society']
+  },
+  {
+    key: 'history', title: 'History that still bites',
+    ask: '2-3 past events people still argue about or pay for, each with how it shows today. 70-130 words.',
+    aliases: ['history', 'past', 'backstory', 'lore']
+  },
+  {
+    key: 'tensions', title: 'Tensions now',
+    ask: '2-4 pressures live as the story opens: shortages, feuds, secrets about to surface. Situations, not plot outcomes. 70-130 words.',
+    aliases: ['tensions', 'conflicts', 'current events', 'now']
+  },
+  {
+    key: 'tone', title: 'Tone and texture',
+    ask: 'how the prose should feel: register, recurring sensory motifs, what kind of story this is and is not. 40-90 words.',
+    aliases: ['tone', 'texture', 'style', 'mood']
+  }
+];
+
+const BY_KEY = new Map(BIBLE_SECTIONS.map((s) => [s.key, s]));
+
+export interface BibleSection {
+  /** A known key, or null for a heading the author made up. */
+  key: BibleSectionKey | null;
+  title: string;
+  body: string;
+}
+
+export interface ParsedBible {
+  /** The author's own notes, before any heading. */
+  preamble: string;
+  sections: BibleSection[];
+}
+
+function headingKey(title: string): BibleSectionKey | null {
+  const t = title.trim().toLowerCase().replace(/[:.]+$/, '');
+  for (const def of BIBLE_SECTIONS) {
+    if (def.title.toLowerCase() === t || def.aliases.includes(t)) return def.key;
+  }
+  return null;
+}
+
+export function parseBible(text: string): ParsedBible {
+  const lines = (text ?? '').replace(/\r\n/g, '\n').split('\n');
+  const preamble: string[] = [];
+  const sections: BibleSection[] = [];
+  let current: { title: string; lines: string[] } | null = null;
+  const close = () => {
+    if (!current) return;
+    sections.push({ key: headingKey(current.title), title: current.title.trim(), body: current.lines.join('\n').trim() });
+  };
+  for (const line of lines) {
+    const m = line.match(/^##\s+(.+?)\s*$/);
+    if (m) {
+      close();
+      current = { title: m[1], lines: [] };
+    } else if (current) {
+      current.lines.push(line);
+    } else {
+      preamble.push(line);
+    }
+  }
+  close();
+  return { preamble: preamble.join('\n').trim(), sections };
+}
+
+/** Known sections in their fixed order, then any the author added, in theirs. */
+export function composeBible(parsed: ParsedBible): string {
+  const known = BIBLE_SECTIONS
+    .map((def) => parsed.sections.find((s) => s.key === def.key && s.body.trim()))
+    .filter((s): s is BibleSection => !!s);
+  const custom = parsed.sections.filter((s) => s.key === null && s.body.trim());
+  const blocks = [
+    parsed.preamble.trim(),
+    ...[...known, ...custom].map((s) => `## ${s.key ? BY_KEY.get(s.key)!.title : s.title}\n${s.body.trim()}`)
+  ].filter(Boolean);
+  return blocks.join('\n\n');
+}
+
+export function sectionBody(text: string, key: BibleSectionKey): string {
+  return parseBible(text).sections.find((s) => s.key === key)?.body.trim() ?? '';
+}
+
+/** Replace (or, with an empty body, remove) one known section. Everything else is untouched. */
+export function withSection(text: string, key: BibleSectionKey, body: string): string {
+  const parsed = parseBible(text);
+  const rest = parsed.sections.filter((s) => s.key !== key);
+  const next = body.trim() ? [...rest, { key, title: BY_KEY.get(key)!.title, body: body.trim() }] : rest;
+  return composeBible({ preamble: parsed.preamble, sections: next });
+}
+
+/** The author's notes at the top of the bible. */
+export function bibleNotes(text: string): string {
+  const parsed = parseBible(text);
+  return parsed.sections.some((s) => s.key) ? parsed.preamble : (text ?? '').trim();
+}
+
+/** Replace the author's notes, keeping every section. */
+export function withNotes(text: string, notes: string): string {
+  const parsed = parseBible(text);
+  if (!parsed.sections.some((s) => s.key)) {
+    // No known sections: the whole bible is notes, custom headings included.
+    return notes.trim();
+  }
+  return composeBible({ preamble: notes.trim(), sections: parsed.sections });
+}
+
+/** Known sections that still have no text. */
+export function missingSections(text: string): BibleSectionKey[] {
+  const parsed = parseBible(text);
+  return BIBLE_SECTIONS.map((d) => d.key).filter((key) => !parsed.sections.some((s) => s.key === key && s.body.trim()));
+}
+
+/** True once most of the bible's known sections are written. */
+export function isSectionedBible(text: string): boolean {
+  return BIBLE_SECTIONS.length - missingSections(text).length >= 5;
+}
+
+/** Section text by key, for provenance marks ("bible:laws"). */
+export function bibleMarkTexts(text: string): Record<string, string> {
+  const parsed = parseBible(text);
+  const out: Record<string, string> = {};
+  for (const def of BIBLE_SECTIONS) {
+    out[`bible:${def.key}`] = parsed.sections.find((s) => s.key === def.key)?.body ?? '';
+  }
+  return out;
+}
+
+export type BiblePurpose =
+  | 'scene' | 'character' | 'place' | 'premise' | 'rules' | 'plan' | 'memory' | 'review' | 'edit' | 'opening';
+
+/** What each kind of call needs, most important first. */
+const PURPOSE_SECTIONS: Record<BiblePurpose, BibleSectionKey[]> = {
+  // The scene writer always has these; the rest are ranked against the moment.
+  scene: ['laws', 'setting', 'tone'],
+  character: ['setting', 'powers', 'life', 'tensions', 'laws', 'history'],
+  place: ['setting', 'laws', 'life', 'history', 'powers'],
+  premise: ['tensions', 'powers', 'setting', 'laws', 'history', 'tone'],
+  rules: ['tone', 'laws', 'setting'],
+  plan: ['setting', 'powers', 'tensions', 'laws', 'life', 'history', 'tone'],
+  memory: ['tensions', 'powers', 'history', 'setting', 'laws'],
+  review: ['setting', 'laws', 'powers', 'life', 'history', 'tensions', 'tone'],
+  edit: ['setting', 'laws', 'powers', 'life', 'history', 'tensions', 'tone'],
+  opening: ['setting', 'tone', 'tensions', 'laws']
+};
+
+function clip(text: string, max: number): string {
+  const t = text.trim();
+  if (t.length <= max) return t;
+  if (max <= 1) return '';
+  return `${t.slice(0, max - 1).trimEnd()}…`;
+}
+
+/** Share `cap` across blocks: short ones keep their whole text, the rest split what remains. */
+function fitBlocks(blocks: Array<{ head: string; body: string }>, cap: number): string {
+  const live = blocks.filter((b) => b.body.trim());
+  if (live.length === 0) return '';
+  const overhead = live.reduce((n, b) => n + b.head.length + 2, 0);
+  let budget = Math.max(0, cap - overhead);
+  const sizes = new Array<number>(live.length).fill(0);
+  let open = live.map((_, i) => i);
+  while (open.length > 0 && budget > 0) {
+    const share = Math.floor(budget / open.length);
+    if (share <= 0) break;
+    const still: number[] = [];
+    for (const i of open) {
+      const want = live[i].body.trim().length - sizes[i];
+      const take = Math.min(want, share);
+      sizes[i] += take;
+      budget -= take;
+      if (sizes[i] < live[i].body.trim().length) still.push(i);
+    }
+    // When nobody finished, everyone took a full share and what is left is under one share each.
+    open = still;
+  }
+  return live
+    .map((b, i) => (sizes[i] > 0 ? `${b.head}${b.head ? '\n' : ''}${clip(b.body, sizes[i])}` : ''))
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+/**
+ * The parts of the bible a call needs, within `cap` characters.
+ * The author's notes come first. An older bible with no known sections is clipped whole.
+ */
+export function bibleFor(text: string, purpose: BiblePurpose, cap = 2400): string {
+  const bible = (text ?? '').trim();
+  if (!bible) return '';
+  const parsed = parseBible(bible);
+  const known = parsed.sections.filter((s) => s.key);
+  if (known.length === 0) return clip(bible, cap);
+  const keys = PURPOSE_SECTIONS[purpose];
+  const blocks: Array<{ head: string; body: string }> = [];
+  if (parsed.preamble) blocks.push({ head: '', body: parsed.preamble });
+  for (const key of keys) {
+    const s = parsed.sections.find((x) => x.key === key);
+    if (s?.body.trim()) blocks.push({ head: `${BY_KEY.get(key)!.title}:`, body: s.body });
+  }
+  // Headings the author made up are theirs; they ride along when there is room.
+  for (const s of parsed.sections.filter((x) => x.key === null)) blocks.push({ head: `${s.title}:`, body: s.body });
+  return fitBlocks(blocks, cap);
+}
+
+const STOP = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'what', 'when', 'where', 'have', 'they', 'them', 'their', 'there', 'your', 'you', 'are', 'was', 'were', 'not', 'but', 'his', 'her', 'she', 'him', 'who', 'all', 'any', 'can', 'will', 'its', 'our', 'out', 'has', 'had']);
+
+function tokens(text: string): Set<string> {
+  return new Set(
+    text.toLowerCase().match(/[\p{L}\p{N}']{3,}/gu)?.map((t) => t.replace(/'s$/, '')).filter((t) => !STOP.has(t)) ?? []
+  );
+}
+
+/**
+ * The situational sections (factions, custom, history, tensions) that bear on this moment,
+ * best first. A section scores by the words it shares with the moment; none that share
+ * nothing are returned.
+ */
+export function rankedBibleSections(text: string, query: string, limit = 2, cap = 1400): string {
+  const parsed = parseBible(text ?? '');
+  const fixed = new Set(PURPOSE_SECTIONS.scene);
+  const pool = parsed.sections.filter((s) => s.key && !fixed.has(s.key) && s.body.trim());
+  const q = tokens(query);
+  if (pool.length === 0 || q.size === 0) return '';
+  const scored = pool
+    .map((s) => {
+      const words = tokens(s.body);
+      let hits = 0;
+      for (const w of q) if (words.has(w)) hits++;
+      return { s, hits };
+    })
+    .filter((x) => x.hits > 0)
+    .sort((a, b) => b.hits - a.hits)
+    .slice(0, limit);
+  if (scored.length === 0) return '';
+  return fitBlocks(scored.map(({ s }) => ({ head: `${BY_KEY.get(s.key!)!.title}:`, body: s.body })), cap);
+}
+
+/** Filler a generated world must not contain. Lower case. */
+export const WORLD_FILLER = [
+  'what is true as it opens is already in the room',
+  'the first scene will name what this world holds',
+  'a mysterious figure',
+  'ancient evil',
+  'shrouded in mystery',
+  'a land of contrasts',
+  'tapestry of',
+  'nestled in',
+  'little did they know',
+  'a world where anything is possible',
+  'only time will tell'
+];
+
+export function fillerIn(text: string): string[] {
+  const t = (text ?? '').toLowerCase();
+  return WORLD_FILLER.filter((phrase) => t.includes(phrase));
+}

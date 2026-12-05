@@ -8,6 +8,7 @@
  * Pure helpers. engine.ts makes the call and writes the results.
  */
 
+import { bibleFor } from './worldBible';
 import type { Character, OffscreenBeat, World } from '../types';
 import { characterImportance } from './characterWeight';
 import { speakLeaksMustNotKnow } from './knowledgeWall';
@@ -117,7 +118,7 @@ export function offscreenPrompt(opts: {
 }): string {
   const query = opts.recap;
   return [
-    `World: ${opts.world.title}. ${clip(opts.world.bible, 1500)}`,
+    `World: ${opts.world.title}. ${bibleFor(opts.world.bible, 'memory', 1800)}`,
     opts.placeNames.length ? `Places: ${opts.placeNames.slice(0, 30).join(', ')}` : '',
     `Time before the next chapter: ${gapPhrase(opts.gapDays)}.`,
     '',

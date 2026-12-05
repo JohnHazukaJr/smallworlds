@@ -58,7 +58,7 @@ function sceneBackground(scenario: EvalScenario): string {
 
 const PROVIDER_ID = 'eval-provider';
 
-function installProvider(cfg: EvalConfig): ProviderConfig {
+export function installProvider(cfg: EvalConfig): ProviderConfig {
   const provider: ProviderConfig = {
     id: PROVIDER_ID, kind: cfg.kind, label: 'Eval', baseUrl: cfg.baseUrl, apiKey: cfg.apiKey
   };

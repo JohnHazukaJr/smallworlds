@@ -102,6 +102,8 @@ export interface World {
   calendarEventPrefs?: WorldCalendarEventPrefs;
   /** Light game rules: hidden checks and a small inventory. Omitted or off = pure narrative. */
   mechanics?: WorldMechanics;
+  /** Fingerprints of the fields the AI wrote. A field whose text no longer matches was edited by a person (see provenance.ts). */
+  aiDraft?: Record<string, string>;
   createdAt: number;
   updatedAt: number;
 }
@@ -201,6 +203,8 @@ export interface Season {
   number: number;
   title: string;
   premise: string;
+  /** Fingerprints of the fields the AI wrote. A field whose text no longer matches was edited by a person (see provenance.ts). */
+  aiDraft?: Record<string, string>;
   /** human label like "Two years" */
   timeGap: string | null;
   bible: SeasonBible | null;
@@ -562,6 +566,8 @@ export interface Character {
   anchors: string[];
   /** free-text per-character AI directives, passed verbatim */
   customInstructions: string;
+  /** Fingerprints of the fields the AI wrote. A field whose text no longer matches was edited by a person (see provenance.ts). */
+  aiDraft?: Record<string, string>;
   state: CharacterState;
   /**
    * What this person lived through on the page, in their own view. Filed after
@@ -629,6 +635,8 @@ export interface Location {
   secrets: string;
   area?: string;
   near?: string;
+  /** Fingerprints of the fields the AI wrote. A field whose text no longer matches was edited by a person (see provenance.ts). */
+  aiDraft?: Record<string, string>;
   createdAt: number;
   updatedAt: number;
 }
@@ -862,4 +870,30 @@ export interface AppSettings {
    * Null means infer it from the model id.
    */
   contextWindowTokens: number | null;
+}
+
+/** One row an applied change touched, and how to put it back. */
+export interface WorldEditUndo {
+  table: 'worlds' | 'seasons' | 'characters' | 'locations' | 'continuity' | 'episodes';
+  id: string;
+  /** patched: restore these fields. created: delete the row. deleted: put the row back. */
+  kind: 'patched' | 'created' | 'deleted';
+  /** Field values before the change (patched). */
+  fields?: Record<string, unknown>;
+  /** The whole row before it was deleted (deleted). */
+  row?: Record<string, unknown>;
+}
+
+/** One applied change set from "Suggest a change", kept so it can be undone. */
+export interface WorldEdit {
+  id: string;
+  worldId: string;
+  /** What the person asked for. */
+  request: string;
+  /** One line per applied change, for the history list. */
+  summary: string[];
+  undo: WorldEditUndo[];
+  undoneAt?: number;
+  createdAt: number;
+  updatedAt: number;
 }

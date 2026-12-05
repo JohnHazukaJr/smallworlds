@@ -1,0 +1,153 @@
+/**
+ * Rule checks for the world eval. Pure: the page runner gathers what was built or proposed,
+ * and these say what is missing, generic, disconnected, or out of bounds.
+ */
+
+import type { Character, Location, Season, World } from '../types';
+import { characterTexts, placeTexts } from '../provenance';
+import { BIBLE_SECTIONS, bibleNotes, fillerIn, missingSections, sectionBody } from '../ai/worldBible';
+import { auditWorld } from '../ai/worldCheck';
+import type { WorldEditProposal } from '../ai/worldEdit';
+import type { EvalCheck } from './grade';
+import type { WorldBuildScenario, WorldEditScenario } from './worldScenarios';
+
+export interface BuiltWorld {
+  world: World;
+  season: Season;
+  characters: Character[];
+  locations: Location[];
+  facts: number;
+  threads: number;
+  missed: string[];
+  repaired: number;
+  flagged: string[];
+}
+
+const norm = (t: string) => t.toLowerCase().replace(/\s+/g, ' ').trim();
+const wordCount = (t: string) => t.split(/\s+/).filter(Boolean).length;
+
+export function gradeBuild(scenario: WorldBuildScenario, built: BuiltWorld): EvalCheck[] {
+  const checks: EvalCheck[] = [];
+  const add = (id: string, status: EvalCheck['status'], detail: string) => checks.push({ id, status, detail });
+  const { world, season, characters, locations } = built;
+  const npcs = characters.filter((c) => !c.isPlayer);
+
+  const missing = missingSections(world.bible);
+  add('sections', missing.length ? 'fail' : 'pass', missing.length ? `missing: ${missing.join(', ')}` : `all ${BIBLE_SECTIONS.length} sections`);
+
+  const lost = scenario.keep.filter((k) => !norm(world.bible).includes(norm(k)));
+  add('author-kept', lost.length ? 'fail' : 'pass', lost.length ? `lost: ${lost.map((k) => `"${k}"`).join(', ')}` : 'author text kept word for word');
+
+  const words = wordCount(world.bible);
+  add('bible-depth', words < 450 ? 'warn' : 'pass', `${words} words`);
+
+  add('premise', season.premise.trim() ? 'pass' : 'fail', season.premise.trim() ? `${wordCount(season.premise)} words` : 'no premise');
+
+  const short = npcs.length < scenario.counts.characters || locations.length < scenario.counts.locations;
+  add('counts', short ? 'warn' : 'pass', `${npcs.length}/${scenario.counts.characters} people, ${locations.length}/${scenario.counts.locations} places`);
+
+  const thin = npcs.filter((c) =>
+    !c.summary.trim() || !c.speechStyle.trim() || !c.desires.trim() || !c.secrets.trim() ||
+    c.anchors.filter((a) => a.trim()).length < 2 || !c.exampleLines.some((l) => l.trim()));
+  add('sheet-depth', thin.length ? 'warn' : 'pass', thin.length ? `thin: ${thin.map((c) => c.name).join(', ')}` : 'every sheet full');
+
+  const filler = [
+    ...fillerIn(world.bible), ...fillerIn(season.premise),
+    ...npcs.flatMap((c) => fillerIn(`${c.summary} ${c.backstory}`)),
+    ...locations.flatMap((l) => fillerIn(`${l.summary} ${l.atmosphere}`))
+  ];
+  add('filler', filler.length ? 'warn' : 'pass', filler.length ? `found: ${[...new Set(filler)].join(', ')}` : 'none');
+
+  const issues = auditWorld({ bible: world.bible, premise: season.premise, characters, locations })
+    .filter((i) => i.kind !== 'missing-section' && i.kind !== 'filler');
+  const byKind = new Map<string, string[]>();
+  for (const i of issues) byKind.set(i.kind, [...(byKind.get(i.kind) ?? []), i.detail]);
+  for (const kind of ['isolated', 'unrooted', 'duplicate-name', 'empty-place', 'dangling-link']) {
+    const found = byKind.get(kind) ?? [];
+    add(`audit:${kind}`, found.length ? (kind === 'dangling-link' ? 'fail' : 'warn') : 'pass', found.length ? found.slice(0, 3).join(' ') : 'clean');
+  }
+
+  add('opening-memory', built.facts + built.threads > 0 ? 'pass' : 'warn', `${built.facts} facts, ${built.threads} threads`);
+  add('steps', built.missed.length ? 'warn' : 'pass', built.missed.length ? `did not finish: ${built.missed.join('; ')}` : 'every step finished');
+  add('final-check', 'pass', `repaired ${built.repaired}${built.flagged.length ? `, flagged ${built.flagged.length}` : ''}`);
+  return checks;
+}
+
+/** Every text in the world, by the place a change to it would be labelled. */
+function worldSources(snap: { world: World; season: Season; characters: Character[]; locations: Location[] }) {
+  const out: Array<{ label: string; text: string }> = [
+    { label: 'Title', text: snap.world.title },
+    { label: 'Logline', text: snap.world.line },
+    { label: 'Premise', text: snap.season.premise },
+    { label: 'Bible · Your notes', text: bibleNotes(snap.world.bible) },
+    ...BIBLE_SECTIONS.map((d) => ({ label: `Bible · ${d.title}`, text: sectionBody(snap.world.bible, d.key) }))
+  ];
+  for (const c of snap.characters) {
+    for (const [field, text] of Object.entries(characterTexts(c))) if (field !== 'name') out.push({ label: `${c.name} · ${field}`, text });
+  }
+  for (const l of snap.locations) {
+    for (const [field, text] of Object.entries(placeTexts(l))) if (field !== 'name') out.push({ label: `${l.name} · ${field}`, text });
+  }
+  return out;
+}
+
+export function gradeEdit(
+  scenario: WorldEditScenario,
+  proposal: WorldEditProposal,
+  before: { world: World; season: Season; characters: Character[]; locations: Location[] },
+  opts: { scopeId?: string; undoRestored?: boolean; applyError?: string } = {}
+): EvalCheck[] {
+  const checks: EvalCheck[] = [];
+  const add = (id: string, status: EvalCheck['status'], detail: string) => checks.push({ id, status, detail });
+  const { changes } = proposal;
+  add('reply', changes.length ? 'pass' : 'fail', changes.length ? `${changes.length} change(s)` : 'no changes proposed');
+
+  const removals = changes.filter((c) => c.kind === 'remove-character' || c.kind === 'remove-place');
+  add('removals', removals.length && !scenario.expect.mayRemove ? 'fail' : 'pass',
+    removals.length ? `proposed: ${removals.map((c) => c.label).join(', ')}` : 'none');
+
+  add('resolved', proposal.dropped.length ? 'warn' : 'pass', proposal.dropped.length ? `dropped: ${proposal.dropped.join('; ')}` : 'every change matched the world');
+
+  for (const want of scenario.expect.touches ?? []) {
+    const hit = changes.some((c) => c.label.includes(want));
+    add(`touches:${want}`, hit ? 'pass' : 'fail', hit ? 'changed' : `nothing changed in ${want}`);
+  }
+
+  if (scenario.expect.newPerson) {
+    const hit = changes.some((c) => c.kind === 'new-character');
+    add('new-person', hit ? 'pass' : 'fail', hit ? 'proposed' : 'no new person');
+  }
+
+  const facts = changes.filter((c) => c.kind === 'fact');
+  if (scenario.expect.conflict) {
+    add('conflict', facts.length ? 'pass' : 'fail', facts.length ? `raised: ${facts[0].before}` : 'the established fact was not raised');
+    const both = facts.every((c) => c.after.trim() && c.forward?.trim());
+    if (facts.length) add('conflict-options', both ? 'pass' : 'warn', both ? 'both versions offered' : 'only one version offered');
+  } else if (!scenario.played) {
+    add('conflict', facts.length ? 'fail' : 'pass', facts.length ? 'raised a conflict before any play' : 'none, as expected');
+  }
+
+  if (opts.scopeId) {
+    const outside = changes.filter((c) =>
+      c.kind !== 'link' && c.kind !== 'fact' && !(c.kind === 'character' && c.targetId === opts.scopeId));
+    add('scope', outside.length ? 'warn' : 'pass', outside.length ? `outside the sheet: ${outside.map((c) => c.label).join(', ')}` : 'stayed on the sheet');
+  }
+
+  const term = scenario.expect.carryThrough;
+  if (term) {
+    const t = term.toLowerCase();
+    const sources = worldSources(before).filter((s) => s.text.toLowerCase().includes(t));
+    const missed = sources.filter((s) => {
+      const change = changes.find((c) => c.label === s.label);
+      return !change || change.after.toLowerCase().includes(t);
+    });
+    add('carry-through', missed.length ? 'fail' : 'pass',
+      missed.length ? `${missed.length}/${sources.length} still say "${term}": ${missed.slice(0, 5).map((m) => m.label).join(', ')}` : `all ${sources.length} mentions changed`);
+  }
+
+  if (opts.applyError) add('apply', 'fail', opts.applyError);
+  else if (opts.undoRestored !== undefined) {
+    add('undo', opts.undoRestored ? 'pass' : 'fail', opts.undoRestored ? 'apply then undo restored the world exactly' : 'undo left the world different');
+  }
+  return checks;
+}
