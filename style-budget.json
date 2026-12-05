@@ -59,12 +59,6 @@
     "fontSize": 3,
     "arbitrary": 0
   },
-  "src/components/Nav.tsx": {
-    "inline": 14,
-    "colors": 3,
-    "fontSize": 5,
-    "arbitrary": 0
-  },
   "src/components/PassphraseDialog.tsx": {
     "inline": 8,
     "colors": 1,
@@ -131,12 +125,6 @@
     "fontSize": 6,
     "arbitrary": 0
   },
-  "src/screens/Library.tsx": {
-    "inline": 28,
-    "colors": 3,
-    "fontSize": 12,
-    "arbitrary": 0
-  },
   "src/screens/Locations.tsx": {
     "inline": 44,
     "colors": 2,
@@ -168,9 +156,9 @@
     "arbitrary": 0
   },
   "src/screens/Story.tsx": {
-    "inline": 185,
+    "inline": 173,
     "colors": 1,
-    "fontSize": 93,
+    "fontSize": 83,
     "arbitrary": 0
   },
   "src/ui/bits.tsx": {
@@ -198,7 +186,7 @@
     "arbitrary": 0
   },
   "src/ui/worldLook/Cover.tsx": {
-    "inline": 1,
+    "inline": 2,
     "colors": 0,
     "fontSize": 0,
     "arbitrary": 0

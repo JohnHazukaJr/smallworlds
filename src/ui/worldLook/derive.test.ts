@@ -48,3 +48,11 @@ describe('pairings', () => {
     await expect(PAIRINGS[id].load()).resolves.not.toThrow();
   });
 });
+
+describe('word matching', () => {
+  it('matches words at their start, not inside other words', () => {
+    // "friendship" is not a ship; "sorcery" is sorcery.
+    expect(deriveLook(world('Love and friendship in a small town bakery.')).cover.motif).not.toBe('wave');
+    expect(pairingFor('a sorcerer and a mage on a quest', 'longform')).toBe('epic');
+  });
+});

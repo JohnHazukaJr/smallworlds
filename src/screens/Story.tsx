@@ -66,7 +66,7 @@ import { Face } from '../ui/Face';
 import { attributionRun, isDialogueBlock, lastSpokenBy } from '../ui/attribution';
 import { abortWriteNotice, NOTICE_ADD_MODEL, noticeNavAction } from '../ui/writeNotices';
 import { avatarStyle, speakerInk, MOODS, ACCENT_RGBA } from '../ui/theme';
-import { Button, ChevronDownIcon, JournalIcon, Menu, PlaceIcon, cx } from '../ui/kit';
+import { Button, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, IconButton, JournalIcon, Menu, PlaceIcon, cx, type MenuItem } from '../ui/kit';
 import { lookOf, Ornament, ThemeScope } from '../ui/worldLook';
 import {
   characterPortraits, evaluateWorldWriteReady, formatStoryDate,
@@ -922,7 +922,8 @@ export function Story() {
   useSettings((s) => s.proseModel);
   const M = MOODS[mood];
   const readMode = layout === 'read';
-  const avatarPx = storyAvatarHeight(display.avatarSize);
+  // On a phone the portrait gives way to the text: at most 48px, so a line keeps its measure.
+  const avatarPx = band === 'compact' ? Math.min(48, storyAvatarHeight(display.avatarSize)) : storyAvatarHeight(display.avatarSize);
   const fontPx = readMode ? display.textSize + 1 : display.textSize;
 
   const world = useLiveQuery(
@@ -2999,56 +3000,30 @@ function TurnTools({
   onPicture?: () => void;
 }) {
   if (!canEdit && !onRewrite && !onRewriteFromHere && !onDeleteLine && !onDeleteFromHere && !alt && !onRewindHere && !onPicture) return null;
+  // One quiet menu per passage instead of a row of six buttons; the version switcher stays out.
+  const items: MenuItem[] = [
+    ...(canEdit ? [{ label: editing ? 'Editing…' : 'Edit', disabled: streaming || editing, onSelect: onEdit }] : []),
+    ...(onRewrite ? [{ label: 'Rewrite this passage', disabled: streaming, onSelect: onRewrite }] : []),
+    ...(onRewriteFromHere ? [{ label: 'Rewrite from here', disabled: streaming, onSelect: onRewriteFromHere }] : []),
+    ...(onPicture ? [{ label: 'Picture this', onSelect: onPicture }] : []),
+    ...(onRewindHere ? [{ label: 'Rewind to here', separated: true, disabled: streaming, onSelect: onRewindHere }] : []),
+    ...(onDeleteLine ? [{ label: 'Delete this passage', danger: true, separated: !onRewindHere, disabled: streaming, onSelect: onDeleteLine }] : []),
+    ...(onDeleteFromHere ? [{ label: 'Delete from here', danger: true, disabled: streaming, onSelect: onDeleteFromHere }] : [])
+  ];
   return (
-    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4, marginBottom: 10, flexWrap: 'wrap' }}>
+    <div className="turn-tools flex items-center justify-end gap-1 mt-1 mb-3">
       {alt && onAlt && (
-        <div role="group" aria-label="Versions of this passage" style={{ display: 'flex', alignItems: 'center', gap: 2, marginRight: 'auto' }}>
-          <button className="btn-quiet" style={{ fontSize: 14, padding: '6px 10px', minHeight: 36 }}
-            aria-label="Previous version" disabled={streaming || alt.index === 0}
-            onClick={() => onAlt(alt.index - 1)}>‹</button>
-          <span className="label" style={{ fontSize: 11, minWidth: 34, textAlign: 'center' }}>{alt.index + 1} / {alt.count}</span>
-          <button className="btn-quiet" style={{ fontSize: 14, padding: '6px 10px', minHeight: 36 }}
-            aria-label="Next version" disabled={streaming || alt.index >= alt.count - 1}
-            onClick={() => onAlt(alt.index + 1)}>›</button>
+        <div role="group" aria-label="Versions of this passage" className="flex items-center gap-1 mr-auto">
+          <IconButton size="sm" label="Previous version" disabled={streaming || alt.index === 0} onClick={() => onAlt(alt.index - 1)}>
+            <ChevronLeftIcon size={16} />
+          </IconButton>
+          <span className="text-xs text-fg-muted min-w-9 text-center tabular-nums">{alt.index + 1} / {alt.count}</span>
+          <IconButton size="sm" label="Next version" disabled={streaming || alt.index >= alt.count - 1} onClick={() => onAlt(alt.index + 1)}>
+            <ChevronRightIcon size={16} />
+          </IconButton>
         </div>
       )}
-      {canEdit && (
-        <button className="btn-quiet" style={{ fontSize: 12, padding: '6px 10px', minHeight: 36 }} disabled={streaming || editing} onClick={onEdit}>
-          {editing ? 'Editing' : 'Edit'}
-        </button>
-      )}
-      {onRewrite && (
-        <button className="btn-quiet" style={{ fontSize: 12, padding: '6px 10px', minHeight: 36 }} disabled={streaming} onClick={onRewrite}>
-          Rewrite this passage
-        </button>
-      )}
-      {onPicture && (
-        <button className="btn-quiet" style={{ fontSize: 12, padding: '6px 10px', minHeight: 36 }} onClick={onPicture}
-          title="Draft a picture of this passage. You can edit it before generating.">
-          Picture this
-        </button>
-      )}
-      {onRewriteFromHere && (
-        <button className="btn-quiet" style={{ fontSize: 12, padding: '6px 10px', minHeight: 36 }} disabled={streaming} onClick={onRewriteFromHere}>
-          Rewrite from here
-        </button>
-      )}
-      {onDeleteLine && (
-        <button className="btn-quiet" style={{ fontSize: 12, padding: '6px 10px', minHeight: 36 }} disabled={streaming} onClick={onDeleteLine}>
-          Delete line
-        </button>
-      )}
-      {onRewindHere && (
-        <button className="btn-quiet" style={{ fontSize: 12, padding: '6px 10px', minHeight: 36 }} disabled={streaming} onClick={onRewindHere}
-          title="Remove everything after this line. You can undo it.">
-          Rewind to here
-        </button>
-      )}
-      {onDeleteFromHere && (
-        <button className="btn-quiet" style={{ fontSize: 12, padding: '6px 10px', minHeight: 36 }} disabled={streaming} onClick={onDeleteFromHere}>
-          Delete from here
-        </button>
-      )}
+      {items.length > 0 && <Menu label="Options for this passage" items={items} />}
     </div>
   );
 }

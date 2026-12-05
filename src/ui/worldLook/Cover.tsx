@@ -11,13 +11,15 @@ import { lookVars } from './ThemeScope';
  * six layouts. No two worlds share all of them, so a shelf of worlds reads as a shelf of books.
  */
 export function Cover({
-  look, title, line, className, motifSize = 64
+  look, title, line, className, motifSize = 64, bare
 }: {
   look: WorldLook;
   title: string;
   line?: string;
   className?: string;
   motifSize?: number;
+  /** The board and emblem only, for thumbnails beside the title. */
+  bare?: boolean;
 }) {
   useEffect(() => { void loadPairing(look.type); }, [look.type]);
   // Covers are boards: the same in either theme, so a world is recognisable at a glance.
@@ -27,6 +29,15 @@ export function Cover({
   const image = look.cover.image;
   const name = title.trim() || 'Untitled world';
   const motif = <Motif kind={look.cover.motif} size={motifSize} />;
+
+  if (bare) {
+    return (
+      <div className={cx('cover cover--bare', className)} style={vars as CSSProperties} aria-hidden="true">
+        {image && <img className="cover-image" src={image} alt="" />}
+        <span className="cover-motif">{look.cover.motif !== 'none' && motif}</span>
+      </div>
+    );
+  }
 
   return (
     <div className={cx('cover', `cover--${layout}`, className)} style={vars as CSSProperties} role="img" aria-label={`Cover of ${name}`}>

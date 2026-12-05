@@ -469,36 +469,14 @@ input[type="range"] { accent-color: var(--accent); }
   width: 100%;
 }
 
-/* Per-turn tools in the story: hidden until hover on desktop, clearer on touch */
-.turn-tools { opacity: 0; transition: opacity 0.15s ease; }
+/* Per-turn tools: a version switcher and one options menu, shown on hover or focus; always
+   there, but quiet, on touch screens. */
+.turn-tools { opacity: 0; transition: opacity var(--dur-1) ease; }
 .turn-row:hover .turn-tools,
 .turn-row:focus-within .turn-tools { opacity: 1; }
-@media (hover: hover) and (pointer: fine) {
-  .page-plane .turn-row { position: relative; }
-  .page-plane .turn-tools {
-    position: absolute;
-    right: 0;
-    top: -6px;
-    margin: 0;
-    padding: 3px 6px;
-    border-radius: 2px;
-    background: var(--page);
-    border: 1px solid var(--rule);
-    z-index: 3;
-  }
-  .page-plane .turn-tools button {
-    min-height: 28px !important;
-    padding: 3px 8px !important;
-    font-size: 11px !important;
-  }
-}
 @media (hover: none) {
-  .turn-tools { opacity: 0.9; margin-bottom: 10px; }
+  .turn-tools { opacity: 0.75; }
 }
-/* Read mode: stay inside the story — no edit chrome */
-.read-mode .turn-tools { opacity: 0; height: auto; margin: 0; overflow: visible; pointer-events: auto; }
-.read-mode .turn-row:hover .turn-tools,
-.read-mode .turn-row:focus-within .turn-tools { opacity: 1; }
 
 /* Workshop list row — same clear glass as Story chrome */
 .craft-row {
@@ -624,25 +602,22 @@ input[type="range"] { accent-color: var(--accent); }
 .tabbar button {
   flex: 1;
   min-width: 0;
-  min-height: 44px;
+  min-height: 52px;
   border: 0;
   background: transparent;
-  color: var(--ink-muted);
-  padding: 10px 2px 9px;
-  font-size: 10px;
+  color: var(--color-fg-muted);
+  padding: 8px 2px 6px;
+  font-size: var(--text-xs);
   cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 3px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   font-weight: 500;
-  transition: color 0.15s ease;
+  transition: color var(--dur-1) ease;
 }
-.tabbar.glyphs-only button { padding: 12px 1px; letter-spacing: 0; font-size: 9px; }
-.tabbar.glyphs-only button span {
+.tabbar button span {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -652,10 +627,9 @@ input[type="range"] { accent-color: var(--accent); }
 .idea-row { scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .idea-row::-webkit-scrollbar { display: none; }
 .tabbar button.active {
-  color: var(--paper);
-  box-shadow: inset 0 2px 0 var(--accent);
+  color: var(--color-fg);
 }
-.tabbar button.active span:first-child { color: var(--accent); }
+.tabbar button.active svg { color: var(--color-accent); }
 .tabbar button:disabled {
   opacity: 0.35;
   cursor: default;

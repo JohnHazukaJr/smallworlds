@@ -91,8 +91,18 @@ const MOTIF_WORDS: Array<[WorldCoverMotif, string[]]> = [
   ['arch', ['church', 'cathedral', 'temple', 'gate', 'palace', 'abbey', 'arch']]
 ];
 
+const wordPatterns = new Map<string, RegExp>();
+
+/** How many of the words start a word in the text: "ship" is not in "friendship", "sorcer" is in "sorcery". */
 function scoreWords(text: string, words: string[]): number {
-  return words.reduce((n, w) => n + (text.includes(w) ? 1 : 0), 0);
+  return words.reduce((n, w) => {
+    let re = wordPatterns.get(w);
+    if (!re) {
+      re = new RegExp(`(?:^|[^\\p{L}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'u');
+      wordPatterns.set(w, re);
+    }
+    return n + (re.test(text) ? 1 : 0);
+  }, 0);
 }
 
 /** The pairing the world's own words point at, or the stance's default. */

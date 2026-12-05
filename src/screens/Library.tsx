@@ -12,35 +12,38 @@ import { IMPORT_TOO_LARGE, importTooLarge } from '../security/importLimit';
 import { decryptDeviceExport } from '../sync/serialize';
 import { seedStarterWorld } from '../data/seed';
 import { useApp } from '../store/app';
-import { ErrorNote, phoneChrome, useViewport } from '../ui/bits';
-import { plateStyle, VIS } from '../ui/theme';
-
+import type { World } from '../types';
+import { ErrorNote } from '../ui/bits';
+import { Button, confirmDialog, EmptyState, Menu, PageHeader, PlusIcon, toast } from '../ui/kit';
+import { Cover, deriveLook, lookOf } from '../ui/worldLook';
 import { downloadJson as download, fileSlug as slug } from '../ui/download';
 
+/** A cover for the empty shelf: what a world will look like. */
+const SAMPLE_LOOK = deriveLook({
+  id: 'sample', hue: 205, title: 'Saltmere', line: 'A fog harbour where every debt is written down.',
+  bible: 'A harbour town of ledgers and guilds, the tide, and a public market.', storyStance: 'longform'
+});
+
+function plural(n: number, one: string, many = `${one}s`) {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
 export function Library() {
-  const { band } = useViewport();
-  const phone = phoneChrome(band);
-  const compact = band === 'compact';
-  const narrow = compact;
   const openWorld = useApp((s) => s.openWorld);
   const go = useApp((s) => s.go);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
   const [seeding, setSeeding] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const worlds = useLiveQuery(() => db.worlds.orderBy('updatedAt').reverse().toArray(), []);
   const stats = useLiveQuery(async () => {
-    const out: Record<string, { seasons: number; episodes: number; cast: number; words: number }> = {};
+    const out: Record<string, { episodes: number; cast: number }> = {};
     for (const w of await db.worlds.toArray()) {
-      const [seasons, episodes, cast, turns] = await Promise.all([
-        db.seasons.where('worldId').equals(w.id).count(),
+      const [episodes, cast] = await Promise.all([
         db.episodes.where('worldId').equals(w.id).count(),
-        db.characters.where('worldId').equals(w.id).count(),
-        db.turns.where('worldId').equals(w.id).toArray()
+        db.characters.where('worldId').equals(w.id).count()
       ]);
-      const words = turns.reduce((n, t) => n + t.text.split(/\s+/).length, 0);
-      out[w.id] = { seasons, episodes, cast, words };
+      out[w.id] = { episodes, cast };
     }
     return out;
   }, []);
@@ -48,8 +51,7 @@ export function Library() {
   const onSeed = async () => {
     setSeeding(true);
     try {
-      const id = await seedStarterWorld();
-      openWorld(id);
+      openWorld(await seedStarterWorld());
     } catch (e) {
       setError(formatUserError(e));
     } finally {
@@ -57,7 +59,7 @@ export function Library() {
     }
   };
 
-  // pending state for the passphrase dialogs
+  // Passphrase dialogs and the condensed copy in progress.
   const [pendingExport, setPendingExport] = useState<{ worldId: string; title: string } | null>(null);
   const [pendingImport, setPendingImport] = useState<EncryptedExport | null>(null);
   const [dialogBusy, setDialogBusy] = useState(false);
@@ -67,10 +69,10 @@ export function Library() {
 
   const finishImport = async (data: unknown) => {
     const message = replaceImportMessage(await importConflictTitles(data));
-    if (message && !confirm(message)) return;
+    if (message && !(await confirmDialog({ title: 'Replace the world you have?', body: message, confirmLabel: 'Replace it', tone: 'danger' }))) return;
     const ids = await importAnyFile(data);
     if (ids.length === 1) openWorld(ids[0]);
-    else setNotice(`Imported ${ids.length} world${ids.length === 1 ? '' : 's'}.`);
+    else toast(`Imported ${plural(ids.length, 'world')}.`);
   };
 
   const onImportFile = async (file: File) => {
@@ -86,33 +88,29 @@ export function Library() {
       }
       await finishImport(data);
     } catch (e) {
-      setError(`Import failed: ${formatUserError(e)}`);
+      setError(`That file could not be imported. ${formatUserError(e)}`);
     }
   };
 
   const runExport = async (worldId: string, title: string, passphrase: string) => {
     const data = await exportWorld(worldId);
-    if (passphrase) {
-      download(await encryptExport(data, passphrase), `${slug(title)}.smallworlds.enc.json`);
-    } else {
-      download(data, `${slug(title)}.smallworlds.json`);
-    }
+    if (passphrase) download(await encryptExport(data, passphrase), `${slug(title)}.smallworlds.enc.json`);
+    else download(data, `${slug(title)}.smallworlds.json`);
   };
 
-  const runCompact = async (worldId: string, title: string) => {
+  const runCompact = async (w: World) => {
     if (compactingId) return;
-    const ok = confirm(
-      `Create a condensed copy of "${title}"?\n\n` +
-      'The original stays in your library. The copy starts at chapter 1 with rewritten lore, sheets, and a new opening. ' +
-      'This uses your utility model and can take a few minutes.'
-    );
+    const ok = await confirmDialog({
+      title: `Make a condensed copy of ${w.title}?`,
+      body: 'The original stays on your shelf. The copy starts again at chapter one, with its notes, people, and places rewritten from everything that has happened. It takes a few minutes.',
+      confirmLabel: 'Make the copy'
+    });
     if (!ok) return;
-    setCompactingId(worldId);
+    setCompactingId(w.id);
     setCompactProgress('Starting…');
     setError('');
     try {
-      const id = await compactWorldToVolume(worldId, { onProgress: setCompactProgress });
-      openWorld(id);
+      openWorld(await compactWorldToVolume(w.id, { onProgress: setCompactProgress }));
     } catch (e) {
       setError(formatUserError(e));
     } finally {
@@ -121,166 +119,109 @@ export function Library() {
     }
   };
 
+  const runDelete = async (w: World) => {
+    const ok = await confirmDialog({
+      title: `Delete ${w.title}?`,
+      body: 'Its people, places, and every chapter go with it. This cannot be undone.',
+      confirmLabel: 'Delete world',
+      tone: 'danger',
+      requireText: w.title.trim() || undefined
+    });
+    if (!ok) return;
+    try {
+      await deleteWorld(w.id);
+      toast(`Deleted ${w.title}.`);
+    } catch (e) {
+      setError(formatUserError(e));
+    }
+  };
+
+  const empty = worlds && worlds.length === 0;
+
   return (
-    <div className="fade-in" style={{
-      paddingTop: phone ? 'calc(26px + env(safe-area-inset-top))' : 42,
-      paddingRight: phone ? 18 : 46,
-      paddingBottom: phone ? 24 : 70,
-      paddingLeft: phone ? 18 : 46,
-      maxWidth: 920
-    }}>
-      <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 24, flexWrap: 'wrap', marginBottom: 40 }}>
-        <div style={{ maxWidth: 480 }}>
-          <h1 className="serif" style={{ fontWeight: 500, fontSize: compact ? 32 : phone ? 40 : 56, lineHeight: 1.02, margin: 0, color: 'var(--ink-heading)' }}>
-            Small Worlds
-          </h1>
-          <p style={{ margin: '14px 0 0', fontSize: 15, lineHeight: 1.55, color: 'var(--ink-muted)', maxWidth: '38ch' }}>
-            Your worlds
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <button className="btn-ghost" onClick={() => fileRef.current?.click()}>Import</button>
-          <input
-            ref={fileRef} type="file" accept=".json,application/json" style={{ display: 'none' }}
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) void onImportFile(f); e.target.value = ''; }}
-          />
-          <button className="btn-primary" onClick={() => go('onboard')}>New world</button>
-        </div>
-      </div>
+    <div className="fade-in w-full max-w-6xl mx-auto px-4 sm:px-8 lg:px-12 pt-8 sm:pt-12 pb-16 library-safe">
+      <PageHeader
+        title="Your worlds"
+        description={empty ? undefined : 'Every world you make, as its own book.'}
+        actions={
+          <>
+            <Button onClick={() => fileRef.current?.click()}>Import</Button>
+            <Button variant="primary" icon={<PlusIcon size={16} />} onClick={() => go('onboard')}>Begin a world</Button>
+          </>
+        }
+      />
+      <input
+        ref={fileRef} type="file" accept=".json,application/json" hidden
+        onChange={(e) => { const f = e.target.files?.[0]; if (f) void onImportFile(f); e.target.value = ''; }}
+      />
 
-      {error && <div style={{ marginBottom: 18 }}><ErrorNote error={error} onDismiss={() => setError('')} /></div>}
-      {notice && (
-        <div style={{ marginBottom: 18, fontSize: 13.5, lineHeight: 1.5, color: 'var(--paper)' }}>
-          {notice}
-          <button className="btn-quiet" style={{ marginLeft: 10, fontSize: 11 }} onClick={() => setNotice('')}>dismiss</button>
-        </div>
-      )}
+      {error && <div className="mb-6"><ErrorNote error={error} onDismiss={() => setError('')} /></div>}
 
-      {worlds && worlds.length === 0 && (
-        <div className="craft-row" style={{ padding: narrow ? 24 : 36, display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 560 }}>
-          <div className="serif" style={{ fontWeight: 300, fontSize: 28, color: 'var(--ink-heading)', lineHeight: 1.15 }}>
-            No worlds yet.
-          </div>
-          <div style={{ fontSize: 14, lineHeight: 1.65, color: 'var(--ink-muted)', maxWidth: '42ch' }}>
-            Create a world of your own, or open the starter — a harbour city, a false name, a debt in the public record —
-            to see how characters, continuity, and chapters work. Everything in it is editable.
-          </div>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 4 }}>
-            <button className="btn-primary" onClick={() => go('onboard')}>Create my world</button>
-            <button className="btn-ghost" disabled={seeding} onClick={() => void onSeed()}>
-              {seeding ? 'Setting up…' : 'Open the starter'}
-            </button>
-          </div>
-        </div>
+      {empty && (
+        <EmptyState
+          className="mt-4"
+          art={<div className="w-40 mb-2 -rotate-3"><Cover look={SAMPLE_LOOK} title="Saltmere" line="A fog harbour where every debt is written down." /></div>}
+          title="Your shelf is empty"
+          body="A world is a place, the people in it, and a story that remembers what happened. Make your own, or open Saltmere, a finished world to explore. Everything in it can be changed."
+          action={
+            <div className="flex flex-wrap justify-center gap-3">
+              <Button variant="primary" onClick={() => go('onboard')}>Begin a world</Button>
+              <Button loading={seeding} onClick={() => void onSeed()}>{seeding ? 'Opening Saltmere' : 'Open Saltmere'}</Button>
+            </div>
+          }
+        />
       )}
 
       {worlds && worlds.length > 0 && (
-        <div className="label" style={{ marginBottom: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span className="seed-mark" />
-          Worlds you have made
-        </div>
-      )}
-
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        {(worlds ?? []).map((w) => {
-          const st = stats?.[w.id];
-          const busy = compactingId === w.id;
-          return (
-            <div
-              key={w.id}
-              className="craft-row hover-bright"
-              onClick={() => { if (!compactingId) openWorld(w.id); }}
-              style={{
-                overflow: 'hidden', cursor: compactingId ? 'default' : 'pointer',
-                display: 'grid',
-                gridTemplateColumns: narrow ? '1fr' : '148px minmax(0, 1fr)',
-                borderLeftColor: `oklch(0.55 0.06 ${w.hue} / 0.75)`
-              }}
-            >
-              <div style={{ ...plateStyle(w.hue, narrow ? 88 : '100%'), minHeight: narrow ? 88 : 112, borderRadius: 0 }}>
-                <span className="mono meta" style={{
-                  color: 'var(--paper)', background: 'rgba(247,243,234,0.8)',
-                  padding: '4px 7px', borderRadius: 2
-                }}>
-                  {st ? `${st.episodes} chapter${st.episodes === 1 ? '' : 's'}` : '—'}
-                </span>
-                <span className="label" style={{
-                  color: 'var(--ink-muted)', background: 'rgba(247,243,234,0.8)',
-                  border: '1px solid var(--rule)', padding: '3px 7px', borderRadius: 2
-                }}>
-                  {VIS[w.visibility].label}
-                </span>
-              </div>
-              <div style={{ padding: narrow ? '14px 16px 16px' : '16px 20px', display: 'flex', flexDirection: 'column', gap: 8, justifyContent: 'center' }}>
+        <ul className="list-none m-0 p-0 grid gap-x-6 gap-y-10 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
+          {worlds.map((w) => {
+            const st = stats?.[w.id];
+            const busy = compactingId === w.id;
+            return (
+              <li key={w.id} className="flex flex-col gap-3 min-w-0">
                 <button
                   type="button"
-                  className="serif"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (!compactingId) openWorld(w.id);
-                  }}
-                  style={{
-                    border: 0, background: 'transparent', padding: 0, width: 'fit-content', maxWidth: '100%',
-                    fontSize: 20, fontWeight: 400, lineHeight: 1.2, textAlign: 'left',
-                    color: 'var(--ink-heading)', cursor: compactingId ? 'default' : 'pointer'
-                  }}
-                >{w.title}</button>
-                <div style={{ fontSize: 13, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
-                  {busy ? (compactProgress || 'Compacting…') : w.line}
+                  disabled={!!compactingId}
+                  onClick={() => openWorld(w.id)}
+                  aria-label={`Open ${w.title}`}
+                  className="shelf-book block w-full p-0 border-0 bg-transparent cursor-pointer text-left disabled:cursor-default"
+                >
+                  <Cover look={lookOf(w)} title={w.title} line={w.line} />
+                </button>
+                <div className="flex items-start justify-between gap-2 min-w-0">
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-sm font-medium text-fg truncate">{w.title}</span>
+                    <span className="text-xs text-fg-muted truncate">
+                      {busy
+                        ? compactProgress || 'Making a condensed copy…'
+                        : st
+                          ? [plural(st.episodes, 'chapter'), st.cast > 1 ? plural(st.cast - 1, 'person', 'people') : ''].filter(Boolean).join(' · ')
+                          : ' '}
+                    </span>
+                  </div>
+                  <Menu
+                    label={`More for ${w.title}`}
+                    items={[
+                      { label: 'Open', onSelect: () => openWorld(w.id) },
+                      { label: 'Export', disabled: !!compactingId, onSelect: () => setPendingExport({ worldId: w.id, title: w.title }) },
+                      { label: 'Make a condensed copy', disabled: !!compactingId, onSelect: () => void runCompact(w) },
+                      { label: 'Delete', danger: true, separated: true, disabled: !!compactingId, onSelect: () => void runDelete(w) }
+                    ]}
+                  />
                 </div>
-                <div style={{
-                  display: 'flex', gap: 14, fontSize: 11,
-                  color: 'var(--ink-muted)', paddingTop: 6, marginTop: 2,
-                  borderTop: '1px solid var(--rule)',
-                  alignItems: 'center'
-                }}>
-                  <span>{st ? `${st.cast} cast` : '…'}</span>
-                  <span>{st ? `${Math.round(st.words / 100) / 10}k words` : ''}</span>
-                  <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-                    <button
-                      type="button"
-                      className="btn-quiet"
-                      style={{ padding: '6px 8px', fontSize: 10, minHeight: 32 }}
-                      aria-label={`Compact ${w.title}`}
-                      disabled={!!compactingId}
-                      onClick={(e) => { e.stopPropagation(); void runCompact(w.id, w.title); }}
-                    >compact</button>
-                    <button
-                      type="button"
-                      className="btn-quiet"
-                      style={{ padding: '6px 8px', fontSize: 10, minHeight: 32 }}
-                      aria-label={`Export ${w.title}`}
-                      disabled={!!compactingId}
-                      onClick={(e) => { e.stopPropagation(); setPendingExport({ worldId: w.id, title: w.title }); }}
-                    >export</button>
-                    <button
-                      type="button"
-                      className="btn-quiet"
-                      style={{ padding: '6px 8px', fontSize: 10, minHeight: 32 }}
-                      aria-label={`Delete ${w.title}`}
-                      disabled={!!compactingId}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (confirm(`Delete "${w.title}" and everything in it? This cannot be undone.`)) {
-                          void deleteWorld(w.id).catch((err) => setError(formatUserError(err)));
-                        }
-                      }}
-                    >delete</button>
-                  </span>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
 
       <PassphraseDialog
         open={pendingExport !== null}
-        title={`Export "${pendingExport?.title ?? ''}"`}
-        description="Add a passphrase to encrypt the file (AES-256), or leave it blank. While the app lock is on, story text in the file is sealed either way."
+        title={`Export ${pendingExport?.title ?? ''}`}
+        description="Add a passphrase to encrypt the file, or leave it blank for a file anyone can read. While the app lock is on, story text in the file stays sealed either way."
         mode="set"
         allowEmpty
-        emptyLabel="blank = plain, readable JSON"
+        emptyLabel="Leave blank for a readable file"
         submitLabel="Export"
         busy={dialogBusy}
         onCancel={() => setPendingExport(null)}
@@ -294,10 +235,10 @@ export function Library() {
       />
       <PassphraseDialog
         open={pendingImport !== null}
-        title="Encrypted file"
-        description="This export is encrypted. Enter the passphrase it was exported with."
+        title="This file is encrypted"
+        description="Enter the passphrase it was exported with."
         mode="enter"
-        submitLabel="Decrypt & import"
+        submitLabel="Import"
         busy={dialogBusy}
         error={dialogError}
         onCancel={() => { setPendingImport(null); setDialogError(''); }}

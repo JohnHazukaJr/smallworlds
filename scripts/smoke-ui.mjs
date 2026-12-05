@@ -228,7 +228,15 @@ async function run(browser, label, device) {
     await page.getByRole('button', { name: 'Let time pass' }).waitFor({ timeout: 4000 });
   });
   await step('rewind to here, then undo', async () => {
-    await (await visiblePage()).getByRole('button', { name: 'Rewind to here' }).first().click();
+    // Each passage has one options menu; open them in turn until one offers a rewind.
+    const menus = (await visiblePage()).getByRole('button', { name: 'Options for this passage' });
+    let rewound = false;
+    for (let i = 0; i < await menus.count() && !rewound; i++) {
+      await menus.nth(i).click();
+      const item = page.getByRole('menuitem', { name: 'Rewind to here' });
+      if (await item.count()) { await item.click(); rewound = true; } else await page.keyboard.press('Escape');
+    }
+    if (!rewound) throw new Error('no passage offered "Rewind to here"');
     await page.getByText(/Rewound \d+ lines?\./).waitFor({ timeout: 6000 });
     await shot('rewound');
     if (await page.getByText('Nobody sends me.', { exact: false }).count()) throw new Error('later lines still shown');
@@ -246,12 +254,9 @@ async function run(browser, label, device) {
     await page.getByRole('button', { name: 'Done' }).last().click();
   });
   await step('world editor shows game rules', async () => {
-    const edit = page.getByRole('button', { name: /^Edit world$/ });
-    if (await edit.count()) await edit.first().click();
-    else {
-      await page.getByRole('button', { name: /^More$/ }).first().click();
-      await page.getByRole('button', { name: /^Edit world$/ }).first().click();
-    }
+    // Edit world lives in the story header's menu.
+    await page.getByRole('button', { name: /^More$/ }).first().click();
+    await page.getByRole('menuitem', { name: /^Edit world$/ }).click();
     // The editor's own tab row (the app nav also has a "Settings").
     const tabs = page.getByRole('button', { name: /^Context$/ }).locator('xpath=..');
     await tabs.getByRole('button', { name: /^Settings$/ }).click();

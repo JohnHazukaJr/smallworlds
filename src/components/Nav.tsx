@@ -1,35 +1,42 @@
 import { useLiveQuery } from 'dexie-react-hooks';
+import type { ReactNode } from 'react';
 import { db } from '../db';
 import { useApp, type Screen } from '../store/app';
 import { resolveModel, useSettings } from '../store/settings';
 import { useSyncMeta } from '../sync/engine';
 import { TAB_LABEL_MIN, useViewport } from '../ui/bits';
-
-const ITEMS: Array<[string, Screen]> = [
-  ['Worlds', 'library'],
-  ['Write', 'story'],
-  ['Characters', 'cast'],
-  ['Places', 'locations'],
-  ['Settings', 'settings'],
-  ['Profile', 'profile'],
-  ['New world', 'onboard']
-];
-
-const TABS: Array<[string, Screen]> = [
-  ['Worlds', 'library'],
-  ['Write', 'story'],
-  ['Characters', 'cast'],
-  ['Places', 'locations'],
-  ['Settings', 'settings'],
-  ['Profile', 'profile']
-];
+import { AlertIcon, BookIcon, cx, PeopleIcon, PersonIcon, PlaceIcon, SettingsIcon, ShelfIcon } from '../ui/kit';
+import { Cover, lookOf } from '../ui/worldLook';
 
 const OPEN_WORLD_FIRST = 'Open a world first.';
 
-function navBlock(key: Screen, currentWorldId: string | null): boolean {
-  return (key === 'story' || key === 'cast' || key === 'locations') && !currentWorldId;
-}
+const WORLD_ITEMS: Array<{ label: string; screen: Screen; icon: ReactNode }> = [
+  { label: 'Story', screen: 'story', icon: <BookIcon size={18} /> },
+  { label: 'Characters', screen: 'cast', icon: <PeopleIcon size={18} /> },
+  { label: 'Places', screen: 'locations', icon: <PlaceIcon size={18} /> }
+];
+const APP_ITEMS: Array<{ label: string; screen: Screen; icon: ReactNode }> = [
+  { label: 'Worlds', screen: 'library', icon: <ShelfIcon size={18} /> },
+  { label: 'Settings', screen: 'settings', icon: <SettingsIcon size={18} /> },
+  { label: 'Profile', screen: 'profile', icon: <PersonIcon size={18} /> }
+];
 
+function NavItem({ label, icon, active, onClick }: { label: string; icon: ReactNode; active: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-current={active ? 'page' : undefined}
+      onClick={onClick}
+      className={cx(
+        'ui-control flex w-full items-center gap-3 h-9 px-3 rounded-md border-0 text-sm text-left cursor-pointer transition-colors duration-150',
+        active ? 'bg-surface-2 text-fg font-medium' : 'bg-transparent text-fg-muted hover:bg-surface-2 hover:text-fg'
+      )}
+    >
+      <span className={active ? 'text-accent' : ''}>{icon}</span>
+      {label}
+    </button>
+  );
+}
 
 export function Rail() {
   const screen = useApp((s) => s.screen);
@@ -37,125 +44,103 @@ export function Rail() {
   const currentWorldId = useApp((s) => s.currentWorldId);
   const proseModel = useSettings((s) => s.proseModel);
   const world = useLiveQuery(
-    async () => {
-      if (!currentWorldId) return null;
-      return (await db.worlds.get(currentWorldId)) ?? null;
-    },
+    async () => (currentWorldId ? (await db.worlds.get(currentWorldId)) ?? null : null),
     [currentWorldId]
   );
-  const resolved = resolveModel(world?.proseModel ?? proseModel);
+  const hasModel = !!resolveModel(world?.proseModel ?? proseModel);
   const syncError = useSyncMeta((s) => s.error);
 
   return (
-    <nav style={{
-      borderRight: '1px solid var(--rule)', padding: '28px 16px',
-      display: 'flex', flexDirection: 'column', gap: 28, position: 'sticky', top: 0, height: '100%',
-      minHeight: 0, overflow: 'auto',
-      background: 'var(--ink)'
-    }}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 6, paddingRight: 4 }}>
-        <div className="serif" style={{ fontSize: 28, fontWeight: 500, letterSpacing: '0.01em', color: 'var(--ink-heading)', lineHeight: 1.05 }}>
-          Small Worlds
+    <nav aria-label="Main" className="sticky top-0 h-full min-h-0 overflow-auto flex flex-col gap-6 border-r border-line bg-canvas px-4 py-6">
+      <div className="px-2 font-display text-xl text-fg">Small Worlds</div>
+
+      {world && (
+        <div className="flex flex-col gap-1">
+          <button
+            type="button"
+            onClick={() => go('story')}
+            className="ui-control flex items-center gap-3 w-full p-2 rounded-md border-0 bg-transparent text-left cursor-pointer hover:bg-surface-2"
+          >
+            <div className="w-10 shrink-0"><Cover look={lookOf(world)} title={world.title} motifSize={20} bare /></div>
+            <div className="flex flex-col min-w-0">
+              <span className="text-xs text-fg-muted">Open world</span>
+              <span className="text-sm font-medium text-fg truncate">{world.title}</span>
+            </div>
+          </button>
+          {WORLD_ITEMS.map((item) => (
+            <NavItem key={item.screen} {...item} active={screen === item.screen} onClick={() => go(item.screen)} />
+          ))}
         </div>
+      )}
+
+      <div className="flex flex-col gap-1">
+        {APP_ITEMS.map((item) => (
+          <NavItem key={item.screen} {...item} active={screen === item.screen} onClick={() => go(item.screen)} />
+        ))}
+      </div>
+
+      <div className="mt-auto flex flex-col gap-2">
         {syncError && (
           <button
-            className="btn-quiet"
-            style={{
-              alignSelf: 'flex-start', marginTop: 6, fontSize: 10, padding: '4px 8px',
-              color: 'oklch(0.4 0.12 25)', border: '1px solid oklch(0.4 0.1 25)'
-            }}
-            onClick={() => go('profile')}
+            type="button"
             title={syncError}
+            onClick={() => go('profile')}
+            className="ui-control flex items-center gap-2 w-full px-3 py-2 rounded-md border border-danger bg-danger-soft text-danger text-xs text-left cursor-pointer"
           >
-            Sync failed · open Profile
+            <AlertIcon size={16} /> Sync failed. Open Profile.
           </button>
         )}
-      </div>
-
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-        {ITEMS.map(([label, key]) => {
-          const blocked = navBlock(key, currentWorldId);
-          const reason = blocked ? OPEN_WORLD_FIRST : undefined;
-          return (
-            <span key={key} title={reason} style={{ display: 'block' }}>
-              <button
-                className={`nav-btn${screen === key ? ' active' : ''}`}
-                disabled={blocked}
-                aria-disabled={blocked || undefined}
-                aria-current={screen === key ? 'page' : undefined}
-                title={reason}
-                onClick={() => {
-                  if (blocked) return;
-                  go(key);
-                }}
-              >
-                <span style={{ whiteSpace: 'nowrap' }}>{label}</span>
-              </button>
-            </span>
-          );
-        })}
-      </div>
-
-      <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div className="craft-row" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div className="label">Current model</div>
-          <div style={{ fontSize: 13, color: 'var(--paper)', wordBreak: 'break-all' }}>
-            {resolved ? resolved.model : 'no model configured'}
-          </div>
-          <div className="mono" style={{ fontSize: 10 }}>
-            {resolved ? resolved.provider.label + ' · your key' : 'set one in Settings'}
-          </div>
-        </div>
-        {world && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingLeft: 4 }}>
-            <div style={{
-              width: 26, height: 26, borderRadius: 4, flexShrink: 0,
-              background: '#e4e4e7',
-              border: '1px solid var(--rule)'
-            }} />
-            <div className="serif" style={{ fontSize: 14, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {world.title}
-            </div>
-          </div>
+        {!hasModel && (
+          <button
+            type="button"
+            onClick={() => go('settings')}
+            className="ui-control flex items-center gap-2 w-full px-3 py-2 rounded-md border border-warn bg-warn-soft text-warn text-xs text-left cursor-pointer"
+          >
+            <AlertIcon size={16} /> Add a writing model to start
+          </button>
         )}
       </div>
     </nav>
   );
 }
 
-/** Under 360px six labels do not fit; the long one gets a short name (the full one stays as its aria-label). */
-const SHORT_TAB_LABELS: Record<string, string> = { Characters: 'Cast' };
+const TABS: Array<{ label: string; short?: string; screen: Screen; icon: ReactNode; needsWorld?: boolean }> = [
+  { label: 'Worlds', screen: 'library', icon: <ShelfIcon size={20} /> },
+  { label: 'Story', screen: 'story', icon: <BookIcon size={20} />, needsWorld: true },
+  { label: 'Characters', short: 'Cast', screen: 'cast', icon: <PeopleIcon size={20} />, needsWorld: true },
+  { label: 'Places', screen: 'locations', icon: <PlaceIcon size={20} />, needsWorld: true },
+  { label: 'Settings', screen: 'settings', icon: <SettingsIcon size={20} /> },
+  { label: 'Profile', screen: 'profile', icon: <PersonIcon size={20} /> }
+];
 
 export function TabBar() {
   const screen = useApp((s) => s.screen);
   const go = useApp((s) => s.go);
   const currentWorldId = useApp((s) => s.currentWorldId);
   const { width } = useViewport();
-  const showLabels = width >= TAB_LABEL_MIN;
+  // Under 360px six labels do not fit: the long one gets its short name, the full one stays its label.
+  const tight = width < TAB_LABEL_MIN;
   return (
-    <div className={`tabbar${showLabels ? '' : ' glyphs-only'}`}>
-      {TABS.map(([label, key]) => {
-        const blocked = navBlock(key, currentWorldId);
-        const reason = blocked ? OPEN_WORLD_FIRST : undefined;
+    <nav aria-label="Main" className="tabbar">
+      {TABS.map((tab) => {
+        const blocked = !!tab.needsWorld && !currentWorldId;
+        const active = screen === tab.screen;
         return (
-          <span key={key} className="tabbar-slot" title={reason}>
+          <span key={tab.screen} className="tabbar-slot" title={blocked ? OPEN_WORLD_FIRST : undefined}>
             <button
-              className={screen === key ? 'active' : ''}
+              type="button"
+              className={active ? 'active' : ''}
               disabled={blocked}
-              aria-disabled={blocked || undefined}
-              aria-current={screen === key ? 'page' : undefined}
-              aria-label={blocked ? `${label}. ${OPEN_WORLD_FIRST}` : label}
-              title={reason}
-              onClick={() => {
-                if (blocked) return;
-                go(key);
-              }}
+              aria-current={active ? 'page' : undefined}
+              aria-label={blocked ? `${tab.label}. ${OPEN_WORLD_FIRST}` : tab.label}
+              onClick={() => { if (!blocked) go(tab.screen); }}
             >
-              <span>{showLabels ? label : (SHORT_TAB_LABELS[label] ?? label)}</span>
+              {tab.icon}
+              <span>{tight && tab.short ? tab.short : tab.label}</span>
             </button>
           </span>
         );
       })}
-    </div>
+    </nav>
   );
 }
