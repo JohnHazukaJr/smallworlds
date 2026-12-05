@@ -1,4 +1,5 @@
 import { WorldChangeBox } from '../components/WorldChangeBox';
+import { ChevronDownIcon, ChevronRightIcon } from '../ui/kit';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
 import { draftLocation, fleshOutLocation, seedBlankResidentLocations } from '../ai/engine';
@@ -333,14 +334,14 @@ export function Locations() {
                     width: 14, border: 0, background: 'transparent', padding: 0, cursor: hasChildren ? 'pointer' : 'default',
                     color: 'var(--ink-muted)', fontSize: 10, visibility: hasChildren ? 'visible' : 'hidden'
                   }}
-                >{collapsed.has(l.id) ? '▸' : '▾'}</button>
+                >{collapsed.has(l.id) ? <ChevronRightIcon size={14} /> : <ChevronDownIcon size={14} />}</button>
               )}
               <div style={{ ...avatarStyle(l.hue, stacked ? 28 : 30), flexShrink: 0, ...(l.portrait ? { backgroundImage: `url(${l.portrait})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}) }} />
               <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 }}>
                 <div style={{ fontSize: stacked ? 12.5 : 13.5, fontWeight: 600, color: 'var(--ink-heading)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {l.name || 'Unnamed place'}
                 </div>
-                {!narrow && here && <div style={{ ...monoSmall, color: 'var(--accent-strong)' }}>● the story is here</div>}
+                {!narrow && here && <div style={{ ...monoSmall, color: 'var(--accent-strong)' }}>The story is here</div>}
               </div>
               {episode && !here && (
                 <button
@@ -442,7 +443,7 @@ export function Locations() {
                 <button
                   className="btn-ghost" style={{ fontSize: 11, padding: '6px 12px' }}
                   disabled={fleshBusy} onClick={() => void fleshOut()}
-                >{fleshBusy ? 'Working…' : 'Fill in with AI'}</button>
+                >{fleshBusy ? 'Writing…' : 'Draft it for me'}</button>
                 {undoSnapshot && (
                   <button className="btn-quiet" style={{ fontSize: 11 }} onClick={undoFleshOut}>undo</button>
                 )}
@@ -462,7 +463,7 @@ export function Locations() {
               {episode && (
                 isHere(d.id) ? (
                   <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }} onClick={() => goHere(null)}>
-                    ✓ The story is here — unset
+                    The story is here (unset)
                   </button>
                 ) : (
                   <button className="btn-primary" style={{ alignSelf: 'flex-start', fontSize: 12, padding: '7px 14px' }} onClick={() => goHere(d.id)}>

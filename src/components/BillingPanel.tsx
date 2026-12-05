@@ -1,3 +1,4 @@
+import { confirmDialog } from '../ui/kit';
 import { useEffect, useState } from 'react';
 import {
   COST_BEAT, COST_IMAGE, COST_UTILITY, MONTHLY_CREDITS, PACK_CREDITS, STARTER_CREDITS
@@ -97,10 +98,13 @@ export function BillingPanel({
           className="btn-quiet"
           style={{ color: 'oklch(0.4 0.12 25)', borderColor: 'oklch(0.4 0.1 25)', fontSize: 11 }}
           disabled={busy}
-          onClick={() => {
-            if (!confirm('Delete the cloud account and erase this device? Synced stories, secrets, and credits are removed. This cannot be undone.')) return;
-            if (!confirm('Last chance — export a backup first if you need the stories. Continue?')) return;
-            void run(() => deleteCloudAccount());
+          onClick={async () => {
+            const ok = await confirmDialog({
+              title: 'Delete your cloud account?',
+              body: 'Your synced stories, saved keys, and credits are removed, and this device is erased. Export a backup first if you want to keep your stories. This cannot be undone.',
+              confirmLabel: 'Delete account', tone: 'danger', requireText: 'DELETE'
+            });
+            if (ok) void run(() => deleteCloudAccount());
           }}
         >
           Delete cloud account

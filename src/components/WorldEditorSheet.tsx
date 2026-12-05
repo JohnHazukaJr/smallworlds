@@ -181,7 +181,7 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
               <input key={world.id + '-line-' + aiVersion} defaultValue={world.line}
                 onBlur={(e) => patchWorld({ line: e.target.value })} />
             </Field>
-            <Field label="World bible — lore" note="setting, rules · narrator / character / guest">
+            <Field label="World notes" note="The setting and how the world works. Every scene reads these.">
               <textarea key={world.id + '-bible-' + aiVersion} rows={14} defaultValue={world.bible}
                 onBlur={(e) => patchWorld({ bible: e.target.value })}
                 style={{ fontSize: 14.5, lineHeight: 1.65 }} />
@@ -190,11 +190,11 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 <button className="btn-ghost" style={{ fontSize: 11, padding: '6px 12px' }}
                   disabled={flesh.busy === 'lore'} onClick={handleFleshLore}>
-                  {flesh.busy === 'lore' ? 'Working…' : 'Fill in with AI'}
+                  {flesh.busy === 'lore' ? 'Writing…' : 'Draft it for me'}
                 </button>
                 {undoLore && <button className="btn-quiet" style={{ fontSize: 11 }} onClick={undoLoreFn}>undo</button>}
               </div>
-              {flesh.busy === 'lore' && <Spinner label="the utility model is fleshing out the lore" />}
+              {flesh.busy === 'lore' && <Spinner label="Writing the world’s notes…" />}
               {flesh.errorFor === 'lore' && (
                 <ErrorNote error={flesh.error} onDismiss={() => setFlesh({ busy: null, error: '', errorFor: null })} />
               )}
@@ -213,11 +213,11 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 <button className="btn-ghost" style={{ fontSize: 11, padding: '6px 12px' }}
                   disabled={flesh.busy === 'plot'} onClick={handleFleshPlot}>
-                  {flesh.busy === 'plot' ? 'Working…' : 'Fill in with AI'}
+                  {flesh.busy === 'plot' ? 'Writing…' : 'Draft it for me'}
                 </button>
                 {undoPlot !== null && <button className="btn-quiet" style={{ fontSize: 11 }} onClick={undoPlotFn}>undo</button>}
               </div>
-              {flesh.busy === 'plot' && <Spinner label="the utility model is fleshing out the premise" />}
+              {flesh.busy === 'plot' && <Spinner label="Writing the opening…" />}
               {flesh.errorFor === 'plot' && (
                 <ErrorNote error={flesh.error} onDismiss={() => setFlesh({ busy: null, error: '', errorFor: null })} />
               )}
@@ -388,11 +388,11 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 <button className="btn-ghost" style={{ fontSize: 11, padding: '6px 12px' }}
                   disabled={flesh.busy === 'rules'} onClick={handleFleshRules}>
-                  {flesh.busy === 'rules' ? 'Working…' : 'Fill in with AI'}
+                  {flesh.busy === 'rules' ? 'Writing…' : 'Draft it for me'}
                 </button>
                 {undoRules && <button className="btn-quiet" style={{ fontSize: 11 }} onClick={undoRulesFn}>undo</button>}
               </div>
-              {flesh.busy === 'rules' && <Spinner label="the utility model is proposing narrator rules" />}
+              {flesh.busy === 'rules' && <Spinner label="Writing the rules…" />}
               {flesh.errorFor === 'rules' && (
                 <ErrorNote error={flesh.error} onDismiss={() => setFlesh({ busy: null, error: '', errorFor: null })} />
               )}
@@ -478,7 +478,7 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
                     onClick={() => patchWorld({ proseModel: null })}>use global default</button>
                 )}
               </Field>
-              <Field label="Utility model for this world" note="unset = global default">
+              <Field label="Helper model for this world" note="Leave unset to use the default">
                 <ModelPicker
                   value={world.utilityModel}
                   onChange={(m) => patchWorld({ utilityModel: m })}

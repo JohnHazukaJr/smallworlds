@@ -1,3 +1,4 @@
+import { confirmDialog } from '../ui/kit';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
 import { BillingPanel } from '../components/BillingPanel';
@@ -80,7 +81,7 @@ export function Profile() {
 
   const finishRestore = async (data: unknown) => {
     const message = replaceImportMessage(await importConflictTitles(data));
-    if (message && !confirm(message)) return;
+    if (message && !(await confirmDialog({ title: 'Replace what is here?', body: message, confirmLabel: 'Replace it', tone: 'danger' }))) return;
     const ids = await importAnyFile(data);
     clearStoragePressure();
     setNotice(`Restored ${ids.length} world${ids.length === 1 ? '' : 's'}. Unlock if the vault was restored.`);
@@ -225,7 +226,7 @@ export function Profile() {
           <Mono style={{ fontSize: 9 }}>your data</Mono>
           {[
             ['All stories & cast', 'IndexedDB, this device'],
-            ['API keys', vaultEnabled ? 'encrypted at rest (AES-256, your passphrase)' : 'localStorage — add a passphrase in Settings'],
+            ['API keys', vaultEnabled ? 'Encrypted with your passphrase' : 'Stored on this device. Add a passphrase in Settings to encrypt them.'],
             ['Used for model training', 'never by this app — your provider’s policy applies'],
             ['Cloud sync', isCloudConfigured() ? 'optional — sign in above' : 'configure VITE_SUPABASE_* to enable']
           ].map(([label, value]) => (
@@ -256,7 +257,7 @@ export function Profile() {
       <PassphraseDialog
         open={backupDialog}
         title="Back up this device"
-        description="Encrypts worlds, settings, and API keys (AES-256). While the app lock is on, worlds are sealed and the vault blob holds the wrapped story key. Leave blank only for a worlds+settings JSON with no secrets."
+        description="Encrypt the backup with a passphrase to include your keys. Leave it blank for a readable file of your worlds and settings, without keys."
         mode="set"
         allowEmpty
         emptyLabel="blank = plain JSON (only if no keys)"

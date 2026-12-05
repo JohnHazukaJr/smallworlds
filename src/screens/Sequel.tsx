@@ -1,3 +1,4 @@
+import { confirmDialog } from '../ui/kit';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
 import { analyzeSeason, beginNextSeason, draftPremise, evolveCharacters } from '../ai/engine';
@@ -202,7 +203,7 @@ export function Sequel() {
           >
             {busy === 'analyze' ? 'Reviewing season…' : `Review season ${season.number}`}
           </button>
-          {busy === 'analyze' && <Spinner label="the utility model is extracting beats and outcomes" />}
+          {busy === 'analyze' && <Spinner label="Reading the season…" />}
         </div>
       </div>
     );
@@ -262,8 +263,8 @@ export function Sequel() {
           <button
             className="btn-quiet" style={{ marginLeft: 'auto' }}
             disabled={!!busy}
-            onClick={() => {
-              if (confirm('Discard this review and re-read the season?')) {
+            onClick={async () => {
+              if (await confirmDialog({ title: 'Read the season again?', body: 'This review is discarded and the season is read from the start.', confirmLabel: 'Read it again' })) {
                 void safeWrite(async () => {
                   await recordTombstones([{
                     table: 'wraps',

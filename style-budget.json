@@ -29,12 +29,6 @@
     "fontSize": 10,
     "arbitrary": 0
   },
-  "src/components/ErrorBoundary.tsx": {
-    "inline": 5,
-    "colors": 0,
-    "fontSize": 3,
-    "arbitrary": 0
-  },
   "src/components/GameRulesSection.tsx": {
     "inline": 19,
     "colors": 0,

@@ -1,3 +1,4 @@
+import { confirmDialog } from '../ui/kit';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useId, useRef, useState } from 'react';
 import { testConnection } from '../ai/client';
@@ -89,7 +90,7 @@ export function Settings() {
             <ModelPicker value={s.proseModel} onChange={s.setProseModel} />
           </div>
           <div className="craft-row" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>Utility model</div>
+            <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>Helper model</div>
             <div style={{ fontSize: 12, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
               Chapter memory, drafts, live canon. It must return clean JSON every turn, or the story loses track of itself. Recommended: glm-5.3, or deepseek-v4.1-flash to save money. Falls back to prose if unset.
             </div>
@@ -376,7 +377,7 @@ function SecuritySection() {
               )}
             </div>
             <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
-              Sets a passphrase that locks the app and encrypts stories and API keys on this device (AES-256-GCM).
+              Set a passphrase to lock the app and encrypt your stories and keys on this device.
               The passphrase is never stored and cannot be recovered. If you forget it, sealed worlds on this device
               stay unreadable until you restore a backup — export one from Profile first. With the lock off, story
               text is stored in plaintext again.
@@ -394,11 +395,11 @@ function SecuritySection() {
               {!vault.corrupt && (
                 <button className="btn-ghost" onClick={() => setDialog('change-old')}>Change passphrase</button>
               )}
-              <button className="btn-quiet" onClick={() => {
-                const msg = vault.corrupt
-                  ? 'Reset the corrupt vault? Encrypted keys will be wiped. Sealed worlds on this device become unreadable until you restore a backup.'
-                  : 'Remove the passphrase? Worlds and API keys will be stored unencrypted on this device again.';
-                if (!confirm(msg)) return;
+              <button className="btn-quiet" onClick={async () => {
+                const ok = await confirmDialog(vault.corrupt
+                  ? { title: 'Reset the lock?', body: 'Its saved keys are wiped. Locked worlds on this device stay unreadable until you restore a backup.', confirmLabel: 'Reset', tone: 'danger' }
+                  : { title: 'Remove the passphrase?', body: 'Your worlds and keys will be stored on this device without encryption again.', confirmLabel: 'Remove it' });
+                if (!ok) return;
                 void (vault.corrupt ? Promise.resolve(vault.reset()) : vault.disable())
                   .catch((e) => setSectionError(formatUserError(e)));
               }}>{vault.corrupt ? 'Reset vault' : 'Remove'}</button>
@@ -414,9 +415,13 @@ function SecuritySection() {
               is left in place. Export a backup first — this cannot be undone.
             </div>
           </div>
-          <button className="btn-quiet" style={{ color: 'oklch(0.4 0.12 25)', borderColor: 'oklch(0.4 0.1 25)' }} onClick={() => {
-            if (!confirm('Delete ALL data on this device? This cannot be undone. Cloud copies are kept.')) return;
-            if (!confirm('Last chance — every world and key on this device will be erased. Continue?')) return;
+          <button className="btn-quiet" style={{ color: 'oklch(0.4 0.12 25)', borderColor: 'oklch(0.4 0.1 25)' }} onClick={async () => {
+            const ok = await confirmDialog({
+              title: 'Erase everything on this device?',
+              body: 'Every world, character, setting, and key on this device is deleted. A cloud account, if you have one, keeps its copies. This cannot be undone.',
+              confirmLabel: 'Erase this device', tone: 'danger', requireText: 'ERASE'
+            });
+            if (!ok) return;
             void wipeAllData().catch((e) => setSectionError(formatUserError(e)));
           }}>Erase this device</button>
         </div>
@@ -428,9 +433,13 @@ function SecuritySection() {
                 Deletes the signed-in account, synced stories, encrypted secrets, and credits, then erases this device.
               </div>
             </div>
-            <button className="btn-quiet" style={{ color: 'oklch(0.4 0.12 25)', borderColor: 'oklch(0.4 0.1 25)' }} onClick={() => {
-              if (!confirm('Delete the cloud account and erase this device? This cannot be undone.')) return;
-              if (!confirm('Last chance — export a backup first if you need the stories. Continue?')) return;
+            <button className="btn-quiet" style={{ color: 'oklch(0.4 0.12 25)', borderColor: 'oklch(0.4 0.1 25)' }} onClick={async () => {
+              const ok = await confirmDialog({
+                title: 'Delete your cloud account?',
+                body: 'Your synced stories, saved keys, and credits are removed, and this device is erased. Export a backup first if you want to keep your stories. This cannot be undone.',
+                confirmLabel: 'Delete account', tone: 'danger', requireText: 'DELETE'
+              });
+              if (!ok) return;
               void deleteCloudAccount().catch((e) => setSectionError(formatUserError(e)));
             }}>Delete account</button>
           </div>
@@ -440,7 +449,7 @@ function SecuritySection() {
       <PassphraseDialog
         open={dialog === 'enable'}
         title="Set a passphrase"
-        description="Locks the app and encrypts stories and API keys on this device (AES-256-GCM). Use at least 12 characters. The passphrase cannot be recovered."
+        description="Locks the app and encrypts your stories and keys on this device. Use at least 12 characters. A forgotten passphrase cannot be recovered."
         mode="set"
         submitLabel="Encrypt & lock in"
         busy={busy}
@@ -636,8 +645,8 @@ function ProviderCard({ config }: { config: ProviderConfig }) {
         <button className="btn-ghost" disabled={testState === 'busy'} onClick={() => void runTest()}>
           {testState === 'busy' ? 'Testing…' : 'Test connection'}
         </button>
-        <button className="btn-quiet" onClick={() => {
-          if (confirm(`Remove ${config.label}? Worlds pointing at it will need a new model.`)) s.removeProvider(config.id);
+        <button className="btn-quiet" onClick={async () => {
+          if (await confirmDialog({ title: `Remove ${config.label}?`, body: 'Worlds that use one of its models will need another.', confirmLabel: 'Remove', tone: 'danger' })) s.removeProvider(config.id);
         }}>Remove</button>
         {testState !== 'fail' && (
           <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: 'var(--ink-muted)', marginLeft: 'auto', maxWidth: '100%', wordBreak: 'break-word' }}>
@@ -835,7 +844,7 @@ function WorldSettings({ world }: { world: World }) {
             ))}
           </div>
         </Field>
-        <Field label="World instructions" note="verbatim in narrator, character, and guest prompts (not the lean director plan)">
+        <Field label="World instructions" note="Followed word for word in every scene.">
           <textarea
             rows={4}
             defaultValue={world.ai.customInstructions}
@@ -856,7 +865,7 @@ function WorldSettings({ world }: { world: World }) {
                 onClick={() => patchWorld({ proseModel: null })}>use global default</button>
             )}
           </Field>
-          <Field label="Utility model override" note="unset = global default">
+          <Field label="Helper model for this world" note="Leave unset to use the default">
             <ModelPicker
               value={world.utilityModel}
               onChange={(m) => patchWorld({ utilityModel: m })}

@@ -119,7 +119,7 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
-  if (vaultLocked) return <LockScreen />;
+  if (vaultLocked) return <><LockScreen /><ConfirmHost /></>;
   if (kitOpen && KitPage) return <Suspense fallback={null}><KitPage /></Suspense>;
 
   return (

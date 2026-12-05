@@ -66,7 +66,7 @@ import { Face } from '../ui/Face';
 import { attributionRun, isDialogueBlock, lastSpokenBy } from '../ui/attribution';
 import { abortWriteNotice, NOTICE_ADD_MODEL, noticeNavAction } from '../ui/writeNotices';
 import { avatarStyle, speakerInk, MOODS, ACCENT_RGBA } from '../ui/theme';
-import { Button, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, IconButton, JournalIcon, Menu, PlaceIcon, cx, type MenuItem } from '../ui/kit';
+import { Button, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, confirmDialog, IconButton, JournalIcon, Menu, PlaceIcon, cx, type MenuItem } from '../ui/kit';
 import { lookOf, Ornament, ThemeScope } from '../ui/worldLook';
 import {
   characterPortraits, evaluateWorldWriteReady, formatStoryDate,
@@ -1461,9 +1461,9 @@ export function Story() {
   const deletePassage = async (turn: Turn, fromHere: boolean) => {
     if (!episode || streaming) return;
     if (turn.role !== 'narrator' && turn.role !== 'character') return;
-    const ok = fromHere
-      ? window.confirm('Delete this line and everything after it in this chapter?')
-      : window.confirm('Delete this line?');
+    const ok = await confirmDialog(fromHere
+      ? { title: 'Delete from here?', body: 'This passage and everything after it in this chapter are deleted.', confirmLabel: 'Delete', tone: 'danger' }
+      : { title: 'Delete this passage?', confirmLabel: 'Delete', tone: 'danger' });
     if (!ok) return;
     setError('');
     setNotice('');
@@ -1595,7 +1595,7 @@ export function Story() {
       setNotice(NOTICE_ADD_MODEL);
       return;
     }
-    const ok = window.confirm('Rewrite everything after this line? This line stays.');
+    const ok = await confirmDialog({ title: 'Rewrite what comes after?', body: 'Everything after this passage is written again. This passage stays.', confirmLabel: 'Rewrite' });
     if (!ok) return;
     const token = tryBeginStoryWrite();
     if (!token) { setNotice(WRITE_BUSY_NOTE); return; }

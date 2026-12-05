@@ -1,3 +1,4 @@
+import { confirmDialog } from '../ui/kit';
 import { useEffect, useState } from 'react';
 import { formatUserError } from '../errors';
 import { useVault, VaultCorruptError } from '../security/vault';
@@ -105,15 +106,19 @@ export function LockScreen() {
           {busy ? 'Unlocking…' : waitLeft > 0 ? 'Locked out' : 'Unlock'}
         </button>
         <div style={{ fontSize: 12, lineHeight: 1.6, color: 'var(--ink-muted)' }}>
-          The lock encrypts stories and API keys on this device (AES-256-GCM) and hides the app.
+          The lock encrypts your stories and keys on this device and hides the app.
           The passphrase was never sent anywhere and cannot be recovered. Resetting it deletes the story key,
           so sealed worlds on this device stay unreadable until you restore a backup.
         </div>
         <button
           className="btn-quiet"
           style={{ alignSelf: 'flex-start' }}
-          onClick={() => {
-            if (confirm('Forgot your passphrase? This deletes the story key and the encrypted API keys on this device. Sealed worlds on this device become unreadable until you restore a backup. This cannot be undone.')) {
+          onClick={async () => {
+            if (await confirmDialog({
+              title: 'Forgot your passphrase?',
+              body: 'This removes the lock and the keys saved on this device. Locked worlds stay unreadable until you restore a backup. This cannot be undone.',
+              confirmLabel: 'Remove the lock', tone: 'danger'
+            })) {
               clearBackoff();
               vault.reset();
             }

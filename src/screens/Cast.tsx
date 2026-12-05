@@ -344,7 +344,7 @@ export function Cast() {
               <button className="btn-quiet" onClick={() => setCreating(false)}>cancel</button>
             </div>
             <div style={{ fontSize: 12.5, lineHeight: 1.6, color: 'var(--ink-muted)' }}>
-              Describe them in a sentence and the utility model drafts a full sheet you can edit — or start blank.
+              Describe them in a sentence and the AI drafts the rest, or start from a blank page.
             </div>
             <textarea
               rows={2} value={aiDesc} onChange={(e) => setAiDesc(e.target.value)}
@@ -356,7 +356,7 @@ export function Cast() {
                 {aiBusy ? 'Drafting…' : 'Draft with AI'}
               </button>
               <button className="btn-ghost" onClick={() => void addCharacter()}>Start blank</button>
-              {aiBusy && <Spinner label="the utility model is writing the sheet" />}
+              {aiBusy && <Spinner label="Writing them…" />}
             </div>
           </div>
         )}
@@ -422,12 +422,12 @@ export function Cast() {
                     <button
                       className="btn-ghost" style={{ fontSize: 11, padding: '6px 12px' }}
                       disabled={fleshBusy} onClick={() => void fleshOut()}
-                    >{fleshBusy ? 'Working…' : 'Fill in with AI'}</button>
+                    >{fleshBusy ? 'Writing…' : 'Draft it for me'}</button>
                     {undoSnapshot && (
                       <button className="btn-quiet" style={{ fontSize: 11 }} onClick={undoFleshOut}>undo</button>
                     )}
                   </div>
-                  {fleshBusy && <Spinner label="the utility model is fleshing out the sheet" />}
+                  {fleshBusy && <Spinner label="Writing a first draft…" />}
                   {fleshError && <ErrorNote error={fleshError} onDismiss={() => setFleshError('')} />}
                 </div>
                 {world && (
@@ -444,7 +444,7 @@ export function Cast() {
                   <button
                     className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }}
                     onClick={() => void toggleSelfTag()}
-                  >{d.selfTag ? '✓ tagged as me — untag' : 'tag as "this is me"'}</button>
+                  >{d.selfTag ? 'This is me (undo)' : 'This is me'}</button>
                 )}
                 {!d.isPlayer && episode && (
                   <button
@@ -456,7 +456,7 @@ export function Cast() {
                       }),
                       setError
                     )}
-                  >{episode.castIds.includes(d.id) ? '✓ in this chapter — remove' : 'add to this chapter'}</button>
+                  >{episode.castIds.includes(d.id) ? 'In this chapter (remove)' : 'Add to this chapter'}</button>
                 )}
                 {!d.isPlayer && (
                   <button

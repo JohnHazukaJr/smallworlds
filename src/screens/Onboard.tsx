@@ -1,3 +1,4 @@
+import { confirmDialog } from '../ui/kit';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ChangeEvent, type MutableRefObject } from 'react';
 import {
@@ -797,9 +798,11 @@ export function Onboard() {
 
   const discardAndLeave = async () => {
     if (worldId) {
-      const ok = window.confirm(
-        'Discard this unfinished world? It will be deleted. Cancel to keep editing.'
-      );
+      const ok = await confirmDialog({
+        title: 'Discard this world?',
+        body: 'It has not begun yet. Everything in it will be deleted.',
+        confirmLabel: 'Discard', cancelLabel: 'Keep editing', tone: 'danger'
+      });
       if (!ok) return;
       setBusy('Discarding…');
       try {
@@ -1743,7 +1746,7 @@ function CastCard({ c, expanded, world, hasAI, fleshBusy, onToggle, onRemove, on
             onChange={onPatch}
           />
           <button className="btn-quiet" style={{ fontSize: 11, alignSelf: 'flex-start' }} onClick={onToggleSelfTag}>
-            {c.selfTag ? '✓ tagged as me — untag' : 'tag as "this is me"'}
+            {c.selfTag ? 'This is me (undo)' : 'This is me'}
           </button>
           {hasAI && (
             <button className="btn-ghost" style={{ fontSize: 11, padding: '6px 12px', alignSelf: 'flex-start' }} disabled={fleshBusy} onClick={onFlesh}>
