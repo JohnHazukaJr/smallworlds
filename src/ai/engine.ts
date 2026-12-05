@@ -25,7 +25,7 @@ import {
 } from '../worldOps';
 import {
   applyCurrentMoves, cleanCurrents, currentsLiveList, currentsLiveRules, currentsOn, currentsPrompt,
-  currentsSystem, isCurrent, liveCurrents, stanceGuide, timeOfYearLine, withCurrents, type CurrentMoveRow
+  currentsSystem, isCurrent, liveCurrents, stanceGuide, timeOfYearLine, withCurrents
 } from './currents';
 import { AIError, streamChat, isPromptPackRetryError, type ChatMessage } from './client';
 import { contextWindowFor, imageModelFor, proseModelFor, utilityModelFor } from './models';
@@ -59,7 +59,7 @@ import {
 } from './prompts';
 import { opensWithEcho, playerSpokenWords } from './echo';
 import { normalizeLiveMemory } from './liveShape';
-import { objectOr, rowList, textList } from './modelShape';
+import { rowList, textList } from './modelShape';
 import {
   detectHardAddressees,
   sceneReplySpeakerCap,
@@ -84,7 +84,7 @@ import {
 import type { SceneSpeaker } from './sceneReply';
 import { beatsToProse, beatsToTagged, parseBeats, scenePiecesOf, validBeats } from './beatProtocol';
 import {
-  activeMechanics, applyInventoryChanges, checkDirective, inventoryLine, needsReferee, type InventoryChange
+  activeMechanics, applyInventoryChanges, checkDirective, inventoryLine, needsReferee
 } from '../mechanics';
 import { checkFromRuling, ruleMove } from './checks';
 import { hasLooks, mergeLooks } from '../looks';

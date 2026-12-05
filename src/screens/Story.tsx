@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import {
   commitSoftEpisodeWrap, draftColdOpenNarration,
@@ -51,12 +51,13 @@ import { hasWritingModel } from '../ai/models';
 import { useSettings } from '../store/settings';
 import type {
   ChapterIllustration, Character, CheckResult, ComposeMode, Episode, EpisodeGuest,
-  Location, Turn, TurnLength, ActionWeight
+  Location, Turn, TurnLength, ActionWeight,
+  WorldLook, WorldOrnament
 } from '../types';
 import { AppError, classifyError } from '../errors';
 import {
   Chip, ErrorNote, Mono, Sheet, Spinner,
-  bookStageOpen, phoneChrome, sheetsFromBottom, shortStoryChrome, tuckSceneHudOnScroll, useViewport
+  bookStageOpen, phoneChrome, sheetsFromBottom, tuckSceneHudOnScroll, useViewport
 } from '../ui/bits';
 import { BookStage, type BookPiece } from '../ui/BookStage';
 import { placeChapterPictures } from '../ui/chapterPictures';
@@ -64,13 +65,18 @@ import { writingLineText } from '../ui/bookPage';
 import { Face } from '../ui/Face';
 import { attributionRun, isDialogueBlock, lastSpokenBy } from '../ui/attribution';
 import { abortWriteNotice, NOTICE_ADD_MODEL, noticeNavAction } from '../ui/writeNotices';
-import { avatarStyle, speakerInk, MOODS, ACCENT, ACCENT_RGBA } from '../ui/theme';
+import { avatarStyle, speakerInk, MOODS, ACCENT_RGBA } from '../ui/theme';
+import { Button, ChevronDownIcon, JournalIcon, Menu, PlaceIcon, cx } from '../ui/kit';
+import { lookOf, Ornament, ThemeScope } from '../ui/worldLook';
 import {
   characterPortraits, evaluateWorldWriteReady, formatStoryDate,
   buildEpisodePlotTargets, latestEndedEpisode, nextEpisode, pendingPlotTargets, worldCalendar
 } from '../worldOps';
 
 // ---------- prose rendering ----------
+
+/** The open world's look, for the parts of the page that draw with it (drop cap, ornaments). */
+const WorldLookContext = createContext<WorldLook | null>(null);
 
 interface ProseBlock {
   text: string;
@@ -426,12 +432,11 @@ function OpeningNarration({
   caret?: boolean;
 }) {
   const t = text.trimStart();
-  const first = t.charAt(0);
-  const rest = t.slice(1);
-  const drop = first && /^[\p{L}]/u.test(first);
+  const look = useContext(WorldLookContext);
+  const drop = /^[\p{L}]/u.test(t.charAt(0)) && look && look.dropCap !== 'none';
   return (
     <p
-      className="serif"
+      className={cx('serif world-read', drop && `world-dropcap-${look!.dropCap}`)}
       data-book-copy
       style={{
         fontSize: fontPx,
@@ -441,8 +446,7 @@ function OpeningNarration({
         textWrap: 'pretty'
       }}
     >
-      {drop ? <span className="prose-drop">{first}</span> : first}
-      <EmphasizedText text={rest} />
+      <EmphasizedText text={t} />
       {caret && <span className="prose-caret" aria-hidden />}
     </p>
   );
@@ -608,7 +612,7 @@ function ProseBlockBody({
       {face}
       <div style={{
         flex: 1, minWidth: 0,
-        ...(isDialog ? { borderLeft: fromPlayer ? 0 : `1px solid ${accent}55`, borderRight: fromPlayer ? `1px solid ${accent}55` : 0, paddingLeft: fromPlayer ? 0 : 14, paddingRight: fromPlayer ? 14 : 0 } : {})
+        ...(isDialog ? { borderLeft: fromPlayer ? 0 : `1px solid color-mix(in oklab, ${accent} 35%, transparent)`, borderRight: fromPlayer ? `1px solid color-mix(in oklab, ${accent} 35%, transparent)` : 0, paddingLeft: fromPlayer ? 0 : 14, paddingRight: fromPlayer ? 14 : 0 } : {})
       }}>
         {isDialog && b.speaker && (
           <div style={{
@@ -909,7 +913,6 @@ export function Story() {
   const phone = phoneChrome(band);
   /** Phone width (and a Fold's cover screen): the composer stacks instead of squeezing. */
   const compactComposer = band === 'compact';
-  const short = shortStoryChrome(band, height);
   const sheetBottom = sheetsFromBottom(band);
   const narrow = phone;
   const { currentWorldId, layout, setLayout, mood, setMood, go, display, goLocations: openLocations, goCast: openCast, closeWorld } = useApp(useShallow((s) => ({
@@ -1070,7 +1073,6 @@ export function Story() {
   const [worldEditOpen, setWorldEditOpen] = useState(false);
   const [dateOpen, setDateOpen] = useState(false);
   const [displayOpen, setDisplayOpen] = useState(false);
-  const [moreSheet, setMoreSheet] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [hudTucked, setHudTucked] = useState(false);
@@ -2046,10 +2048,14 @@ export function Story() {
     ? `${episode.id}\n${fontPx}\n${turnWindow}\n${writing ?? ''}\n${editing?.id ?? ''}\n${chapters.flatMap((chapter) => (chapter.illustrations ?? []).map((picture) => picture.id)).join(',')}\n${manuscript.map((entry) => `${entry.turn.id}:${entry.turn.text.length}`).join('|')}`
     : '';
 
+  const look = lookOf(world);
   return (
-    <div
+    <WorldLookContext.Provider value={look}>
+    <ThemeScope
       key="story-shell"
-      className={readMode ? 'read-mode' : undefined}
+      look={look}
+      placeHue={activeLocation?.hue}
+      className={cx('story-world', readMode && 'read-mode')}
       style={{
       position: 'relative',
       flex: 1,
@@ -2066,101 +2072,66 @@ export function Story() {
     }}>
       {/* The frame is paper. Mood is a stain on the page, not a room. */}
 
-      {/* header — thin strip in Read mode */}
-      {readMode ? (
-        <div
-          className={`scene-hud glass-clear${hudTucked && !composerOpen ? ' tucked' : ''}`}
-          onMouseEnter={() => setHudTucked(false)}
-          style={{
-          position: 'relative', zIndex: 5, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          gap: 12,
-          paddingTop: narrow ? 'calc(10px + env(safe-area-inset-top))' : 11,
-          paddingBottom: narrow ? 10 : 11,
-          paddingLeft: narrow ? 14 : 22,
-          paddingRight: narrow ? 14 : 22
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
-            <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-              <div className="serif" style={{ fontSize: 13, fontStyle: 'italic', color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {world.title}{locLabel ? ` · ${locLabel}` : ''}
-              </div>
+      {/* Header: the world's title, where and when, and the few things you do from here. */}
+      <header
+        className={cx(
+          'relative z-10 shrink-0 flex items-center justify-between gap-3 border-b border-line',
+          readMode ? 'scene-hud bg-transparent' : 'bg-canvas',
+          readMode && hudTucked && !composerOpen && 'tucked',
+          narrow ? 'px-4 pb-2 story-header-safe' : 'px-6 py-3'
+        )}
+        onMouseEnter={readMode ? () => setHudTucked(false) : undefined}
+      >
+        <div className="flex flex-col min-w-0 gap-0.5">
+          <div className={cx('world-display truncate text-fg', readMode ? 'text-base' : 'text-lg')}>{world.title}</div>
+          {!readMode && (
+            <div className="text-xs text-fg-muted truncate">
+              Chapter {episode.number}{locLabel ? ` · ${locLabel}` : ''}{sceneDate ? ' · ' : ''}
+              <StoryDateButton date={sceneDate} onEdit={() => setDateOpen(true)} />
             </div>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-            <button className="btn-quiet" style={{ padding: '7px 12px', fontSize: 12 }}
-              onClick={() => { setComposerOpen((o) => !o); setHudTucked(false); }}>
-              {composerOpen ? 'Hide' : 'Write'}
-            </button>
-            <button className="btn-quiet" style={{ padding: '7px 12px', fontSize: 12 }}
-              onClick={() => { setJournalOpen(true); setHudTucked(false); }}>
-              Journal
-            </button>
-            <button className="btn-quiet" style={{ padding: '7px 12px', fontSize: 12 }}
-              onClick={() => { setWorldEditOpen(true); setHudTucked(false); }}>
-              Edit world
-            </button>
-            {short ? (
-              <button className="btn-quiet" style={{ padding: '7px 12px', fontSize: 12 }}
-                onClick={() => setMoreSheet(true)}>More</button>
-            ) : (
-              <>
-                <button className="btn-quiet" style={{ padding: '7px 12px', fontSize: 12 }}
-                  disabled={wrapBusy} onClick={() => void skipWrapAndEnd()}>End chapter</button>
-                <button className="btn-quiet" style={{ padding: '7px 12px', fontSize: 12 }}
-                  onClick={() => setLayout('write')}>Exit read</button>
-              </>
-            )}
-          </div>
+          )}
         </div>
-      ) : (
-        <div style={{
-          position: 'relative', zIndex: 2, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          gap: 14,
-          paddingTop: narrow ? 'calc(11px + env(safe-area-inset-top))' : 13,
-          paddingBottom: narrow ? 11 : 13,
-          paddingLeft: narrow ? 14 : 24,
-          paddingRight: narrow ? 14 : 24,
-          borderBottom: '1px solid var(--rule)',
-          flexWrap: 'wrap'
-        }}
-        className="glass-clear">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 13, minWidth: 0 }}>
-            <div style={{
-              width: 3, height: 28, borderRadius: 1, flexShrink: 0,
-              background: ACCENT, opacity: 0.9
-            }} />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-              <div className="serif" style={{ fontSize: 16, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{world.title}</div>
-              <div className="label" style={{ fontSize: 11 }}>
-                Chapter {episode.number}{locLabel ? ` · ${locLabel}` : ''} ·{' '}
-                <StoryDateButton date={sceneDate} onEdit={() => setDateOpen(true)} />
-              </div>
-            </div>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', borderBottom: '1px solid var(--rule)' }}>
+        <div className="flex items-center gap-1 shrink-0">
+          {readMode ? (
+            <Button variant="quiet" size="sm" onClick={() => { setComposerOpen((o) => !o); setHudTucked(false); }}>
+              {composerOpen ? 'Hide' : 'Write'}
+            </Button>
+          ) : !narrow && (
+            <div role="group" aria-label="Layout" className="flex rounded-md border border-line p-0.5 mr-1">
               {([['write', 'Write'], ['read', 'Read']] as const).map(([id, label]) => (
-                <button key={id} aria-pressed={layout === id} onClick={() => setLayout(id as StoryLayout)} style={{
-                  border: 0, background: 'transparent',
-                  color: 'inherit', opacity: layout === id ? 1 : 0.5, padding: '7px 12px',
-                  fontSize: 12, fontWeight: layout === id ? 600 : 500, cursor: 'pointer', minHeight: 36,
-                  boxShadow: layout === id ? 'inset 0 -2px 0 var(--accent)' : 'none'
-                }}>{label}</button>
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={layout === id}
+                  onClick={() => setLayout(id as StoryLayout)}
+                  className={cx(
+                    'ui-control h-7 px-3 rounded-sm border-0 text-xs cursor-pointer transition-colors duration-150',
+                    layout === id ? 'bg-surface-2 text-fg font-medium' : 'bg-transparent text-fg-muted hover:text-fg'
+                  )}
+                >
+                  {label}
+                </button>
               ))}
             </div>
-            {!short && (
-              <button className="btn-ghost" style={{ padding: '7px 12px', fontSize: 11, minHeight: 36 }} disabled={wrapBusy} onClick={() => void skipWrapAndEnd()}>End chapter</button>
-            )}
-            <button className="btn-ghost" style={{ padding: '8px 14px' }} onClick={() => setJournalOpen(true)}>Journal</button>
-            <button className="btn-ghost" style={{ padding: '8px 14px' }} onClick={() => setWorldEditOpen(true)}>Edit world</button>
-            {short ? (
-              <button className="btn-ghost" style={{ padding: '7px 12px', fontSize: 11, minHeight: 36 }} onClick={() => setMoreSheet(true)}>More</button>
-            ) : (
-              <button className="btn-ghost" style={{ padding: '8px 14px' }} onClick={() => setDisplayOpen(true)}>Display</button>
-            )}
-          </div>
+          )}
+          <Button variant="quiet" size="sm" icon={<JournalIcon size={16} />} onClick={() => { setJournalOpen(true); setHudTucked(false); }}>
+            {narrow ? null : 'Journal'}
+            {narrow && <span className="sr-only">Journal</span>}
+          </Button>
+          <Menu
+            label="More"
+            items={[
+              ...(narrow && !readMode ? [{ label: 'Read mode', onSelect: () => setLayout('read') }] : []),
+              ...(readMode ? [{ label: 'Leave read mode', onSelect: () => setLayout('write') }] : []),
+              { label: 'Edit world', onSelect: () => { setWorldEditOpen(true); setHudTucked(false); } },
+              { label: 'Text and layout', onSelect: () => setDisplayOpen(true) },
+              { label: 'Characters', separated: true, onSelect: () => go('cast') },
+              { label: 'Places', onSelect: () => goLocations() },
+              { label: 'End chapter', separated: true, disabled: wrapBusy, onSelect: () => void skipWrapAndEnd() }
+            ]}
+          />
         </div>
-      )}
+      </header>
 
       {/* body — the manuscript column, or a book on the open Fold */}
       <div
@@ -2206,14 +2177,12 @@ export function Story() {
         <section ref={scrollRef} style={{ overflow: 'auto', minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
 
           <div
-            className="page-plane"
+            className="page-plane world-sheet"
             style={{
               position: 'relative',
               maxWidth: '40rem',
-              margin: readMode ? '12px auto 28px' : '12px auto 18px',
+              margin: readMode ? '24px auto 40px' : '24px auto 24px',
               width: 'calc(100% - 32px)',
-              background: 'var(--page)',
-              border: '1px solid var(--rule)',
               padding: narrow
                 ? (readMode ? '28px 22px 48px' : '22px 18px 40px')
                 : (readMode ? '44px 48px 80px' : '36px 44px 68px')
@@ -2229,38 +2198,13 @@ export function Story() {
                   }} />
                 )}
                 <div style={{ minWidth: 0, flex: 1 }}>
-              {turns.length === 0 ? (
-                <>
-                  <div className="serif" style={{
-                    fontSize: 11,
-                    letterSpacing: '0.18em',
-                    textTransform: 'uppercase',
-                    color: 'var(--ink-muted)',
-                    fontWeight: 500
-                  }}>
-                    Chapter {numberWord(episode.number)}
-                  </div>
-                  <div className="serif" style={{
-                    fontSize: narrow ? 26 : 32,
-                    fontWeight: 400,
-                    lineHeight: 1.2,
-                    margin: '12px 0 0',
-                    color: 'var(--ink-heading)'
-                  }}>
-                    {episode.title.trim() || activeLocation?.name || episode.location || 'Untitled chapter'}
-                  </div>
-                  <StoryDateButton date={sceneDate} opening onEdit={() => setDateOpen(true)} />
-                </>
-              ) : (
-                <div className="serif" style={{
-                  fontSize: 13, letterSpacing: '0.14em', textTransform: 'uppercase', lineHeight: 1.45,
-                  color: 'var(--ink-muted)'
-                }}>
-                  {episode.title.trim() || activeLocation?.name || episode.location}
-                  {sceneDate ? ' · ' : ''}
-                  <StoryDateButton date={sceneDate} onEdit={() => setDateOpen(true)} />
-                </div>
-              )}
+              <ChapterOpener
+                number={episode.number}
+                title={episode.title.trim() || activeLocation?.name || episode.location || 'Untitled chapter'}
+                ornament={look.ornament}
+                date={<StoryDateButton date={sceneDate} opening onEdit={() => setDateOpen(true)} />}
+                large={turns.length === 0}
+              />
                 </div>
               </div>
               <div style={{ position: 'relative', marginTop: 10, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -2272,11 +2216,11 @@ export function Story() {
                   onClick={() => setPlaceMenuOpen((open) => !open)}
                   style={{ fontSize: 12, padding: '4px 8px', display: 'inline-flex', gap: 6, alignItems: 'center' }}
                 >
-                  <span aria-hidden>⌖</span>
+                  <PlaceIcon size={15} />
                   {activeLocation
                     ? `${activeLocation.name.trim() || 'Unnamed place'}${placeWhereLine(activeLocation, locations) ? ` · ${placeWhereLine(activeLocation, locations)}` : ''}`
                     : 'Choose where this happens'}
-                  <span aria-hidden style={{ fontSize: 9 }}>▾</span>
+                  <ChevronDownIcon size={14} />
                 </button>
                 {sceneMove && sceneMove.toId === episode.locationId && (
                   <span style={{ fontSize: 12, color: 'var(--ink-muted)', display: 'inline-flex', gap: 8, alignItems: 'center' }}>
@@ -2349,12 +2293,7 @@ export function Story() {
 
             {openingNote && turns.length === 0 && (
               <div style={{ marginBottom: 32 }}>
-                <div className="serif" style={{
-                  fontSize: 11, letterSpacing: '0.16em', textTransform: 'uppercase',
-                  color: 'var(--ink-muted)', marginBottom: 10
-                }}>
-                  Previously
-                </div>
+                <div className="text-sm font-medium text-fg-muted mb-2">Previously</div>
                 <p className="serif" style={{
                   fontSize: fontPx, lineHeight: 1.82, margin: 0, fontStyle: 'italic',
                   color: 'var(--paper)', textWrap: 'pretty'
@@ -2479,20 +2418,7 @@ export function Story() {
                 return (
                   <div key={turn.id} data-turn-id={turn.id}>
                     {showBreak && (
-                      <div style={{ margin: '2.6em 0 1.4em', textAlign: 'center' }}>
-                        <div className="serif" style={{
-                          fontSize: 11, letterSpacing: '0.2em', textTransform: 'uppercase',
-                          color: 'var(--ink-muted)'
-                        }}>
-                          Chapter {chapter.number}
-                        </div>
-                        <div style={{ width: 48, height: 1, margin: '10px auto 0', background: 'var(--rule)' }} />
-                        <div className="serif" style={{
-                          fontSize: narrow ? 22 : 26, fontWeight: 400, marginTop: 10, color: 'var(--ink-heading)'
-                        }}>
-                          {chapterTitle}
-                        </div>
-                      </div>
+                      <ChapterHeading number={chapter.number} title={chapterTitle} ornament={look.ornament} />
                     )}
                     {(picturePlacement.before.get(turn.id) ?? []).map((picture) => (
                       <ChapterFigure key={picture.id} picture={picture} />
@@ -2935,46 +2861,6 @@ export function Story() {
       )}
 
       {/* narrow overflow: the rest of the binding */}
-      <Sheet open={moreSheet} onClose={() => setMoreSheet(false)} narrow={sheetBottom}
-        footer={
-          <button className="btn-primary" style={{ width: '100%', minHeight: 44 }} onClick={() => setMoreSheet(false)}>Done</button>
-        }
-      >
-        <div className="serif" style={{ fontWeight: 300, fontSize: 24, color: 'var(--ink-heading)' }}>More</div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {(readMode || short) && (
-            <>
-              <button className="btn-ghost" style={{ minHeight: 44, textAlign: 'left' }} disabled={wrapBusy} onClick={() => { setMoreSheet(false); void skipWrapAndEnd(); }}>
-                End chapter
-              </button>
-              {readMode && (
-                <button className="btn-ghost" style={{ minHeight: 44, textAlign: 'left' }} onClick={() => { setMoreSheet(false); setLayout('write'); }}>
-                  Exit read
-                </button>
-              )}
-            </>
-          )}
-          <button className="btn-ghost" style={{ minHeight: 44, textAlign: 'left' }} onClick={() => { setMoreSheet(false); setDisplayOpen(true); }}>
-            Display
-          </button>
-          <button className="btn-ghost" style={{ minHeight: 44, textAlign: 'left' }} onClick={() => { setMoreSheet(false); setJournalOpen(true); }}>
-            Journal
-          </button>
-          <button className="btn-ghost" style={{ minHeight: 44, textAlign: 'left' }} onClick={() => { setMoreSheet(false); setWorldEditOpen(true); }}>
-            Edit world
-          </button>
-          <button className="btn-ghost" style={{ minHeight: 44, textAlign: 'left' }} onClick={() => { setMoreSheet(false); go('cast'); }}>
-            Characters
-          </button>
-          <button className="btn-ghost" style={{ minHeight: 44, textAlign: 'left' }} onClick={() => { setMoreSheet(false); goLocations(); }}>
-            Places
-          </button>
-          <button className="btn-ghost" style={{ minHeight: 44, textAlign: 'left' }} onClick={() => { setMoreSheet(false); go('profile'); }}>
-            Profile
-          </button>
-        </div>
-      </Sheet>
-
       <Sheet open={dateOpen} onClose={() => setDateOpen(false)} narrow={sheetBottom} width={420}
         footer={
           <button className="btn-primary" style={{ width: '100%', minHeight: 44 }} onClick={() => setDateOpen(false)}>Done</button>
@@ -3010,7 +2896,8 @@ export function Story() {
       <DisplaySheet
         open={displayOpen} onClose={() => setDisplayOpen(false)} narrow={sheetBottom}
       />
-    </div>
+    </ThemeScope>
+    </WorldLookContext.Provider>
   );
 }
 
@@ -3226,6 +3113,31 @@ function TurnRow({
 }
 
 /** The place's mood laid over the sheet: a flat wash plus that climate's edge stain. */
+/** The top of a chapter: the world's ornament, the chapter, its title in the world's face. */
+function ChapterOpener({
+  number, title, ornament, date, large
+}: { number: number; title: string; ornament: WorldOrnament; date: ReactNode; large: boolean }) {
+  return (
+    <div className={cx('flex flex-col items-center text-center', large ? 'gap-3 pt-2 pb-2' : 'gap-2')}>
+      <div className="world-ornament"><Ornament kind={ornament} width={large ? 128 : 96} /></div>
+      <div className="text-xs font-medium text-fg-muted">Chapter {numberWord(number)}</div>
+      <h2 className={cx('world-display m-0 font-normal text-fg', large ? 'text-2xl' : 'text-xl')}>{title}</h2>
+      <div className="text-sm text-fg-muted">{date}</div>
+    </div>
+  );
+}
+
+/** Where one chapter ends and the next begins, inside the manuscript. */
+function ChapterHeading({ number, title, ornament }: { number: number; title: string; ornament: WorldOrnament }) {
+  return (
+    <div className="flex flex-col items-center text-center gap-2 mt-12 mb-8">
+      <div className="world-ornament"><Ornament kind={ornament} width={96} /></div>
+      <div className="text-xs font-medium text-fg-muted">Chapter {numberWord(number)}</div>
+      <h2 className="world-display m-0 text-xl font-normal text-fg">{title}</h2>
+    </div>
+  );
+}
+
 function PageStain({ mood }: { mood: MoodId }) {
   return (
     <div

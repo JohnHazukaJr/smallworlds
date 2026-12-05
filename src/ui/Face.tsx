@@ -1,3 +1,4 @@
+import { faceFill, hueRim } from './theme';
 import type { CSSProperties } from 'react';
 
 /** Width as a fraction of height for a 3:4 photographic plate. */
@@ -8,9 +9,7 @@ export function facePlateSize(height: number, hasPhoto: boolean): { width: numbe
   return { width: Math.max(22, Math.round(height * FACE_PLATE_RATIO)), height };
 }
 
-function hueRim(hue: number, alpha: number): string {
-  return `oklch(0.42 0.08 ${hue} / ${alpha})`;
-}
+
 
 /** Story face — 3:4 plate when a photo exists, circular hue+initial otherwise. Size is height. */
 export function faceStyle(opts: {
@@ -27,11 +26,11 @@ export function faceStyle(opts: {
     height,
     borderRadius: photo ? 2 : '50%',
     flexShrink: 0,
-    border: `1px solid ${photo ? hueRim(hue, 0.35) : 'rgba(0,0,0,0.18)'}`,
+    border: `1px solid ${photo ? hueRim(hue, 0.35) : 'var(--color-line-strong)'}`,
     boxShadow: 'none',
     background: photo
       ? `center / cover no-repeat url(${JSON.stringify(photo)})`
-      : `radial-gradient(circle at 32% 28%, oklch(0.93 0.03 ${hue}), oklch(0.84 0.045 ${hue}) 72%)`,
+      : faceFill(hue),
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',

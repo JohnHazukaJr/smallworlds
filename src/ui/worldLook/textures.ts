@@ -1,6 +1,8 @@
 import type { WorldTexture } from '../../types';
 
 /**
+ * Note: stroke-opacity on a child path replaces the group's value; it does not multiply.
+ *
  * Surface textures as tiny SVG data URIs: no image files, a few hundred bytes each. Drawn in
  * black on light pages and white on dark ones, faint enough that text never fights them.
  */
@@ -15,30 +17,30 @@ export function textureImage(texture: WorldTexture, dark: boolean): string {
     case 'grain':
       return svg(
         `<filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/>` +
-        `<feColorMatrix values='0 0 0 0 ${dark ? 1 : 0} 0 0 0 0 ${dark ? 1 : 0} 0 0 0 0 ${dark ? 1 : 0} 0 0 0 ${dark ? 0.05 : 0.06} 0'/></filter>` +
+        `<feColorMatrix values='0 0 0 0 ${dark ? 1 : 0} 0 0 0 0 ${dark ? 1 : 0} 0 0 0 0 ${dark ? 1 : 0} 0 0 0 ${dark ? 0.035 : 0.06} 0'/></filter>` +
         `<rect width='100%' height='100%' filter='url(#n)'/>`
       );
     case 'vellum':
       return svg(
         `<filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.012' numOctaves='3' stitchTiles='stitch'/>` +
-        `<feColorMatrix values='0 0 0 0 ${dark ? 1 : 0} 0 0 0 0 ${dark ? 1 : 0} 0 0 0 0 ${dark ? 1 : 0} 0 0 0 ${dark ? 0.06 : 0.07} 0'/></filter>` +
+        `<feColorMatrix values='0 0 0 0 ${dark ? 1 : 0} 0 0 0 0 ${dark ? 1 : 0} 0 0 0 0 ${dark ? 1 : 0} 0 0 0 ${dark ? 0.04 : 0.07} 0'/></filter>` +
         `<rect width='100%' height='100%' filter='url(#n)'/>`, 320
       );
     case 'linen':
       return svg(
-        `<g stroke='${ink}' stroke-opacity='${dark ? 0.03 : 0.022}' stroke-width='1'>` +
-        Array.from({ length: 40 }, (_, i) => `<path d='M0 ${i * 4 + (i % 3) * 0.7 + 0.5}H160'/><path d='M${i * 4 + (i % 2) * 0.9 + 0.5} 0V160' stroke-opacity='0.6'/>`).join('') +
+        `<g stroke='${ink}' stroke-opacity='${dark ? 0.012 : 0.022}' stroke-width='1'>` +
+        Array.from({ length: 40 }, (_, i) => `<path d='M0 ${i * 4 + (i % 3) * 0.7 + 0.5}H160'/><path d='M${i * 4 + (i % 2) * 0.9 + 0.5} 0V160' stroke-opacity='${dark ? 0.007 : 0.013}'/>`).join('') +
         `</g>`
       );
     case 'laid':
       return svg(
-        `<g stroke='${ink}' stroke-opacity='${dark ? 0.035 : 0.03}'>` +
+        `<g stroke='${ink}' stroke-opacity='${dark ? 0.014 : 0.03}'>` +
         Array.from({ length: 40 }, (_, i) => `<path d='M0 ${i * 4 + 0.5}H160' stroke-width='0.6'/>`).join('') +
-        `<path d='M40.5 0V160M120.5 0V160' stroke-width='1'/></g>`
+        `<path d='M40.5 0V160M120.5 0V160' stroke-width='0.7' stroke-opacity='${dark ? 0.008 : 0.016}'/></g>`
       );
     case 'weave':
       return svg(
-        `<g fill='${ink}' fill-opacity='${dark ? 0.025 : 0.02}'>` +
+        `<g fill='${ink}' fill-opacity='${dark ? 0.012 : 0.02}'>` +
         Array.from({ length: 10 }, (_, y) => Array.from({ length: 10 }, (_, x) =>
           (x + y) % 2 ? `<rect x='${x * 16}' y='${y * 16}' width='16' height='8'/>` : `<rect x='${x * 16}' y='${y * 16 + 8}' width='8' height='8'/>`
         ).join('')).join('') +

@@ -26,14 +26,14 @@ export const ACCENT_RGBA = {
  * hex: callers append a hex alpha to it.
  */
 export const MOODS: Record<MoodId, { label: string; tint: string; text: string; accent: string; prose: string }> = {
-  ember: { label: 'Ember', tint: 'rgba(160,90,40,0.06)',  text: '#1a1a1a', accent: '#7a5a3e', prose: '#1a1a1a' },
-  ash:   { label: 'Ash',   tint: 'rgba(80,90,100,0.05)',  text: '#1a1a1a', accent: '#5b6470', prose: '#1a1a1a' },
-  frost: { label: 'Frost', tint: 'rgba(70,110,130,0.06)', text: '#1a1a1a', accent: '#4d6b78', prose: '#1a1a1a' },
-  rot:   { label: 'Rot',   tint: 'rgba(70,100,60,0.06)',  text: '#1a1a1a', accent: '#56684a', prose: '#1a1a1a' },
-  dusk:  { label: 'Dusk',  tint: 'rgba(90,70,110,0.06)',  text: '#1a1a1a', accent: '#64587a', prose: '#1a1a1a' },
-  bloom: { label: 'Bloom', tint: 'rgba(110,120,50,0.06)', text: '#1a1a1a', accent: '#6b6c3e', prose: '#1a1a1a' },
-  storm: { label: 'Storm', tint: 'rgba(50,70,100,0.07)',  text: '#1a1a1a', accent: '#4b5a72', prose: '#1a1a1a' },
-  brine: { label: 'Brine', tint: 'rgba(40,110,100,0.06)', text: '#1a1a1a', accent: '#3f6b66', prose: '#1a1a1a' }
+  ember: { label: 'Ember', tint: 'rgba(160,90,40,0.06)',  text: 'var(--color-fg)', accent: 'var(--color-accent)', prose: 'var(--color-fg)' },
+  ash:   { label: 'Ash',   tint: 'rgba(80,90,100,0.05)',  text: 'var(--color-fg)', accent: 'var(--color-accent)', prose: 'var(--color-fg)' },
+  frost: { label: 'Frost', tint: 'rgba(70,110,130,0.06)', text: 'var(--color-fg)', accent: 'var(--color-accent)', prose: 'var(--color-fg)' },
+  rot:   { label: 'Rot',   tint: 'rgba(70,100,60,0.06)',  text: 'var(--color-fg)', accent: 'var(--color-accent)', prose: 'var(--color-fg)' },
+  dusk:  { label: 'Dusk',  tint: 'rgba(90,70,110,0.06)',  text: 'var(--color-fg)', accent: 'var(--color-accent)', prose: 'var(--color-fg)' },
+  bloom: { label: 'Bloom', tint: 'rgba(110,120,50,0.06)', text: 'var(--color-fg)', accent: 'var(--color-accent)', prose: 'var(--color-fg)' },
+  storm: { label: 'Storm', tint: 'rgba(50,70,100,0.07)',  text: 'var(--color-fg)', accent: 'var(--color-accent)', prose: 'var(--color-fg)' },
+  brine: { label: 'Brine', tint: 'rgba(40,110,100,0.06)', text: 'var(--color-fg)', accent: 'var(--color-accent)', prose: 'var(--color-fg)' }
 };
 
 export const STRIPE = (a: string, b: string) =>
@@ -64,8 +64,12 @@ export const GAP_EFFECTS = [
 ];
 
 /** A speaker's name in the ink of their hue, dark enough to read on paper. */
+/**
+ * A speaker's name color: deep on a light page, pale on a dark one. light-dark() follows the
+ * page's color scheme, which a world scope sets, so a night world reads right in either theme.
+ */
 export function speakerInk(hue: number): string {
-  return `oklch(0.4 0.09 ${hue})`;
+  return `light-dark(oklch(0.42 0.1 ${hue}), oklch(0.82 0.08 ${hue}))`;
 }
 
 /** Placeholder plate in the person's or place's own hue, so no two look the same. */
@@ -75,8 +79,8 @@ export function avatarStyle(hue: number, size: number, ring?: string): CSSProper
     height: size,
     borderRadius: 2,
     flexShrink: 0,
-    border: `1px solid ${ring || 'rgba(0,0,0,0.15)'}`,
-    background: `linear-gradient(160deg, oklch(0.8 0.05 ${hue}), oklch(0.92 0.025 ${hue}))`,
+    border: `1px solid ${ring || 'var(--color-line-strong)'}`,
+    background: `linear-gradient(160deg, light-dark(oklch(0.8 0.05 ${hue}), oklch(0.42 0.05 ${hue})), light-dark(oklch(0.92 0.025 ${hue}), oklch(0.3 0.03 ${hue})))`,
     boxShadow: 'none'
   };
 }
@@ -92,4 +96,14 @@ export function plateStyle(_hue: number, height: number | string): CSSProperties
     padding: 12,
     background: '#f4f4f5'
   };
+}
+
+/** A portrait's rim, tinted by the person's hue. */
+export function hueRim(hue: number, alpha: number): string {
+  return `light-dark(oklch(0.42 0.08 ${hue} / ${alpha}), oklch(0.75 0.08 ${hue} / ${alpha}))`;
+}
+
+/** The disc behind a person's initial when there is no portrait, for either theme. */
+export function faceFill(hue: number): string {
+  return `radial-gradient(circle at 32% 28%, light-dark(oklch(0.93 0.03 ${hue}), oklch(0.42 0.05 ${hue})), light-dark(oklch(0.84 0.045 ${hue}), oklch(0.3 0.04 ${hue})) 72%)`;
 }

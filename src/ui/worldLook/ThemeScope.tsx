@@ -45,7 +45,26 @@ const FULL: Record<string, string> = {
   '--color-on-accent': 'var(--w-on-accent)',
   '--color-focus': 'var(--w-accent)',
   '--font-read': 'var(--w-font-read)',
-  '--font-display': 'var(--w-font-display)'
+  '--font-display': 'var(--w-font-display)',
+  // The deprecated names resolve where they are defined (the root), so a scope must redefine
+  // them too, or screens still on the old names would keep the app's colors inside a world.
+  '--ink': 'var(--w-bg)',
+  '--ink-warm': 'var(--w-bg)',
+  '--desk': 'var(--w-bg)',
+  '--paper': 'var(--w-fg)',
+  '--paper-muted': 'var(--w-muted)',
+  '--page': 'var(--w-surface)',
+  '--page-ink': 'var(--w-fg)',
+  '--ink-heading': 'var(--w-fg)',
+  '--ink-muted': 'var(--w-muted)',
+  '--rule': 'var(--w-line)',
+  '--glass-rim': 'var(--w-line)',
+  '--glass-bg': 'var(--w-surface)',
+  '--accent': 'var(--w-accent)',
+  '--accent-strong': 'var(--w-accent)',
+  '--accent-ink': 'var(--w-on-accent)',
+  '--seed': 'var(--w-accent)',
+  '--focus': 'var(--w-accent)'
 };
 
 /** Only the accent and the display face: for editors, which stay calm but belong to the world. */
@@ -54,7 +73,11 @@ const ACCENT: Record<string, string> = {
   '--color-accent-strong': 'var(--w-accent)',
   '--color-on-accent': 'var(--w-on-accent)',
   '--color-focus': 'var(--w-accent)',
-  '--font-display': 'var(--w-font-display)'
+  '--font-display': 'var(--w-font-display)',
+  '--accent': 'var(--w-accent)',
+  '--accent-strong': 'var(--w-accent)',
+  '--accent-ink': 'var(--w-on-accent)',
+  '--focus': 'var(--w-accent)'
 };
 
 /**
@@ -82,7 +105,10 @@ export function ThemeScope({
   }, [look.type]);
 
   const vars = useMemo(() => {
-    const base = lookVars(look, colorMode, placeHue);
+    // An accent-only scope sits on the app's own page, so its accent is fitted to plain paper
+    // in the current theme; a night world's pale accent would vanish on a light screen.
+    const fitted = mode === 'accent' ? { ...look, palette: { ...look.palette, ground: 'paper' as const } } : look;
+    const base = lookVars(fitted, colorMode, placeHue);
     // Until the world's faces arrive, its text sets in Spectral instead of a fallback serif.
     // (Literal values: in full mode --font-read points at --w-font-read, so a var() would loop.)
     if (!ready) {

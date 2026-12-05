@@ -168,9 +168,9 @@
     "arbitrary": 0
   },
   "src/screens/Story.tsx": {
-    "inline": 230,
+    "inline": 185,
     "colors": 1,
-    "fontSize": 113,
+    "fontSize": 93,
     "arbitrary": 0
   },
   "src/ui/bits.tsx": {
@@ -187,7 +187,7 @@
   },
   "src/ui/Face.tsx": {
     "inline": 2,
-    "colors": 4,
+    "colors": 0,
     "fontSize": 1,
     "arbitrary": 0
   },

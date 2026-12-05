@@ -1,6 +1,6 @@
 import type { Character, Location, ProviderConfig, World } from '../types';
 import { PORTRAIT_JPEG_QUALITY, PORTRAIT_MAX_PX } from '../ui/image';
-import { characterPortraits, faceRefFor } from '../worldOps';
+import { faceRefFor } from '../worldOps';
 import { AIError, providerTagFor } from './client';
 import { allLooksText } from '../looks';
 import { readAge } from './ageRead';
