@@ -1,0 +1,16 @@
+/*
+ * The stylesheet, in cascade layers so each kind of rule wins only where it should:
+ *   theme      Tailwind's variables (overridden by tokens.css)
+ *   base       tokens, dark mode, element defaults
+ *   legacy     the hand-written stylesheet the screens grew up on, until they move to the kit
+ *   components the kit's few shared classes
+ *   utilities  Tailwind utilities: last, so a utility on an element always wins
+ * Tailwind's preflight reset is left out on purpose: the screens were built without it.
+ */
+@layer theme, base, legacy, components, utilities;
+
+@import 'tailwindcss/theme.css' layer(theme);
+@import './ui/tokens.css';
+@import './global.css' layer(legacy);
+@import './ui/components.css' layer(components);
+@import 'tailwindcss/utilities.css' layer(utilities);

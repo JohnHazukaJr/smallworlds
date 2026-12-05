@@ -30,7 +30,11 @@ export interface DisplayPrefs {
   scrollBackdrop: ScrollBackdrop;
   /** When true, generating a scene photo switches the scroll to Auto so it shows. */
   aiSetsScrollBg: boolean;
+  /** Light, dark, or follow the device. Light until every screen is on the tokens. */
+  appearance: Appearance;
 }
+
+export type Appearance = 'system' | 'light' | 'dark';
 
 export const AVATAR_MIN = 56;
 export const AVATAR_MAX = 144;
@@ -60,7 +64,8 @@ export const DEFAULT_DISPLAY: DisplayPrefs = {
   imageDim: 22,
   imageBlur: 0,
   scrollBackdrop: 'auto',
-  aiSetsScrollBg: true
+  aiSetsScrollBg: true,
+  appearance: 'light'
 };
 
 /** Plate height for every speaker. The chosen size is the height on every screen. */

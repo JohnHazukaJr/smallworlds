@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './fonts.css';
-import './global.css';
+import './styles.css';
 import App from './App';
 import { requestPersistentStorage } from './storage/quota';
 

@@ -1,0 +1,48 @@
+/*
+ * The few kit styles that are not utilities: things a utility can't express cleanly.
+ * Everything else in the kit is token utilities on the component itself (src/ui/kit).
+ */
+
+/* One focus ring everywhere, keyboard only. */
+:where(button, a, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* Native dialog used by ConfirmDialog. */
+dialog.ui-dialog {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-fg);
+  box-shadow: var(--shadow-lg);
+  padding: 0;
+  width: min(28rem, calc(100vw - 32px));
+}
+dialog.ui-dialog::backdrop {
+  background: var(--color-overlay);
+}
+dialog.ui-dialog[open] {
+  animation: wr-fade var(--dur-2) var(--ease-out) both;
+}
+
+/* Skeleton shimmer. Still under reduced motion. */
+@keyframes ui-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+.ui-skeleton {
+  background: linear-gradient(90deg, var(--color-surface-2) 25%, var(--color-surface-3) 50%, var(--color-surface-2) 75%);
+  background-size: 200% 100%;
+  animation: ui-shimmer 1.6s linear infinite;
+  border-radius: var(--radius-sm);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-skeleton { animation: none; }
+}
+
+/* Touch screens get 44px targets on every kit control. */
+@media (pointer: coarse) {
+  .ui-control { min-height: 44px; }
+  .ui-icon-btn { min-width: 44px; min-height: 44px; }
+}

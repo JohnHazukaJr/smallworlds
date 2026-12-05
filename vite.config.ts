@@ -1,5 +1,6 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 // Locks script execution to the app's own bundle so injected markup can't run code.
@@ -45,6 +46,7 @@ export default defineConfig({
   ...(frozen ? { server: { watch: null, hmr: false }, optimizeDeps: { entries: ['index.html', 'src/eval/*.ts'] } } : {}),
   plugins: [
     injectCsp(),
+    tailwindcss(),
     react(),
     VitePWA({
       registerType: 'autoUpdate',

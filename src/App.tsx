@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Rail, TabBar } from './components/Nav';
 import { LockScreen } from './components/LockScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -10,6 +10,10 @@ import { useVault } from './security/vault';
 import { hasStoragePressure, STORAGE_PRESSURE_EVENT } from './storage/quota';
 import { useApp } from './store/app';
 import { Mono, phoneChrome, tabBarInset, useViewport } from './ui/bits';
+import { ConfirmHost, ToastHost } from './ui/kit';
+
+/** Every kit component in light and dark, at #kit. Development builds only. */
+const KitPage = import.meta.env.DEV ? lazy(() => import('./screens/KitPage')) : null;
 import { Library } from './screens/Library';
 import { Story } from './screens/Story';
 import { Cast } from './screens/Cast';
@@ -99,7 +103,24 @@ export default function App() {
     };
   }, []);
 
+  // Light, dark, or the device's choice, on <html> so tokens and the browser's own controls follow.
+  const appearance = useApp((s) => s.display.appearance);
+  useEffect(() => {
+    const root = document.documentElement;
+    if (appearance === 'system') root.removeAttribute('data-theme');
+    else root.setAttribute('data-theme', appearance);
+  }, [appearance]);
+
+  const [kitOpen, setKitOpen] = useState(() => !!KitPage && window.location.hash === '#kit');
+  useEffect(() => {
+    if (!KitPage) return;
+    const onHash = () => setKitOpen(window.location.hash === '#kit');
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
   if (vaultLocked) return <LockScreen />;
+  if (kitOpen && KitPage) return <Suspense fallback={null}><KitPage /></Suspense>;
 
   return (
     <div className="app-shell" style={{
@@ -155,6 +176,8 @@ export default function App() {
 
       {tabsVisible && <TabBar />}
       <LegalOverlay />
+      <ConfirmHost />
+      <ToastHost bottomInset={tabsVisible ? tabBarInset(true) : '0px'} />
     </div>
   );
 }

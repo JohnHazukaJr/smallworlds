@@ -1,0 +1,175 @@
+/*
+ * Design tokens. The only place a color, size, radius, shadow, or typeface is defined.
+ *
+ * Tailwind reads the @theme block and makes a utility for each token (bg-surface, text-fg-muted,
+ * text-sm, rounded-md, shadow-md, font-read). Every token is also a plain CSS variable, so
+ * hand-written CSS uses the same values, and a world's look overrides them under [data-world].
+ *
+ * Namespaces Tailwind ships with are cleared first: only the scale below exists, so a stray
+ * text-[13px] or a palette color has nothing to match and the ratchet test catches it.
+ */
+
+@theme {
+  --color-*: initial;
+  --text-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --font-*: initial;
+
+  /* Color. Light values here; dark values below. */
+  --color-canvas: #f6f5f2;
+  --color-surface: #ffffff;
+  --color-surface-2: #efede8;
+  --color-surface-3: #e6e3dc;
+  --color-fg: #1c1b19;
+  --color-fg-muted: #5c5953;
+  --color-fg-faint: #8b877f;
+  --color-line: #e2dfd8;
+  --color-line-strong: #c9c4b9;
+  --color-accent: #475872;
+  --color-accent-strong: #36455c;
+  --color-on-accent: #ffffff;
+  --color-danger: #a1362b;
+  --color-danger-soft: #f8e7e4;
+  --color-success: #2c6844;
+  --color-success-soft: #e2f0e7;
+  --color-warn: #865811;
+  --color-warn-soft: #f6eddb;
+  --color-focus: #475872;
+  --color-overlay: rgb(20 18 15 / 0.42);
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  /* Type: six steps and a display size. No half pixels. */
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.1rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.35rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.6rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.75rem;
+  --text-xl: 1.375rem;
+  --text-xl--line-height: 1.9rem;
+  --text-2xl: 1.875rem;
+  --text-2xl--line-height: 2.35rem;
+  --text-display: 2.5rem;
+  --text-display--line-height: 2.9rem;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-full: 9999px;
+
+  --shadow-sm: 0 1px 2px rgb(20 18 15 / 0.06), 0 1px 1px rgb(20 18 15 / 0.04);
+  --shadow-md: 0 6px 16px rgb(20 18 15 / 0.08), 0 2px 4px rgb(20 18 15 / 0.05);
+  --shadow-lg: 0 18px 44px rgb(20 18 15 / 0.14), 0 4px 10px rgb(20 18 15 / 0.06);
+
+  --font-ui: 'IBM Plex Sans', system-ui, sans-serif;
+  --font-read: 'Spectral', Georgia, 'Times New Roman', serif;
+  --font-display: 'Spectral', Georgia, serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --animate-fade: wr-fade 0.24s var(--ease-out) both;
+}
+
+/* Spacing stays Tailwind's 4px step (p-1 = 4px … p-16 = 64px); use 1,2,3,4,6,8,12,16. */
+
+@layer base {
+  :root {
+    --dur-1: 120ms;
+    --dur-2: 200ms;
+    --dur-3: 360ms;
+    color-scheme: light;
+  }
+
+  /* Dark: by the system unless the person picked light, or picked dark. */
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) {
+      color-scheme: dark;
+      --color-canvas: #131210;
+      --color-surface: #1b1a17;
+      --color-surface-2: #24221f;
+      --color-surface-3: #2e2c28;
+      --color-fg: #ece8e1;
+      --color-fg-muted: #aaa59b;
+      --color-fg-faint: #7c776e;
+      --color-line: #2f2d29;
+      --color-line-strong: #46433c;
+      --color-accent: #a3b4cc;
+      --color-accent-strong: #c0cddf;
+      --color-on-accent: #11151b;
+      --color-danger: #e5958a;
+      --color-danger-soft: #3a201c;
+      --color-success: #93cfa8;
+      --color-success-soft: #1b2e22;
+      --color-warn: #e4b768;
+      --color-warn-soft: #33291a;
+      --color-focus: #a3b4cc;
+      --color-overlay: rgb(0 0 0 / 0.6);
+      --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+      --shadow-md: 0 6px 16px rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.03);
+      --shadow-lg: 0 18px 44px rgb(0 0 0 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.04);
+    }
+  }
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+    --color-canvas: #131210;
+    --color-surface: #1b1a17;
+    --color-surface-2: #24221f;
+    --color-surface-3: #2e2c28;
+    --color-fg: #ece8e1;
+    --color-fg-muted: #aaa59b;
+    --color-fg-faint: #7c776e;
+    --color-line: #2f2d29;
+    --color-line-strong: #46433c;
+    --color-accent: #a3b4cc;
+    --color-accent-strong: #c0cddf;
+    --color-on-accent: #11151b;
+    --color-danger: #e5958a;
+    --color-danger-soft: #3a201c;
+    --color-success: #93cfa8;
+    --color-success-soft: #1b2e22;
+    --color-warn: #e4b768;
+    --color-warn-soft: #33291a;
+    --color-focus: #a3b4cc;
+    --color-overlay: rgb(0 0 0 / 0.6);
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+    --shadow-md: 0 6px 16px rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.03);
+    --shadow-lg: 0 18px 44px rgb(0 0 0 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.04);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root { --dur-1: 0ms; --dur-2: 0ms; --dur-3: 0ms; }
+  }
+
+  /*
+   * Deprecated names, kept while the screens move onto the tokens. "ink" was the background and
+   * "paper" the text; new code uses canvas/surface/fg. Removed once nothing reads them.
+   */
+  :root {
+    --ink: var(--color-canvas);
+    --ink-warm: var(--color-canvas);
+    --desk: var(--color-canvas);
+    --paper: var(--color-fg);
+    --paper-muted: var(--color-fg-muted);
+    --page: var(--color-surface);
+    --page-ink: var(--color-fg);
+    --seed: var(--color-accent);
+    --accent: var(--color-accent);
+    --accent-strong: var(--color-accent-strong);
+    --accent-ink: var(--color-on-accent);
+    --horizon: none;
+    --glass-bg: var(--color-surface);
+    --glass-border: var(--color-line);
+    --glass-fill: var(--color-surface);
+    --glass-rim: var(--color-line);
+    --glass-blur: none;
+    --glass-inset: none;
+    --ink-heading: var(--color-fg);
+    --ink-muted: var(--color-fg-muted);
+    --rule: var(--color-line);
+    --focus: var(--color-focus);
+  }
+}
