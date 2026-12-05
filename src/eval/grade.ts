@@ -111,6 +111,21 @@ export function repeatedPhrases(replies: string[], background: string): Array<{ 
     .sort((a, b) => b.replies - a.replies);
 }
 
+const DEMAND_OPENERS = /^(?:give me|tell me|say|answer|name|think|explain|show me|out with it)\b/i;
+const QUESTION_OPENERS = /^(?:who|what|which|whose|where|when|why|how)\b/i;
+
+/**
+ * Whether a reply's last spoken sentence puts the player on the spot: a question, or a demand
+ * such as "Give me a name." Clipped questions ("Which figure.") count too.
+ */
+export function endsPressingPlayer(pieces: EvalPiece[]): boolean {
+  const spoken = pieces.filter((p) => p.role === 'character').flatMap((p) => quotes(p.text));
+  const last = (spoken[spoken.length - 1] ?? '').trim();
+  if (!last) return false;
+  const sentence = (last.split(/(?<=[.!?…])\s+/).pop() ?? '').replace(/^[—–-]+\s*/, '').trim();
+  return /\?["”']?$/.test(sentence) || DEMAND_OPENERS.test(sentence) || QUESTION_OPENERS.test(sentence);
+}
+
 export function gradeReply(
   scenario: EvalScenario,
   pieces: EvalPiece[],
@@ -197,6 +212,11 @@ export function gradeReply(
     add('repetition', repeats.length ? 'warn' : 'pass', repeats.length
       ? `repeated across replies: ${repeats.slice(0, 3).map((r) => `"${r.phrase}" ×${r.replies}`).join(', ')}`
       : `no phrase repeated across ${all.length} replies`);
+
+    const pressing = [...opts.earlier.map((e) => e.pieces), filled].filter(endsPressingPlayer).length;
+    const replies = opts.earlier.length + 1;
+    add('pressing', pressing * 2 > replies ? 'warn' : 'pass',
+      `${pressing} of ${replies} replies end by pressing the player with a question or demand`);
 
     const empty = opts.earlier.filter((e) => !e.pieces.some((p) => p.text.trim())).length;
     if (empty) add('earlier-replies', 'fail', `${empty} earlier move(s) got no reply`);

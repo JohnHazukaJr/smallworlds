@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gradeReply, narratorVoicesPlayer, worstStatus, type EvalPiece } from './grade';
+import { endsPressingPlayer, gradeReply, narratorVoicesPlayer, worstStatus, type EvalPiece } from './grade';
 import { judgePrompt, meanScore, parseVerdict } from './judge';
 import { CAST, SCENARIOS, type EvalScenario } from './scenarios';
 
@@ -153,5 +153,18 @@ describe('multi-turn scenes', () => {
     const { user } = judgePrompt(long, ada('"Then look."'), earlier);
     expect(user).toContain('[Rowan] "Ada, how long have you kept the drowned-book?"');
     expect(user).toContain('[Ada Vey] "Eleven years."');
+  });
+});
+
+describe('endsPressingPlayer', () => {
+  const said = (text: string): EvalPiece[] => [{ role: 'character', who: 'ada', name: 'Ada', text }];
+  it('counts a closing question or demand', () => {
+    expect(endsPressingPlayer(said('*taps the page* "Iron-gall. Give me a name."'))).toBe(true);
+    expect(endsPressingPlayer(said('"Two hands, then. Which figure."'))).toBe(true);
+    expect(endsPressingPlayer(said('"Who told you that name?"'))).toBe(true);
+  });
+  it('lets a reply that ends on a statement or action pass', () => {
+    expect(endsPressingPlayer(said('"Cheaper stock. Whoever set the plate did not buy it here."'))).toBe(false);
+    expect(endsPressingPlayer([{ role: 'narrator', text: 'She closes the ledger.' }])).toBe(false);
   });
 });

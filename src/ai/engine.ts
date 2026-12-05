@@ -1578,6 +1578,9 @@ async function maybeRefreshLiveMemory(
       'You update live room state and file hard canon WHILE the episode is still open. ' +
         'Call update_live_memory. Do not write story prose. ' +
         'updates: only characters whose state clearly shifted. Omit unchanged fields. ' +
+        'goal: what this person is working toward themselves ("keep the ledger out of the Council\'s hands"), ' +
+        'never an answer to extract from the player ("get the player to name the source"). ' +
+        'Once the player has answered, refused, or the talk has moved on, drop that aim ("none") or replace it. ' +
         'wearing: set only when someone clearly changes, removes, or ruins clothes (a gown for the ball, a soaked coat); "none" when back in their usual clothes. ' +
         'For the player, only wearing may be set. ' +
         'Use "none" for a field that no longer applies. Keep each field under 120 characters.\n' +

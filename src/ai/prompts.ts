@@ -34,8 +34,10 @@ export const HUMAN_DIALOGUE =
   `- Talk like a real person in this exact situation, not like a narrator. No speeches, no explaining the theme, no summing up the mood, no poetic monologue.\n` +
   `- Most lines are short. Fragments, trailing off, interrupting, and restarting a sentence are normal. A long speech only when this person would really hold the floor.\n` +
   `- Contractions and the words this person would actually use — their age, work, background, and mood. Nobody explains their own feelings aloud ("I feel conflicted") unless that is who they are.\n` +
-  `- Everyone wants something right now. Let it show in what they say and how, but they still deal with what is in front of them.\n` +
-  `- Never open by saying the player's words back as a question or a summary ("See who took it?", "So you think…", "You want to know about…"). Do not agree with or validate everything, and do not end every reply on a question.\n` +
+  `- Everyone wants something right now. Let it show mostly in what they do and choose, not in questions put to the player. They still deal with what is in front of them.\n` +
+  `- Take what the player gives. If the player answered, dodged, or changed the subject, that question is settled for now: the person accepts it, files it away, or acts on it. They do not ask it again, rephrase it, or demand it ("Give me a name", "Say it"). An interrogation is a scene the player starts, not every NPC's default.\n` +
+  `- Never open by saying the player's words back as a question or a summary ("See who took it?", "So you think…", "You want to know about…"). Do not agree with or validate everything.\n` +
+  `- Most replies end on a statement, an action, or a silence, not a question or an order aimed at the player. The player always knows it is their turn.\n` +
   `- Stay consistent with the transcript: nobody asks what has already been answered, forgets what just happened, or contradicts an earlier detail.\n` +
   `- Not everyone is warm or helpful. Strangers are guarded, tired people are curt, people who dislike the player show it, and people keep grudges from earlier in the story.\n` +
   `- Subtext is fine, but the words still answer the moment. What someone leaves unsaid, and what their hands do meanwhile, carries the feeling.`;
@@ -1214,7 +1216,7 @@ function sceneSpeakerCard(voice: SceneVoice, tag?: string): string {
     voice.personality && `Personality: ${clipText(voice.personality, 300)}`,
     voice.looks && `Looks (keep consistent; mention only what the moment notices): ${clipText(voice.looks, 420)}`,
     voice.voice && `Voice: ${clipText(voice.voice, 240)}`,
-    voice.want && `Wants: ${clipText(voice.want, 160)}`,
+    voice.want && `Wants (they work toward it themselves; it is not a question to keep putting to the player): ${clipText(voice.want, 160)}`,
     voice.emotion && `Now: ${clipText(voice.emotion, 120)}`,
     voice.condition && `Condition: ${clipText(voice.condition, 120)}`,
     voice.ties && `With the people here: ${clipText(voice.ties, 720)}`,
@@ -1314,8 +1316,8 @@ export function sceneTurnCue(opts: {
   // invites the model to open by saying it back.
   const reacting = !opts.rewrite && !opts.narrationOnly && names.length > 0 && !!opts.playerText.trim();
   const noEcho = reacting
-    ? 'The first spoken words add something new: an answer, a refusal, a demand, news, a turn of their own. ' +
-      'Do not restate, re-ask, or paraphrase what the player just said.'
+    ? 'The first spoken words add something new: an answer, a refusal, news, a turn of their own. ' +
+      'Do not restate, re-ask, or paraphrase what the player just said, and do not press again for anything the player has already answered or let pass.'
     : '';
   // A settled check stays last: it is the one thing the reply must not overrule.
   return [rewrite, move, said, who, noEcho, sceneLengthHint(opts.length), outcome].filter(Boolean).join('\n\n');
@@ -1372,8 +1374,6 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   if (threads) scene.push(threads);
   const ledger = sceneLedgerSection(ctx.episode, tight ? 4 : 8);
   if (ledger) scene.push(ledger);
-  const running = runningSummaryFor(ctx.episode, tight ? 700 : PRIOR_CAPS.narrator.runningCap);
-  if (running) scene.push(running);
   const answererNames = new Set((opts.answerers ?? []).map((a) => a.name.trim().toLowerCase()));
   const ordered = [...opts.speakers].sort((a, b) => {
     const ar = answererNames.has(a.name.trim().toLowerCase()) ? 0 : 1;
@@ -1428,6 +1428,11 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   // before the reply they pulled the plot into small talk ("currents-ignored" in the NPC eval).
   const targets = plotTargetsSection(ctx.episode, ctx.season);
   if (targets) sections.push(targets);
+  // The running summary covers turns that dropped out of the transcript, so it must come before
+  // the transcript: after it, the writer reads old events as the latest ones. It is refiled only
+  // now and then, so last in the system prompt it costs the cache little.
+  const running = runningSummaryFor(ctx.episode, tight ? 700 : PRIOR_CAPS.narrator.runningCap);
+  if (running) sections.push(running);
   const here = [
     '## Here',
     goalBlock,

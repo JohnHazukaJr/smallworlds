@@ -596,4 +596,15 @@ describe('a prompt the provider can cache', () => {
     expect(last.indexOf('### Ada')).toBeLessThan(last.indexOf('---'));
     expect(last.indexOf('Where is the ledger?')).toBeGreaterThan(last.indexOf('---'));
   });
+
+  it('keeps the running summary before the transcript, where earlier events belong', () => {
+    const c = ctx();
+    c.episode = { ...c.episode, runningSummary: 'They argued about the missing page.' };
+    const built = buildSceneReply({
+      ctx: c, mode: 'speak', playerText: 'Where is the ledger?', length: 'beat',
+      speakers: [{ id: 'c1', name: 'Ada', kind: 'cast' }], present: [{ name: 'Ada' }]
+    });
+    expect(built.system).toContain('They argued about the missing page.');
+    expect(built.messages.at(-1)!.content).not.toContain('They argued about the missing page.');
+  });
 });
