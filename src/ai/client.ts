@@ -224,6 +224,35 @@ function cachedSystemBlock(text: string) {
   return { type: 'text' as const, text, cache_control: PROMPT_CACHE_CONTROL };
 }
 
+/**
+ * Thinking off on Anthropic's own API, for Claude models that think unless told not to.
+ * Unasked thinking slows every call and spends the reply's token budget, which can leave a
+ * short reply empty. Each family turns it off differently:
+ * - Sonnet 5.5 rejects `disabled`; `between_tools` is its off switch.
+ * - Opus 5.5 and Fable cannot turn it off; low effort keeps it short.
+ * - Haiku 5.x, Sonnet 5, and Opus 5 accept `disabled` at their default effort.
+ * Older models think only when asked, and get nothing. Exported for tests.
+ */
+export function anthropicThinkingOff(model: string): Record<string, unknown> {
+  const m = model.toLowerCase();
+  if (/sonnet[-_.]?5[-_.]5/.test(m)) return { thinking: { type: 'between_tools' } };
+  if (/opus[-_.]?5[-_.]5|fable|mythos/.test(m)) return { output_config: { effort: 'low' } };
+  if (/haiku[-_.]?5|sonnet[-_.]?5|opus[-_.]?5/.test(m)) return { thinking: { type: 'disabled' } };
+  return {};
+}
+
+/**
+ * Claude caches only up to the last marked block. The scene prompt keeps the transcript a stable
+ * prefix and puts what changes (the live room and this turn's cue) in the last message, so a
+ * second marker on the message before it lets the whole transcript be read from cache. Other
+ * providers cache prefixes on their own and get the messages unchanged. Exported for tests.
+ */
+export function withTranscriptCacheMark(messages: ChatMessage[]): Array<ChatMessage | { role: ChatMessage['role']; content: Array<ReturnType<typeof cachedSystemBlock>> }> {
+  if (messages.length < 2) return messages;
+  const at = messages.length - 2;
+  return messages.map((m, i) => (i === at && m.content.trim() ? { role: m.role, content: [cachedSystemBlock(m.content)] } : m));
+}
+
 function isLengthStop(reason: string | undefined | null): boolean {
   if (!reason) return false;
   const r = reason.toUpperCase().replace(/[\s-]+/g, '_');
@@ -351,7 +380,7 @@ export function buildOpenAIChatBody(req: StreamRequest): Record<string, unknown>
   const body: Record<string, unknown> = {
     model: req.model,
     stream: true,
-    messages: [systemMessage, ...req.messages]
+    messages: [systemMessage, ...(cacheSystem ? withTranscriptCacheMark(req.messages) : req.messages)]
   };
   if (profile.usesMaxCompletionTokens) body.max_completion_tokens = req.maxTokens;
   else body.max_tokens = req.maxTokens;
@@ -726,7 +755,8 @@ async function streamAnthropic(req: StreamRequest): Promise<StreamResult> {
       stream: true,
       max_tokens: req.maxTokens,
       system: cacheSystem ? [cachedSystemBlock(req.system)] : req.system,
-      messages: req.messages
+      messages: cacheSystem ? withTranscriptCacheMark(req.messages) : req.messages,
+      ...anthropicThinkingOff(req.model)
     }, req.model, req.temperature))
   });
   if (!res.ok) await throwHttpError(res, req.provider);

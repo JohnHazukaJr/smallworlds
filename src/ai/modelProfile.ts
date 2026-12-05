@@ -66,6 +66,8 @@ export function omitsSamplingParams(model: string): boolean {
   const m = slug(model);
   if (!m.includes('claude')) return false;
   if (/sonnet[-_.]?5\b/.test(m) || /sonnet[-_.]?5\./.test(m)) return true;
+  // Haiku 5.x rejects non-default sampling values with a 400.
+  if (/haiku[-_.]?5\b/.test(m) || /haiku[-_.]?5\./.test(m)) return true;
   if (/opus[-_.]?4[-_.]?([7-9]|\d{2,})\b/.test(m)) return true;
   if (/opus[-_.]?([5-9])\b/.test(m)) return true;
   return false;
@@ -84,6 +86,9 @@ function inferWindow(model: string): number {
   if (m.includes('gemini')) return 1_048_576;
   if (isGlm5(model) || /\bglm[-_.]?5(?:\.\d)?/.test(m)) return 1_048_576;
   if (m.includes('claude')) return 200_000;
+  // Both run 128k or more. Without these they fell to the 32k floor and kept half the transcript.
+  if (m.includes('deepseek')) return 128_000;
+  if (m.includes('kimi') || m.includes('moonshot')) return 128_000;
   if (/\bgpt-5/.test(m) || m.includes('gpt5')) return 400_000;
   if (m.includes('gpt-4.1') || m.includes('gpt-4-1')) return 1_048_576;
   if (m.includes('gpt-4o')) return 128_000;

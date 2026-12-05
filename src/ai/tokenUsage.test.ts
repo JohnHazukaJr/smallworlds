@@ -27,3 +27,47 @@ describe('token usage', () => {
     expect(other.stream_options).toBeUndefined();
   });
 });
+
+describe('prompt cache marks for Claude', () => {
+  const scene = (model: string): StreamRequest => ({
+    provider: { id: 'p', kind: 'openai', label: 'P', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'k' },
+    model,
+    system: 'rules',
+    messages: [
+      { role: 'user', content: 'earlier move' },
+      { role: 'assistant', content: 'earlier reply' },
+      { role: 'user', content: 'the room now, and this turn' }
+    ],
+    maxTokens: 100
+  });
+
+  it('marks the system prompt and the end of the transcript, not the changing last message', () => {
+    const messages = buildOpenAIChatBody(scene('anthropic/claude-haiku-5.5')).messages as Array<{ content: unknown }>;
+    expect(messages[0].content).toEqual([{ type: 'text', text: 'rules', cache_control: { type: 'ephemeral' } }]);
+    expect(messages[2].content).toEqual([{ type: 'text', text: 'earlier reply', cache_control: { type: 'ephemeral' } }]);
+    expect(messages[3].content).toBe('the room now, and this turn');
+    expect(messages[1].content).toBe('earlier move');
+  });
+
+  it('leaves other models\' messages as plain text', () => {
+    const messages = buildOpenAIChatBody(scene('z-ai/glm-5.3')).messages as Array<{ content: unknown }>;
+    expect(messages.every((m) => typeof m.content === 'string')).toBe(true);
+  });
+});
+
+describe('Claude on Anthropic\'s own API', () => {
+  it('turns thinking off the way each family allows', async () => {
+    const { anthropicThinkingOff } = await import('./client');
+    expect(anthropicThinkingOff('claude-haiku-5-5')).toEqual({ thinking: { type: 'disabled' } });
+    expect(anthropicThinkingOff('claude-sonnet-5')).toEqual({ thinking: { type: 'disabled' } });
+    expect(anthropicThinkingOff('claude-sonnet-5-5')).toEqual({ thinking: { type: 'between_tools' } });
+    expect(anthropicThinkingOff('claude-opus-5-5')).toEqual({ output_config: { effort: 'low' } });
+    expect(anthropicThinkingOff('claude-haiku-4-5')).toEqual({});
+  });
+
+  it('sends no temperature to models that reject it', async () => {
+    const { omitsSamplingParams } = await import('./modelProfile');
+    for (const m of ['claude-haiku-5-5', 'anthropic/claude-haiku-5.5', 'claude-sonnet-5-5', 'claude-sonnet-5']) expect(omitsSamplingParams(m), m).toBe(true);
+    expect(omitsSamplingParams('claude-haiku-4-5')).toBe(false);
+  });
+});

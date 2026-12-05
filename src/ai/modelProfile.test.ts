@@ -33,6 +33,15 @@ const openai = (model: string, job: 'prose' | 'utility' | 'wrap' | 'test' = 'pro
   });
 
 describe('modelProfile', () => {
+  it('gives every bakeoff model a window of at least 128k, so none keeps half the transcript', () => {
+    for (const slug of [
+      'anthropic/claude-haiku-5.5', 'deepseek/deepseek-v4-pro', 'deepseek/deepseek-v4.1-flash', 'google/gemini-3-flash-preview',
+      'moonshotai/kimi-k2.6', 'qwen/qwen3.5-plus-20260420', 'z-ai/glm-5.2', 'z-ai/glm-5.3'
+    ]) {
+      expect(inferContextWindowTokens(slug), slug).toBeGreaterThanOrEqual(128_000);
+    }
+  });
+
   it('treats GLM 5.x slugs as 1M thinking-toggle models', () => {
     for (const slug of ['glm-5.2', 'glm-5.3', 'glm-5.3-flash', 'z-ai/glm-5.2', 'zhipu/glm-5.3']) {
       const p = modelProfile(slug);
@@ -61,8 +70,8 @@ describe('modelProfile', () => {
     expect(shouldReserveReasoningTokens('glm-5.2', false)).toBe(false);
     expect(shouldReserveReasoningTokens('glm-5.2', true)).toBe(true);
     // 1M GLM hits the send ceiling either way; a 32k reasoner shows the reserve.
-    const off = promptCharBudget('deepseek-reasoner', 400, { thinking: false });
-    const on = promptCharBudget('deepseek-reasoner', 400, { thinking: true });
+    const off = promptCharBudget('acme/r1', 400, { thinking: false });
+    const on = promptCharBudget('acme/r1', 400, { thinking: true });
     expect(on).toBeLessThan(off);
   });
 

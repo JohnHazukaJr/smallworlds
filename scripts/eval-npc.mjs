@@ -103,7 +103,17 @@ async function waitForServer(url, ms = 60_000) {
 
 // ---------- run ----------
 
+/** The page died or never loaded: the harness failed, not the model. Worth one more try. */
+const HARNESS_FAILURE = /Execution context was destroyed|waitForLoadState: Timeout|net::ERR_|Target (page, context or browser )?closed/i;
+
 async function runOne(browser, id, run) {
+  const first = await runOnce(browser, id, run);
+  if (!first.error || !HARNESS_FAILURE.test(first.error)) return first;
+  const second = await runOnce(browser, id, run);
+  return second.error ? { ...second, error: `${second.error} (also on retry; first: ${first.error})` } : second;
+}
+
+async function runOnce(browser, id, run) {
   // A fresh context per scene: empty IndexedDB, empty localStorage.
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -111,7 +121,8 @@ async function runOne(browser, id, run) {
   page.on('pageerror', (e) => errors.push(e.message));
   try {
     await page.goto(BASE);
-    await page.waitForLoadState('networkidle');
+    // The first page of a run can wait on dependency pre-bundling; give it room.
+    await page.waitForLoadState('networkidle', { timeout: 90_000 });
     // One stuck scene must not hold the whole run: it is recorded as an error and the next begins.
     let timer;
     const cap = new Promise((_, reject) => {
@@ -285,7 +296,10 @@ function git(cmd) {
   try { return execSync(`git ${cmd}`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { return ''; }
 }
 
-const server = spawn(`npx vite --port ${PORT} --strictPort`, { shell: true, stdio: ['ignore', 'pipe', 'pipe'] });
+// Frozen: no file watching or hot reload, so editing code during a run cannot kill the run.
+const server = spawn(`npx vite --port ${PORT} --strictPort`, {
+  shell: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, EVAL_FROZEN: '1' }
+});
 let serverLog = '';
 server.stdout.on('data', (d) => { serverLog += d; });
 server.stderr.on('data', (d) => { serverLog += d; });
