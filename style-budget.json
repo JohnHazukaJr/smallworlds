@@ -113,6 +113,12 @@
     "fontSize": 49,
     "arbitrary": 0
   },
+  "src/components/WorldLookEditor.tsx": {
+    "inline": 2,
+    "colors": 0,
+    "fontSize": 0,
+    "arbitrary": 0
+  },
   "src/screens/Cast.tsx": {
     "inline": 102,
     "colors": 2,
@@ -186,6 +192,18 @@
     "arbitrary": 0
   },
   "src/ui/kit/Dialogs.tsx": {
+    "inline": 1,
+    "colors": 0,
+    "fontSize": 0,
+    "arbitrary": 0
+  },
+  "src/ui/worldLook/Cover.tsx": {
+    "inline": 1,
+    "colors": 0,
+    "fontSize": 0,
+    "arbitrary": 0
+  },
+  "src/ui/worldLook/ThemeScope.tsx": {
     "inline": 1,
     "colors": 0,
     "fontSize": 0,

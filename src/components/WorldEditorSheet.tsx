@@ -15,6 +15,7 @@ import { TrackedScoreSection, WorldBondPaceChips } from './BondScores';
 import { StoryDateFields } from './StoryDateFields';
 import { GameRulesSection } from './GameRulesSection';
 import { WorldChangeBox } from './WorldChangeBox';
+import { WorldLookEditor } from './WorldLookEditor';
 import { AppearanceFields } from './AppearanceFields';
 import { placeTree, setScenePlace } from '../places';
 import { Bar, Chip, ErrorNote, Field, Mono, Sheet, Spinner, Toggle } from '../ui/bits';
@@ -26,7 +27,7 @@ import {
   STORY_STANCES, storyStanceOf, worldCalendar
 } from '../worldOps';
 
-type Tab = 'context' | 'lore' | 'plot' | 'instructions' | 'settings' | 'cast' | 'locations';
+type Tab = 'context' | 'look' | 'lore' | 'plot' | 'instructions' | 'settings' | 'cast' | 'locations';
 
 const MONO_INPUT = { fontFamily: "'IBM Plex Mono', monospace", fontSize: 12 } as const;
 
@@ -143,7 +144,7 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
       </div>
 
       <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
-        {(['context', 'lore', 'plot', 'instructions', 'settings', 'cast', 'locations'] as const).map((t) => (
+        {(['context', 'look', 'lore', 'plot', 'instructions', 'settings', 'cast', 'locations'] as const).map((t) => (
           <Chip key={t} active={tab === t} onClick={() => setTab(t)}>
             {t === 'context' ? 'Context' : t === 'locations' ? 'Places' : t[0].toUpperCase() + t.slice(1)}
           </Chip>
@@ -154,6 +155,7 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
 
       <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 16, paddingRight: 2 }}>
         {tab === 'context' && <WorldChangeBox worldId={world.id} onApplied={() => setAiVersion((v) => v + 1)} />}
+        {tab === 'look' && <WorldLookEditor world={world} onSaveError={onSaveFail} />}
         <TrackedScoreSection
           characters={characters}
           castIds={episode.castIds}

@@ -12,7 +12,8 @@
     "eval": "node scripts/eval-npc.mjs",
     "preview": "vite preview",
     "typecheck": "tsc -b",
-    "eval:world": "node scripts/eval-npc.mjs --world"
+    "eval:world": "node scripts/eval-npc.mjs --world",
+    "style:budget": "node scripts/style-budget.mjs"
   },
   "dependencies": {
     "@fontsource/alegreya": "^5.3.0",

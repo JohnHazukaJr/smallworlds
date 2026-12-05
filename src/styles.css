@@ -13,4 +13,5 @@
 @import './ui/tokens.css';
 @import './global.css' layer(legacy);
 @import './ui/components.css' layer(components);
+@import './ui/worldLook/worldLook.css' layer(components);
 @import 'tailwindcss/utilities.css' layer(utilities);

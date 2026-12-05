@@ -4,6 +4,18 @@ import {
   JournalIcon, LoadingView, Menu, PageHeader, PlusIcon, Section, Select, Skeleton, Tabs, TextArea, TextInput, toast, TrashIcon
 } from '../ui/kit';
 import { useApp } from '../store/app';
+import { Cover, deriveLook, Ornament, PAIRINGS, ThemeScope } from '../ui/worldLook';
+
+const SAMPLES = [
+  { id: 'saltmere', hue: 205, title: 'Saltmere', line: 'A fog harbour where every debt is written down.', bible: 'A harbour town of ledgers, guilds, the tide, and a public market. A forged entry is a hanging offence.', storyStance: 'longform' as const },
+  { id: 'throne', hue: 32, title: 'The Empty Throne', line: 'The crown is in the river.', bible: 'A kingdom without a king. The throne is empty, the crown lost, and a prophecy names the realm\'s next sword.', storyStance: 'longform' as const },
+  { id: 'kepler', hue: 250, title: 'Kepler Drift', line: 'The station is falling, slowly.', bible: 'A mining station in orbit around a gas giant. The reactor is failing and the colony ship is late. Space and stars.', storyStance: 'longform' as const },
+  { id: 'hollow', hue: 300, title: 'Hollow House', line: 'Something in the walls remembers you.', bible: 'A haunted manor on the moor. A curse on the family crypt, candle smoke, mourning clothes, dread and ghost stories.', storyStance: 'longform' as const },
+  { id: 'rainline', hue: 220, title: 'Rainline', line: 'Every case starts with a body.', bible: 'A detective in a corrupt city. A murder, the police on the take, jazz clubs, blackmail, and rain.', storyStance: 'longform' as const },
+  { id: 'crumb', hue: 40, title: 'The Night Oven', line: 'The debts come due at dawn.', bible: 'Two siblings run their late mother\'s bakery in a small town. Love, friendship, and a cozy cottage garden.', storyStance: 'intimate' as const },
+  { id: 'marrow', hue: 120, title: 'The Spoken Valley', line: 'A promise here cannot be broken.', bible: 'A valley of villages and a mill on the river. Folk oaths, the market, a merchant guild, and the old parish.', storyStance: 'longform' as const },
+  { id: 'lofts', hue: 15, title: 'Third Floor', line: 'Everyone in the building has a key.', bible: 'An apartment building in the city. A cafe downstairs, the subway, office jobs, a band rehearsing upstairs.', storyStance: 'wander' as const }
+];
 
 /**
  * Every kit component on one page, for building and reviewing the design system.
@@ -96,6 +108,27 @@ export default function KitPage() {
             <Card><LoadingView label="Opening the world" /></Card>
           </div>
           <Card><EmptyState title="No worlds yet" body="A world is a place, its people, and a story that remembers them." action={<Button variant="primary">Begin a world</Button>} /></Card>
+        </Section>
+
+        <Section title="Worlds" description="Each world's cover and page, derived from a few lines about it.">
+          <div className="grid gap-6 grid-cols-2 sm:grid-cols-4">
+            {SAMPLES.map((w) => (
+              <div key={w.id} className="flex flex-col gap-2">
+                <Cover look={deriveLook(w)} title={w.title} line={w.line} />
+                <span className="text-xs text-fg-muted">{PAIRINGS[deriveLook(w).type].label} · {deriveLook(w).palette.ground}</span>
+              </div>
+            ))}
+          </div>
+          <ThemeScope look={deriveLook(SAMPLES[1])} className="world-page rounded-lg border border-line p-8">
+            <div className="world-ornament mb-4"><Ornament kind={deriveLook(SAMPLES[1]).ornament} /></div>
+            <h3 className="world-display text-center text-2xl m-0 mb-6">The Empty Throne</h3>
+            <p className={`world-read text-lg m-0 world-dropcap-${deriveLook(SAMPLES[1]).dropCap}`}>
+              The crown has been in the river for nine days, and the river has not given it back. Brother Aled says
+              the water is deciding. The chancellor says the water is a thief. You stand on the bridge between them
+              with the king's ring in your pocket, and nobody has asked you yet.
+            </p>
+            <div className="mt-6 flex gap-3"><Button variant="primary">Continue</Button><Button>Journal</Button></div>
+          </ThemeScope>
         </Section>
 
         <Section title="Dialogs">

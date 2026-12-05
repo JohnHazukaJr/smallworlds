@@ -102,6 +102,12 @@ export interface World {
   calendarEventPrefs?: WorldCalendarEventPrefs;
   /** Light game rules: hidden checks and a small inventory. Omitted or off = pure narrative. */
   mechanics?: WorldMechanics;
+  /**
+   * How this world looks: its palette, typefaces, texture, ornament, and cover (src/ui/worldLook).
+   * Missing on older worlds; they get one derived from the world itself.
+   * Not a character's appearance, which is Character.looks.
+   */
+  look?: WorldLook;
   /** Fingerprints of the fields the AI wrote. A field whose text no longer matches was edited by a person (see provenance.ts). */
   aiDraft?: Record<string, string>;
   createdAt: number;
@@ -896,4 +902,37 @@ export interface WorldEdit {
   undoneAt?: number;
   createdAt: number;
   updatedAt: number;
+}
+
+/** The surface a world's pages sit on. Night stays dark even in the light theme. */
+export type WorldGround = 'paper' | 'bone' | 'parchment' | 'ash' | 'slate' | 'night';
+export type WorldChroma = 'muted' | 'soft' | 'rich';
+export type WorldTypePairing = 'classic' | 'gothic' | 'antique' | 'modern' | 'noir' | 'future' | 'epic' | 'quiet';
+export type WorldTexture = 'none' | 'grain' | 'linen' | 'laid' | 'vellum' | 'starfield' | 'weave';
+export type WorldOrnament = 'rule' | 'fleuron' | 'asterism' | 'knot' | 'wave' | 'stars' | 'diamond' | 'none';
+export type WorldDropCap = 'none' | 'plain' | 'tall' | 'boxed';
+export type WorldCoverLayout = 'band' | 'frame' | 'center' | 'spine' | 'emblem' | 'field';
+export type WorldCoverMotif = 'circle' | 'arch' | 'diamond' | 'sun' | 'moon' | 'mountain' | 'wave' | 'tree' | 'star' | 'none';
+
+/**
+ * A world's visual identity. Stores seeds, never finished colors: the palette is derived for
+ * the light and dark theme with contrast checked, so the math can improve without migrating.
+ */
+export interface WorldLook {
+  v: 1;
+  palette: {
+    /** 0-359: the ground and ink lean toward it. */
+    hue: number;
+    chroma: WorldChroma;
+    /** 0-359: links, buttons, ornaments, the cover's second color. */
+    accentHue: number;
+    ground: WorldGround;
+  };
+  type: WorldTypePairing;
+  texture: WorldTexture;
+  ornament: WorldOrnament;
+  dropCap: WorldDropCap;
+  cover: { layout: WorldCoverLayout; motif: WorldCoverMotif; image?: string | null };
+  /** Who chose it: the AI at creation, derived from the world, or the person. */
+  source: 'ai' | 'derived' | 'user';
 }

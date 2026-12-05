@@ -33,6 +33,7 @@ import { LIVE_MEMORY_TOOL, utilityCall, type ToolSpec } from './utilityCall';
 import { BIBLE_SECTIONS, bibleFor, composeBible, isSectionedBible, missingSections, parseBible, type BibleSectionKey } from './worldBible';
 import { characterTexts, placeTexts, seasonTexts, stampAiWrite, stampDrafted, worldTexts } from '../provenance';
 import { auditWorld, repairPatches, reviewWorld } from './worldCheck';
+import { suggestWorldLook } from './worldLook';
 import { promptCharBudget } from './contextBudget';
 import { paddedMaxTokens, proseCompletionTokens } from './modelProfile';
 import { applyDeliveryTone, deliveryPhrase, parseDeliveryTone } from './deliveryTone';
@@ -5078,6 +5079,17 @@ export async function fleshOutWorldEverything(
     });
     checked.repaired = review.repairs.length;
     checked.flagged = review.flagged;
+  });
+
+  // 9. Its look: palette, typefaces, texture, cover. Read from the finished world. A failure, or a
+  // look the person already chose, leaves it as it is; every world has a derived look meanwhile.
+  stopIfCancelled();
+  progress('Choosing its look…');
+  await soft('the look', async () => {
+    const fresh = (await db.worlds.get(live.id)) ?? live;
+    if (fresh.look?.source === 'user') return;
+    const look = await suggestWorldLook(fresh, opts.signal);
+    await db.worlds.update(live.id, { look, updatedAt: Date.now() });
   });
 
   await db.worlds.update(live.id, { updatedAt: Date.now() });

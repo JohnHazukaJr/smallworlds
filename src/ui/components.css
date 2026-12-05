@@ -46,3 +46,32 @@ dialog.ui-dialog[open] {
   .ui-control { min-height: 44px; }
   .ui-icon-btn { min-width: 44px; min-height: 44px; }
 }
+
+/* A hue slider: the color wheel as its track. */
+input[type='range'].ui-hue {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: linear-gradient(90deg in oklch longer hue, oklch(0.7 0.12 0), oklch(0.7 0.12 359));
+  cursor: pointer;
+}
+input[type='range'].ui-hue::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--color-surface);
+  border: 2px solid var(--color-fg);
+  box-shadow: var(--shadow-sm);
+}
+input[type='range'].ui-hue::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--color-surface);
+  border: 2px solid var(--color-fg);
+}
