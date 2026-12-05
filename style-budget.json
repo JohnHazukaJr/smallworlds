@@ -132,9 +132,9 @@
     "arbitrary": 0
   },
   "src/screens/Onboard.tsx": {
-    "inline": 112,
-    "colors": 10,
-    "fontSize": 53,
+    "inline": 96,
+    "colors": 0,
+    "fontSize": 47,
     "arbitrary": 0
   },
   "src/screens/Profile.tsx": {

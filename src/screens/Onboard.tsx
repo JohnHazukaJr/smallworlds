@@ -25,6 +25,9 @@ import { characterAvatarStyle } from '../ui/avatar';
 import { Bar, Chip, ErrorNote, Field, Spinner, Toggle, editorsStacked, useViewport } from '../ui/bits';
 import { avatarStyle, ACCENT } from '../ui/theme';
 import { LegalLinks } from './Legal';
+import { WorldReveal } from '../components/WorldReveal';
+import { Button, Spin } from '../ui/kit';
+import { Cover, deriveLook, lookOf, PAIRINGS } from '../ui/worldLook';
 import {
   applyStanceToAi, characterPortraits, createWorld, DEFAULT_AI, emptyCharacter, emptyLocation,
   evaluateWorldWriteReady, shapeTagFor,
@@ -54,11 +57,11 @@ const SEED_KINDS = [
 const LANES = [
   {
     label: 'Step by step',
-    line: 'Shape, seed, voice, you, people, place, memory — you write each one. AI drafts a section only when you ask.'
+    line: 'Write each part yourself: the world, how it sounds, you, the people, the places. The AI helps only when you ask.'
   },
   {
     label: 'From an idea',
-    line: 'Start from a paragraph you write. The same sections follow, and each one stays yours to edit.'
+    line: 'Describe it in a few lines and the AI builds the rest. You look it over and change anything before it begins.'
   }
 ];
 
@@ -103,6 +106,16 @@ function previewWorld(title: string, seed: string, ai: WorldAISettings, storySta
   };
 }
 
+/** A world's hue from its first words, so the cover you watch take shape keeps its color once saved. */
+function hueFromText(text: string): number {
+  let h = 2166136261;
+  for (const ch of text.trim().toLowerCase().slice(0, 80)) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) % 360;
+}
+
 /** A not-yet-persisted season shape, just enough context for premise flesh-out before the season is saved. */
 function previewSeason(premise: string): Season {
   return { id: '', worldId: '', number: 1, title: '', premise, timeGap: null, bible: null, status: 'active', createdAt: 0 };
@@ -143,6 +156,8 @@ export function Onboard() {
   const placeDismissedById = useRef(new Map<string, string[]>());
   const [expandedPlaceId, setExpandedPlaceId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  /** Set when a build finishes: the world's cover is shown, with what the final check did. */
+  const [reveal, setReveal] = useState<string | null>(null);
   /** The creator's questions about a thin seed. Null until asked; empty once skipped. */
   const [questions, setQuestions] = useState<Array<{ question: string; answer: string }> | null>(null);
   const [error, setError] = useState('');
@@ -332,7 +347,7 @@ export function Onboard() {
     if (answered === null && seed.trim().length < THIN_SEED_CHARS) {
       if (await askQuestions()) return;
     }
-    setBusy('Fleshing out the world…');
+    setBusy('Writing the world…');
     setError('');
     try {
       const result = await fleshOutWorldLore(await seedWorld(), {}, seedHints(answered));
@@ -358,7 +373,7 @@ export function Onboard() {
   };
 
   const fleshOutRules = async () => {
-    setBusy('Fleshing out the rules…');
+    setBusy('Writing the rules…');
     setError('');
     try {
       const rules = await fleshOutNarratorRules(worldContext());
@@ -371,7 +386,7 @@ export function Onboard() {
   };
 
   const fleshOutPremiseField = async () => {
-    setBusy('Fleshing out the premise…');
+    setBusy('Writing the opening…');
     setError('');
     try {
       const result = await fleshOutPremise(worldContext(), previewSeason(premise));
@@ -385,7 +400,7 @@ export function Onboard() {
 
   const fleshPlayer = async () => {
     if (!worldId || !player) return;
-    setBusy('Fleshing you…');
+    setBusy('Writing you…');
     setError('');
     try {
       const cast = await db.characters.where('worldId').equals(worldId).toArray();
@@ -466,13 +481,13 @@ export function Onboard() {
     setCastName('');
     setCastNotes('');
     setExpandedCastId(draft.id);
-    setBusy(`Fleshing ${draft.name || 'cast'}…`);
+    setBusy(`Writing ${draft.name || 'them'}…`);
     try {
       const existingCast = await db.characters.where('worldId').equals(worldId).toArray();
       const sheet = await fleshOutCharacter(worldContext(), draft, existingCast);
       await db.characters.update(draft.id, { ...sheet, updatedAt: Date.now() });
     } catch (e) {
-      setError(`${formatUserError(e)} ${draft.name || 'They'} was kept with what you typed — press Fill in with AI on the card to try again.`);
+      setError(`${formatUserError(e)} ${draft.name || 'They'} was kept with what you typed — press Draft it for me on the card to try again.`);
     } finally {
       setBusy(null);
     }
@@ -574,7 +589,7 @@ export function Onboard() {
     setPlaceResidentIds([]);
     setPlaceDismissed([]);
     setExpandedPlaceId(draft.id);
-    setBusy(`Fleshing ${draft.name || 'place'}…`);
+    setBusy(`Writing ${draft.name || 'the place'}…`);
     try {
       const sheet = await fleshOutLocation(worldContext(), draft, {
         cast: characters,
@@ -586,7 +601,7 @@ export function Onboard() {
       const l = (await db.locations.get(draft.id)) ?? { ...draft, ...sheet };
       await seedBlankResidentLocations(l.residentIds, l.name);
     } catch (e) {
-      setError(`${formatUserError(e)} ${draft.name || 'The place'} was kept with what you typed — press Fill in with AI on its card to try again.`);
+      setError(`${formatUserError(e)} ${draft.name || 'The place'} was kept with what you typed — press Draft it for me on its card to try again.`);
     } finally {
       setBusy(null);
     }
@@ -652,14 +667,14 @@ export function Onboard() {
       setError('Episode is still opening — wait a moment and try again.');
       return;
     }
-    setBusy('Drafting cold open…');
+    setBusy('Writing the opening scene…');
     setError('');
     try {
       const world = await db.worlds.get(worldId);
       const s = await db.seasons.get(seasonId);
       if (!world || !s) throw new Error('World not found.');
       const text = await draftColdOpenNarration(world, s, ep);
-      if (!text) setGateNote('Episode already has turns — cold open skipped.');
+      if (!text) setGateNote('This chapter has already begun, so no opening scene was written.');
     } catch (e) {
       setError(formatUserError(e));
     } finally {
@@ -705,10 +720,10 @@ export function Onboard() {
   const checklistPanel = (compact: boolean) => (
     <div className="craft-row" style={{ padding: compact ? '12px 14px' : '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ fontSize: compact ? 12.5 : 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>
-        {compact ? 'Write-ready' : 'Write-ready checklist'}
+        {compact ? 'Ready' : 'Ready to begin'}
       </div>
       {ready.ok ? (
-        <div style={{ fontSize: 12.5, color: 'oklch(0.78 0.08 145)' }}>Ready to enter Story.</div>
+        <div style={{ fontSize: 12.5, color: 'var(--color-success)' }}>Ready to enter Story.</div>
       ) : (
         <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
           {ready.missing.map((m) => (
@@ -730,7 +745,7 @@ export function Onboard() {
           key={w}
           type="button"
           className="btn-quiet"
-          style={{ fontSize: 12, padding: 0, textAlign: 'left', color: 'oklch(0.78 0.06 195)' }}
+          style={{ fontSize: 12, padding: 0, textAlign: 'left', color: 'var(--color-accent)' }}
           onClick={() => { void commitFocusedField().then(() => jumpForMissing(w)); }}
         >
           {w}
@@ -773,7 +788,7 @@ export function Onboard() {
     }
     if (!check.ok) {
       setGateNote(check.missing.join(' · '));
-      setError('This world is not write-ready yet. Fix the checklist below.');
+      setError('A few things are still missing. They are listed below.');
       return;
     }
     if (check.warnings.length) setGateNote(check.warnings.join(' · '));
@@ -839,10 +854,10 @@ export function Onboard() {
         playerGoal: player?.state.goal ?? ''
       });
       setBusy(
-        sections.lore ? 'Fleshing lore…'
-          : sections.premise ? 'Fleshing premise…'
-            : sections.rules ? 'Fleshing narrator rules…'
-              : sections.player ? 'Fleshing you…'
+        sections.lore ? 'Writing the world…'
+          : sections.premise ? 'Writing the opening…'
+            : sections.rules ? 'Writing the rules…'
+              : sections.player ? 'Writing you…'
                 : 'Planning cast & places…'
       );
       const built = await fleshOutWorldEverything(liveWorld, s, ep, {
@@ -855,22 +870,26 @@ export function Onboard() {
       });
       const { repaired, flagged } = built.checked;
       setReviewBanner(
-        'Generated from your idea — review You, Cast, Place, and Memory. Edit anything, then Enter when the checklist is green.' +
-        (repaired > 0 ? ` The final check fixed ${repaired} ${repaired === 1 ? 'problem' : 'problems'}.` : '') +
-        (flagged.length > 0 ? ` It also noticed, in text you wrote: ${flagged.slice(0, 3).join(' · ')}` : '')
+        'Built from your idea. Look over you, the people, the places, and the story so far, and change anything.' +
+        (flagged.length > 0 ? ` One thing to check in what you wrote: ${flagged[0]}` : '')
       );
+      if (opts?.jumpToReview !== false) {
+        setReveal(repaired > 0
+          ? `Its people, places, and history were checked against each other, and ${repaired} ${repaired === 1 ? 'loose end was' : 'loose ends were'} tied up.`
+          : 'Its people, places, and history were checked against each other.');
+      }
       if (built.missed.length > 0) {
-        setError(`Most of the world is built, but ${built.missed.length === 1 ? 'one step' : `${built.missed.length} steps`} did not finish: ${built.missed.join('; ')}. Press Fill in everything to finish just those.`);
+        setError(`Most of the world is built, but ${built.missed.length === 1 ? 'one step' : `${built.missed.length} steps`} did not finish: ${built.missed.join('; ')}. Press Build the rest for me to finish just those.`);
       }
       setStep(opts?.jumpToReview === false ? step : 3);
     } catch (e) {
       if (ctrl.signal.aborted) {
-        setError('Stopped. Everything that finished was kept — press Fill in everything to continue where it left off.');
+        setError('Stopped. Everything that finished was kept. Press Build the rest for me to carry on from there.');
       } else {
         const message = formatUserError(e);
         setError(/too long|timed out/i.test(message)
-          ? 'Building the world took too long on one step. Everything that finished was kept — press Fill in everything to continue, or pick a faster utility model in Settings.'
-          : `${message} Everything that finished was kept — press Fill in everything to continue.`);
+          ? 'One step took too long. Everything that finished was kept. Press Build the rest for me to carry on, or choose a faster helper model in Settings.'
+          : `${message} Everything that finished was kept. Press Build the rest for me to carry on.`);
       }
     } finally {
       fleshAbortRef.current = null;
@@ -889,14 +908,14 @@ export function Onboard() {
 
   const fleshEverythingPanel = worldId && hasAI ? (
     <div className="craft-row" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>Fill in everything</div>
+      <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>Build the rest for me</div>
       <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
-        Optional. Fills bible, premise, narrator rules, you, cast, places, relationships, and opening memory, then checks the whole world for contradictions and loose ends. Your own text is kept as written.
-        Leave it and write each section yourself — Story opens only when the checklist passes.
+        Writes whatever is still empty: the world's notes, the opening, you, the people, the places, and how they know each other. Then it checks the whole world for contradictions. What you wrote stays as you wrote it.
+        Or write each part yourself; the story opens once everything is ready.
       </div>
       {!utilityModel && (
-        <div style={{ fontSize: 12, lineHeight: 1.5, color: 'oklch(0.78 0.06 195)' }}>
-          This uses your writing model, since no utility model is set. Picking a fast utility model in Settings makes it several times quicker.
+        <div style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--color-accent)' }}>
+          No helper model is set, so this uses your writing model. A fast helper model in Settings makes it several times quicker.
         </div>
       )}
       <button
@@ -905,7 +924,7 @@ export function Onboard() {
         disabled={!!busy}
         onClick={() => void runFleshEverything()}
       >
-        {busy || 'Fill in everything'}
+        {busy || 'Build the rest for me'}
       </button>
     </div>
   ) : null;
@@ -913,16 +932,16 @@ export function Onboard() {
   const steps = [
     {
       title: 'How do you want to begin?',
-      body: 'You write each section. Next only saves what you typed. AI drafts a section when you use Fill in with AI — it does not run on its own.',
-      cta: 'Next — the world',
+      body: 'Build it with the AI from one idea, or write each part yourself. You can change everything later.',
+      cta: 'Next',
       content: (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <OptionList options={LANES} value={lane} onChange={(i) => { setLane(i); setReviewBanner(''); }} />
           <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--paper)' }}>Story shape</div>
           <OptionList options={STORY_STANCES} value={shape} onChange={persistShape} />
           {!hasAI && (
-            <div style={{ fontSize: 12.5, color: 'oklch(0.78 0.06 195)' }}>
-              No writing model yet. You can still write every section. Fill in with AI turns on after you pick a model in Settings.
+            <div style={{ fontSize: 12.5, color: 'var(--color-accent)' }}>
+              No writing model yet. You can write every part yourself, and the AI can help once you add a model in Settings.
             </div>
           )}
         </div>
@@ -930,9 +949,9 @@ export function Onboard() {
     },
     ideaLane
       ? {
-          title: 'Describe the roleplay.',
-          body: 'Setting, who you are, what is true as it opens. This text is yours. Fill in with AI only if you want it expanded before you keep going.',
-          cta: 'Next — how it writes',
+          title: 'Describe your world.',
+          body: 'Where it is, who you are in it, and what is happening as it opens. A sentence or a page.',
+          cta: 'Next',
           content: (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <textarea
@@ -951,7 +970,7 @@ export function Onboard() {
               {hasAI && (
                 <div>
                   <button className="btn-ghost" disabled={!!busy || (!title.trim() && !seed.trim())} onClick={() => void fleshOutSeed()}>
-                    {busy === 'Fleshing out the world…' ? 'Working…' : 'Fill in with AI'}
+                    {busy === 'Writing the world…' ? 'Writing…' : 'Draft it for me'}
                   </button>
                 </div>
               )}
@@ -968,9 +987,9 @@ export function Onboard() {
           )
         }
       : {
-          title: 'Give the world one true thing.',
-          body: 'A place, a rule, a situation. One sentence is enough. Fill in with AI when you want a longer bible, then keep editing.',
-          cta: 'Next — how it writes',
+          title: 'Start with one true thing.',
+          body: 'A place, a rule, or a situation. One sentence is enough; the AI can build out the rest.',
+          cta: 'Next',
           content: (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <OptionList options={SEED_KINDS} value={seedKind} onChange={setSeedKind} />
@@ -988,7 +1007,7 @@ export function Onboard() {
               {hasAI && (
                 <div>
                   <button className="btn-ghost" disabled={!!busy || (!title.trim() && !seed.trim())} onClick={() => void fleshOutSeed()}>
-                    {busy === 'Fleshing out the world…' ? 'Working…' : 'Fill in with AI'}
+                    {busy === 'Writing the world…' ? 'Writing…' : 'Draft it for me'}
                   </button>
                 </div>
               )}
@@ -1006,8 +1025,8 @@ export function Onboard() {
         },
     {
           title: 'How should this world write?',
-          body: 'These ride in every prompt for this world. Set defaults now so the first chapter already feels right — change them later from Write → Edit world.',
-          cta: 'Next — who you are',
+          body: 'Point of view, tense, and how it sounds. You can change these any time from Edit world.',
+          cta: 'Next',
           content: (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))', gap: 14 }}>
@@ -1070,7 +1089,7 @@ export function Onboard() {
               {hasAI && (
                 <div>
                   <button className="btn-ghost" disabled={!!busy} onClick={() => void fleshOutPremiseField()}>
-                    {busy === 'Fleshing out the premise…' ? 'Working…' : 'Fill in with AI'}
+                    {busy === 'Writing the opening…' ? 'Writing…' : 'Draft it for me'}
                   </button>
                 </div>
               )}
@@ -1089,7 +1108,7 @@ export function Onboard() {
               {hasAI && (
                 <div>
                   <button className="btn-ghost" disabled={!!busy} onClick={() => void fleshOutRules()}>
-                    {busy === 'Fleshing out the rules…' ? 'Working…' : 'Fill in with AI'}
+                    {busy === 'Writing the rules…' ? 'Writing…' : 'Draft it for me'}
                   </button>
                 </div>
               )}
@@ -1115,8 +1134,8 @@ export function Onboard() {
     },
     {
       title: 'Who are you in this world?',
-      body: 'Your sheet is the protagonist the cast reacts to. Summary or a live goal is required before Enter — desires, fears, and state help the first chapter land.',
-      cta: 'Next — the cast',
+      body: 'The person you play. A short description, or what you want right now, is enough to begin.',
+      cta: 'Next',
       content: (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {checklistPanel(true)}
@@ -1198,7 +1217,7 @@ export function Onboard() {
               />
               {hasAI && (
                 <button className="btn-ghost" style={{ alignSelf: 'flex-start' }} disabled={!!busy} onClick={() => void fleshPlayer()}>
-                  {busy === 'Fleshing you…' ? 'Working…' : 'Fill in with AI'}
+                  {busy === 'Writing you…' ? 'Writing…' : 'Draft it for me'}
                 </button>
               )}
             </>
@@ -1209,9 +1228,9 @@ export function Onboard() {
     {
       title: 'Who is in it with you?',
       body: hasAI
-        ? 'Add people with voice, anchors, and live state. At least one person in the first chapter, with speech style, summary, and an anchor, is required before Enter.'
-        : 'No AI provider yet — add characters by hand now; configure a key in Settings before writing.',
-      cta: 'Next — the opening place',
+        ? 'The people you will meet. The first chapter needs at least one person with a voice and a line they would never cross.'
+        : 'Add people by hand now. Writing needs a model, which you can add in Settings.',
+      cta: 'Next',
       content: (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {checklistPanel(true)}
@@ -1222,13 +1241,13 @@ export function Onboard() {
                   key={c.id} c={c} expanded={expandedCastId === c.id}
                   world={worldContext()}
                   hasAI={hasAI}
-                  fleshBusy={busy === `Fleshing ${c.name || 'cast'}…`}
+                  fleshBusy={busy === `Writing ${c.name || 'them'}…`}
                   onToggle={() => setExpandedCastId((id) => (id === c.id ? null : c.id))}
                   onRemove={() => void removeCastEntry(c.id)}
                   onPatch={(p) => { void patchCharacter(c.id, p); }}
                   onToggleSelfTag={() => void toggleSelfTag(c.id)}
                   onFlesh={() => void (async () => {
-                    setBusy(`Fleshing ${c.name || 'cast'}…`);
+                    setBusy(`Writing ${c.name || 'them'}…`);
                     setError('');
                     try {
                       const cast = await db.characters.where('worldId').equals(worldId!).toArray();
@@ -1254,10 +1273,10 @@ export function Onboard() {
             {hasAI && (
               <button className="btn-ghost" style={{ padding: '8px 16px', fontSize: 12.5 }}
                 disabled={!!busy || (!castName.trim() && !castNotes.trim())} onClick={() => void addCastGenerate()}>
-                {busy === 'Generating…' ? 'Working…' : 'Fill in with AI'}
+                {busy === 'Generating…' ? 'Writing…' : 'Draft it for me'}
               </button>
             )}
-            {busy === 'Generating…' && <Spinner label="the utility model is fleshing out the sheet" />}
+            {busy === 'Generating…' && <Spinner label="Writing a first draft…" />}
           </div>
           {npcCast.length > 0 && (
             <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }} onClick={() => openFullEditor('cast')}>
@@ -1272,7 +1291,7 @@ export function Onboard() {
       body: hasAI
         ? 'Pick the date it opens, add the places this story moves through, and mark where it opens. Places can sit inside each other — a town, a street in it, a room in a house.'
         : 'Pick the date it opens, add a place by hand, and mark it as where the story opens.',
-      cta: 'Next — memory & enter',
+      cta: 'Next',
       content: (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {checklistPanel(true)}
@@ -1288,14 +1307,14 @@ export function Onboard() {
                   dismissedIds={placeDismissedById.current.get(l.id) ?? []}
                   isOpening={episode?.locationId === l.id}
                   hasAI={hasAI}
-                  fleshBusy={busy === `Fleshing ${l.name || 'place'}…`}
+                  fleshBusy={busy === `Writing ${l.name || 'the place'}…`}
                   onToggle={() => setExpandedPlaceId((id) => (id === l.id ? null : l.id))}
                   onRemove={() => void removePlaceEntry(l.id)}
                   onSetOpening={() => void setOpeningPlace(l.id)}
                   onPatch={(p) => { void patchPlace(l.id, p); }}
                   onDismissedIds={(ids) => { placeDismissedById.current.set(l.id, ids); }}
                   onFlesh={() => void (async () => {
-                    setBusy(`Fleshing ${l.name || 'place'}…`);
+                    setBusy(`Writing ${l.name || 'the place'}…`);
                     setError('');
                     try {
                       const sheet = await fleshOutLocation(worldContext(), l, {
@@ -1337,10 +1356,10 @@ export function Onboard() {
             {hasAI && (
               <button className="btn-ghost" style={{ padding: '8px 16px', fontSize: 12.5 }}
                 disabled={!!busy || (!placeName.trim() && !placeNotes.trim())} onClick={() => void addPlaceGenerate()}>
-                {busy === 'Generating…' ? 'Working…' : 'Fill in with AI'}
+                {busy === 'Generating…' ? 'Writing…' : 'Draft it for me'}
               </button>
             )}
-            {busy === 'Generating…' && <Spinner label="the utility model is fleshing out the sheet" />}
+            {busy === 'Generating…' && <Spinner label="Writing a first draft…" />}
           </div>
           {places.length > 0 && (
             <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }} onClick={() => openFullEditor('locations')}>
@@ -1351,9 +1370,9 @@ export function Onboard() {
       )
     },
     {
-      title: 'Memory, then enter.',
-      body: 'Seed opening continuity and threads so chapter 1 already has a situation to lean on. Enter is blocked until the write-ready checklist passes.',
-      cta: busy ? busy : 'Enter the world',
+      title: 'Ready to begin',
+      body: 'What is already true, and what is unresolved, as the story opens. When everything below is done, open the first chapter.',
+      cta: busy ? busy : 'Open the first chapter',
       content: (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {checklistPanel(false)}
@@ -1368,17 +1387,17 @@ export function Onboard() {
               <div key={f.id} style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--paper)' }}>· {f.text}</div>
             ))}
             {threads.slice(0, 4).map((t) => (
-              <div key={t.id} style={{ fontSize: 12.5, lineHeight: 1.5, color: 'oklch(0.74 0.05 195)' }}>⟳ {t.text}</div>
+              <div key={t.id} style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--color-fg-muted)' }}>{t.text}</div>
             ))}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {hasAI && (
                 <button className="btn-ghost" style={{ alignSelf: 'flex-start' }} disabled={!!busy} onClick={() => void runSeedMemory()}>
-                  {busy === 'Seeding opening memory…' ? 'Working…' : '✦ Seed opening memory'}
+                  {busy === 'Seeding opening memory…' ? 'Writing…' : 'Write what is already true'}
                 </button>
               )}
               {hasAI && turnCount === 0 && (
                 <button className="btn-ghost" style={{ alignSelf: 'flex-start' }} disabled={!!busy} onClick={() => void runColdOpen()}>
-                  {busy === 'Drafting cold open…' ? 'Working…' : '✦ Draft cold open'}
+                  {busy === 'Writing the opening scene…' ? 'Writing…' : 'Write the opening scene'}
                 </button>
               )}
             </div>
@@ -1400,7 +1419,7 @@ export function Onboard() {
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {hasAI && npcCast.length > 0 && (
                 <button className="btn-ghost" disabled={!!busy} onClick={() => void runRelinkRelationships()}>
-                  {busy === 'Linking relationships…' ? 'Working…' : '✦ Re-link with AI'}
+                  {busy === 'Linking relationships…' ? 'Linking…' : 'Draw the ties again'}
                 </button>
               )}
               {npcCast.length > 0 && (
@@ -1456,6 +1475,7 @@ export function Onboard() {
           const custom = (ai.customInstructions ?? '').trim() ? ai.customInstructions : shapeTag(shape);
           const world = await createWorld({
             title: t, line: s.slice(0, 140), bible: s, premise: '',
+            hue: hueFromText(s || t),
             storyStance,
             ai: { ...ai, customInstructions: custom }
           });
@@ -1491,30 +1511,37 @@ export function Onboard() {
     else await finish();
   };
 
+  // The cover you are making, beside the form: derived from what you have typed until the world
+  // has a look of its own.
+  const previewLook = worldRow?.look
+    ? lookOf(worldRow)
+    : deriveLook({
+        id: worldId ?? 'draft', hue: worldRow?.hue ?? hueFromText(seed || title), title: title || worldRow?.title || '',
+        line: worldRow?.line ?? seed.slice(0, 140), bible: worldRow?.bible ?? seed, storyStance
+      });
+  const previewTitle = (worldRow?.title && worldRow.title !== 'Untitled world' ? worldRow.title : title.trim()) || 'Your world';
+  const previewLine = worldRow?.line || seed.split(/(?<=[.!?])\s/)[0]?.slice(0, 120) || '';
+
   return (
     <SheetFlushContext.Provider value={flushesRef}>
-    <div className="fade-in" style={{ minHeight: 0, height: '100%', flex: 1, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)' }}>
-      <div style={{ padding: narrow ? '30px 20px 46px' : '52px 44px 56px', display: 'flex', flexDirection: 'column', gap: 28, maxWidth: 660, minWidth: 0, minHeight: 0, overflow: 'auto' }}>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          {steps.map((_, i) => (
-            <div key={i} style={{
-              width: i === step ? 22 : 8, height: 8, borderRadius: 1,
-              background: i <= step ? 'oklch(0.32 0.12 25)' : 'var(--rule)',
-              transition: 'all 0.3s ease'
-            }} />
-          ))}
-          <div className="label" style={{ marginLeft: 8 }}>
-            Making · step {step + 1} of {steps.length}
+    <div className="fade-in min-h-0 h-full flex-1 overflow-auto">
+      <div className={`mx-auto grid gap-12 ${narrow ? 'px-4 py-8' : 'px-10 py-12 max-w-6xl onboard-grid'}`}>
+      <div className="flex flex-col gap-8 min-w-0 max-w-2xl">
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between text-xs text-fg-muted">
+            <span>Making a world</span>
+            <span>Step {step + 1} of {steps.length}</span>
+          </div>
+          <div className="h-1 rounded-full bg-surface-3 overflow-hidden" role="progressbar" aria-valuemin={1} aria-valuemax={steps.length} aria-valuenow={step + 1} aria-label="Progress">
+            <div className="h-full rounded-full bg-accent transition-all duration-300" style={{ width: `${((step + 1) / steps.length) * 100}%` }} />
           </div>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <h1 className="serif" style={{ fontWeight: 300, fontSize: narrow ? 28 : 42, lineHeight: 1.1, margin: 0, color: 'var(--ink-heading)' }}>{ob.title}</h1>
-          <div style={{ fontSize: 15, lineHeight: 1.7, color: 'var(--ink-muted)', maxWidth: '54ch' }}>{ob.body}</div>
+        <div className="flex flex-col gap-3">
+          <h1 className="m-0 font-display font-normal text-2xl sm:text-display text-fg">{ob.title}</h1>
+          <p className="m-0 text-base text-fg-muted max-w-prose">{ob.body}</p>
           {reviewBanner && step >= 3 && (
-            <div className="craft-row" style={{ padding: '12px 14px', fontSize: 12.5, lineHeight: 1.55, color: 'oklch(0.78 0.06 195)' }}>
-              {reviewBanner}
-            </div>
+            <div className="rounded-md border border-line bg-surface-2 px-4 py-3 text-sm text-fg">{reviewBanner}</div>
           )}
         </div>
 
@@ -1522,34 +1549,49 @@ export function Onboard() {
 
         {error && <ErrorNote error={error} onDismiss={() => setError('')} />}
         {busy && !busy.startsWith('Generating') && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <Spinner label={busy} />
+          <div role="status" className="flex flex-wrap items-center gap-3 text-sm text-fg-muted">
+            <Spin className="text-accent" />
+            <span>{busy}</span>
             {fleshAbortRef.current && (
-              <button className="btn-quiet" onClick={() => fleshAbortRef.current?.abort()}>Cancel</button>
+              <Button variant="quiet" size="sm" onClick={() => fleshAbortRef.current?.abort()}>Stop</Button>
             )}
           </div>
         )}
 
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 'auto', flexWrap: 'wrap' }}>
+        <div className="flex flex-wrap items-center gap-3 mt-auto pt-4 border-t border-line">
           {step > 0 && (
-            <button className="btn-ghost" disabled={!!busy} onClick={() => { void commitFocusedField().then(() => setStep(step - 1)); }}>
-              Back
-            </button>
+            <Button disabled={!!busy} onClick={() => { void commitFocusedField().then(() => setStep(step - 1)); }}>Back</Button>
           )}
-          <button
-            className="btn-primary" style={{ padding: '12px 24px', fontSize: 13.5 }}
-            disabled={!!busy || (step === lastStep && !ready.ok)}
-            onClick={() => void goNext()}
-          >
+          <Button variant="primary" size="lg" disabled={!!busy || (step === lastStep && !ready.ok)} onClick={() => void goNext()}>
             {ob.cta}
-          </button>
-          <button className="btn-quiet" disabled={!!busy} onClick={() => void discardAndLeave()}>
-            {worldId ? 'Skip — discard world' : 'Skip — back to worlds'}
-          </button>
-          <LegalLinks />
+          </Button>
+          <Button variant="quiet" disabled={!!busy} onClick={() => void discardAndLeave()}>
+            {worldId ? 'Discard this world' : 'Back to your worlds'}
+          </Button>
+          <div className="ml-auto"><LegalLinks /></div>
         </div>
       </div>
 
+      {!narrow && (
+        <aside className="onboard-preview flex flex-col gap-3" aria-label="Your world so far">
+          <Cover look={previewLook} title={previewTitle} line={previewLine} />
+          <p className="m-0 text-xs text-fg-muted">
+            {worldRow?.look ? 'Its look, chosen for it.' : 'Its cover takes shape as you write.'}{' '}
+            {PAIRINGS[previewLook.type].label} type, {previewLook.palette.ground} pages.
+          </p>
+        </aside>
+      )}
+      </div>
+
+      {reveal && worldRow && (
+        <WorldReveal
+          look={lookOf(worldRow)}
+          title={worldRow.title}
+          line={worldRow.line}
+          note={reveal}
+          onContinue={() => setReveal(null)}
+        />
+      )}
     </div>
     </SheetFlushContext.Provider>
   );
@@ -1562,7 +1604,7 @@ function SliderCard({ label, value, onChange, note, valueLabel }: {
     <div className="craft-row" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
         <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-heading)' }}>{label}</div>
-        <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10.5, color: 'oklch(0.32 0.12 25)' }}>{valueLabel}</div>
+        <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10.5, color: 'var(--color-accent)' }}>{valueLabel}</div>
       </div>
       <Bar pct={value} />
       <input
@@ -1876,27 +1918,26 @@ function PlaceCard({ l, world, cast, places, dismissedIds, expanded, isOpening, 
   );
 }
 
-function OptionList({ options, value, onChange }: {
-  options: Array<{ label: string; line: string }>; value: number; onChange: (i: number) => void;
+function OptionList({ options, value, onChange, label = 'Choose one' }: {
+  options: Array<{ label: string; line: string }>; value: number; onChange: (i: number) => void; label?: string;
 }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 0, borderTop: '1px solid var(--rule)' }}>
+    <div role="radiogroup" aria-label={label} className="grid gap-2 sm:grid-cols-2">
       {options.map((o, i) => {
         const active = value === i;
         return (
-          <button key={o.label} onClick={() => onChange(i)} style={{
-            display: 'flex', alignItems: 'center', gap: 14,
-            border: 0,
-            borderBottom: '1px solid var(--rule)',
-            borderLeft: `2px solid ${active ? 'oklch(0.32 0.12 25)' : 'transparent'}`,
-            background: active ? 'oklch(0.32 0.12 25 / 0.08)' : 'transparent',
-            color: active ? 'var(--ink-heading)' : 'var(--ink-muted)',
-            borderRadius: 0, padding: '15px 14px', cursor: 'pointer', textAlign: 'left'
-          }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 5, textAlign: 'left', flex: 1 }}>
-              <div style={{ fontSize: 14.5, fontWeight: 600 }}>{o.label}</div>
-              <div style={{ fontSize: 12.5, lineHeight: 1.55, opacity: 0.68 }}>{o.line}</div>
-            </div>
+          <button
+            key={o.label}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => onChange(i)}
+            className={`ui-control flex flex-col gap-1 rounded-lg border px-4 py-3 text-left cursor-pointer transition-colors duration-150 ${
+              active ? 'border-accent bg-surface shadow-sm' : 'border-line bg-transparent hover:bg-surface hover:border-line-strong'
+            }`}
+          >
+            <span className={`text-sm font-medium ${active ? 'text-fg' : 'text-fg'}`}>{o.label}</span>
+            <span className="text-xs text-fg-muted">{o.line}</span>
           </button>
         );
       })}

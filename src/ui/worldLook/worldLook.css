@@ -193,3 +193,90 @@
 }
 .cover--bare { display: flex; align-items: center; justify-content: center; border-radius: 2px 3px 3px 2px; }
 .cover--bare .cover-motif { opacity: 0.85; }
+
+/* ---------- the reveal ---------- */
+dialog.world-reveal {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  max-width: none;
+  max-height: none;
+  width: 100vw;
+  height: 100dvh;
+  color: var(--color-fg);
+}
+dialog.world-reveal::backdrop {
+  background: color-mix(in oklab, var(--color-canvas) 86%, transparent);
+  backdrop-filter: blur(6px);
+}
+.world-reveal-body {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 32px 16px;
+  text-align: center;
+}
+.world-reveal-cover {
+  width: min(240px, 56vw);
+  animation: wr-reveal-cover 1.1s var(--ease-out) both;
+}
+.world-reveal-ornament {
+  color: var(--color-accent);
+  animation: wr-reveal-up 0.6s var(--ease-out) 0.7s both;
+}
+.world-reveal-ornament svg path,
+.world-reveal-ornament svg circle {
+  stroke-dasharray: 220;
+  stroke-dashoffset: 220;
+  animation: wr-reveal-draw 1.2s ease 0.8s forwards;
+}
+.world-reveal-kicker {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-fg-muted);
+  animation: wr-reveal-up 0.6s var(--ease-out) 0.9s both;
+}
+.world-reveal-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: var(--text-display);
+  line-height: var(--text-display--line-height);
+  text-wrap: balance;
+  animation: wr-reveal-up 0.7s var(--ease-out) 1s both;
+}
+.world-reveal-note {
+  margin: 0;
+  max-width: 36ch;
+  font-size: var(--text-sm);
+  color: var(--color-fg-muted);
+  animation: wr-reveal-up 0.6s var(--ease-out) 1.15s both;
+}
+.world-reveal-body > button { animation: wr-reveal-up 0.6s var(--ease-out) 1.25s both; }
+
+@keyframes wr-reveal-cover {
+  from { opacity: 0; transform: translateY(24px) rotate(-6deg) scale(0.92); filter: blur(4px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+@keyframes wr-reveal-up {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes wr-reveal-draw { to { stroke-dashoffset: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .world-reveal-cover, .world-reveal-ornament, .world-reveal-kicker, .world-reveal-title,
+  .world-reveal-note, .world-reveal-body > button { animation: wr-fade 0.2s ease both; }
+  .world-reveal-ornament svg path, .world-reveal-ornament svg circle { animation: none; stroke-dashoffset: 0; }
+}
+
+/* ---------- making a world ---------- */
+.onboard-preview {
+  position: sticky;
+  top: 48px;
+}
+.onboard-preview .cover { transition: box-shadow var(--dur-3) var(--ease-out); }
+.onboard-grid { grid-template-columns: minmax(0, 1fr) 17rem; }
