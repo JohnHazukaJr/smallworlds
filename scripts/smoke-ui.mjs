@@ -15,7 +15,7 @@
  * scroll, and no button, field, or label past the screen edge.
  */
 
-import { spawn } from 'node:child_process';
+import { execSync, spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
@@ -165,6 +165,21 @@ async function run(browser, label, device) {
   /** Nothing runs off the side of the screen on what is showing now. */
   /** What a reader can touch: on the book layout, the front page, not the next one pre-drawn underneath. */
   const visiblePage = async () => ((await page.locator('.book-face-front').count()) ? page.locator('.book-face-front') : page);
+  /**
+   * The book opens on the latest page. A step about an earlier passage turns back to it first;
+   * on the scrolling layout everything is already in the page.
+   */
+  const bringToPage = async (text) => {
+    if (!(await page.locator('.book-face-front').count())) return;
+    for (let i = 0; i < 40; i++) {
+      if (await page.locator('.book-face-front').getByText(text, { exact: false }).count()) return;
+      const back = page.getByRole('button', { name: 'Previous page' });
+      if (await back.isDisabled()) break;
+      await back.click();
+      await page.waitForTimeout(900);
+    }
+    throw new Error(`no page shows ${text}`);
+  };
   const fits = (where) => step(`fits the screen: ${where}`, async () => {
     await page.waitForTimeout(400);
     const bad = await page.evaluate(() => {
@@ -203,14 +218,17 @@ async function run(browser, label, device) {
 
   await fits('story');
   await step('tagged beats render with the speaker', async () => {
+    await bringToPage('Read it again.');
     await page.getByText('Read it again.', { exact: false }).first().waitFor({ timeout: 8000 });
     await page.getByText('Ada', { exact: true }).first().waitFor({ timeout: 4000 });
   });
   await step('check chip under the move', async () => {
+    await bringToPage(/Finesse · partial · 8/i);
     await page.getByText(/Finesse · partial · 8/i).first().waitFor({ timeout: 4000 });
   });
   await step('kept versions: 2 / 2, flip back and forward', async () => {
-    await page.getByText('2 / 2').first().waitFor({ timeout: 4000 });
+    await bringToPage('Read it again.');
+    await (await visiblePage()).getByText('2 / 2').first().waitFor({ timeout: 4000 });
     await (await visiblePage()).getByRole('button', { name: 'Previous version' }).first().click();
     await page.getByText(seeded.oldText).first().waitFor({ timeout: 4000 });
     await (await visiblePage()).getByRole('button', { name: 'Next version' }).first().click();
@@ -229,12 +247,18 @@ async function run(browser, label, device) {
   });
   await step('rewind to here, then undo', async () => {
     // Each passage has one options menu; open them in turn until one offers a rewind.
-    const menus = (await visiblePage()).getByRole('button', { name: 'Options for this passage' });
     let rewound = false;
-    for (let i = 0; i < await menus.count() && !rewound; i++) {
-      await menus.nth(i).click();
-      const item = page.getByRole('menuitem', { name: 'Rewind to here' });
-      if (await item.count()) { await item.click(); rewound = true; } else await page.keyboard.press('Escape');
+    for (let turnBack = 0; turnBack < 40 && !rewound; turnBack++) {
+      const menus = (await visiblePage()).getByRole('button', { name: 'Options for this passage' });
+      for (let i = 0; i < await menus.count() && !rewound; i++) {
+        await menus.nth(i).click();
+        const item = page.getByRole('menuitem', { name: 'Rewind to here' });
+        if (await item.count()) { await item.click(); rewound = true; } else await page.keyboard.press('Escape');
+      }
+      const back = page.getByRole('button', { name: 'Previous page' });
+      if (rewound || !(await back.count()) || await back.isDisabled()) break;
+      await back.click();
+      await page.waitForTimeout(900);
     }
     if (!rewound) throw new Error('no passage offered "Rewind to here"');
     await page.getByText(/Rewound \d+ lines?\./).waitFor({ timeout: 6000 });
@@ -331,6 +355,14 @@ async function run(browser, label, device) {
   await page.close();
 }
 
+// A server already on this port would answer the startup check and be tested in place of
+// this checkout, with its own (possibly old) code.
+try {
+  await fetch(BASE);
+  console.error(`Something is already serving ${BASE}. Stop it first: the smoke run would test it instead of this code.`);
+  process.exit(1);
+} catch { /* free */ }
+
 const server = spawn(`npx vite --port ${PORT} --strictPort`, {
   shell: true, stdio: ['ignore', 'pipe', 'pipe']
 });
@@ -348,8 +380,12 @@ try {
   if (serverLog) console.error(serverLog.slice(-2000));
 } finally {
   await browser?.close();
-  if (process.platform === 'win32') spawn(`taskkill /pid ${server.pid} /T /F`, { shell: true });
-  else server.kill('SIGTERM');
+  // Wait for the server to stop: an async kill could die with process.exit below and
+  // leave vite holding the port for the next run.
+  try {
+    if (process.platform === 'win32') execSync(`taskkill /pid ${server.pid} /T /F`, { stdio: 'ignore' });
+    else server.kill('SIGTERM');
+  } catch { /* already gone */ }
 }
 
 for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.ok ? '' : `\n      ${r.error}`}`);
