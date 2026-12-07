@@ -39,6 +39,7 @@ try {
     await page.evaluate(async () => {
       await import('/src/db.ts'); await import('/src/sync/serialize.ts');
       await import('/src/security/vault.ts'); await import('/src/worldOps.ts');
+      await import('/src/ai/engine.ts'); await import('/src/checkpoints.ts');
     });
   } catch { /* reloaded */ }
   await page.waitForTimeout(3000);
@@ -119,6 +120,41 @@ try {
       let refused = false;
       try { await ser.importDevice(plainBackup); } catch (e) { refused = /Unlock/.test(e.message); }
       ok(refused, 'a locked device refuses to restore');
+
+      // Rewind undoes what the removed reply filed, and Undo puts it back (vault on: sealed checkpoints).
+      await useVault.getState().unlock('pass-two');
+      const engine = await import('/src/ai/engine.ts');
+      const { saveCheckpoint } = await import('/src/checkpoints.ts');
+      const w3 = await createWorld({ title: 'Rewind', line: 'x', bible: 'b', premise: 'p' });
+      const ep3 = await db.episodes.where('worldId').equals(w3.id).first();
+      const season3 = await db.seasons.get(ep3.seasonId);
+      const player = await db.characters.where('worldId').equals(w3.id).first();
+      const tick = () => new Promise((r) => setTimeout(r, 5));
+      const kept = turn('r-kept', 'The first reply.', w3.id, ep3.id);
+      kept.role = 'narrator';
+      await db.turns.put(kept);
+      await tick();
+      const at = Date.now();
+      await saveCheckpoint(w3.id, ep3.id, at, { castIds: ep3.castIds, guests: ep3.guests, activeGuestIds: ep3.activeGuestIds });
+      await tick();
+      await db.turns.bulkPut([turn('r-line', 'I open the door.', w3.id, ep3.id), { ...turn('r-reply', 'A cold wind.', w3.id, ep3.id), role: 'narrator' }]);
+      await db.characters.update(player.id, { state: { ...player.state, emotion: 'shaken' } });
+      await db.episodes.update(ep3.id, { atmosphereNote: 'wind through the door' });
+      await db.continuity.add({ id: 'r-fact', worldId: w3.id, seasonId: season3.id, episodeId: ep3.id, text: 'The door is open.', source: 'auto', createdAt: Date.now() });
+      await db.threads.add({ id: 'r-thread', worldId: w3.id, seasonId: season3.id, text: 'Who left it unlatched?', openedLabel: 'x', status: 'open', source: 'auto', createdAt: Date.now() });
+      await db.continuity.add({ id: 'r-manual', worldId: w3.id, seasonId: season3.id, text: 'Written by hand.', source: 'manual', createdAt: Date.now() });
+      const undo = await engine.rewindTo(kept);
+      ok(!!undo?.effects, 'rewind finds the checkpoint of the removed reply');
+      ok(!(await db.turns.get('r-reply')) && !(await db.turns.get('r-line')), 'rewind removes the later lines');
+      ok((await db.characters.get(player.id)).state.emotion !== 'shaken', 'rewind puts back how people felt');
+      ok(!(await db.episodes.get(ep3.id)).atmosphereNote, 'rewind clears what the removed reply said about the room');
+      ok(!(await db.continuity.get('r-fact')) && !(await db.threads.get('r-thread')), 'rewind takes back facts and threads the reply filed');
+      ok(!!(await db.continuity.get('r-manual')), 'a fact written by hand stays');
+      await engine.undoRewind(undo);
+      ok((await db.characters.get(player.id)).state.emotion === 'shaken', 'undo brings back how people felt');
+      ok((await db.episodes.get(ep3.id)).atmosphereNote === 'wind through the door', 'undo brings back the room');
+      ok(!!(await db.continuity.get('r-fact')) && !!(await db.threads.get('r-thread')), 'undo brings back the filed fact and thread');
+      ok(!!(await db.turns.get('r-reply')), 'undo brings back the lines');
     } catch (e) {
       log.push(`FAIL  stopped early: ${e.message}`);
     }

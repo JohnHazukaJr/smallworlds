@@ -2,6 +2,7 @@ import type { World } from '../types';
 import { AIError, streamChat, type ChatJob, type ToolSpec } from './client';
 import { modelProfile, paddedMaxTokens, thinkingOnForJob } from './modelProfile';
 import { utilityModelFor } from './models';
+import { isHostedProvider } from './providers';
 
 export type { ToolSpec };
 
@@ -94,10 +95,15 @@ function toolHasProperties(tool: ToolSpec | undefined): boolean {
   return !!props && typeof props === 'object' && Object.keys(props as object).length > 0;
 }
 
-function isRetryableUtilityFail(e: unknown): boolean {
+/**
+ * Worth one more try. An empty reply from the hosted service is not: each attempt is billed,
+ * and the client already refuses to pay twice for nothing (client.ts retryEmpty).
+ */
+export function isRetryableUtilityFail(e: unknown, hosted = false): boolean {
   if ((e as Error)?.name === 'AbortError') return false;
   if (e instanceof AIError && e.status != null) return false;
   const msg = (e instanceof Error ? e.message : String(e)).toLowerCase();
+  if (hosted && (msg.includes('empty response') || msg.includes('empty reply'))) return false;
   return (
     msg.includes('did not return json') ||
     msg.includes('malformed json') ||
@@ -191,7 +197,7 @@ export async function utilityCall<T>(opts: {
     return await run(canTool, maxTokens);
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw e;
-    if (!isRetryableUtilityFail(e)) throw e;
+    if (!isRetryableUtilityFail(e, isHostedProvider(provider))) throw e;
   }
   return run(false, bumpTokens);
 }

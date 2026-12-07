@@ -7,7 +7,8 @@ import type {
   CalendarEvent, Character, ComposeMode, ContinuityFact, Episode, EpisodeGuest, Location, OpenThread, Season, Turn, TurnLength, World
 } from '../types';
 import { playerGoalBlock } from '../bonds';
-import { isGeneratedShapeTag, PLOT_TARGET_CAP, storyStanceOf, worldCalendar } from '../worldOps';
+import { formatStoryDate, isGeneratedShapeTag, PLOT_TARGET_CAP, storyStanceOf, worldCalendar } from '../worldOps';
+import { selectCalendarEventsForPrompt } from '../calendarEvents';
 import type { ChatMessage } from './client';
 import { inferContextWindowTokens } from './contextBudget';
 import { deliveryPhrase, parseDeliveryTone } from './deliveryTone';
@@ -31,7 +32,7 @@ export const ANTI_SLOP_PROSE =
 /** What makes people in the scene sound like people instead of a helpful assistant. */
 export const HUMAN_DIALOGUE =
   `## How people talk\n` +
-  `- First, respond to what the player just said or did. The person it was aimed at answers, refuses, pushes back, or dodges on purpose. The player already knows what they said: move the exchange forward instead of repeating it.\n` +
+  `- When the player has just spoken or acted, respond to that first. The person it was aimed at answers, refuses, pushes back, or dodges on purpose. The player already knows what they said: move the exchange forward instead of repeating it. On Continue or Let time pass there is no new line: carry on from the last beat.\n` +
   `- Talk like a real person in this exact situation, not like a narrator. No speeches, no explaining the theme, no summing up the mood, no poetic monologue.\n` +
   `- Most lines are short. Fragments, trailing off, interrupting, and restarting a sentence are normal. A long speech only when this person would really hold the floor.\n` +
   `- Contractions and the words this person would actually use — their age, work, background, and mood. Nobody explains their own feelings aloud ("I feel conflicted") unless that is who they are.\n` +
@@ -439,6 +440,22 @@ export function selectFactsPinnedFirst(
 }
 
 /** Same fact selection the director prompt uses. Pinned facts fill the cap first. */
+/** How many facts and threads the scene writer reads on a normal turn. */
+export const SCENE_FACT_CAP = 12;
+export const SCENE_THREAD_CAP = 8;
+
+/**
+ * The facts and threads the scene writer reads when nothing in the line ranks them. The
+ * Context preview shows these, so what it shows is what the writer gets.
+ */
+export function selectSceneFacts(continuity: ContinuityFact[], preferBuckets: string[] = [], query = ''): ContinuityFact[] {
+  return selectFactsPinnedFirst(continuity, preferBuckets, SCENE_FACT_CAP, query);
+}
+
+export function selectSceneThreads(threads: OpenThread[], preferBuckets: string[] = [], query = ''): OpenThread[] {
+  return selectThreadsPinnedFirst(threads, preferBuckets, SCENE_THREAD_CAP, query);
+}
+
 export function selectDirectorFacts(
   continuity: ContinuityFact[],
   preferBuckets: string[] = [],
@@ -481,6 +498,31 @@ export function selectDirectorThreads(
   query = ''
 ): OpenThread[] {
   return selectThreadsPinnedFirst(threads, preferBuckets, DIRECTOR_THREAD_CAP, query);
+}
+
+/**
+ * The story's date, and calendar beats due today or tomorrow. A "hard" beat presses on the
+ * scene; a "soft" one is background the writer may use. Changes from turn to turn, so it sits
+ * with the scene, after the transcript.
+ */
+export function whenSection(ctx: Pick<PromptContext, 'world' | 'episode' | 'calendarEvents'>): string {
+  const cal = worldCalendar(ctx.world);
+  const day = episodeSceneDay(ctx.episode, cal);
+  const date = sceneDateContextLine(formatStoryDate(cal, day));
+  const { due, upcoming } = selectCalendarEventsForPrompt(ctx.calendarEvents ?? [], { sceneDay: day, upcomingDays: 1, cap: 4 });
+  const describe = (e: CalendarEvent) => {
+    const title = e.title.trim() || 'An event';
+    const summary = e.summary?.trim();
+    return summary ? `${title}: ${clipText(summary, 160)}` : title;
+  };
+  const pressing = due.filter((e) => e.promptPolicy === 'hard').map(describe);
+  const background = [...due.filter((e) => e.promptPolicy !== 'hard'), ...upcoming].map(describe);
+  const lines = [
+    date,
+    pressing.length ? `Happening now, and it touches this scene: ${pressing.join('; ')}.` : '',
+    background.length ? `Also on the calendar (background; bring it in only if it fits): ${background.join('; ')}.` : ''
+  ].filter(Boolean);
+  return lines.length ? `## When\n${lines.join('\n')}` : '';
 }
 
 /** Absolute day that counts as "now" in the active episode scene. */
@@ -874,6 +916,24 @@ export function episodeHistoryChars(turns: Array<{ text: string }>): number {
 }
 
 /**
+ * What the running summary should fold in next: older turns it does not cover yet. The
+ * summary's mark is how far into the chapter (in characters) it has folded; `older` is what has
+ * fallen out of the writer's transcript (or the chapter's first part). Returns the new turns and
+ * the mark to store once they are folded.
+ */
+export function summaryFoldPlan<T extends { id: string; text: string }>(
+  turns: T[],
+  older: T[],
+  foldedThrough: number
+): { source: T[]; through: number } {
+  const fresh = new Set(turnsSinceCharMark(turns, foldedThrough).map((t) => t.id));
+  const source = older.filter((t) => fresh.has(t.id));
+  const last = source.at(-1);
+  const end = last ? turns.findIndex((t) => t.id === last.id) : -1;
+  return { source, through: end >= 0 ? episodeHistoryChars(turns.slice(0, end + 1)) : foldedThrough };
+}
+
+/**
  * How close the episode transcript is to rolling older beats out of the prompt.
  * warm ≈ 35% (start keeping a running summary), warn ≈ 55%, escalate ≈ 75%.
  */
@@ -1110,18 +1170,25 @@ function historyMessages(
   pack?: Pick<PromptBuildOpts, 'totalCap' | 'skipOmittedDigest' | 'historyTailChars' | 'historyTailMaxTurns'>,
   voice: HistoryVoice = { kind: 'narrator' }
 ): ChatMessage[] {
-  const { kept, omitted } = packTurnsDetailed(
-    turns, systemChars, pack?.totalCap ?? TOTAL_PROMPT_CHAR_SOFT_CAP,
+  const packWith = (reserved: number) => packTurnsDetailed(
+    turns, systemChars + reserved, pack?.totalCap ?? TOTAL_PROMPT_CHAR_SOFT_CAP,
     { charBudget: pack?.historyTailChars, maxTurns: pack?.historyTailMaxTurns }
   );
+  let { kept, omitted } = packWith(0);
+  let prefix = !pack?.skipOmittedDigest && omitted.length > 0
+    ? earlierEpisodePrefix(episode, omitted, characters, guests)
+    : null;
+  if (prefix) {
+    // The digest of dropped turns shares the budget too: make room for it, or the prompt
+    // runs over and the tight retry becomes the normal path.
+    ({ kept, omitted } = packWith(prefix.content.length));
+    prefix = earlierEpisodePrefix(episode, omitted, characters, guests);
+  }
   const latestUser = latestUserTurnId(turns);
   const messages: ChatMessage[] = kept.map((t) =>
     turnToChatContent(t, characters, guests, t.role === 'user' && t.id === latestUser, voice)
   );
-  if (!pack?.skipOmittedDigest) {
-    const prefix = earlierEpisodePrefix(episode, omitted, characters, guests);
-    if (prefix) messages.unshift(prefix);
-  }
+  if (prefix) messages.unshift(prefix);
   return messages;
 }
 
@@ -1280,6 +1347,11 @@ export function playerTextRule(pov: World['ai']['pov'], playerName: string): str
   return `In the story text, the player is ${called}. "The player" is only how these instructions name them: never write it in narration or dialogue.`;
 }
 
+/** An author's direction is the plot of the turn: nobody "answers the player", and it may bring people in. */
+const DIRECTION_CAST =
+  'Anyone already here speaks or acts as the direction needs, and anyone it brings in arrives. ' +
+  'Spoken lines lead; narration only frames them.';
+
 function answerLine(names: string[], reacting = true): string {
   if (names.length === 0) {
     return 'Nobody is here to speak. Write the consequence in narration. No quoted dialogue.';
@@ -1321,6 +1393,7 @@ export function sceneTurnCue(opts: {
 }): string {
   const names = (opts.answerers ?? opts.speakers).map((s) => s.name.trim()).filter(Boolean);
   const saidTo = opts.saidTo?.trim() ?? '';
+  const direction = opts.mode === 'steer' && !opts.rewrite;
   const who = opts.rewrite
     ? opts.narrationOnly
       ? 'Nobody new speaks. Write narration only. No quoted dialogue.'
@@ -1329,8 +1402,10 @@ export function sceneTurnCue(opts: {
         : `Stay with ${opts.rewrite.speakerName}. Do not hand the line to anyone else.`
     : opts.narrationOnly
       ? 'Nobody new speaks. Write narration only. No quoted dialogue.'
-      : answerLine(names, !(opts.mode === 'continue' && !opts.playerText.trim()));
-  const said = !opts.narrationOnly && saidTo ? `This is said to ${saidTo}.` : '';
+      : direction
+        ? DIRECTION_CAST
+        : answerLine(names, !(opts.mode === 'continue' && !opts.playerText.trim()));
+  const said = !opts.narrationOnly && !direction && saidTo ? `This is said to ${saidTo}.` : '';
   const move = opts.rewrite
     ? ''
     : opts.narrationOnly && opts.playerText.trim()
@@ -1353,7 +1428,7 @@ export function sceneTurnCue(opts: {
   const outcome = opts.checkDirective?.trim() ?? '';
   // The move comes first and the instructions last. Ending on the player's quoted line
   // invites the model to open by saying it back.
-  const reacting = !opts.rewrite && !opts.narrationOnly && names.length > 0 && !!opts.playerText.trim();
+  const reacting = !opts.rewrite && !opts.narrationOnly && !direction && names.length > 0 && !!opts.playerText.trim();
   const noEcho = reacting
     ? 'The first spoken words add something new: an answer, a refusal, news, a turn of their own. ' +
       'Do not restate, re-ask, or paraphrase what the player just said, and do not press again for anything the player has already answered or let pass.'
@@ -1381,11 +1456,11 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   const rules = ai.narratorRules.filter((r) => r.trim());
   sections.push(
     [
-      `You run the scene in "${ctx.world.title}". The player has just spoken or acted; the people here react to it, in ${ai.pov} person, ${ai.tense} tense.`,
+      `You run the scene in "${ctx.world.title}", in ${ai.pov} person, ${ai.tense} tense. Each turn the player speaks or acts, presses Continue, lets time pass, or gives an author's direction; the turn instruction at the end says which.`,
       'The people here talk. Their spoken lines carry the scene; narration only frames them.',
       BEAT_FORMAT_RULES,
       'Never write the player\'s dialogue, decisions, or inner thoughts. Do not repeat their line.',
-      'Do not recap the transcript. Do not bring in anyone who is not already here.',
+      'Do not recap the transcript. Do not bring in anyone who is not already here, unless an author\'s direction does.',
       'Pace the story with judgment. When the player is driving, follow them and do not hijack the moment with a twist. ' +
         'When the talk is circling, idling on small talk, or the player is just going along, move it on with something that grows out of what is already here. ' +
         'Not every reply needs an event, and no scene should sit still for long. The turn instruction says which this turn is.',
@@ -1419,9 +1494,11 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   // this line, the room's ledger. It goes after the transcript, not in the system prompt, so the
   // system prompt and the transcript stay a stable prefix the provider can serve from its cache.
   const scene: string[] = [];
+  const when = whenSection(ctx);
+  if (when) scene.push(when);
   const worldNow = worldNowSection(ctx.world, query, tight);
   if (worldNow) scene.push(worldNow);
-  const threads = threadsBlock(ctx, 'narrator', 'narrator', tight ? 4 : 8, query);
+  const threads = threadsBlock(ctx, 'narrator', 'narrator', tight ? 4 : SCENE_THREAD_CAP, query);
   if (threads) scene.push(threads);
   const ledger = sceneLedgerSection(ctx.episode, tight ? 4 : 8);
   if (ledger) scene.push(ledger);
@@ -1496,7 +1573,7 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
       : ''
   ].filter(Boolean).join('\n\n');
   scene.push(here);
-  const facts = continuityBlock(ctx, 'narrator', 'hard', tight ? 6 : 12, query);
+  const facts = continuityBlock(ctx, 'narrator', 'hard', tight ? 6 : SCENE_FACT_CAP, query);
   if (facts) scene.push(facts);
   scene.push(...currentLocationBlock(ctx));
 
@@ -1505,19 +1582,19 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   // The cue below carries this turn's move. Leaving it in the history too sends it twice.
   const lastTurn = ctx.turns[ctx.turns.length - 1];
   const cueCarriesMove = !opts.rewrite && !!opts.playerText.trim() && lastTurn?.role === 'user';
+  const cue = sceneTurnCue(opts);
   const history = historyMessages(
     cueCarriesMove ? ctx.turns.slice(0, -1) : ctx.turns,
     ctx.characters,
     ctx.episode.guests ?? [],
     ctx.episode,
-    // The scene block shares the same budget, so the transcript shrinks for it as before.
-    system.length + sceneNow.length,
+    // The scene block and this turn's cue share the same budget, so the transcript shrinks for them.
+    system.length + sceneNow.length + cue.length,
     {
       totalCap: opts.totalCap,
       historyTailChars: opts.historyTailChars,
       historyTailMaxTurns: opts.historyTailMaxTurns
     }
   );
-  const cue = sceneTurnCue(opts);
   return { system, messages: mergeMessages([...history, { role: 'user', content: `${sceneNow}\n\n---\n\n${cue}` }]) };
 }

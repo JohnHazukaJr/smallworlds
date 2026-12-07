@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TurnBeat } from '../types';
 import {
-  beatsToProse, beatsToTagged, hasBeatTags, parseBeats, scenePiecesOf, validBeats
+  beatsToProse, beatsToTagged, endsMidSentence, hasBeatTags, joinContinuation, parseBeats, scenePiecesOf, validBeats
 } from './beatProtocol';
 import type { SceneSpeaker } from './sceneReply';
 
@@ -163,5 +163,33 @@ describe('NPC lines are never filed as narration', () => {
     const beats: TurnBeat[] = [{ role: 'narrator', text: 'Rain. "Read it again," Ada Vell says.' }];
     const pieces = scenePiecesOf({ text: beatsToProse(beats), beats }, cast);
     expect(pieces.some((piece) => piece.role === 'character' && piece.speakerId === 'c1')).toBe(true);
+  });
+});
+
+describe('joinContinuation', () => {
+  const ada = (text: string): TurnBeat => ({ role: 'character', text, speakerId: 'a', kind: 'cast', name: 'Ada' });
+
+  it('knows a line that stopped mid-sentence or inside a quote', () => {
+    expect(endsMidSentence('She turned toward the')).toBe(true);
+    expect(endsMidSentence('"Wait, I never said')).toBe(true);
+    expect(endsMidSentence('She left.')).toBe(false);
+    expect(endsMidSentence('"Go."')).toBe(false);
+  });
+
+  it('finishes a cut sentence in place instead of starting a paragraph', () => {
+    expect(joinContinuation({ text: 'She turned toward the' }, { text: 'door and left.' }).text)
+      .toBe('She turned toward the door and left.');
+    expect(joinContinuation({ text: 'She left.' }, { text: 'The room went quiet.' }).text)
+      .toBe('She left.\n\nThe room went quiet.');
+  });
+
+  it('merges the cut beat with its continuation and keeps beats matched to the text', () => {
+    const joined = joinContinuation(
+      { text: 'Ada: "I never', beats: [ada('"I never')] },
+      { text: 'Ada: meant to stay."', beats: [ada('meant to stay."'), { role: 'narrator', text: 'She went.' }] }
+    );
+    expect(joined.beats).toHaveLength(2);
+    expect(joined.beats?.[0].text).toBe('"I never meant to stay."');
+    expect(joined.text).toBe(beatsToProse(joined.beats!));
   });
 });

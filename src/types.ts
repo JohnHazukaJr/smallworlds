@@ -673,6 +673,8 @@ export interface OpenThread {
   /** e.g. "opened S2 · E7" */
   openedLabel: string;
   status: 'open' | 'resolved';
+  /** 'auto' when an after-reply pass opened it (a rewind past that reply takes it back). */
+  source?: 'auto' | 'manual';
   /** When true, always included in the director thread cap before soft picks. */
   pinned?: boolean;
   createdAt: number;

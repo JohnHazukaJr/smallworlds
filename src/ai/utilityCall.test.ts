@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AIError } from './client';
-import { extractJson, jsonInstruction, jsonValueIsEmpty, parseToolArguments, UTILITY_HARD_CAP_FACTOR, withStallSignal } from './utilityCall';
+import { extractJson, isRetryableUtilityFail, jsonInstruction, jsonValueIsEmpty, parseToolArguments, UTILITY_HARD_CAP_FACTOR, withStallSignal } from './utilityCall';
 import { vi } from 'vitest';
 
 describe('extractJson', () => {
@@ -73,5 +73,16 @@ describe('withStallSignal', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('isRetryableUtilityFail', () => {
+  const empty = new AIError('The model returned an empty reply. Try again or pick a different model in Settings.');
+  it('retries an empty reply from your own key, but not from the hosted service (each try is billed)', () => {
+    expect(isRetryableUtilityFail(empty, false)).toBe(true);
+    expect(isRetryableUtilityFail(empty, true)).toBe(false);
+  });
+  it('still retries broken JSON either way', () => {
+    expect(isRetryableUtilityFail(new AIError('The model did not return JSON.'), true)).toBe(true);
   });
 });

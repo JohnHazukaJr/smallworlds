@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_AI } from '../worldOps';
-import type { Character, Episode, Location, Season, World } from '../types';
+import type { Character, Episode, Location, Season, Turn, World } from '../types';
 import { tiesInRoom } from './engine';
 import { buildSceneReply, type PromptContext } from './prompts';
 import { splitSceneReply, type SceneSpeaker } from './sceneReply';
@@ -641,5 +641,24 @@ describe('the world in the scene prompt', () => {
     expect(touching).toContain('The Crane Lords own the docks');
     const quiet = build('Pass the bread.').messages.at(-1)!.content;
     expect(quiet).not.toContain('The Crane Lords own the docks');
+  });
+});
+
+describe('prompt size', () => {
+  it('stays within the cap once the digest of dropped turns and the cue are counted', () => {
+    const c = ctx();
+    c.turns = Array.from({ length: 160 }, (_, i) => ({
+      id: `t${i}`, episodeId: 'e', worldId: 'w', role: i % 2 ? 'narrator' : 'user', mode: i % 2 ? null : 'speak',
+      text: `Line ${i}: ${'the fog rolls in over the ledgers and nobody says a word about it '.repeat(6)}`,
+      createdAt: i
+    } as Turn));
+    const totalCap = 24000;
+    const built = buildSceneReply({
+      ctx: c, mode: 'speak', playerText: 'Where is the ledger?', length: 'beat',
+      speakers: [mara], present: [], totalCap
+    });
+    const size = built.system.length + built.messages.reduce((n, m) => n + m.content.length, 0);
+    expect(built.messages.some((m) => m.content.includes('Compressed earlier beats'))).toBe(true);
+    expect(size).toBeLessThanOrEqual(totalCap + 600);
   });
 });

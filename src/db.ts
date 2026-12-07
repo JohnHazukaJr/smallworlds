@@ -13,6 +13,7 @@ import type {
   World, Season, Episode, Turn, Character, Location, ContinuityFact, OpenThread, SeasonWrap,
   CalendarEvent, WorldEdit
 } from './types';
+import type { TurnCheckpoint } from './checkpoints';
 
 /** Sync entity tables that support soft-delete tombstones. */
 export type SyncTableName =
@@ -45,6 +46,8 @@ export const db = new Dexie('small-worlds') as Dexie & {
   tombstones: EntityTable<Tombstone, 'key'>;
   /** Local undo history for "Suggest a change". Not synced. */
   worldEdits: EntityTable<WorldEdit, 'id'>;
+  /** Local rewind checkpoints (see checkpoints.ts). Not synced. */
+  checkpoints: EntityTable<TurnCheckpoint, 'id'>;
 };
 
 db.version(1).stores({
@@ -72,6 +75,10 @@ db.version(4).stores({
 
 db.version(5).stores({
   worldEdits: 'id, worldId, createdAt'
+});
+
+db.version(6).stores({
+  checkpoints: 'id, episodeId, worldId'
 });
 
 installStorySeal(db);
@@ -269,7 +276,7 @@ interface PreparedImport {
 
 const importStores = () => [
   db.worlds, db.seasons, db.episodes, db.turns, db.characters, db.locations,
-  db.continuity, db.threads, db.wraps, db.calendarEvents, db.tombstones, db.worldEdits
+  db.continuity, db.threads, db.wraps, db.calendarEvents, db.tombstones, db.worldEdits, db.checkpoints
 ];
 
 function tombKeys(table: SyncTableName, rows: Array<{ id: string }>): string[] {
@@ -315,6 +322,7 @@ async function removeRowsReplacedBy(rows: PreparedImport): Promise<void> {
   }
   if (tombs.length) await db.tombstones.bulkPut(tombs);
   await db.worldEdits.where('worldId').equals(worldId).delete();
+  await db.checkpoints.where('worldId').equals(worldId).delete();
 }
 
 async function prepareImport(data: WorldExport): Promise<PreparedImport> {
@@ -469,7 +477,7 @@ export async function deleteWorld(
 ): Promise<void> {
   await guardStorage(async () => {
     await db.transaction('rw',
-      [db.worlds, db.seasons, db.episodes, db.turns, db.characters, db.locations, db.continuity, db.threads, db.wraps, db.calendarEvents, db.tombstones, db.worldEdits],
+      [db.worlds, db.seasons, db.episodes, db.turns, db.characters, db.locations, db.continuity, db.threads, db.wraps, db.calendarEvents, db.tombstones, db.worldEdits, db.checkpoints],
       async () => {
         if (!opts?.fromRemote) {
           const tombs = worldTombstones(await worldRowsById(worldId), worldId, Date.now());
@@ -487,6 +495,7 @@ export async function deleteWorld(
         await db.wraps.where('worldId').equals(worldId).delete();
         await db.calendarEvents.where('worldId').equals(worldId).delete();
         await db.worldEdits.where('worldId').equals(worldId).delete();
+        await db.checkpoints.where('worldId').equals(worldId).delete();
       });
   });
   useApp.getState().closeWorldIf(worldId);

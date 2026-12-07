@@ -1,4 +1,5 @@
 import { db, guardStorage, recordTombstones, tombstoneAndDeleteTurns, uid } from '../db';
+import { rewindStory, saveCheckpoint, undoRewindStory, type RewindEffects } from '../checkpoints';
 import { beginAppWrite, endAppWrite } from '../security/writeGate';
 import { emptyCalendarEvent, evaluateCalendarEvents } from '../calendarEvents';
 import { logAppError } from '../errors';
@@ -51,7 +52,7 @@ import {
   compressOmittedTurns,
   turnsSinceCharMark,
   episodeContextPressure,
-  episodeHistoryChars,
+  episodeHistoryChars, summaryFoldPlan,
   omittedTurnsForNarratorTail,
   HISTORY_CHAR_BUDGET,
   type PromptBuildOpts,
@@ -59,7 +60,7 @@ import {
 } from './prompts';
 import { opensWithEcho, playerSpokenWords, reAskedQuestion } from './echo';
 import {
-  continueCue, exchangesOf, momentumCue, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale
+  continueCue, exchangesOf, momentumCue, playerLinesForPace, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale
 } from './momentum';
 import { normalizeLiveMemory } from './liveShape';
 import { rowList, textList } from './modelShape';
@@ -86,7 +87,7 @@ import {
   type PlaceDraftSheet
 } from './placeDraft';
 import type { SceneSpeaker } from './sceneReply';
-import { beatsToProse, beatsToTagged, parseBeats, scenePiecesOf, validBeats } from './beatProtocol';
+import { beatsToProse, beatsToTagged, joinContinuation, parseBeats, scenePiecesOf, validBeats } from './beatProtocol';
 import {
   activeMechanics, applyInventoryChanges, checkDirective, inventoryLine, needsReferee
 } from '../mechanics';
@@ -358,20 +359,21 @@ function throwIfAborted(signal: AbortSignal | undefined, beatsCompleted: number)
  */
 let postTurnTail: Promise<void> = Promise.resolve();
 
-/** Memory work after a reply. A failure resolves; it never fails the next reply. */
+/**
+ * Memory work after a reply, one task at a time in the order queued: two quick replies must
+ * not run their passes together (both would file the same memories and shifts, and the
+ * slower one would move the chapter's marks backwards). A failure resolves; it never fails
+ * the next reply.
+ */
 export function enqueuePostTurn(task: () => Promise<void>): void {
   beginAppWrite();
-  const run = task()
+  const run = () => task()
     .catch((e: unknown) => {
       if ((e as Error).name === 'AbortError' || e instanceof WriteAbortedError) return;
       logAppError(e, 'post turn');
     })
     .finally(endAppWrite);
-  postTurnTail = postTurnTail.then(() => run, () => run);
-}
-
-function trackPostTurn(task: () => Promise<void>): void {
-  enqueuePostTurn(task);
+  postTurnTail = postTurnTail.then(run, run);
 }
 
 export function waitForPostTurn(): Promise<void> {
@@ -578,6 +580,8 @@ function resolveLineAddress(
  * That text is stored as one turn. Faces are read from the prose later.
  */
 async function writeTurnInner(opts: WriteOptions): Promise<string> {
+  // Every turn this write files is created after this moment (see checkpoints.ts).
+  const writeStartedAt = Date.now();
   throwIfAborted(opts.signal, 0);
   const { provider, model } = proseModelFor(opts.world);
   const ctx = await loadContext(opts.world, opts.season, opts.episode);
@@ -595,6 +599,8 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       : undefined as string[] | undefined
   };
   let sceneMutated = false;
+  // Queued now, so it runs after every earlier reply's passes and before this one's.
+  enqueuePostTurn(() => saveCheckpoint(opts.world.id, opts.episode.id, writeStartedAt, sceneSnapshot));
 
   const rollbackSceneIfNeeded = async () => {
     if (!sceneMutated) return;
@@ -752,8 +758,8 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   const isContinue = opts.mode === 'continue' && !moveText.trim();
   if (!injectionReply && (isContinue || opts.mode === 'speak' || opts.mode === 'play' || opts.mode === 'act')) {
     const chapterTurns = ctx.turns.filter((t) => t.episodeId === ctx.episode.id);
-    const { playerLines, replies } = exchangesOf(chapterTurns);
-    if (!isContinue && !userTurnId) playerLines.push(moveText);
+    const { replies } = exchangesOf(chapterTurns);
+    const playerLines = playerLinesForPace(chapterTurns, isContinue ? '' : moveText, !!userTurnId || !!opts.keepExistingUserTurn);
     const chapterStart = chapterTurns[0]?.createdAt ?? 0;
     const filed = [
       ...ctx.continuity.filter((f) => f.episodeId === ctx.episode.id && f.source === 'auto').map((f) => f.createdAt),
@@ -989,10 +995,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
         ], sofar),
         opts.onNotice
       );
-      if (rest.text.trim()) {
-        text = `${text.trim()}\n\n${rest.text.trim()}`.trim();
-        beats = beats && rest.beats ? [...beats, ...rest.beats] : undefined;
-      }
+      if (rest.text.trim()) ({ text, beats } = joinContinuation({ text, beats }, rest));
       acc = text;
       accBeats = beats;
       opts.onDelta(text, { ...meta, ...(beats ? { beats } : {}) });
@@ -1022,16 +1025,20 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
           opts.onNotice
         );
         const fresh = redo.text.trim();
-        if (fresh && !opensWithEcho(playerWords, fresh, redo.beats)) {
+        // A rewrite cut off by length is worse than the first reply.
+        if (fresh && !narrationNeedsContinue(fresh, redo) && !opensWithEcho(playerWords, fresh, redo.beats)) {
           text = fresh;
           beats = redo.beats;
         } else {
           restore();
         }
       } catch (e) {
-        if (isAbortError(e)) throw e;
-        // The first reply is still a reply. A failed rewrite must not cost the turn.
+        // The first reply is still a reply. A failed or stopped rewrite must not cost the turn,
+        // and a stop must keep the first reply, not the half-written rewrite.
         restore();
+        acc = text;
+        accBeats = beats;
+        if (isAbortError(e)) throw e;
       }
       acc = text;
       accBeats = beats;
@@ -1062,15 +1069,17 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
           opts.onNotice
         );
         const fresh = redo.text.trim();
-        if (fresh && !reAskedQuestion(askedBefore, fresh, redo.beats)) {
+        if (fresh && !narrationNeedsContinue(fresh, redo) && !reAskedQuestion(askedBefore, fresh, redo.beats)) {
           text = fresh;
           beats = redo.beats;
         } else {
           restore();
         }
       } catch (e) {
-        if (isAbortError(e)) throw e;
         restore();
+        acc = text;
+        accBeats = beats;
+        if (isAbortError(e)) throw e;
       }
       acc = text;
       accBeats = beats;
@@ -1160,24 +1169,28 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       const rows = await db.turns.bulkGet(ids);
       return ids.every((id, index) => rows[index]?.text === filedText.get(id));
     };
-    trackPostTurn(async () => {
+    enqueuePostTurn(async () => {
       const quiet = () => {};
       try {
         if (!(await textStillFiled())) return;
+        // Read the chapter as it stands now: earlier passes in the queue may have moved its
+        // marks, the room, and people since this reply began. An ended chapter is left alone.
+        const episode = await db.episodes.get(ctx.episode.id);
+        if (!episode || episode.status === 'ended') return;
+        const fresh = await loadContext(opts.world, ctx.season, episode);
         await Promise.all([
-          maybeRefreshRunningSummary(opts.world, ctx, opts.signal, quiet, opts.onNotice, {
-            phase: 'post',
+          maybeRefreshRunningSummary(opts.world, fresh, opts.signal, quiet, opts.onNotice, {
             proseModel: model,
             textStillFiled
           }),
           maybeRefreshLiveMemory(
-            opts.world, ctx, saved, opts.signal, quiet, opts.onNotice,
+            opts.world, fresh, saved, opts.signal, quiet, opts.onNotice,
             opts.weight !== 'moment',
             textStillFiled
           )
         ]);
         // After the live pass, so the draft reads the room as it now stands.
-        if (await textStillFiled()) await draftChapterCurrents(opts.world, ctx.season, ctx.episode.id, { signal: opts.signal });
+        if (await textStillFiled()) await draftChapterCurrents(opts.world, fresh.season, fresh.episode.id, { signal: opts.signal });
       } catch (e) {
         if ((e as Error).name === 'AbortError' || e instanceof WriteAbortedError) return;
         throw e;
@@ -1363,27 +1376,24 @@ async function maybeRefreshRunningSummary(
   signal: AbortSignal | undefined,
   progress: (label: string) => void,
   onNotice?: (message: string) => void,
-  opts?: { phase?: 'pre' | 'post'; proseModel?: string; textStillFiled?: () => Promise<boolean> }
+  opts?: { proseModel?: string; textStillFiled?: () => Promise<boolean> }
 ): Promise<void> {
   const chars = episodeHistoryChars(ctx.turns);
-  const pressure = episodeContextPressure(chars);
+  if (episodeContextPressure(chars) === 'ok') return;
   const omitted = omittedTurnsForNarratorTail(ctx.turns, opts?.proseModel ?? '', contextWindowFor());
-  if (opts?.phase === 'pre') {
-    // Only spend a utility call when this model's tail will drop turns,
-    // or the chapter is already long enough that glue must exist.
-    if (omitted.length === 0 && pressure !== 'warn' && pressure !== 'escalate') return;
-  } else if (pressure === 'ok') {
-    return;
-  }
-
-  const lastAt = ctx.episode.runningSummaryAtChars ?? 0;
-  const growthNeeded = Math.round(HISTORY_CHAR_BUDGET * 0.04);
-  if (ctx.episode.runningSummary && chars < lastAt + growthNeeded) return;
-
-  const sourceTurns = omitted.length > 0
+  const older = omitted.length > 0
     ? omitted
     : ctx.turns.slice(0, Math.max(4, Math.floor(ctx.turns.length * 0.45)));
+  // Fold in only what the summary does not cover yet; re-sending covered turns paid twice
+  // and let old events crowd out new ones.
+  const { source: sourceTurns, through } = summaryFoldPlan(
+    ctx.turns,
+    older,
+    ctx.episode.runningSummary ? ctx.episode.runningSummaryAtChars ?? 0 : 0
+  );
   if (sourceTurns.length < 3) return;
+  const growthNeeded = Math.round(HISTORY_CHAR_BUDGET * 0.04);
+  if (ctx.episode.runningSummary && episodeHistoryChars(sourceTurns) < growthNeeded) return;
 
   const guests = ctx.episode.guests ?? [];
   const digest = compressOmittedTurns(sourceTurns, ctx.characters, guests);
@@ -1420,13 +1430,13 @@ async function maybeRefreshRunningSummary(
     if (opts?.textStillFiled && !(await opts.textStillFiled())) return;
     await db.episodes.update(ctx.episode.id, {
       runningSummary: summary,
-      runningSummaryAtChars: chars,
+      runningSummaryAtChars: through,
       updatedAt: Date.now()
     });
     ctx.episode = {
       ...ctx.episode,
       runningSummary: summary,
-      runningSummaryAtChars: chars
+      runningSummaryAtChars: through
     };
   } catch (e) {
     // The deadline aborts an inner signal. That is not the player hitting Stop.
@@ -1801,6 +1811,7 @@ async function maybeRefreshLiveMemory(
       text,
       openedLabel: `opened S${ctx.season.number} · E${ctx.episode.number}`,
       status: 'open' as const,
+      source: 'auto' as const,
       createdAt: now
     }));
 
@@ -2672,29 +2683,43 @@ export interface RewindUndo {
   removed: Turn[];
   startedAt: number;
   memory: EpisodeMemorySnapshot | null;
-  /** Each person's memories and live state (mood, place, outfit) before the rewind. */
+  /**
+   * What the removed replies' after-passes changed (people, scene, places, filed facts and
+   * threads), restored from a checkpoint. Null when no checkpoint reaches back that far.
+   */
+  effects: RewindEffects | null;
+  /** Without a checkpoint: each person's memories and live state before forgetting by time. */
   recall: Array<{ id: string; memories: NpcMemory[] | undefined; state: CharacterState }>;
 }
 
-/** Drop everything after this turn. Returns what Undo needs, or null when nothing came after. */
+/** Drop everything after this turn, and what it caused. Returns what Undo needs, or null when nothing came after. */
 export async function rewindTo(turn: Turn): Promise<RewindUndo | null> {
+  // First, so every snapshot below includes what the last reply's passes filed.
+  await waitForPostTurn();
   const [removed, memory] = await Promise.all([
     snapshotTurnsAfter(turn.id, turn.episodeId),
     snapshotEpisodeMemory(turn.episodeId)
   ]);
   if (removed.length === 0) return null;
-  await waitForPostTurn();
   const people = await db.characters.where('worldId').equals(turn.worldId).toArray();
   const recall = people.map((p) => ({ id: p.id, memories: p.memories, state: p.state }));
   const startedAt = Date.now();
-  await deleteTurnsAfter(turn.id, turn.episodeId);
+  const effects = await rewindStory(turn.worldId, turn.episodeId, removed);
+  await tombstoneAndDeleteTurns(removed);
+  if (!effects) await forgetMemoriesSince(removed, turn.episodeId);
   await finalizeChapterMemory(turn.episodeId);
-  return { episodeId: turn.episodeId, removed, startedAt, memory, recall };
+  return { episodeId: turn.episodeId, removed, startedAt, memory, effects, recall };
 }
 
 /** Put a rewind back. Lines written since the rewind are removed. */
 export async function undoRewind(undo: RewindUndo): Promise<void> {
+  // A pass for a line written since the rewind must not land after the undo.
+  await waitForPostTurn();
   await rollbackTurnSnapshot(undo.episodeId, undo.removed, undo.startedAt, undo.memory);
+  if (undo.effects) {
+    await undoRewindStory(undo.episodeId, undo.effects);
+    return;
+  }
   const now = Date.now();
   for (const row of undo.recall) {
     await db.characters.update(row.id, { memories: row.memories, state: row.state, updatedAt: now }).catch(() => undefined);

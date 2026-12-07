@@ -373,3 +373,37 @@ export const BEAT_FORMAT_RULES = [
   'Open a new tag whenever the voice changes. Never tag the player.',
   'Example:\n@narration\nRain needles the window.\n@Ada\n*taps the ledger* "Read it again."'
 ].join('\n');
+
+/** The text stopped inside a sentence or a quote, so what follows continues it. */
+export function endsMidSentence(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  const quotes = (t.replace(/[“”]/g, '"').match(/"/g) ?? []).length;
+  if (quotes % 2 === 1) return true;
+  return !/[.!?…"”'’)*\]—–-]$/.test(t);
+}
+
+/**
+ * Join a reply that was cut off with the continuation that finishes it. A cut sentence is
+ * finished in place, not split into two paragraphs; beats stay matched to the joined text.
+ */
+export function joinContinuation(
+  first: { text: string; beats?: TurnBeat[] },
+  rest: { text: string; beats?: TurnBeat[] }
+): { text: string; beats?: TurnBeat[] } {
+  const a = first.text.trim();
+  const b = rest.text.trim();
+  if (!b) return { text: a, beats: first.beats };
+  if (!a) return { text: b, beats: rest.beats };
+  const mid = endsMidSentence(a);
+  if (first.beats?.length && rest.beats?.length) {
+    const last = first.beats[first.beats.length - 1];
+    const head = rest.beats[0];
+    const sameVoice = last.role === head.role && (last.speakerId ?? last.name ?? '') === (head.speakerId ?? head.name ?? '');
+    const beats = mid && sameVoice
+      ? [...first.beats.slice(0, -1), { ...last, text: `${last.text.trim()} ${head.text.trim()}` }, ...rest.beats.slice(1)]
+      : [...first.beats, ...rest.beats];
+    return { text: beatsToProse(beats), beats };
+  }
+  return { text: mid ? `${a} ${b}` : `${a}\n\n${b}` };
+}

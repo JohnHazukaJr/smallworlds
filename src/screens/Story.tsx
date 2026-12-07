@@ -8,7 +8,7 @@ import {
   canRewriteFromHere,
   finalizeChapterMemory,
   regenerateBeat,
-  tryBeginStoryWrite, writeTurn,
+  tryBeginStoryWrite, waitForPostTurn, writeTurn,
   WriteAbortedError, type StreamMeta
 } from '../ai/engine';
 import {
@@ -1638,21 +1638,28 @@ export function Story() {
 
   /** End with a minimal recap so the next chapter still has memory. An empty chapter just opens the next one. */
   const skipWrapAndEnd = async () => {
-    if (!world || !season || !episode) return;
+    if (!world || !season || !episode || streaming) return;
     if (wrapBusyRef.current) return;
+    // A reply or rewind in flight must finish first: the recap reads the whole chapter.
+    const token = tryBeginStoryWrite();
+    if (!token) { setNotice(WRITE_BUSY_NOTE); return; }
     wrapBusyRef.current = true;
     setWrapBusy(true);
     setError('');
     try {
+      // The last reply's memory passes finish first, and the recap reads what they filed.
+      await waitForPostTurn();
+      const current = (await db.episodes.get(episode.id)) ?? episode;
+      if (current.status === 'ended') return;
       let atmosphereNote: string | undefined;
       let movedOn: string[] = [];
       if (turns.length > 0) {
-        const filed = await commitSoftEpisodeWrap(world, season, episode);
+        const filed = await commitSoftEpisodeWrap(world, season, current);
         atmosphereNote = filed.atmosphereNote;
         movedOn = (filed.wrap.offscreen ?? []).map((o) => o.name);
       }
-      const carried = pendingPlotTargets(episode.plotTargets);
-      await nextEpisode(episode, {
+      const carried = pendingPlotTargets(current.plotTargets);
+      await nextEpisode(current, {
         ...(atmosphereNote ? { atmosphereNote } : {}),
         ...(carried.length > 0 ? { plotTargets: carried } : {})
       });
@@ -1665,6 +1672,7 @@ export function Story() {
     } finally {
       wrapBusyRef.current = false;
       setWrapBusy(false);
+      endStoryWrite(token);
     }
   };
 
@@ -2134,7 +2142,7 @@ export function Story() {
               { label: 'Text and layout', onSelect: () => setDisplayOpen(true) },
               { label: 'Characters', separated: true, onSelect: () => go('cast') },
               { label: 'Places', onSelect: () => goLocations() },
-              { label: 'End chapter', separated: true, disabled: wrapBusy, onSelect: () => void skipWrapAndEnd() }
+              { label: 'End chapter', separated: true, disabled: wrapBusy || streaming, onSelect: () => void skipWrapAndEnd() }
             ]}
           />
         </div>

@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useRef, useState, type ReactNode } from 'react';
 import { fleshOutNarratorRules, fleshOutPremise, fleshOutWorldLore } from '../ai/engine';
 import {
-  episodeSceneDay, preferBucketsForEpisodes, selectDirectorFacts, selectDirectorThreads
+  episodeSceneDay, preferBucketsForEpisodes, selectSceneFacts, selectSceneThreads
 } from '../ai/prompts';
 import { db, safeWrite } from '../db';
 import { formatUserError } from '../errors';
@@ -737,9 +737,9 @@ function ContextPreview({
     return active.includes(g.id);
   });
   const prefer = preferBucketsForEpisodes(priorEps, episode);
-  const facts = selectDirectorFacts(continuity, prefer);
-  const openThreads = selectDirectorThreads(threads, prefer);
-  // Match director: walls for all NPCs (enter-this-turn cast must be visible before castDelta).
+  const facts = selectSceneFacts(continuity, prefer);
+  const openThreads = selectSceneThreads(threads, prefer);
+  // Walls for every NPC: someone may walk in this turn.
   const walls = characters.filter((c) => !c.isPlayer && c.mustNotKnow?.trim());
   const bible = season.bible;
   const carried = (bible?.carriedBeats ?? [])

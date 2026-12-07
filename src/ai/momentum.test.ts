@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  asksForDirection, continueCue, exchangesOf, goesAlong, leads, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale
+  asksForDirection, continueCue, exchangesOf, playerLinesForPace, goesAlong, leads, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale
 } from './momentum';
 import { worldMoveCue } from '../worldMove';
 
@@ -117,5 +117,25 @@ describe('Let time pass', () => {
     expect(worldMoveCue({ mover: { name: 'Ada' }, scale: 'short' })).toMatch(/few minutes/);
     expect(worldMoveCue({ mover: { name: 'Ada' }, scale: 'long' })).toMatch(/later the same day/);
     expect(worldMoveCue({ mover: null, scale: 'long' })).toMatch(/comes due/);
+  });
+});
+
+describe('playerLinesForPace', () => {
+  const turns = [
+    { role: 'user', text: 'hi' },
+    { role: 'narrator', text: '"Hello."' },
+    { role: 'user', text: 'Who are you?' }
+  ] as Parameters<typeof playerLinesForPace>[0];
+
+  it('adds a new line that is not filed yet', () => {
+    expect(playerLinesForPace(turns.slice(0, 2), 'Who are you?', false)).toEqual(['hi', 'Who are you?']);
+  });
+
+  it('counts a line already in the transcript once (rewrite from here)', () => {
+    expect(playerLinesForPace(turns, 'Who are you?', true)).toEqual(['hi', 'Who are you?']);
+  });
+
+  it('adds nothing for an empty move', () => {
+    expect(playerLinesForPace(turns.slice(0, 2), '  ', false)).toEqual(['hi']);
   });
 });

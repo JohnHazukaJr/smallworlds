@@ -29,7 +29,7 @@ const INDEX_KEYS = new Set([
 
 export const STORY_TABLES = [
   'worlds', 'seasons', 'episodes', 'turns', 'characters',
-  'locations', 'continuity', 'threads', 'wraps', 'calendarEvents', 'worldEdits'
+  'locations', 'continuity', 'threads', 'wraps', 'calendarEvents', 'worldEdits', 'checkpoints'
 ] as const;
 
 const SEALED_TABLES = new Set<string>(STORY_TABLES);

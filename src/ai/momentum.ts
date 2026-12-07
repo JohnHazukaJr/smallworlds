@@ -156,6 +156,15 @@ export function exchangesOf(turns: MomentumTurn[]): { playerLines: string[]; rep
 }
 
 /**
+ * The player's lines for the pace read, counting the move being answered once: a new line
+ * is not in the transcript yet, but a rewrite of an earlier reply already has it there.
+ */
+export function playerLinesForPace(turns: MomentumTurn[], move: string, moveIsFiled: boolean): string[] {
+  const { playerLines } = exchangesOf(turns);
+  return moveIsFiled || !move.trim() ? playerLines : [...playerLines, move];
+}
+
+/**
  * Player moves since the story last filed a new fact or thread, counting this one.
  * Undefined until a filing pass has run this chapter, so a fresh chapter does not read as stalled.
  */
