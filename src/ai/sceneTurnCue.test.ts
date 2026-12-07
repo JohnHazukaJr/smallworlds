@@ -3,7 +3,7 @@ import { HUMAN_DIALOGUE, sceneTurnCue, summaryFoldPlan, whenSection } from './pr
 import type { CalendarEvent, Episode, World } from '../types';
 
 const base = {
-  length: 'normal' as const,
+  length: 'scene' as const,
   speakers: [{ name: 'Ada' }, { name: 'Ben' }],
   answerers: [{ name: 'Ada' }]
 };

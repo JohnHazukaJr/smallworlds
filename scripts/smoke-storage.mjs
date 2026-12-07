@@ -40,6 +40,7 @@ try {
       await import('/src/db.ts'); await import('/src/sync/serialize.ts');
       await import('/src/security/vault.ts'); await import('/src/worldOps.ts');
       await import('/src/ai/engine.ts'); await import('/src/checkpoints.ts');
+      await import('/src/places.ts');
     });
   } catch { /* reloaded */ }
   await page.waitForTimeout(3000);
@@ -155,6 +156,23 @@ try {
       ok((await db.episodes.get(ep3.id)).atmosphereNote === 'wind through the door', 'undo brings back the room');
       ok(!!(await db.continuity.get('r-fact')) && !!(await db.threads.get('r-thread')), 'undo brings back the filed fact and thread');
       ok(!!(await db.turns.get('r-reply')), 'undo brings back the lines');
+
+      // Undo of an automatic move to a place the move made, from a chapter with a written-in place.
+      const places = await import('/src/places.ts');
+      const { emptyLocation } = await import('/src/worldOps.ts');
+      await db.episodes.update(ep3.id, { location: 'the old mill', locationId: null });
+      const before = await db.episodes.get(ep3.id);
+      const made = emptyLocation(w3.id, { name: 'Harbour' });
+      await db.locations.add(made);
+      await places.setScenePlace(ep3.id, made.id);
+      await places.undoSceneMove({
+        episodeId: ep3.id, fromId: null, toId: made.id, toName: 'Harbour', created: true,
+        before: { location: before.location, locationId: before.locationId, title: before.title, castIds: before.castIds, activeGuestIds: before.activeGuestIds }
+      });
+      const back = await db.episodes.get(ep3.id);
+      ok(back.location === 'the old mill' && !back.locationId, 'undoing a move puts a written-in place back');
+      ok(back.title === before.title, 'and the chapter title');
+      ok(!(await db.locations.get(made.id)) && !!(await db.tombstones.get(`locations:${made.id}`)), 'and removes the place the move made');
     } catch (e) {
       log.push(`FAIL  stopped early: ${e.message}`);
     }

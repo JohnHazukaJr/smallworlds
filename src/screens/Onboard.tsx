@@ -15,7 +15,7 @@ import { StoryWeightPicker } from '../components/StoryWeightPicker';
 import { PlacePhotoTools } from '../components/PlacePhotoTools';
 import { PlaceSettingFields } from '../components/PlaceSettingFields';
 import { StartDateFields } from '../components/StoryDateFields';
-import { placeWhereLine, removePlace, setScenePlace } from '../places';
+import { patchPlace as writePlacePatch, placeWhereLine, removePlace, setScenePlace } from '../places';
 import { db, deleteWorld, safeWrite } from '../db';
 import { formatUserError } from '../errors';
 import { normalizeRelationships } from '../relationships';
@@ -432,7 +432,7 @@ export function Onboard() {
 
   const patchPlace = (id: string, p: Partial<Location>) =>
     enqueuePatch(id, () => safeWrite(
-      () => db.locations.update(id, { ...p, updatedAt: Date.now() }),
+      () => writePlacePatch(id, p),
       setError
     ));
 
@@ -570,7 +570,7 @@ export function Onboard() {
         selectedIds: draft.residentIds,
         dismissedIds: dismissed
       });
-      await db.locations.update(draft.id, { ...sheet, updatedAt: Date.now() });
+      await writePlacePatch(draft.id, sheet);
       const l = (await db.locations.get(draft.id)) ?? { ...draft, ...sheet };
       await seedBlankResidentLocations(l.residentIds, l.name);
     } catch (e) {
@@ -1297,7 +1297,7 @@ export function Onboard() {
                         places: places.map((place) => ({ id: place.id, name: place.name })),
                         dismissedIds: placeDismissedById.current.get(l.id) ?? []
                       });
-                      await db.locations.update(l.id, { ...sheet, updatedAt: Date.now() });
+                      await writePlacePatch(l.id, sheet);
                       await seedBlankResidentLocations(sheet.residentIds, (sheet.name || l.name).trim());
                     } catch (e) {
                       setError(formatUserError(e));

@@ -43,3 +43,21 @@ export function tokensLooselyMatch(a: string, b: string): boolean {
   }
   return long.endsWith(short);
 }
+
+/**
+ * The one way a name the model wrote finds a person: their full name, one of their aliases,
+ * or a first name nobody else in the list has. Case and outer spaces do not matter.
+ */
+export function findPerson<T extends { name: string; aliases?: string[] }>(
+  people: readonly T[],
+  raw: string | undefined
+): T | undefined {
+  const key = (raw ?? '').trim().toLowerCase();
+  if (!key) return undefined;
+  const full = people.find((p) => p.name.trim().toLowerCase() === key);
+  if (full) return full;
+  const alias = people.find((p) => (p.aliases ?? []).some((a) => a.trim().toLowerCase() === key));
+  if (alias) return alias;
+  const firsts = people.filter((p) => p.name.trim().split(/\s+/)[0]?.toLowerCase() === key);
+  return firsts.length === 1 ? firsts[0] : undefined;
+}

@@ -153,7 +153,7 @@ async function seedScene(scenario: EvalScenario): Promise<Seeded> {
   const turns: Turn[] = scenario.history.map((line, i) => {
     const createdAt = now + 100 + i;
     if (line.who === 'player') {
-      const { mode } = composeOutgoingLine({ direct: false, asCharacterId: null, sceneHasOthers: true, tone: null, text: line.text });
+      const { mode } = composeOutgoingLine({ direct: false, asCharacterId: null, tone: null, text: line.text });
       return { ...base, id: uid(), role: 'user', mode, weight: 'matters', text: line.text, createdAt };
     }
     if (line.who === 'narrator') {
@@ -206,7 +206,7 @@ function moveFor(move: EvalMove, scenario: EvalScenario, seeded: Seeded): { mode
   const address = to ? (isGuest ? { toGuestId: to } : { toCharacterId: to }) : {};
   if (move.continue) return { mode: 'continue', input: '' };
   if (move.direct) return { mode: 'steer', input: move.input.trim() };
-  const out = composeOutgoingLine({ direct: false, asCharacterId: null, sceneHasOthers: true, tone: null, text: move.input });
+  const out = composeOutgoingLine({ direct: false, asCharacterId: null, tone: null, text: move.input });
   return { mode: out.mode, input: out.text, ...address };
 }
 

@@ -117,8 +117,8 @@ export async function saveCheckpoint(worldId: string, episodeId: string, at: num
  * Every listed field, present or not: a sealed row comes back through JSON, which drops
  * undefined, and a field that was empty then must be cleared now.
  */
-export function restorePatch<K extends string>(saved: Partial<Record<K, unknown>>, keys: readonly K[]): Record<K, unknown> {
-  const out = {} as Record<K, unknown>;
+export function restorePatch<T extends object, K extends keyof T>(saved: Partial<T>, keys: readonly K[]): Pick<Partial<T>, K> {
+  const out = {} as Pick<Partial<T>, K>;
   for (const key of keys) out[key] = saved[key];
   return out;
 }
@@ -126,9 +126,9 @@ export function restorePatch<K extends string>(saved: Partial<Record<K, unknown>
 async function restoreStory(episodeId: string, snap: StorySnapshot): Promise<void> {
   const now = Date.now();
   for (const person of snap.people) {
-    await db.characters.update(person.id, { ...restorePatch(person, PERSON_FIELDS), updatedAt: now });
+    await db.characters.update(person.id, { ...restorePatch<Character, PersonField>(person, PERSON_FIELDS), updatedAt: now });
   }
-  await db.episodes.update(episodeId, { ...restorePatch(snap.episode, [...SCENE_FIELDS, ...STORY_FIELDS]), updatedAt: now });
+  await db.episodes.update(episodeId, { ...restorePatch<Episode, EpisodeField>(snap.episode, [...SCENE_FIELDS, ...STORY_FIELDS]), updatedAt: now });
   for (const place of snap.places) {
     await db.locations.update(place.id, { currentState: place.currentState, updatedAt: now });
   }

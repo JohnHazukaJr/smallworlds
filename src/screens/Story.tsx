@@ -34,7 +34,7 @@ import { StoryDateFields } from '../components/StoryDateFields';
 import { WorldEditorSheet } from '../components/WorldEditorSheet';
 import { db, safeWrite } from '../db';
 import { useShallow } from 'zustand/react/shallow';
-import { onSceneMoved, placeTree, placeWhereLine, resolveScenePlace, setScenePlace, type SceneMove } from '../places';
+import { onSceneMoved, placeTree, placeWhereLine, resolveScenePlace, setScenePlace, undoSceneMove, type SceneMove } from '../places';
 import {
   AVATAR_MAX, AVATAR_MIN, AVATAR_STEP,
   DEFAULT_DISPLAY, moodFromHue, storyAvatarHeight, useApp,
@@ -1301,11 +1301,9 @@ export function Story() {
     if (!input.trim()) return;
     const token = tryBeginStoryWrite();
     if (!token) { setNotice(WRITE_BUSY_NOTE); return; }
-    const sceneNpcs = characters.filter((c) => episode.castIds.includes(c.id) && !c.isPlayer);
     const outgoing = composeOutgoingLine({
       direct,
       asCharacterId,
-      sceneHasOthers: sceneNpcs.length > 0,
       tone: speechTone,
       text: input
     });
@@ -2242,9 +2240,9 @@ export function Story() {
                   <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', display: 'inline-flex', gap: 8, alignItems: 'center' }}>
                     {sceneMove.created ? `New place: ${sceneMove.toName}` : `Moved to ${sceneMove.toName}`}
                     <button type="button" className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={() => {
-                      const back = sceneMove.fromId;
+                      const move = sceneMove;
                       setSceneMove(null);
-                      void safeWrite(() => setScenePlace(episode.id, back), setError);
+                      void safeWrite(() => undoSceneMove(move), setError);
                     }}>undo</button>
                     <button type="button" className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={() => setSceneMove(null)}>ok</button>
                   </span>

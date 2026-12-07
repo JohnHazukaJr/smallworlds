@@ -77,6 +77,28 @@ function ctx(): PromptContext {
 const mara: SceneSpeaker = { id: 'mara', name: 'Mara', kind: 'cast' };
 
 describe('buildSceneReply', () => {
+  it('cards every anchor, the deeper want, and what they hide', () => {
+    const built = buildSceneReply({
+      ctx: ctx(),
+      mode: 'speak',
+      playerText: 'Well?',
+      length: 'beat',
+      speakers: [{
+        id: 'c1', name: 'Ada', kind: 'cast',
+        anchors: ['Never lies about numbers.', 'Pays her debts.'],
+        desires: 'To be trusted with the guild books',
+        secret: 'She burned the second ledger'
+      }],
+      present: [{ name: 'Ada' }]
+    });
+    const text = promptText(built);
+    expect(text).toContain('Never lies about numbers.');
+    expect(text).toContain('Pays her debts.');
+    expect(text).toContain('Deeper want: To be trusted with the guild books');
+    expect(text).toContain('Keeps hidden');
+    expect(text).toContain('She burned the second ledger');
+  });
+
   it('names who should answer, cards the room, and keeps the player line last', () => {
     const built = buildSceneReply({
       ctx: ctx(),

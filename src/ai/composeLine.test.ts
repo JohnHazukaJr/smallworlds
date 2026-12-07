@@ -6,7 +6,6 @@ describe('composeOutgoingLine', () => {
     expect(composeOutgoingLine({
       direct: true,
       asCharacterId: 'ivo',
-      sceneHasOthers: true,
       tone: 'sarcastic',
       text: '  The cartwright leaves.  '
     })).toEqual({
@@ -20,7 +19,6 @@ describe('composeOutgoingLine', () => {
     expect(composeOutgoingLine({
       direct: false,
       asCharacterId: null,
-      sceneHasOthers: true,
       tone: 'sarcastic',
       text: 'Then write it again.'
     })).toEqual({
@@ -34,7 +32,6 @@ describe('composeOutgoingLine', () => {
     expect(composeOutgoingLine({
       direct: false,
       asCharacterId: null,
-      sceneHasOthers: true,
       tone: null,
       text: '"Then write it again."'
     })).toMatchObject({ mode: 'play', asCharacterId: null });
@@ -44,14 +41,12 @@ describe('composeOutgoingLine', () => {
     expect(composeOutgoingLine({
       direct: false,
       asCharacterId: null,
-      sceneHasOthers: false,
       tone: null,
       text: 'I set the cup down.'
     }).mode).toBe('act');
     expect(composeOutgoingLine({
       direct: false,
       asCharacterId: 'marisol',
-      sceneHasOthers: true,
       tone: null,
       text: 'She stamps the page.'
     })).toMatchObject({ mode: 'act', text: 'She stamps the page.', asCharacterId: 'marisol' });
@@ -61,7 +56,6 @@ describe('composeOutgoingLine', () => {
     expect(composeOutgoingLine({
       direct: false,
       asCharacterId: 'ada',
-      sceneHasOthers: true,
       tone: null,
       text: '"The ledger is forged."'
     })).toEqual({
@@ -72,7 +66,6 @@ describe('composeOutgoingLine', () => {
     expect(composeOutgoingLine({
       direct: false,
       asCharacterId: 'ada',
-      sceneHasOthers: false,
       tone: null,
       text: '*stamps the page* "Done."'
     })).toMatchObject({ mode: 'play', asCharacterId: 'ada' });
@@ -97,7 +90,7 @@ describe('summaryClearPatch', () => {
 });
 describe('bare lines', () => {
   const send = (text: string) => composeOutgoingLine({
-    direct: false, asCharacterId: null, sceneHasOthers: true, tone: null, text
+    direct: false, asCharacterId: null, tone: null, text
   }).mode;
 
   it('treats a question, a greeting, or words to "you" as spoken', () => {

@@ -1,4 +1,5 @@
 import { isCommonLabel } from './nameMatch';
+import { escapeRe } from './escapeRe';
 
 /** A cast member the place fill-in is allowed to name. */
 export interface PlaceCastPerson {
@@ -67,9 +68,6 @@ const NAME_STOP = new Set([
   'when', 'with', 'and', 'but', 'for', 'not'
 ]);
 
-function escapeRe(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 function findSpans(text: string, label: string): { start: number; end: number }[] {
   const name = label.trim();

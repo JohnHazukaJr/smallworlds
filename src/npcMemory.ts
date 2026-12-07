@@ -36,10 +36,12 @@ export function clampSalience(n: unknown): 1 | 2 | 3 {
   return v >= 3 ? 3 : v <= 1 ? 1 : 2;
 }
 
-/** Older memories fade unless they marked the person. Higher keeps longer. */
-function keepScore(m: NpcMemory, now: number, newest: number): number {
+/**
+ * Older memories fade unless they marked the person. Higher keeps longer. Order is the
+ * memory's place among theirs, 0 for the oldest and 1 for the newest.
+ */
+function keepScore(m: NpcMemory, now: number, order: number): number {
   const ageDays = Math.max(0, (now - m.createdAt) / DAY_MS);
-  const order = newest > 0 ? m.createdAt / newest : 1;
   return m.salience * 10 + order * 4 - Math.min(ageDays, 30) * 0.1;
 }
 
@@ -71,10 +73,12 @@ export function addMemories(
     added += 1;
   }
   if (out.length <= NPC_MEMORY_CAP) return out;
-  const newest = Math.max(...out.map((m) => m.createdAt));
+  const byAge = [...out].sort((a, b) => a.createdAt - b.createdAt);
+  const order = new Map(byAge.map((m, i) => [m.id, i / Math.max(1, byAge.length - 1)]));
+  const score = (m: NpcMemory) => keepScore(m, ctx.now, order.get(m.id) ?? 0);
   const keep = new Set(
     [...out]
-      .sort((a, b) => keepScore(b, ctx.now, newest) - keepScore(a, ctx.now, newest))
+      .sort((a, b) => score(b) - score(a))
       .slice(0, NPC_MEMORY_CAP)
       .map((m) => m.id)
   );

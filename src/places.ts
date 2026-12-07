@@ -260,6 +260,18 @@ export async function renamePlace(place: Location, nextName: string): Promise<vo
   }
 }
 
+/**
+ * Change a place. A new name goes through renamePlace, so chapters set there, their titles,
+ * and residents' whereabouts follow; the rest is written as given.
+ */
+export async function patchPlace(id: string, patch: Partial<Location>): Promise<void> {
+  const row = await db.locations.get(id);
+  if (!row) return;
+  const { name, ...rest } = patch;
+  if (typeof name === 'string' && name !== row.name) await renamePlace(row, name);
+  if (Object.keys(rest).length) await db.locations.update(id, { ...rest, updatedAt: Date.now() });
+}
+
 /** Remove a place: its children move up a level, chapters there lose the link, nearby links drop it. */
 export async function removePlace(place: Location): Promise<void> {
   const now = Date.now();
@@ -289,12 +301,41 @@ export function residentsOf(place: Location, cast: Character[]): Character[] {
 
 // ---------- moves during play ----------
 
+/** What a move changed on the chapter, so Undo can put it back exactly. */
+export type SceneMoveBefore = Pick<Episode, 'location' | 'castIds'> & Partial<Pick<Episode, 'locationId' | 'title' | 'activeGuestIds'>>;
+
 export interface SceneMove {
   episodeId: string;
   fromId: string | null;
   toId: string;
   toName: string;
   created: boolean;
+  before: SceneMoveBefore;
+}
+
+/**
+ * Undo an automatic move: the chapter's place (a free-text one too), title, and who was in
+ * the room come back. A place the move made is removed when nothing else uses it, which
+ * also stops its background fill-in from landing.
+ */
+export async function undoSceneMove(move: SceneMove): Promise<void> {
+  const now = Date.now();
+  await guardStorage(() => db.transaction('rw', db.episodes, db.locations, db.tombstones, async () => {
+    const b = move.before;
+    await db.episodes.update(move.episodeId, {
+      location: b.location, locationId: b.locationId ?? null, title: b.title,
+      castIds: b.castIds, activeGuestIds: b.activeGuestIds, updatedAt: now
+    });
+    if (!move.created) return;
+    const place = await db.locations.get(move.toId);
+    if (!place) return;
+    const usedByChapter = await db.episodes.where('worldId').equals(place.worldId).filter((e) => e.locationId === place.id).count();
+    const usedByPlace = await db.locations.where('worldId').equals(place.worldId)
+      .filter((l) => l.parentId === place.id || (l.nearIds ?? []).includes(place.id)).count();
+    if (usedByChapter || usedByPlace) return;
+    await db.locations.delete(place.id);
+    await db.tombstones.put(tombstoneFor('locations', place, place.worldId, now));
+  }));
 }
 
 const moveListeners = new Set<(move: SceneMove) => void>();

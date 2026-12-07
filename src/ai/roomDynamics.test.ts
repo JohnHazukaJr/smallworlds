@@ -389,14 +389,22 @@ describe('selectAnswerers', () => {
     expect(ids).toEqual(['c1']);
   });
 
-  it('puts a pinned person first and still respects the short cap', () => {
+  it('puts the To chip first when the line names nobody else', () => {
     const ids = selectAnswerers({
       length: 'beat',
-      playerText: 'Ada, look at this.',
+      playerText: 'Look at this.',
       candidates: trio,
       preferId: 'c2'
     }).map((c) => c.id);
     expect(ids).toEqual(['c2']);
+  });
+
+  it('a name typed in the line is answered even with the To chip on someone else', () => {
+    const short = selectAnswerers({ length: 'beat', playerText: 'Ada, look at this.', candidates: trio, preferId: 'c2' });
+    expect(short.map((c) => c.id)).toEqual(['c1']);
+    // A normal reply has room for both: the chip counts as addressing Ben.
+    const normal = selectAnswerers({ length: 'scene', playerText: 'Ada, look at this.', candidates: trio, preferId: 'c2' });
+    expect(normal.map((c) => c.id)).toEqual(['c1', 'c2']);
   });
 
   it('gives the unanswered asker the floor when the player did not name anyone', () => {

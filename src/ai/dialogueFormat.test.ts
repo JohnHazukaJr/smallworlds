@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   groupSpeakParagraphs,
   hasSpokenDialogue,
+  normalizePlayText,
+  normalizeSpeakText,
   narrationLineCutOff,
   narrationNeedsContinue,
   parseInlineEmphasis,
@@ -191,5 +193,16 @@ describe('narrationLineCutOff', () => {
     expect(narrationLineCutOff('She says "the ledger')).toBe(true);
     expect(narrationLineCutOff('She says “the ledger')).toBe(true);
     expect(narrationNeedsContinue('She says "the ledger', {})).toBe(true);
+  });
+});
+
+describe('normalizePlayText', () => {
+  it('keeps an unmarked Do-or-say line as written: an action is not turned into speech', () => {
+    expect(normalizePlayText('Slowly back away from the door')).toBe('Slowly back away from the door');
+    expect(normalizeSpeakText('Slowly back away from the door')).toBe('"Slowly back away from the door"');
+  });
+
+  it('tidies curly quotes and spacing only', () => {
+    expect(normalizePlayText('I nod.   “Fine.”')).toBe('I nod. "Fine."');
   });
 });

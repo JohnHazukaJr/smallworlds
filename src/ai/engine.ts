@@ -39,8 +39,9 @@ import { promptCharBudget } from './contextBudget';
 import { paddedMaxTokens, proseCompletionTokens } from './modelProfile';
 import { applyDeliveryTone, deliveryPhrase, parseDeliveryTone } from './deliveryTone';
 import { stancePlaybook } from './storyStance';
-import { narrationNeedsContinue, normalizeSpeakText } from './dialogueFormat';
-import { clearMustNotKnowClause, speakLeaksMustNotKnow } from './knowledgeWall';
+import { narrationNeedsContinue, normalizePlayText, normalizeSpeakText } from './dialogueFormat';
+import { clearMustNotKnowClause, redactWallLeak, speakLeaksMustNotKnow } from './knowledgeWall';
+import { findPerson } from './nameMatch';
 import {
   activeGuests,
   buildSceneReply,
@@ -65,9 +66,7 @@ import {
 import { normalizeLiveMemory } from './liveShape';
 import { rowList, textList } from './modelShape';
 import {
-  detectHardAddressees,
   linesBeforeLastUser,
-  sceneReplySpeakerCap,
   selectAnswerers,
   speakerCandidates,
   turnsSinceSpoke
@@ -75,7 +74,8 @@ import {
 import { addAltPatch, switchAltPatch } from '../turnAlts';
 import { cleanSuggestions, dueEventsLine, pickWorldMover, worldMoveCue } from '../worldMove';
 import { parseCharacterImportance } from './characterWeight';
-import { arrivedSpeakers, characterFitsPlace, inferPlaceChanged, namedNewcomer, openingFittingIds, rosterChangeNotice, stageSceneCast } from './sceneFit';
+import { escapeRe } from './escapeRe';
+import { arrivedSpeakers, characterFitsPlace, namedNewcomer, openingFittingIds, rosterChangeNotice, stageSceneCast } from './sceneFit';
 import {
   applyPlaceDraft,
   placeAuthorText,
@@ -190,14 +190,10 @@ export interface WriteOptions {
   input: string;
   length: TurnLength;
   signal?: AbortSignal;
-  /** Prefer this Cast NPC for the speak reply (Speak/Act). */
-  preferCharacterId?: string;
   /** This changes things, or only this moment. A moment is not filed as canon. */
   weight?: 'moment' | 'matters';
   /** The action is taken as this cast member. Omitted means the player. */
   asCharacterId?: string;
-  /** Prefer this walk-on for the speak reply (Speak/Act). */
-  preferGuestId?: string;
   /** This line is said to this cast member. The player id means an NPC is speaking to them. */
   toCharacterId?: string;
   /** This line is said to this walk-on. */
@@ -462,6 +458,7 @@ function sceneVoiceFromCharacter(c: Character, room: Character[], recallQuery = 
   ].filter(Boolean).join('. ');
   const brief = c.summary?.trim();
   const notes = c.customInstructions?.trim();
+  const anchors = (c.anchors ?? []).map((line) => line.trim()).filter(Boolean).slice(0, 4);
   return {
     id: c.id,
     name: c.name,
@@ -478,7 +475,9 @@ function sceneVoiceFromCharacter(c: Character, room: Character[], recallQuery = 
     ...(ties ? { ties } : {}),
     example: (c.exampleLines ?? []).find((line) => line.trim()),
     mustNotKnow: c.mustNotKnow,
-    anchor: (c.anchors ?? []).find((line) => line.trim()),
+    ...(anchors.length > 0 ? { anchors } : {}),
+    ...(c.desires?.trim() ? { desires: c.desires.trim() } : {}),
+    ...(c.secrets?.trim() ? { secret: c.secrets.trim() } : {}),
     ...(memories.length > 0 ? { memories } : {})
   };
 }
@@ -544,6 +543,43 @@ function sceneWallLeak(
 }
 
 /**
+ * The scene with each speaker's leaking sentences taken out, the one wall policy for a
+ * write and a re-roll: the turn survives, the secret does not. Narration is left alone (the
+ * reader may know what a character does not). Empty text when nothing safe is left.
+ */
+function redactSceneWallLeaks(
+  text: string,
+  speakers: SceneSpeaker[],
+  characters: Character[],
+  beats?: TurnBeat[]
+): { text: string; beats?: TurnBeat[] } {
+  const wallOf = (id?: string) => characters.find((c) => c.id === id)?.mustNotKnow?.trim() ?? '';
+  const exact = beats && validBeats({ text, beats });
+  if (exact) {
+    const next = exact
+      .map((beat) => {
+        const wall = beat.role === 'character' && beat.kind === 'cast' ? wallOf(beat.speakerId) : '';
+        return wall ? { ...beat, text: redactWallLeak(beat.text, wall) } : beat;
+      })
+      .filter((beat) => beat.text.trim());
+    const prose = beatsToProse(next);
+    return sceneWallLeak(prose, speakers, characters, next) ? { text: '' } : { text: prose, beats: next };
+  }
+  let out = text;
+  for (const piece of scenePiecesOf({ text }, speakers)) {
+    if (piece.role !== 'character' || piece.kind !== 'cast') continue;
+    const wall = wallOf(piece.speakerId);
+    if (!wall) continue;
+    const kept = redactWallLeak(piece.text, wall);
+    const at = out.indexOf(piece.text);
+    if (kept === piece.text || at < 0) continue;
+    out = out.slice(0, at) + kept + out.slice(at + piece.text.length);
+  }
+  out = out.replace(/\n{3,}/g, '\n\n').trim();
+  return sceneWallLeak(out, speakers, characters) ? { text: '' } : { text: out };
+}
+
+/**
  * Who this line is aimed at. An NPC speaking to the player stays narration.
  * A player speaking to someone here pins that person as the answerer.
  */
@@ -562,12 +598,12 @@ function resolveLineAddress(
       ...(player ? { toCharacterId: player.id } : {})
     };
   }
-  const castId = opts.toCharacterId || opts.preferCharacterId;
+  const castId = opts.toCharacterId;
   const cast = castId ? inScene.find((c) => c.id === castId) : undefined;
   if (cast?.name.trim()) {
     return { toCharacterId: cast.id, saidTo: cast.name.trim(), preferId: cast.id };
   }
-  const guestId = opts.toGuestId || opts.preferGuestId;
+  const guestId = opts.toGuestId;
   const guest = guestId ? guests.find((g) => g.id === guestId) : undefined;
   if (guest?.name.trim()) {
     return { toGuestId: guest.id, saidTo: guest.name.trim(), preferId: guest.id };
@@ -631,7 +667,10 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
 
   if (shouldFileUserTurn(opts)) {
     const { tone, body } = parseDeliveryTone(opts.input.trim());
-    const normalized = (opts.mode === 'speak' || opts.mode === 'play') ? normalizeSpeakText(body) : body;
+    // Say is speech; Do or say may be either, so it keeps the player's own marks.
+    const normalized = opts.mode === 'speak'
+      ? normalizeSpeakText(body)
+      : opts.mode === 'play' ? normalizePlayText(body) : body;
     const userText = isPlayerAgencyMode(opts.mode)
       ? applyDeliveryTone(normalized, tone)
       : opts.input.trim();
@@ -658,12 +697,14 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     ? ctx.characters.find((c) => c.id === opts.asCharacterId)
     : undefined;
   const moveText = opts.input.trim();
+  // "[warm] Corin, come here": the tag is how it is said, not part of what is said.
+  const plainMove = parseDeliveryTone(moveText).body.trim();
   const injectionReply = !!opts.asCharacterId;
 
   // Light rules: a risky player move is settled before a word of prose.
   let checkOrder = '';
   const rules = activeMechanics(opts.world);
-  if (rules && !injectionReply && moveText && needsReferee(opts.mode, moveText)) {
+  if (rules && !injectionReply && plainMove && needsReferee(opts.mode, plainMove)) {
     const moveTurn = userTurnId
       ? ctx.turns.find((t) => t.id === userTurnId)
       : opts.keepExistingUserTurn
@@ -680,8 +721,8 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
         .map((t) => t.text)
         .join('\n\n');
       try {
-        const ruling = await ruleMove({ world: opts.world, mechanics: rules, player, moveText, sceneTail, signal: opts.signal });
-        check = checkFromRuling({ ruling, mechanics: rules, player, moveText });
+        const ruling = await ruleMove({ world: opts.world, mechanics: rules, player, moveText: plainMove, sceneTail, signal: opts.signal });
+        check = checkFromRuling({ ruling, mechanics: rules, player, moveText: plainMove });
       } catch (e) {
         await rollbackSceneIfNeeded();
         await dropUnansweredPlayer();
@@ -707,9 +748,11 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       characters: ctx.characters,
       placeName,
       inhabitants,
-      playerText: moveText,
+      playerText: plainMove,
       turns: ctx.turns,
-      placeChanged: inferPlaceChanged(moveText, placeName),
+      // Only who the line names. A move is restaged against the new place once the live
+      // pass confirms it (applySceneMove); guessing here staged against the room being left.
+      placeChanged: false,
       residentIds: placeLoc?.residentIds
     });
     const notes: string[] = [];
@@ -727,7 +770,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       ...ctx.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])]),
       ...(ctx.episode.guests ?? []).map((g) => g.name)
     ];
-    const newbie = namedNewcomer(moveText, known);
+    const newbie = opts.weight === 'moment' ? null : namedNewcomer(plainMove, known);
     if (newbie) {
       const guest: EpisodeGuest = { id: uid(), name: newbie, brief: 'Named on this line.' };
       const guests = [...(ctx.episode.guests ?? []), guest];
@@ -759,7 +802,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   if (!injectionReply && (isContinue || opts.mode === 'speak' || opts.mode === 'play' || opts.mode === 'act')) {
     const chapterTurns = ctx.turns.filter((t) => t.episodeId === ctx.episode.id);
     const { replies } = exchangesOf(chapterTurns);
-    const playerLines = playerLinesForPace(chapterTurns, isContinue ? '' : moveText, !!userTurnId || !!opts.keepExistingUserTurn);
+    const playerLines = playerLinesForPace(chapterTurns, isContinue ? '' : plainMove, !!userTurnId || !!opts.keepExistingUserTurn);
     const chapterStart = chapterTurns[0]?.createdAt ?? 0;
     const filed = [
       ...ctx.continuity.filter((f) => f.episodeId === ctx.episode.id && f.source === 'auto').map((f) => f.createdAt),
@@ -793,7 +836,6 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       }
     }
   }
-  const addressed = detectHardAddressees(moveText, candidates).length;
   let worldCue = '';
   let moverId: string | undefined;
   if (opts.worldMove && !injectionReply) {
@@ -814,11 +856,11 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     ? []
     : selectAnswerers({
       length: opts.length,
-      playerText: moveText,
+      playerText: plainMove,
       candidates,
       turns: ctx.turns,
       preferId: moverId ?? address.preferId
-    }).slice(0, sceneReplySpeakerCap(opts.length, addressed));
+    });
 
   const voices: SceneVoice[] = injectionReply
     ? []
@@ -828,7 +870,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       picked.map((speaker) => speaker.id),
       withPlayer(inScene, ctx.characters),
       // Memories are recalled by what is happening now: this move and the last beat.
-      [moveText, ctx.turns.filter((t) => t.role === 'narrator').at(-1)?.text.slice(-600) ?? '', placeName].join(' ')
+      [plainMove, ctx.turns.filter((t) => t.role === 'narrator').at(-1)?.text.slice(-600) ?? '', placeName].join(' ')
     );
   const roomSpeakers = injectionReply
     ? (hands && !hands.isPlayer ? roomSceneSpeakers([hands], []) : [])
@@ -1002,7 +1044,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     }
     // An NPC who opens by saying the player's line back gets one rewrite. Before the wall
     // check, so a rewrite is held to the same walls.
-    const playerWords = injectionReply ? '' : playerSpokenWords(opts.mode, moveText);
+    const playerWords = injectionReply ? '' : playerSpokenWords(opts.mode, plainMove);
     const echoed = playerWords ? opensWithEcho(playerWords, text, beats) : null;
     if (echoed) {
       progress('answering instead of repeating…');
@@ -1085,6 +1127,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       accBeats = beats;
       opts.onDelta(text, { ...meta, ...(beats ? { beats } : {}) });
     }
+    // Direct is the author speaking: if they write a reveal, it is meant. Walls guard the rest.
     if (opts.mode !== 'steer') {
       const leak = sceneWallLeak(text, roomSpeakers, ctx.characters, beats);
       if (leak) {
@@ -1101,13 +1144,17 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
           ]),
           opts.onNotice
         );
-        // A rewrite that still brushes the secret is kept: losing the player's turn is worse.
-        if (!rewritten.text.trim()) {
+        // A rewrite that still says the secret loses those sentences; losing the player's
+        // whole turn would be worse. Only when nothing safe is left does the turn fail.
+        const kept = rewritten.text.trim() && stillLeaks(rewritten.text.trim())
+          ? redactSceneWallLeaks(rewritten.text.trim(), roomSpeakers, ctx.characters, rewritten.beats)
+          : { text: rewritten.text.trim(), beats: rewritten.beats };
+        if (!kept.text) {
           opts.onDelta('', meta);
           throw new KnowledgeWallError();
         }
-        text = rewritten.text.trim();
-        beats = rewritten.beats;
+        text = kept.text;
+        beats = kept.beats;
         acc = text;
         accBeats = beats;
         opts.onDelta(text, { ...meta, ...(beats ? { beats } : {}) });
@@ -1346,15 +1393,18 @@ async function regenerateBeatInner(opts: {
       characterReroll ? 'Re-roll produced no dialogue. Try again.' : 'Re-roll produced no narration. Try again.'
     );
   }
+  // Same wall policy as a write: the leaking sentences go, the rest of the beat stays.
   if (characterReroll) {
     const wall = speaking?.mustNotKnow?.trim() ?? '';
     if (wall && speakLeaksMustNotKnow(saved, wall)) {
-      throw new AIError('That line still says something they must not know. Try the beat again.');
+      saved = saved.split(/\n{2,}/).map((part) => redactWallLeak(part, wall)).filter(Boolean).join('\n\n');
     }
-  } else {
-    const leak = sceneWallLeak(saved, roomSpeakers, ctx.characters, replyBeats);
-    if (leak) throw new AIError('That line still says something they must not know. Try the beat again.');
+  } else if (sceneWallLeak(saved, roomSpeakers, ctx.characters, replyBeats)) {
+    const kept = redactSceneWallLeaks(saved, roomSpeakers, ctx.characters, replyBeats);
+    saved = kept.text;
+    replyBeats = kept.beats;
   }
+  if (!saved) throw new KnowledgeWallError();
   const savedBeats = !characterReroll && replyBeats && beatsToProse(replyBeats) === saved ? replyBeats : undefined;
   // Dexie drops a key set to undefined, so stale beats from the old text go away.
   const now = Date.now();
@@ -1726,13 +1776,13 @@ async function maybeRefreshLiveMemory(
 
     if (textStillFiled && !(await textStillFiled())) return;
     const applied = scenePeople.length > 0
-      ? await applyLiveCharacterStateUpdates(world.id, scenePeople, result.updates ?? [])
+      ? await applyLiveCharacterStateUpdates(scenePeople, result.updates ?? [])
       : 0;
-    const tiesApplied = await applyLiveRelationshipUpdates(
-      scenePeople,
-      result.ties ?? [],
-      ctx.characters.map((c) => c.id)
-    );
+    // A "just this moment" turn (fileCanon false) moves no ties and no places.
+    const tiesApplied = fileCanon
+      ? await applyLiveRelationshipUpdates(scenePeople, result.ties ?? [], ctx.characters.map((c) => c.id))
+      : 0;
+    const moving = fileCanon && !!planSceneMove(result.movedTo, resolveScenePlace(ctx.episode, ctx.locations), ctx.locations);
     let shiftsApplied = 0;
     if (askShifts) {
       const changes = applyTrackedShifts({
@@ -1792,7 +1842,7 @@ async function maybeRefreshLiveMemory(
       createdAt: now
     }));
     const knowledgeFacts = extract.knowledge.map((k) => {
-      const c = inScene.find((x) => x.name.toLowerCase() === k.name.toLowerCase());
+      const c = findPerson(inScene, k.name);
       const name = c?.name ?? k.name;
       return {
         id: uid(),
@@ -1819,14 +1869,14 @@ async function maybeRefreshLiveMemory(
       if (newFacts.length > 0) await db.continuity.bulkAdd(newFacts);
       if (knowledgeFacts.length > 0) await db.continuity.bulkAdd(knowledgeFacts);
       if (newThreads.length > 0) await db.threads.bulkAdd(newThreads);
-      if (extract.place?.currentState) {
+      // On a move it is unclear which room the condition describes; leave both as they were.
+      if (extract.place?.currentState && !moving) {
         await applyPlacePatches(ctx.locations, [extract.place], ctx.episode.locationId);
       }
       for (const k of extract.knowledge) {
         const learned = k.nowKnows?.trim();
         if (!learned) continue;
-        const c = inScene.find((x) => x.name.toLowerCase() === k.name.toLowerCase())
-          ?? ctx.characters.find((x) => !x.isPlayer && x.name.toLowerCase() === k.name.toLowerCase());
+        const c = findPerson(inScene, k.name) ?? findPerson(ctx.characters.filter((x) => !x.isPlayer), k.name);
         if (!c) continue;
         const nextWall = clearMustNotKnowClause(c.mustNotKnow, learned);
         if (nextWall === c.mustNotKnow) continue;
@@ -1840,10 +1890,16 @@ async function maybeRefreshLiveMemory(
       ...(fileCanon ? { liveCanonAtChars: chars } : {}),
       updatedAt: now
     };
-    if (sceneLedger) epPatch.sceneLedger = sceneLedger;
+    if (moving) {
+      // What the old room held, and its air, stay behind.
+      epPatch.sceneLedger = [];
+      epPatch.atmosphereNote = undefined;
+    } else if (sceneLedger) {
+      epPatch.sceneLedger = sceneLedger;
+    }
     const ideas = suggestRules ? cleanSuggestions(result.suggestions) : [];
     if (ideas.length > 0 && latestTurn) epPatch.suggestions = { afterTurnId: latestTurn.id, items: ideas };
-    if (extract.place?.atmosphere?.trim()) {
+    if (!moving && extract.place?.atmosphere?.trim()) {
       epPatch.atmosphereNote = extract.place.atmosphere.trim();
     }
     if (liveCurrentList.length > 0 && result.currents?.length) {
@@ -1854,7 +1910,7 @@ async function maybeRefreshLiveMemory(
     }
     await db.episodes.update(ctx.episode.id, epPatch);
     ctx.episode = { ...ctx.episode, ...epPatch };
-    await applySceneMove(world, ctx, result.movedTo);
+    if (moving) await applySceneMove(world, ctx, result.movedTo);
     let packed = 0;
     if (inventoryRules && playerHere && result.inventory?.length) {
       const stored = (await db.characters.get(playerHere.id))?.inventory ?? playerHere.inventory;
@@ -1933,14 +1989,38 @@ async function applySceneMove(
       .catch(() => undefined);
   }
   const fromId = ctx.episode.locationId ?? null;
+  const before = {
+    location: ctx.episode.location, locationId: ctx.episode.locationId, title: ctx.episode.title,
+    castIds: [...ctx.episode.castIds],
+    activeGuestIds: ctx.episode.activeGuestIds ? [...ctx.episode.activeGuestIds] : undefined
+  };
   const next = await setScenePlace(ctx.episode.id, target.id);
   if (next) ctx.episode = { ...ctx.episode, ...next };
+  const recent = ctx.turns.slice(-2).map((t) => t.text).join('\n');
+  const latestLine = [...ctx.turns].reverse().find((t) => t.role === 'user')?.text ?? '';
+  const staged = stageSceneCast({
+    castIds: ctx.episode.castIds,
+    characters: ctx.characters,
+    placeName: target.name.trim(),
+    inhabitants: target.inhabitants ?? '',
+    playerText: parseDeliveryTone(latestLine).body,
+    turns: ctx.turns,
+    placeChanged: true,
+    residentIds: target.residentIds
+  });
+  const guests = ctx.episode.guests ?? [];
+  const carried = guests.filter((g) => g.name.trim() && new RegExp(`\\b${escapeRe(g.name.trim())}\\b`, 'iu').test(recent));
+  const restaged: Partial<Episode> = { castIds: staged.castIds, updatedAt: Date.now() };
+  if (guests.length > 0) restaged.activeGuestIds = carried.map((g) => g.id);
+  await db.episodes.update(ctx.episode.id, restaged);
+  ctx.episode = { ...ctx.episode, ...restaged };
   announceSceneMove({
     episodeId: ctx.episode.id,
     fromId,
     toId: target.id,
     toName: target.name.trim(),
-    created: plan.kind === 'new'
+    created: plan.kind === 'new',
+    before
   });
 }
 
@@ -1973,12 +2053,8 @@ export function groupMemoryDrafts(
 ): Map<string, MemoryDraft[]> {
   const out = new Map<string, MemoryDraft[]>();
   for (const draft of drafts ?? []) {
-    const key = draft.name?.trim().toLowerCase();
-    if (!key || !draft.text?.trim()) continue;
-    const person = inScene.find((c) =>
-      c.name.trim().toLowerCase() === key ||
-      (c.aliases ?? []).some((alias) => alias.trim().toLowerCase() === key)
-    );
+    if (!draft.text?.trim()) continue;
+    const person = findPerson(inScene, draft.name);
     if (!person) continue;
     out.set(person.id, [...(out.get(person.id) ?? []), draft]);
   }
@@ -2028,7 +2104,6 @@ export function mergeStateField(patch: string | undefined, prior: string): strin
 
 /** Merge live state patches onto cast cards (exported for tests). */
 export async function applyLiveCharacterStateUpdates(
-  worldId: string,
   cast: Character[],
   updates: Array<{
     name?: string;
@@ -2043,9 +2118,7 @@ export async function applyLiveCharacterStateUpdates(
   let applied = 0;
   const now = Date.now();
   for (const u of updates) {
-    const name = (u.name ?? '').trim().toLowerCase();
-    if (!name) continue;
-    const c = cast.find((x) => x.name.toLowerCase() === name);
+    const c = findPerson(cast, u.name);
     if (!c) continue;
     // The player's goals and feelings are theirs to set; only what they wear is tracked.
     const wearing = mergeStateField(u.wearing, c.state.wearing ?? '');
@@ -2072,7 +2145,6 @@ export async function applyLiveCharacterStateUpdates(
     c.state = state;
     applied++;
   }
-  void worldId;
   return applied;
 }
 
@@ -2111,11 +2183,7 @@ export async function applyLiveRelationshipUpdates(
   let applied = 0;
   const now = Date.now();
   const ids = castIds;
-  const byName = (raw?: string) => {
-    const key = (raw ?? '').trim().toLowerCase();
-    if (!key) return undefined;
-    return people.find((c) => c.name.trim().toLowerCase() === key);
-  };
+  const byName = (raw?: string) => findPerson(people, raw);
   for (const t of ties.slice(0, 3)) {
     const from = byName(t.from);
     const to = byName(t.to);
@@ -2282,7 +2350,7 @@ export async function fileSoftWrapContinuity(
   }
   if (extract.characterUpdates.length > 0) {
     const cast = await db.characters.where('worldId').equals(world.id).toArray();
-    await applyLiveCharacterStateUpdates(world.id, cast, extract.characterUpdates);
+    await applyLiveCharacterStateUpdates(cast, extract.characterUpdates);
   }
   if (extract.place?.currentState) {
     const locations = await db.locations.where('worldId').equals(world.id).toArray();
@@ -3144,22 +3212,6 @@ export function mergeSeasonSheetPatch(
   return Object.keys(patch).length > 0 ? patch : null;
 }
 
-/** Strip matching clauses from mustNotKnow (exported for tests). */
-export function clearMustNotKnowClauses(mustNotKnow: string, clear?: string): string {
-  const needle = (clear ?? '').trim();
-  if (!needle || !mustNotKnow.trim()) return mustNotKnow;
-  const parts = mustNotKnow
-    .split(/[.;\n]+/)
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .filter((p) => {
-      const pl = p.toLowerCase();
-      const cl = needle.toLowerCase();
-      return !(pl.includes(cl) || cl.includes(pl));
-    });
-  return parts.join('; ');
-}
-
 /** Apply relationship name-pairs onto an in-memory cast list (exported for tests). */
 export function applySeasonRelationshipUpdates(
   cast: Character[],
@@ -3360,7 +3412,7 @@ export async function beginNextSeason(world: World, season: Season, wrap: Season
         const sheet = mergeSeasonSheetPatch(c, outcome);
         let mustNotKnow = c.mustNotKnow;
         if (outcome.keepKnowledge !== false && outcome.knowledge) {
-          mustNotKnow = clearMustNotKnowClauses(mustNotKnow, outcome.knowledge.clearMustNotKnow);
+          mustNotKnow = clearMustNotKnowClause(mustNotKnow, outcome.knowledge.clearMustNotKnow);
           if (outcome.knowledge.nowKnows?.trim()) {
             await db.continuity.add({
               id: uid(),

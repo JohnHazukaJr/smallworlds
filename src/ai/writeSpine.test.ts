@@ -22,7 +22,7 @@ import {
   selectFactsPinnedFirst,
   selectThreadsPinnedFirst
 } from './prompts';
-import { filterCastDelta, namedNewcomer, openingFittingIds, rosterChangeNotice, stageSceneCast } from './sceneFit';
+import { characterFitsPlace, filterCastDelta, lineBringsCharacter, namedNewcomer, openingFittingIds, rosterChangeNotice, stageSceneCast } from './sceneFit';
 import { LIVE_MEMORY_TOOL } from './utilityCall';
 import type { Character, CharacterImportance, ContinuityFact, OpenThread, Turn } from '../types';
 
@@ -694,3 +694,44 @@ describe('openingFittingIds', () => {
   });
 });
 
+
+describe('who a line brings in, and who is new', () => {
+  const role = (id: string, name: string, r: string, age = '') => {
+    const c = npc(id, name);
+    c.role = r;
+    c.age = age;
+    return c;
+  };
+  const guardA = role('ga', 'Bram', 'night guard');
+  const guardB = role('gb', 'Tess', 'gate guard');
+  const smith = role('sm', 'Hollis', 'blacksmith');
+
+  it('a role word two people share summons nobody; one only they have still does', () => {
+    expect(lineBringsCharacter('I bring the guard along.', guardA, [guardA, guardB, smith])).toBe(false);
+    expect(lineBringsCharacter('I bring the blacksmith along.', smith, [guardA, guardB, smith])).toBe(true);
+  });
+
+  it('"with" summons only alongside a move', () => {
+    expect(lineBringsCharacter('I fight with Hollis over the price.', smith)).toBe(false);
+    expect(lineBringsCharacter('I head to the forge with Hollis.', smith)).toBe(true);
+  });
+
+  it('taking someone\'s thing does not take them', () => {
+    expect(lineBringsCharacter('I took Bram\'s lantern.', guardA)).toBe(false);
+    expect(lineBringsCharacter('I took Bram to the gate.', guardA)).toBe(true);
+  });
+
+  it('a walk-on needs a person, and a known name is not a stranger', () => {
+    expect(namedNewcomer('I called Mom.', [])).toBeNull();
+    expect(namedNewcomer('We board a ship named Ariadne.', [])).toBeNull();
+    expect(namedNewcomer('A woman named Ilse waves.', [])).toBe('Ilse');
+    expect(namedNewcomer('I met Ada Vey at the door.', ['Ada'])).toBeNull();
+    expect(namedNewcomer('I met Vey again.', ['Ada Vey'])).toBeNull();
+    expect(namedNewcomer('I met Lila at the door.', ['Ada Vey'])).toBe('Lila');
+  });
+
+  it('an adult who is not staff does not fit a room of children, whatever their role says', () => {
+    const coach = role('co', 'Pell', 'student mentor', '40');
+    expect(characterFitsPlace(coach, { name: 'Year 3 classroom', inhabitants: 'students, children' })).toBe(false);
+  });
+});

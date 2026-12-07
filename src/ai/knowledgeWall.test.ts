@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { knowledgeWallScore, speakLeaksMustNotKnow, acceptWallRetry, clearMustNotKnowClause } from './knowledgeWall';
+import { knowledgeWallScore, speakLeaksMustNotKnow, redactWallLeak, clearMustNotKnowClause } from './knowledgeWall';
 
 const WALL = 'That Ivo took guild money to cover the debt — she must not learn this until the story reveals it.';
 
@@ -26,14 +26,18 @@ describe('speakLeaksMustNotKnow', () => {
   });
 });
 
-describe('acceptWallRetry', () => {
-  it('drops a retry that still states the forbidden fact', () => {
-    expect(acceptWallRetry('Ivo took the guild money.', WALL)).toBeNull();
-    expect(acceptWallRetry('   ', WALL)).toBeNull();
+describe('redactWallLeak', () => {
+  it('cuts only the sentence that says the secret', () => {
+    expect(redactWallLeak('*stamps the page* "Ivo took the guild money. Read it again."', WALL))
+      .toBe('*stamps the page* "Read it again."');
   });
 
-  it('keeps a retry that stays clear of the wall', () => {
-    expect(acceptWallRetry('  The lamp ticks.  ', WALL)).toBe('The lamp ticks.');
+  it('leaves a safe line untouched', () => {
+    expect(redactWallLeak('*looks up* "The lamp ticks."', WALL)).toBe('*looks up* "The lamp ticks."');
+  });
+
+  it('drops the line when nothing said is left', () => {
+    expect(redactWallLeak('*stamps the page* "Ivo took the guild money."', WALL)).toBe('');
   });
 });
 
@@ -41,6 +45,11 @@ describe('clearMustNotKnowClause', () => {
   it('removes a clause that overlaps what they learned and keeps the rest', () => {
     const wall = 'Ivo took the guild money; the lamp is cracked';
     expect(clearMustNotKnowClause(wall, 'Ivo took the guild money')).toBe('the lamp is cracked');
+  });
+
+  it('clears a clause learned in other words', () => {
+    const wall = 'That Ivo took guild money; the lamp is cracked';
+    expect(clearMustNotKnowClause(wall, 'She found out Ivo stole money from the guild')).toBe('the lamp is cracked');
   });
 
   it('leaves an unrelated clause in place', () => {

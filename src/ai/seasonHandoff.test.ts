@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   applySeasonRelationshipUpdates,
-  clearMustNotKnowClauses,
   mergeSeasonOpenState,
   mergeSeasonSheetPatch,
   seasonOpenPlaceFromLastEpisode
 } from './engine';
 import { buildNextSeasonPlotTargets } from '../worldOps';
+import { clearMustNotKnowClause } from './knowledgeWall';
 import type { Character, CharacterState, WrapCharacterOutcome } from '../types';
 
 const blankState = (): CharacterState => ({
@@ -106,9 +106,9 @@ describe('mergeSeasonSheetPatch', () => {
   });
 });
 
-describe('clearMustNotKnowClauses', () => {
+describe('clearMustNotKnowClause at a season handoff', () => {
   it('removes matching clauses', () => {
-    const next = clearMustNotKnowClauses(
+    const next = clearMustNotKnowClause(
       'The ledger is forged; Ivo took guild money.',
       'ledger is forged'
     );

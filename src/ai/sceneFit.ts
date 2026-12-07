@@ -14,6 +14,7 @@ import {
   speakerCandidates,
   tokensLooselyMatch
 } from './roomDynamics';
+import { escapeRe } from './escapeRe';
 
 /** Named bodies kept on the scene card when a place fits many people. */
 export const ROOM_NAMED_CAP = 6;
@@ -39,7 +40,11 @@ const STAFF_ROLE =
   /\b(teachers?|professors?|instructors?|principals?|headmasters?|headmistresses?|coaches?|nurses?|counsellors?|counselors?|registrars?|faculty|staff|aides?)\b/i;
 
 const BRING =
-  'with|bring|brings|brought|take|takes|took|taking';
+  'bring|brings|brought|take|takes|took|taking';
+/** "with" brings someone only alongside a move: "head out with Ada", not "fight with the guard". */
+const GO_WITH =
+  'go|goes|went|going|come|comes|came|coming|head|heads|headed|heading|walk|walks|walked|walking|' +
+  'travel|travels|travelled|traveled|ride|rides|rode|leave|leaves|left|set off|sets off|arrive|arrives|arrived';
 
 export interface ScenePlace {
   name: string;
@@ -54,9 +59,6 @@ export interface CastDeltaInput {
   introduce?: Array<{ name?: string; brief?: string; voice?: string }>;
 }
 
-function escapeRe(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 function wordIn(hay: string, needle: string): boolean {
   const n = needle.trim();
@@ -129,28 +131,32 @@ function roleOverlaps(character: Character, inhabitants: string): boolean {
 export function characterFitsPlace(character: Character, place: ScenePlace): boolean {
   if (character.isPlayer) return false;
   if (place.residentIds?.includes(character.id)) return true;
-  if (roleOverlaps(character, place.inhabitants)) return true;
+  // An adult who is not staff does not belong in a room of children, whatever their role says.
   if (youthClass(place.inhabitants) && readsAsAdult(character.age) && !staffRole(character.role)) {
     return false;
   }
+  if (roleOverlaps(character, place.inhabitants)) return true;
   return locationsMatch(character.state?.location ?? '', place.name);
 }
 
-/** The line summons them by name, alias, role, or "I take my uncle". */
-export function lineBringsCharacter(playerText: string, character: Character): boolean {
-  const labels = [
-    character.name,
-    ...(character.aliases ?? []),
-    ...distinctiveTokens(character.role)
-  ].map((l) => l.trim()).filter((l) => l.length >= 3);
+/**
+ * The line summons them by name, alias, a role word only they have, or "I take my uncle".
+ * With `everyone`, a role word two people share ("guard") summons nobody: it is not clear who.
+ */
+export function lineBringsCharacter(playerText: string, character: Character, everyone?: Character[]): boolean {
+  const roleWords = distinctiveTokens(character.role).filter((tok) => !everyone || everyone.filter((c) =>
+    !c.isPlayer && distinctiveTokens(c.role).some((t) => tokensLooselyMatch(t, tok))
+  ).length <= 1);
+  const labels = [character.name, ...(character.aliases ?? []), ...roleWords]
+    .map((l) => l.trim()).filter((l) => l.length >= 3);
   for (const label of labels) {
     // Strict: asking *about* someone ("What do you make of Corin?") must not bring them in.
     const strength = addressStrength(playerText, label, { strict: true });
     if (strength === 'vocative' || strength === 'directed') return true;
-    const n = escapeRe(label);
-    if (new RegExp(`\\b(?:${BRING})\\b(?:\\s+\\w+){0,4}\\s+${n}\\b`, 'iu').test(playerText)) {
-      return true;
-    }
+    // "took the guard's sword" takes the sword, not the guard.
+    const n = `${escapeRe(label)}\\b(?!['’]s\\b)`;
+    if (new RegExp(`\\b(?:${BRING})\\b(?:\\s+\\w+){0,4}\\s+${n}`, 'iu').test(playerText)) return true;
+    if (new RegExp(`\\b(?:${GO_WITH})\\b(?:\\s+\\w+){0,4}\\s+with\\s+(?:\\w+\\s+){0,2}${n}`, 'iu').test(playerText)) return true;
   }
   return false;
 }
@@ -261,7 +267,7 @@ export function stageSceneCast(opts: {
   const player = opts.characters.find((c) => c.isPlayer);
   const npcs = opts.characters.filter((c) => !c.isPlayer);
   const arrivedClosed = opts.placeChanged && placeIsClosed(opts.inhabitants);
-  const brought = new Set(npcs.filter((c) => lineBringsCharacter(opts.playerText, c)).map((c) => c.id));
+  const brought = new Set(npcs.filter((c) => lineBringsCharacter(opts.playerText, c, npcs)).map((c) => c.id));
   const residents = new Set(opts.residentIds ?? []);
   const holdsPlace = (c: Character) => roleMatchesRoom(c, opts.inhabitants) || residents.has(c.id);
   const matching = npcs.filter((c) => holdsPlace(c));
@@ -346,16 +352,22 @@ export function rosterChangeNotice(changes: RosterMove[]): string {
   }).join(' ');
 }
 
-const INTRODUCE_NAME =
-  /\b(?:meet|meets|met|named|called)\s+([A-Z][\p{L}'’-]{1,40}(?:\s+[A-Z][\p{L}'’-]{1,40})?)/u;
+const NAME = "([A-Z][\\p{L}'’-]{1,40}(?:\\s+[A-Z][\\p{L}'’-]{1,40})?)";
+/** "I met Lila", "meet Otto", or a person named or called someone ("a woman named Ilse"). */
+const INTRODUCE_NAME = new RegExp(
+  `\\b(?:meet|meets|met|meeting)\\s+${NAME}|` +
+  `\\b(?:man|woman|girl|boy|kid|child|person|guy|lady|fellow|stranger|someone|traveller|traveler|soldier|sailor|merchant|priest|old man|old woman)\\s+(?:named|called)\\s+${NAME}`,
+  'u'
+);
 
 /** A proper name the line introduces, when nobody in the cast already has it. */
 export function namedNewcomer(playerText: string, knownNames: string[]): string | null {
   const match = playerText.match(INTRODUCE_NAME);
-  const name = match?.[1]?.trim() ?? '';
+  const name = (match?.[1] ?? match?.[2] ?? '').trim();
   if (!name) return null;
-  const key = name.toLowerCase();
-  if (knownNames.some((n) => n.trim().toLowerCase() === key)) return null;
+  // "Ada Vey" when Ada is known, or "Vey" when Ada Vey is: the same person, not a walk-on.
+  const known = new Set(knownNames.flatMap((n) => n.trim().toLowerCase().split(/\s+/)).filter((w) => w.length >= 2));
+  if (name.toLowerCase().split(/\s+/).some((w) => known.has(w))) return null;
   return name;
 }
 

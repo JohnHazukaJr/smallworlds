@@ -1,3 +1,4 @@
+import { escapeRe } from './escapeRe';
 /**
  * Canonical character/guest speak format:
  *   *action outside quotes* "spoken words"
@@ -30,6 +31,14 @@ export function normalizeQuotes(text: string): string {
  * Clean model output into canonical speak storage.
  * Strips name prefixes; repairs common mistakes; preserves *action* and "speech".
  */
+/**
+ * A free line (Do or say) may be speech, action, or both, read in context: keep it as the
+ * player wrote it. Only quotes and spacing are tidied; nothing is wrapped as speech.
+ */
+export function normalizePlayText(raw: string): string {
+  return normalizeQuotes(raw.trim()).replace(/[^\S\n]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export function normalizeSpeakText(raw: string): string {
   let text = normalizeQuotes(raw.trim());
   if (!text) return '';
@@ -170,9 +179,6 @@ export function stitchSpeakRetry(first: string, retried: string): string {
   return `${actions.map((a) => `*${a.text}*`).join(' ')} ${second}`.trim();
 }
 
-function escapeRe(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 /**
  * Drop a leaked screenplay beat from narrator prose, including

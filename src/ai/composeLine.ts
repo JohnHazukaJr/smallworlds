@@ -21,7 +21,6 @@ export function bareLineMode(body: string): ComposeMode {
 export function composeOutgoingLine(opts: {
   direct: boolean;
   asCharacterId: string | null;
-  sceneHasOthers: boolean;
   tone: DeliveryTone | null;
   text: string;
 }): { mode: ComposeMode; text: string; asCharacterId: string | null } {

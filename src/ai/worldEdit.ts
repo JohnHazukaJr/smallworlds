@@ -18,11 +18,13 @@ import {
   stampDrafted, worldTexts, type CharacterTextField, type Origin, type PlaceTextField
 } from '../provenance';
 import { emptyCharacter, emptyLocation, removeCharacterRows } from '../worldOps';
+import { patchPlace } from '../places';
 import { normalizeRelationships } from '../relationships';
 import { BIBLE_SECTIONS, bibleFor, bibleNotes, composeBible, parseBible, sectionBody, withNotes, withSection, type BibleSectionKey } from './worldBible';
 import { worldNames } from './worldCheck';
 import { rowList } from './modelShape';
 import { utilityCall } from './utilityCall';
+import { findPerson } from './nameMatch';
 import { draftCharacter, draftLocation, fleshOutRelationships, seedBlankResidentLocations } from './engine';
 
 export type WorldChangeKind =
@@ -131,12 +133,7 @@ function bibleKey(raw: string): BibleSectionKey | null {
 
 /** By full name, or by a first name only one person here has. */
 export function findByName<T extends { name: string }>(rows: T[], name: string): T | undefined {
-  const key = name.trim().toLowerCase();
-  if (!key) return undefined;
-  const full = rows.find((r) => r.name.trim().toLowerCase() === key);
-  if (full) return full;
-  const firsts = rows.filter((r) => r.name.trim().split(/\s+/)[0]?.toLowerCase() === key);
-  return firsts.length === 1 ? firsts[0] : undefined;
+  return findPerson(rows, name);
 }
 
 const clip = (text: string, max: number) => (text.trim().length <= max ? text.trim() : `${text.trim().slice(0, max - 1).trimEnd()}…`);
@@ -657,7 +654,7 @@ export async function applyWorldEdit(opts: {
       if (!row) continue;
       const full: Partial<Location> = { ...patch, aiDraft: stampAuthorWrite(row.aiDraft, Object.keys(patch)) };
       log.patched('locations', id, row as unknown as Record<string, unknown>, Object.keys(full));
-      await db.locations.update(id, { ...full, updatedAt: now });
+      await patchPlace(id, full);
     }
 
     // New rows.
@@ -772,7 +769,9 @@ export async function undoWorldEdit(editId: string): Promise<void> {
         if (!exists) continue;
         const fields: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(entry.fields)) fields[k] = v === null ? undefined : v;
-        await table(entry.table).update(entry.id, { ...fields, updatedAt: now });
+        // A place's old name goes back everywhere the new one spread to.
+        if (entry.table === 'locations') await patchPlace(entry.id, fields as Partial<Location>);
+        else await table(entry.table).update(entry.id, { ...fields, updatedAt: now });
       }
     }
     await db.worldEdits.update(edit.id, { undoneAt: now, updatedAt: now });

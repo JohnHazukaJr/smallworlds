@@ -11,6 +11,7 @@ import { characterImportance, importanceSpeakScore } from './characterWeight';
 import { distinctiveTokens, isCommonLabel, tokensLooselyMatch } from './nameMatch';
 import type { SceneSpeaker } from './sceneReply';
 import { scenePiecesOf } from './beatProtocol';
+import { escapeRe } from './escapeRe';
 
 export { distinctiveTokens, isCommonLabel, tokensLooselyMatch };
 
@@ -40,12 +41,6 @@ export interface RankedSpeaker extends SpeakerCandidate {
 
 /** Last voice, when nobody was named, outranks cast order. */
 const LAST_VOICE_PULL = 24;
-
-const RE_SPECIALS = /[.*+?^${}()|[\]\\]/g;
-
-function escapeRe(text: string): string {
-  return text.replace(RE_SPECIALS, '\\$&');
-}
 
 /** Verbs that mark the following name as the person being addressed, not discussed. */
 const ADDRESS_VERBS =
@@ -384,21 +379,14 @@ export function rankReplySpeakers(opts: {
     .sort((a, b) => b.score - a.score);
 }
 
-/** How many people may answer on this reply length. A ceiling, not a quota. */
-export function answererCap(length: TurnLength): number {
-  if (length === 'beat') return 1;
-  if (length === 'scene') return 2;
-  return 3;
-}
-
 /**
- * Voices who may have a spoken line in one scene reply.
- * A short reply is one voice. A second voice only when two people were
- * addressed, or the reply itself is long.
+ * Voices who may have a spoken line in one scene reply: a ceiling, not a quota.
+ * A short reply is one voice. A normal one gets a second voice only when two people were
+ * addressed; a long one takes two, or everyone addressed up to three.
  */
 export function sceneReplySpeakerCap(length: TurnLength, addressed: number): number {
   if (length === 'beat') return 1;
-  if (length === 'episode') return 2;
+  if (length === 'episode') return Math.max(2, Math.min(3, addressed));
   return addressed >= 2 ? 2 : 1;
 }
 
@@ -407,7 +395,9 @@ export function sceneReplySpeakerCap(length: TurnLength, addressed: number): num
  * The people actually addressed, up to the length cap.
  * If nobody was addressed: the person whose question was just answered,
  * otherwise the last voice, otherwise the first person already here.
- * A pinned id goes first and counts toward the cap.
+ * The To chip (preferId) counts as addressing that person and goes first, unless the line
+ * itself calls someone else by name: the chip stays set between lines, so a name typed in
+ * this line is the fresher aim, and gets the first answer.
  */
 export function selectAnswerers(opts: {
   length: TurnLength;
@@ -416,7 +406,6 @@ export function selectAnswerers(opts: {
   turns?: Turn[];
   preferId?: string;
 }): SpeakerCandidate[] {
-  const cap = answererCap(opts.length);
   const ranked = rankReplySpeakers({
     candidates: opts.candidates,
     playerText: opts.playerText,
@@ -429,11 +418,14 @@ export function selectAnswerers(opts: {
     picked.push(c);
   };
 
-  if (opts.preferId) take(ranked.find((c) => c.id === opts.preferId));
-
   const addressed = ranked.filter((c) => c.address === 'vocative' || c.address === 'directed');
   const vocatives = addressed.filter((c) => c.address === 'vocative');
   const chosen = vocatives.length > 0 ? vocatives : addressed;
+  const chip = opts.preferId ? ranked.find((c) => c.id === opts.preferId) : undefined;
+  const chipExtra = chip && !chosen.some((c) => c.id === chip.id) ? 1 : 0;
+  const cap = sceneReplySpeakerCap(opts.length, chosen.length + chipExtra);
+  const lineNamesOther = vocatives.length > 0 && !vocatives.some((c) => c.id === chip?.id);
+  if (chip && !lineNamesOther) take(chip);
   if (chosen.length > 0) {
     for (const c of chosen) take(c);
   } else if (picked.length === 0) {
@@ -446,6 +438,7 @@ export function selectAnswerers(opts: {
     }
   }
 
+  if (chip) take(chip);
   if (picked.length === 0 && ranked[0]) picked.push(ranked[0]);
   return picked.slice(0, cap).map((c) => ({ id: c.id, name: c.name, kind: c.kind }));
 }

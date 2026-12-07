@@ -1245,7 +1245,12 @@ export interface SceneVoice {
   ties?: string;
   example?: string;
   mustNotKnow?: string;
-  anchor?: string;
+  /** Lines they hold to whatever happens. */
+  anchors?: string[];
+  /** What they want underneath the goal of the moment. */
+  desires?: string;
+  /** What they hide. It shapes what they avoid; nobody else here knows it. */
+  secret?: string;
   brief?: string;
   /** Moments they lived through that bear on this one, oldest first. */
   memories?: string[];
@@ -1324,10 +1329,14 @@ function sceneSpeakerCard(voice: SceneVoice, tag?: string): string {
     voice.condition && `Condition: ${clipText(voice.condition, 120)}`,
     voice.ties && `With the people here: ${clipText(voice.ties, 720)}`,
     example && `Example line (rhythm only, do not reuse it): "${clipText(example, 160)}"`,
-    voice.anchor && `Anchor: ${clipText(voice.anchor, 160)}`,
+    voice.desires && `Deeper want: ${clipText(voice.desires, 200)}`,
+    voice.anchors?.length
+      ? `Holds to (whatever happens): ${voice.anchors.map((a) => clipText(a, 140)).join(' · ')}`
+      : '',
     voice.memories?.length
       ? `Remembers (let it colour what they do; do not recite it):\n${voice.memories.map((m) => `- ${clipText(m, 220)}`).join('\n')}`
       : '',
+    voice.secret && `Keeps hidden (only they know it; it shapes what they avoid and how they lie, and comes out only when the story earns it): ${clipText(voice.secret, 240)}`,
     voice.mustNotKnow && `Must not know or say: ${clipText(voice.mustNotKnow, 240)}`,
     voice.notes && `Author notes for this person: ${clipText(voice.notes, 300)}`
   ];

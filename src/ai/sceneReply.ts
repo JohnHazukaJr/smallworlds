@@ -5,6 +5,7 @@
  */
 
 import { distinctiveTokens, isCommonLabel, tokensLooselyMatch } from './nameMatch';
+import { escapeRe } from './escapeRe';
 
 export interface SceneSpeaker {
   id: string;
@@ -87,9 +88,6 @@ interface Hit {
   speaker?: SceneSpeaker;
 }
 
-function escapeRe(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 function uniqueRoleTokens(speaker: SceneSpeaker, all: SceneSpeaker[]): string[] {
   const mine = distinctiveTokens(speaker.role ?? '');

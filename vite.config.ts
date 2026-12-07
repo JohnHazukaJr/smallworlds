@@ -39,7 +39,8 @@ function injectCsp(): Plugin {
 
 // The eval's dev server serves the code it started with. Without this, saving a file mid-run
 // reloads every open eval page and the running scenario dies ("Execution context was destroyed").
-const frozen = process.env.EVAL_FROZEN === '1';
+// Read through globalThis: this config is type-checked without Node's types.
+const frozen = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.EVAL_FROZEN === '1';
 
 export default defineConfig({
   // The eval modules load only by dynamic import, so their dependencies are scanned up front too.
