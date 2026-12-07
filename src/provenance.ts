@@ -61,16 +61,6 @@ export function stampDrafted(marks: DraftMarks | undefined, written: Record<stri
   return next;
 }
 
-/** Drop marks that no longer match, so the record stays small. */
-export function pruneMarks(marks: DraftMarks | undefined, current: Record<string, string>): DraftMarks {
-  const next: DraftMarks = {};
-  for (const [key, mark] of Object.entries(marks ?? {})) {
-    const text = current[key];
-    if (text !== undefined && mark === fingerprint(text)) next[key] = mark;
-  }
-  return next;
-}
-
 /** Story-facing character fields, by mark key. Lists are joined one item per line. */
 export const CHARACTER_TEXT_FIELDS = [
   'name', 'role', 'age', 'pronouns', 'appearance', 'mannerisms', 'backstory', 'summary', 'speechStyle',

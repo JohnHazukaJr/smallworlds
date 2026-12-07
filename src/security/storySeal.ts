@@ -63,12 +63,6 @@ export async function openRecord<T extends Record<string, unknown>>(row: T, key:
   return { ...body, ...head } as T;
 }
 
-export async function sealPayload(table: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const key = getStoryKey();
-  if (!key || !SEALED_TABLES.has(table)) return payload;
-  return sealRecord(payload, key);
-}
-
 /** Read the object store directly so sync uploads ciphertext, not the decrypted view. */
 export function readDiskRows(idb: IDBDatabase, table: string): Promise<Record<string, unknown>[]> {
   return new Promise((resolve, reject) => {

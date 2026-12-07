@@ -262,22 +262,6 @@ export function lastOpenQuestion(
   return openQuestionBeforeLastUser(turns, candidates)?.asker ?? null;
 }
 
-/** Who the player's latest move points at, if anyone (includes bare mention). */
-export function detectAddressee(
-  playerText: string,
-  candidates: SpeakerCandidate[]
-): SpeakerCandidate | null {
-  let best: { c: SpeakerCandidate; rank: number } | null = null;
-  const rank: Record<AddressStrength, number> = { vocative: 3, directed: 2, mention: 1 };
-  for (const c of candidates) {
-    const strength = candidateAddressStrength(playerText, c, candidates);
-    if (!strength) continue;
-    const r = rank[strength];
-    if (!best || r > best.rank) best = { c, rank: r };
-  }
-  return best?.c ?? null;
-}
-
 /**
  * Everyone the player is speaking straight to — vocative or directed only.
  * Bare mentions ("tell Ada that Ben lied") do not count; Ben stays a topic.
@@ -307,17 +291,6 @@ export function detectHardAddressee(
   candidates: SpeakerCandidate[]
 ): SpeakerCandidate | null {
   return detectHardAddressees(playerText, candidates)[0] ?? null;
-}
-
-/**
- * The open-question asker's prior line text, when the player just answered them.
- * Used for re-ask detection on speak briefs and spoken lines.
- */
-export function priorOpenQuestionText(
-  turns: Turn[],
-  candidates: SpeakerCandidate[]
-): { asker: SpeakerCandidate; text: string } | null {
-  return openQuestionBeforeLastUser(turns, candidates);
 }
 
 /**
@@ -441,37 +414,4 @@ export function selectAnswerers(opts: {
   if (chip) take(chip);
   if (picked.length === 0 && ranked[0]) picked.push(ranked[0]);
   return picked.slice(0, cap).map((c) => ({ id: c.id, name: c.name, kind: c.kind }));
-}
-
-/**
- * Compact turn-taking signals for the director prompt.
- * The hard addressee and an open question only — silence is not a claim on the line.
- */
-export function roomDynamicsLines(opts: {
-  candidates: SpeakerCandidate[];
-  playerText: string;
-  turns?: Turn[];
-}): string[] {
-  const { candidates } = opts;
-  if (candidates.length === 0) return [];
-  const turns = opts.turns ?? [];
-  const lines: string[] = [];
-
-  const last = lastSpeaker(turns, candidates);
-  if (last) lines.push(`Last voice in the room: ${last.name}.`);
-
-  const addressed = detectHardAddressees(opts.playerText, candidates);
-  if (addressed.length > 0) {
-    lines.push(`The player's move is addressed to: ${addressed.map((c) => c.name).join(', ')}.`);
-  }
-
-  const asked = lastOpenQuestion(turns, candidates);
-  if (asked) {
-    lines.push(
-      `${asked.name} asked a question; the player's last move answers it. ` +
-      `Take the answer as heard — do not brief the same question again.`
-    );
-  }
-
-  return lines;
 }

@@ -28,9 +28,6 @@ export const LOOK_SECTIONS: LookSection[] = [
   { key: 'intimate', label: 'Intimate', promptLabel: 'Intimate', placeholder: 'Adult details the story may describe when the scene calls for it', adultOnly: true }
 ];
 
-/** Sections a generated sheet may fill. Intimate is asked for separately. */
-export const DRAFTABLE_LOOK_KEYS: LookKey[] = ['face', 'hair', 'body', 'clothing', 'details', 'senses'];
-
 interface LooksSource {
   appearance?: string;
   looks?: CharacterLooks;

@@ -37,10 +37,6 @@ export function isDeviceExport(data: unknown): data is DeviceExport {
   return !!data && typeof data === 'object' && (data as DeviceExport).format === DEVICE_FORMAT;
 }
 
-export function isBackupExport(data: unknown): data is BackupExport {
-  return !!data && typeof data === 'object' && (data as BackupExport).format === 'small-worlds-backup';
-}
-
 /** True when the bundle carries provider secrets (plaintext keys or a vault). */
 export function deviceHasSecrets(data: DeviceExport): boolean {
   if (data.vault) return true;

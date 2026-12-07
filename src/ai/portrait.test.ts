@@ -2,7 +2,7 @@ import '../test/storagePolyfill';
 import { describe, expect, it } from 'vitest';
 import { characterAvatarStyle } from '../ui/avatar';
 import { portraitsPatch } from '../worldOps';
-import { buildCharacterPortraitPrompt, characterReadsAsMinor } from './portrait';
+import { buildCharacterPortraitPrompt } from './portrait';
 
 const base = {
   name: 'Marisol',
@@ -13,27 +13,6 @@ const base = {
   mature: true,
   style: 'realistic' as const
 };
-
-describe('characterReadsAsMinor', () => {
-  it('treats a blank age as not a minor', () => {
-    expect(characterReadsAsMinor('')).toBe(false);
-    expect(characterReadsAsMinor('   ')).toBe(false);
-  });
-
-  it('reads numbers under 18 and age words as minors', () => {
-    expect(characterReadsAsMinor('16')).toBe(true);
-    expect(characterReadsAsMinor('17 years')).toBe(true);
-    expect(characterReadsAsMinor('under 18')).toBe(true);
-    expect(characterReadsAsMinor('teen')).toBe(true);
-    expect(characterReadsAsMinor('a child')).toBe(true);
-  });
-
-  it('reads 18 and older as adults', () => {
-    expect(characterReadsAsMinor('18')).toBe(false);
-    expect(characterReadsAsMinor('34')).toBe(false);
-    expect(characterReadsAsMinor('thirties')).toBe(false);
-  });
-});
 
 describe('buildCharacterPortraitPrompt', () => {
   it('uses a photograph line for realistic and a comic line for comic', () => {

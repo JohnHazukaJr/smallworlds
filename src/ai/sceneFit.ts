@@ -9,9 +9,7 @@ import type { Character, Turn, TurnBeat } from '../types';
 import { autoStagePool, characterImportance, importanceRank } from './characterWeight';
 import {
   addressStrength,
-  detectHardAddressees,
   distinctiveTokens,
-  speakerCandidates,
   tokensLooselyMatch
 } from './roomDynamics';
 import { escapeRe } from './escapeRe';
@@ -51,12 +49,6 @@ export interface ScenePlace {
   inhabitants: string;
   /** Extra fit only. Missing or empty leaves the existing checks unchanged. */
   residentIds?: string[];
-}
-
-export interface CastDeltaInput {
-  enter?: string[];
-  leave?: string[];
-  introduce?: Array<{ name?: string; brief?: string; voice?: string }>;
 }
 
 
@@ -159,84 +151,6 @@ export function lineBringsCharacter(playerText: string, character: Character, ev
     if (new RegExp(`\\b(?:${GO_WITH})\\b(?:\\s+\\w+){0,4}\\s+with\\s+(?:\\w+\\s+){0,2}${n}`, 'iu').test(playerText)) return true;
   }
   return false;
-}
-
-/** A move toward a place, so company is re-checked against the new room. */
-export function inferPlaceChanged(playerText: string, placeName: string): boolean {
-  const line = playerText.trim();
-  if (!line || !placeName.trim()) return false;
-  const moves = /\b(go|goes|went|head|heads|headed|walk|walks|walked|enter|enters|entered|step|steps|stepped|arrive|arrives|arrived|leave|leaves|left)\b/i;
-  if (!moves.test(line) || !/\b(to|into|inside|toward|towards)\b/i.test(line)) return false;
-  const place = stripArticle(placeName);
-  if (place.length >= 4 && (wordIn(line, place) || wordIn(line, place.split(/\s+/)[0] ?? ''))) {
-    return true;
-  }
-  return /\b(class|classroom|school|office|inn|bar|street|shop|room)\b/i.test(line);
-}
-
-function unfilledRoleTokens(inhabitants: string, present: Character[]): string[] {
-  return distinctiveTokens(inhabitants).filter((tok) =>
-    !present.some((c) =>
-      tokensLooselyMatch(tok, c.name.toLowerCase()) ||
-      distinctiveTokens(c.role).some((t) => tokensLooselyMatch(t, tok)) ||
-      (c.aliases ?? []).some((a) => tokensLooselyMatch(tok, a.trim().toLowerCase()))
-    )
-  );
-}
-
-function allowIntroduce(
-  row: { name?: string; brief?: string },
-  inhabitants: string,
-  present: Character[],
-  playerText: string,
-  someoneAddressed: boolean
-): boolean {
-  if (someoneAddressed) return false;
-  const name = (row.name ?? '').trim();
-  const blob = `${name} ${row.brief ?? ''}`;
-  if (name && wordIn(playerText, name)) return true;
-  const unfilled = unfilledRoleTokens(inhabitants, present);
-  if (unfilled.some((tok) => wordIn(blob, tok) || wordIn(playerText, tok))) return true;
-  return false;
-}
-
-function resolveCharacter(raw: string, characters: Character[]): Character | undefined {
-  const key = raw.trim();
-  if (!key) return undefined;
-  const byId = characters.find((c) => c.id === key && !c.isPlayer);
-  if (byId) return byId;
-  return characters.find((c) => !c.isPlayer && c.name.trim().toLowerCase() === key.toLowerCase());
-}
-
-/**
- * Drop enters for people who do not fit and were not brought.
- * A walk-on stays only to fill a role this place names and nobody here holds,
- * or when the line names them. A line already aimed at someone in the room
- * does not invent a new speaker.
- */
-export function filterCastDelta(opts: {
-  delta?: CastDeltaInput | null;
-  playerText: string;
-  characters: Character[];
-  castIds: string[];
-  placeName: string;
-  inhabitants: string;
-}): CastDeltaInput | null {
-  const delta = opts.delta;
-  if (!delta) return null;
-  const place = { name: opts.placeName, inhabitants: opts.inhabitants };
-  const present = opts.characters.filter((c) => opts.castIds.includes(c.id) && !c.isPlayer);
-  const addressed = detectHardAddressees(opts.playerText, speakerCandidates(present, [])).length > 0;
-  const enter = (delta.enter ?? []).filter((raw) => {
-    const c = resolveCharacter(raw, opts.characters);
-    if (!c) return false;
-    if (characterImportance(c) === 'background') return lineBringsCharacter(opts.playerText, c);
-    return characterFitsPlace(c, place) || lineBringsCharacter(opts.playerText, c);
-  });
-  const introduce = (delta.introduce ?? []).filter((row) =>
-    allowIntroduce(row, opts.inhabitants, present, opts.playerText, addressed)
-  );
-  return { enter, leave: delta.leave, introduce };
 }
 
 export interface RosterMove {

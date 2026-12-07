@@ -8,7 +8,7 @@
 
 import { db, guardStorage } from './db';
 import { tombstoneFor } from './worldRows';
-import type { Character, Episode, Location } from './types';
+import type { Episode, Location } from './types';
 import { emptyLocation } from './worldOps';
 
 // ---------- pure helpers ----------
@@ -31,13 +31,6 @@ export function placeAncestors(place: Pick<Location, 'id' | 'parentId'>, all: Lo
 /** "Harbour · Saltmere": where this place sits. Empty for a top-level place. */
 export function placeWhereLine(place: Pick<Location, 'id' | 'parentId'>, all: Location[]): string {
   return placeAncestors(place, all).map((p) => p.name.trim()).filter(Boolean).join(' · ');
-}
-
-/** "The Long Room, in Harbour · Saltmere". */
-export function placeFullName(place: Location, all: Location[]): string {
-  const name = place.name.trim() || 'Unnamed place';
-  const where = placeWhereLine(place, all);
-  return where ? `${name}, in ${where}` : name;
 }
 
 /** True when making `parentId` the parent of `placeId` would put the place inside itself. */
@@ -291,12 +284,6 @@ export async function removePlace(place: Location): Promise<void> {
     await db.locations.delete(place.id);
     await db.tombstones.put(tombstoneFor('locations', place, place.worldId, now));
   }));
-}
-
-/** People who belong to a place, by id. */
-export function residentsOf(place: Location, cast: Character[]): Character[] {
-  const ids = new Set(place.residentIds ?? []);
-  return cast.filter((c) => ids.has(c.id));
 }
 
 // ---------- moves during play ----------

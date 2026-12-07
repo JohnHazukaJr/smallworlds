@@ -2,7 +2,7 @@ import Dexie, { type EntityTable } from 'dexie';
 import { formatUserError, logAppError } from './errors';
 import { worldIdsInImport } from './importFile';
 import { useApp } from './store/app';
-import { decryptString, deriveKey, encryptString, randomSalt } from './security/crypto';
+import { deriveKey, encryptString, randomSalt } from './security/crypto';
 import { getStoryKey, setStoryKey, storySealSuspended } from './security/storyKey';
 import {
   SEALED_IMPORT_MESSAGE, STORY_TABLES, installStorySeal, isSealedRecord, openRecord, sealRecord
@@ -383,11 +383,6 @@ export async function importWorlds(worlds: WorldExport[]): Promise<string[]> {
   }));
 }
 
-export async function importWorld(data: WorldExport): Promise<string> {
-  const [id] = await importWorlds([data]);
-  return id;
-}
-
 /** Titles of worlds in this file that already exist on the device. */
 export async function importConflictTitles(data: unknown): Promise<string[]> {
   const titles: string[] = [];
@@ -417,15 +412,6 @@ export async function encryptExport(data: WorldExport | BackupExport, passphrase
   const key = await deriveKey(passphrase, salt);
   const { iv, ct } = await encryptString(key, JSON.stringify(data));
   return { format: 'small-worlds-encrypted', version: 1, salt, iv, ct };
-}
-
-export async function decryptExport(payload: EncryptedExport, passphrase: string): Promise<WorldExport | BackupExport> {
-  const key = await deriveKey(passphrase, payload.salt);
-  try {
-    return JSON.parse(await decryptString(key, { iv: payload.iv, ct: payload.ct }));
-  } catch {
-    throw new Error('Wrong passphrase (or the file is corrupted).');
-  }
 }
 
 export function isEncryptedExport(data: unknown): data is EncryptedExport {

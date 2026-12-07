@@ -417,11 +417,6 @@ export function stanceFromShapeIndex(index: number): StoryStance {
   return STORY_STANCES[index]?.id ?? 'longform';
 }
 
-export function shapeIndexFromStance(stance: StoryStance): number {
-  const i = STORY_STANCES.findIndex((s) => s.id === stance);
-  return i >= 0 ? i : 0;
-}
-
 export function isGeneratedShapeTag(custom: string): boolean {
   const t = custom.trim();
   return STORY_STANCES.some((s) => t === `Shape: ${s.label} — ${s.line}` || t.startsWith(`Shape: ${s.label}`));
@@ -465,53 +460,6 @@ export function nextSceneCastIds(castIds: string[], characterId: string, isPlaye
   return castIds.includes(characterId)
     ? castIds.filter((id) => id !== characterId)
     : [...castIds, characterId];
-}
-
-/** Episodes whose scene card is this place and whose display name is stale. */
-export function sceneLocationNamePatches(
-  episodes: Array<{ id: string; locationId?: string | null; location: string }>,
-  placeId: string,
-  name: string
-): Array<{ id: string; location: string }> {
-  const next = name.trim();
-  if (!next) return [];
-  return episodes
-    .filter((e) => e.locationId === placeId && e.location !== next)
-    .map((e) => ({ id: e.id, location: next }));
-}
-
-/** Keep episode.location in sync when a linked place is renamed. */
-export async function syncSceneLocationName(
-  place: Pick<Location, 'id' | 'name' | 'worldId'>
-): Promise<number> {
-  const episodes = await db.episodes.where('worldId').equals(place.worldId).toArray();
-  const patches = sceneLocationNamePatches(episodes, place.id, place.name);
-  if (patches.length === 0) return 0;
-  const now = Date.now();
-  await Promise.all(patches.map((p) => db.episodes.update(p.id, { location: p.location, updatedAt: now })));
-  return patches.length;
-}
-
-/** Episode ids whose scene still points at a place that is being removed. */
-export function sceneLocationClearPatches(
-  episodes: Array<{ id: string; locationId?: string | null }>,
-  placeId: string
-): string[] {
-  return episodes.filter((e) => e.locationId === placeId).map((e) => e.id);
-}
-
-/** Drop a deleted place from every episode that used it as the scene. */
-export async function clearDeletedPlaceFromEpisodes(
-  place: Pick<Location, 'id' | 'worldId'>
-): Promise<number> {
-  const episodes = await db.episodes.where('worldId').equals(place.worldId).toArray();
-  const ids = sceneLocationClearPatches(episodes, place.id);
-  if (ids.length === 0) return 0;
-  const now = Date.now();
-  await Promise.all(ids.map((id) => db.episodes.update(id, {
-    locationId: null, location: '', updatedAt: now
-  })));
-  return ids.length;
 }
 
 /** Episodes that still list a character who is leaving the world. */

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   groupSpeakParagraphs,
-  hasSpokenDialogue,
   normalizePlayText,
   normalizeSpeakText,
   narrationLineCutOff,
@@ -9,24 +8,8 @@ import {
   parseInlineEmphasis,
   parseSpeakSegments,
   previewSpeakText,
-  settleSpeakText,
-  speakHoldsForPlayer,
-  speakLineCutOff,
-  stitchSpeakRetry,
   stripNarratorEmbeddedDialogue
 } from './dialogueFormat';
-
-describe('speakHoldsForPlayer', () => {
-  it('holds when quoted speech asks a question', () => {
-    expect(speakHoldsForPlayer('*looks up* "Where were you last night?"')).toBe(true);
-    expect(speakHoldsForPlayer('"You sure?"')).toBe(true);
-  });
-
-  it('does not hold on a statement or a question only in action', () => {
-    expect(speakHoldsForPlayer('*nods* "The ledger is closed."')).toBe(false);
-    expect(speakHoldsForPlayer('*mouths what now?* "Sit."')).toBe(false);
-  });
-});
 
 describe('parseSpeakSegments', () => {
   it('keeps in-quote *stress* inside one speech segment', () => {
@@ -78,70 +61,12 @@ describe('groupSpeakParagraphs', () => {
   });
 });
 
-describe('settleSpeakText', () => {
-  it('quotes bare speech after an action', () => {
-    const out = settleSpeakText("*sets the cup down* You shouldn't have come.");
-    expect(out).toBe('*sets the cup down* "You shouldn\'t have come."');
-    expect(hasSpokenDialogue(out)).toBe(true);
-  });
-
-  it('closes a quote the stream cut off', () => {
-    const out = settleSpeakText('*nods* "I was going');
-    expect(out).toContain('I was going');
-    expect(hasSpokenDialogue(out)).toBe(true);
-    expect(speakLineCutOff('*nods* "I was going')).toBe(true);
-  });
-
-  it('leaves a finished quoted line unchanged', () => {
-    const line = '*leans in* "The ledger is closed."';
-    expect(settleSpeakText(line)).toBe(line);
-    expect(speakLineCutOff(line)).toBe(false);
-  });
-
-  it('keeps an action-only line', () => {
-    expect(settleSpeakText('*sets the stamp down*')).toBe('*sets the stamp down*');
-    expect(hasSpokenDialogue(settleSpeakText('*sets the stamp down*'))).toBe(false);
-  });
-
-  it('quotes a line that used no markers at all', () => {
-    const out = settleSpeakText('Leave it.');
-    expect(hasSpokenDialogue(out)).toBe(true);
-    expect(out).toContain('Leave it.');
-  });
-
-  it('does not treat a long line without a period as cut off', () => {
-    expect(speakLineCutOff(`${'The door stays open and nobody moves '.repeat(3)}and`)).toBe(false);
-    expect(speakLineCutOff('No')).toBe(false);
-    expect(speakLineCutOff('*nods*')).toBe(false);
-  });
-
-  it('quotes a single-quoted utterance beside an action', () => {
-    const out = settleSpeakText("*shrugs* 'Don't go.'");
-    expect(hasSpokenDialogue(out)).toBe(true);
-    expect(out).toContain("Don't go.");
-    expect(out).not.toMatch(/'Don't/);
-  });
-});
-
 describe('previewSpeakText', () => {
   it('hides dangling open quote while streaming', () => {
     const preview = previewSpeakText('*she smiles* "Hel');
     expect(preview).not.toContain('"Hel');
     expect(preview).toContain('Hel');
     expect(parseSpeakSegments(preview).some((s) => s.kind === 'action')).toBe(true);
-  });
-});
-
-describe('stitchSpeakRetry', () => {
-  it('keeps action from the first attempt when retry is speech-only', () => {
-    const out = stitchSpeakRetry('*sets the stamp down* "No."', '"The ledger is closed."');
-    expect(out).toMatch(/sets the stamp down/);
-    expect(out).toMatch(/The ledger is closed/);
-    expect(hasSpokenDialogue(out)).toBe(true);
-  });
-
-  it('keeps the retry when it already has a physical beat', () => {
-    expect(stitchSpeakRetry('*nods*', '*leans in* "Yes."')).toBe('*leans in* "Yes."');
   });
 });
 

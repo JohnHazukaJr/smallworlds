@@ -456,14 +456,6 @@ export function selectSceneThreads(threads: OpenThread[], preferBuckets: string[
   return selectThreadsPinnedFirst(threads, preferBuckets, SCENE_THREAD_CAP, query);
 }
 
-export function selectDirectorFacts(
-  continuity: ContinuityFact[],
-  preferBuckets: string[] = [],
-  query = ''
-): ContinuityFact[] {
-  return selectFactsPinnedFirst(continuity, preferBuckets, DIRECTOR_FACT_CAP, query);
-}
-
 /** Pinned open threads fill the cap first, then relevance, then bucket-balanced rest. */
 export function selectThreadsPinnedFirst(
   threads: OpenThread[],
@@ -489,15 +481,6 @@ export function selectThreadsPinnedFirst(
     : [];
   if (!query.trim()) return [...pinned, ...rest].sort((a, b) => b.createdAt - a.createdAt);
   return [...pinned, ...rest];
-}
-
-/** Same thread selection the director prompt uses. Pinned threads fill the cap first. */
-export function selectDirectorThreads(
-  threads: OpenThread[],
-  preferBuckets: string[] = [],
-  query = ''
-): OpenThread[] {
-  return selectThreadsPinnedFirst(threads, preferBuckets, DIRECTOR_THREAD_CAP, query);
 }
 
 /**

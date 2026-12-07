@@ -486,24 +486,6 @@ export function residentLocationSeeds(
   });
 }
 
-export function groupLocationsByArea<T extends { area?: string }>(places: T[]): { area: string; places: T[] }[] {
-  const groups = new Map<string, T[]>();
-  for (const place of places) {
-    const area = place.area?.trim() || '';
-    const list = groups.get(area);
-    if (list) list.push(place);
-    else groups.set(area, [place]);
-  }
-  const named = [...groups.entries()]
-    .filter(([area]) => area)
-    .sort((a, b) => a[0].localeCompare(b[0]));
-  const loose = groups.get('') ?? [];
-  return [
-    ...named.map(([area, rows]) => ({ area, places: rows })),
-    ...(loose.length ? [{ area: '', places: loose }] : [])
-  ];
-}
-
 export function placeAuthorText(place: {
   name?: string;
   tagline?: string;

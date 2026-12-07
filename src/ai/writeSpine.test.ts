@@ -17,12 +17,10 @@ import {
   chooseHistoryTail,
   omittedTurnsForNarratorTail,
   packTurnsDetailed,
-  selectDirectorFacts,
-  selectDirectorThreads,
   selectFactsPinnedFirst,
   selectThreadsPinnedFirst
 } from './prompts';
-import { characterFitsPlace, filterCastDelta, lineBringsCharacter, namedNewcomer, openingFittingIds, rosterChangeNotice, stageSceneCast } from './sceneFit';
+import { characterFitsPlace, lineBringsCharacter, namedNewcomer, openingFittingIds, rosterChangeNotice, stageSceneCast } from './sceneFit';
 import { LIVE_MEMORY_TOOL } from './utilityCall';
 import type { Character, CharacterImportance, ContinuityFact, OpenThread, Turn } from '../types';
 
@@ -201,31 +199,7 @@ describe('packTurnsDetailed / pressure', () => {
   });
 });
 
-describe('selectDirectorFacts / Threads pin', () => {
-  it('includes pinned facts before soft cap picks', () => {
-    const facts: ContinuityFact[] = Array.from({ length: 20 }, (_, i) => ({
-      id: `f${i}`, worldId: 'w', seasonId: 's', episodeId: 'e',
-      text: `Fact ${i}`, source: 'manual' as const,
-      pinned: i === 19,
-      createdAt: i, updatedAt: i
-    }));
-    const selected = selectDirectorFacts(facts, ['e']);
-    expect(selected.some((f) => f.id === 'f19')).toBe(true);
-    expect(selected.length).toBeLessThanOrEqual(16);
-  });
-
-  it('includes pinned threads before soft cap picks', () => {
-    const threads: OpenThread[] = Array.from({ length: 16 }, (_, i) => ({
-      id: `t${i}`, worldId: 'w', seasonId: 's',
-      text: `Thread ${i}`, openedLabel: 'S1 · E1', status: 'open' as const,
-      pinned: i === 0,
-      createdAt: i, updatedAt: i
-    }));
-    const selected = selectDirectorThreads(threads, ['E1']);
-    expect(selected[0]?.id === 't0' || selected.some((t) => t.id === 't0')).toBe(true);
-    expect(selected.every((t) => t.status === 'open')).toBe(true);
-    expect(selected.length).toBeLessThanOrEqual(10);
-  });
+describe('fact and thread selection keeps pins', () => {
 
   it('agent fact selection honors pins at narrator cap', () => {
     const facts: ContinuityFact[] = Array.from({ length: 30 }, (_, i) => ({
@@ -496,18 +470,6 @@ describe('stageSceneCast', () => {
     expect(room.castIds).toContain('t');
   });
 
-  it('rejects an enter for someone who does not fit', () => {
-    const delta = filterCastDelta({
-      delta: { enter: ['m', 't'] },
-      playerText: 'I sit down.',
-      characters: [player, teacher, merchant],
-      castIds: ['p'],
-      placeName: 'Room 12',
-      inhabitants: 'the teacher and the students'
-    });
-    expect(delta?.enter).toEqual(['t']);
-  });
-
   it('leaves a fitting background out until the line names them', () => {
     const gus = person('g', 'Gus', { role: 'dockhand', location: 'the harbour', importance: 'background' });
     const quiet = stageSceneCast({
@@ -632,41 +594,6 @@ describe('stageSceneCast', () => {
     expect(namedNewcomer('I met Otto at the door.', ['Otto'])).toBeNull();
   });
 
-  it('rejects a background enter unless the line brings them', () => {
-    const gus = person('g', 'Gus', { role: 'dockhand', location: 'Room 12', importance: 'background' });
-    const blocked = filterCastDelta({
-      delta: { enter: ['g', 't'] },
-      playerText: 'I sit down.',
-      characters: [player, teacher, gus],
-      castIds: ['p'],
-      placeName: 'Room 12',
-      inhabitants: 'the teacher and the students'
-    });
-    expect(blocked?.enter).toEqual(['t']);
-
-    const brought = filterCastDelta({
-      delta: { enter: ['g'] },
-      playerText: 'I ask Gus about the tide.',
-      characters: [player, gus],
-      castIds: ['p'],
-      placeName: 'Harbour office',
-      inhabitants: 'the registrar'
-    });
-    expect(brought?.enter).toEqual(['g']);
-  });
-
-  it('still lets an occasional enter when they fit the place', () => {
-    const nia = person('n', 'Nia', { location: 'Room 12', importance: 'occasional' });
-    const delta = filterCastDelta({
-      delta: { enter: ['n'] },
-      playerText: 'I sit down.',
-      characters: [player, nia],
-      castIds: ['p'],
-      placeName: 'Room 12',
-      inhabitants: 'the teacher and the students'
-    });
-    expect(delta?.enter).toEqual(['n']);
-  });
 });
 
 describe('openingFittingIds', () => {
@@ -693,7 +620,6 @@ describe('openingFittingIds', () => {
     ])).toEqual(['o']);
   });
 });
-
 
 describe('who a line brings in, and who is new', () => {
   const role = (id: string, name: string, r: string, age = '') => {

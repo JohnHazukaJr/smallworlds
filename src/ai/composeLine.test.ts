@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composeOutgoingLine, summaryClearPatch } from './composeLine';
+import { composeOutgoingLine } from './composeLine';
 
 describe('composeOutgoingLine', () => {
   it('stores a Direct line as steer without a speech mood', () => {
@@ -72,22 +72,6 @@ describe('composeOutgoingLine', () => {
   });
 });
 
-describe('summaryClearPatch', () => {
-  it('clears a summary after an edit', () => {
-    expect(summaryClearPatch('The cartwright still held the cup.')).toEqual({
-      runningSummary: null,
-      runningSummaryAtChars: 0,
-      liveStateAtChars: 0,
-      liveCanonAtChars: 0
-    });
-  });
-
-  it('leaves an episode with no summary alone', () => {
-    expect(summaryClearPatch(null)).toBeNull();
-    expect(summaryClearPatch('   ')).toBeNull();
-    expect(summaryClearPatch(undefined)).toBeNull();
-  });
-});
 describe('bare lines', () => {
   const send = (text: string) => composeOutgoingLine({
     direct: false, asCharacterId: null, tone: null, text

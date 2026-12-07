@@ -37,24 +37,3 @@ export function composeOutgoingLine(opts: {
     asCharacterId: opts.asCharacterId
   };
 }
-
-/**
- * Drop a running summary after an AI line is edited, so the next reply
- * rebuilds memory from the transcript. No summary means leave the episode alone.
- */
-export function summaryClearPatch(
-  runningSummary: string | null | undefined
-): {
-  runningSummary: null;
-  runningSummaryAtChars: 0;
-  liveStateAtChars: 0;
-  liveCanonAtChars: 0;
-} | null {
-  if (!runningSummary?.trim()) return null;
-  return {
-    runningSummary: null,
-    runningSummaryAtChars: 0,
-    liveStateAtChars: 0,
-    liveCanonAtChars: 0
-  };
-}

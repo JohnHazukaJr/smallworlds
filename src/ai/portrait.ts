@@ -125,15 +125,6 @@ export function refIdentityLine(style: PortraitStyle, index: number, name: strin
 }
 
 /**
- * True when the age line describes someone under 18. A blank age is not a minor.
- * A stated minor age always wins; heights, counts, years, and words about other
- * people do not count (see readAge).
- */
-export function characterReadsAsMinor(age: string): boolean {
-  return readAge(age).minor;
-}
-
-/**
  * Whether a character reads as a minor or an adult for pictures.
  * A stated age decides it, so "18, looks young for her age" is an adult.
  * With no clear age, their appearance and role decide: anything that reads

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { carryScenePresentation, openingScenePresentation, evaluateWorldWriteReady, emptyCharacter, emptyLocation, latestEndedEpisode, preferExistingActiveEpisode, isVagueSpeechStyle, storyStanceOf, nextSceneCastIds, protagonistRoleForPov, sceneLocationNamePatches, sceneLocationClearPatches, pruneCharacterFromEpisodePatches } from './worldOps';
+import { carryScenePresentation, openingScenePresentation, evaluateWorldWriteReady, emptyCharacter, emptyLocation, latestEndedEpisode, preferExistingActiveEpisode, isVagueSpeechStyle, storyStanceOf, nextSceneCastIds, protagonistRoleForPov, pruneCharacterFromEpisodePatches } from './worldOps';
 import type { Episode, Season, World, WorldAISettings } from './types';
 
 const ai: WorldAISettings = {
@@ -262,32 +262,6 @@ describe('scene membership helpers', () => {
     expect(protagonistRoleForPov('first')).toBe('protagonist · first person');
     expect(protagonistRoleForPov('third')).toBe('protagonist · third person');
     expect(protagonistRoleForPov('second')).toBe('protagonist · second person');
-  });
-
-  it('renames linked scene episodes and leaves others alone', () => {
-    const patches = sceneLocationNamePatches(
-      [
-        { id: 'e1', locationId: 'loc1', location: 'Old quay' },
-        { id: 'e2', locationId: 'loc1', location: 'Harbour office' },
-        { id: 'e3', locationId: 'loc2', location: 'Old quay' },
-        { id: 'e4', locationId: null, location: 'Old quay' }
-      ],
-      'loc1',
-      'Harbour office'
-    );
-    expect(patches).toEqual([{ id: 'e1', location: 'Harbour office' }]);
-  });
-
-  it('clears every episode still pointing at a deleted place', () => {
-    expect(sceneLocationClearPatches(
-      [
-        { id: 'e1', locationId: 'loc1' },
-        { id: 'e2', locationId: 'loc2' },
-        { id: 'e3', locationId: 'loc1' },
-        { id: 'e4', locationId: null }
-      ],
-      'loc1'
-    )).toEqual(['e1', 'e3']);
   });
 
   it('strips a deleted character from episode cast lists only', () => {

@@ -1,13 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   addressStrength,
-  detectAddressee,
   detectHardAddressee,
   lastOpenQuestion,
   lastSpeaker,
-  priorOpenQuestionText,
   rankReplySpeakers,
-  roomDynamicsLines,
   selectAnswerers,
   speakerCandidates,
   turnsSinceSpoke,
@@ -110,20 +107,6 @@ describe('addressStrength', () => {
   });
 });
 
-describe('detectAddressee', () => {
-  it('prefers the addressee over the person being discussed', () => {
-    expect(detectAddressee('Tell Ada that Ben lied.', trio)?.id).toBe('c1');
-  });
-
-  it('prefers a vocative over an earlier directed mention', () => {
-    expect(detectAddressee('I asked Ada already. Ben, your turn.', trio)?.id).toBe('c2');
-  });
-
-  it('returns null when nobody is named', () => {
-    expect(detectAddressee('What now?', trio)).toBeNull();
-  });
-});
-
 describe('turnsSinceSpoke', () => {
   it('counts character turns back to each speaker', () => {
     const turns = [said('c1', 'first'), player('hm'), said('g1', 'second'), said('c1', 'third')];
@@ -189,7 +172,7 @@ describe('rankReplySpeakers', () => {
   });
 });
 
-describe('roomDynamicsLines', () => {
+describe('speaker candidates', () => {
   const cast = [npc('c1', 'Ada'), npc('c2', 'Ben')];
   const guests: EpisodeGuest[] = [{ id: 'g1', name: 'Clerk', brief: 'tired', voice: '' }];
 
@@ -197,61 +180,6 @@ describe('roomDynamicsLines', () => {
     expect(speakerCandidates(cast, guests).map((c) => c.id)).toEqual(['c1', 'c2', 'g1']);
   });
 
-  it('names the last voice and the person addressed', () => {
-    const turns = [said('c1', 'a'), said('c1', 'b'), said('c1', 'c'), said('c1', 'd'), said('c1', 'e')];
-    const lines = roomDynamicsLines({
-      candidates: speakerCandidates(cast, guests),
-      playerText: 'Ben, say something.',
-      turns
-    }).join('\n');
-    expect(lines).toMatch(/Last voice in the room: Ada\./);
-    expect(lines).toMatch(/addressed to: Ben\./);
-    expect(lines).not.toMatch(/Has not spoken/);
-    expect(lines).not.toMatch(/Quiet for a while/);
-  });
-
-  it('does not recruit someone who has gone quiet', () => {
-    const turns = [said('c2', 'x'), said('c1', 'a'), said('c1', 'b'), said('c1', 'c'), said('c1', 'd')];
-    const lines = roomDynamicsLines({
-      candidates: speakerCandidates(cast, guests),
-      playerText: 'Go on.',
-      turns
-    }).join('\n');
-    expect(lines).not.toMatch(/Quiet for a while/);
-    expect(lines).toMatch(/Last voice in the room: Ada\./);
-  });
-
-  it('returns nothing for an empty room', () => {
-    expect(roomDynamicsLines({ candidates: [], playerText: 'Hello?' })).toEqual([]);
-  });
-
-  it('flags when the last NPC line was a question the player just answered', () => {
-    const turns = [
-      said('c1', '*looks up* "Where were you last night?"'),
-      player('At the quay. The tide was out.')
-    ];
-    const lines = roomDynamicsLines({
-      candidates: speakerCandidates(cast, guests),
-      playerText: 'At the quay. The tide was out.',
-      turns
-    }).join('\n');
-    expect(lines).toMatch(/Ada asked a question/);
-    expect(lines).toMatch(/Take the answer as heard/i);
-    expect(lines).toMatch(/do not brief the same question/i);
-  });
-
-  it('keeps the heard-answer cue on Continue when playerText is empty', () => {
-    const turns = [
-      said('c1', '*looks up* "Where were you last night?"'),
-      player('At the quay.')
-    ];
-    const lines = roomDynamicsLines({
-      candidates: speakerCandidates(cast, guests),
-      playerText: '',
-      turns
-    }).join('\n');
-    expect(lines).toMatch(/Ada asked a question/);
-  });
 });
 
 describe('lastOpenQuestion', () => {
@@ -421,30 +349,9 @@ describe('selectAnswerers', () => {
 describe('detectHardAddressee', () => {
   it('ignores a bare mention when someone else is directed', () => {
     expect(detectHardAddressee('Ada, tell Ben what you saw.', trio)?.id).toBe('c1');
-    expect(detectAddressee('Ada, tell Ben what you saw.', trio)?.id).toBe('c1');
   });
 
   it('does not hard-pin a topic-only mention', () => {
     expect(detectHardAddressee('I heard Ben lied about the ledger.', trio)).toBeNull();
-    expect(detectAddressee('I heard Ben lied about the ledger.', trio)?.id).toBe('c2');
-  });
-});
-
-describe('priorOpenQuestionText', () => {
-  it('returns the asker and their question line', () => {
-    const turns = [said('c1', '"Where is the key?"'), player('Under the blotter.')];
-    const open = priorOpenQuestionText(turns, trio);
-    expect(open?.asker.id).toBe('c1');
-    expect(open?.text).toMatch(/Where is the key/);
-  });
-
-  it('reads the quoted question out of a scene reply', () => {
-    const turns = [
-      narrator('Ada looked up. "Where were you?" she said.'),
-      player('At the quay.')
-    ];
-    const open = priorOpenQuestionText(turns, trio);
-    expect(open?.asker.id).toBe('c1');
-    expect(open?.text).toMatch(/Where were you/);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readAge } from './ageRead';
-import { buildCharacterPortraitPrompt, characterReadsAsMinor, minorRefusalMessage, subjectAgeReading } from './portrait';
+import { buildCharacterPortraitPrompt, minorRefusalMessage, subjectAgeReading } from './portrait';
 import { clearAdultAge, veniceGenerateRequest } from './image';
 
 /** Must always read as a minor. Loosening the gate must never let these through. */
@@ -26,12 +26,10 @@ const ADULTS = [
 
 describe('readAge', () => {
   it.each(MINORS)('reads "%s" as a minor', (age) => {
-    expect(characterReadsAsMinor(age)).toBe(true);
     expect(clearAdultAge(age)).toBe(false);
   });
 
   it.each(ADULTS)('reads "%s" as an adult', (age) => {
-    expect(characterReadsAsMinor(age)).toBe(false);
     expect(clearAdultAge(age)).toBe(true);
   });
 
