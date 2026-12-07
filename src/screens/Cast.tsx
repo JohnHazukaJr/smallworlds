@@ -4,6 +4,7 @@ import { WorldChangeBox } from '../components/WorldChangeBox';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
 import { characterImportance } from '../ai/characterWeight';
+import { withCharacterMarks } from '../provenance';
 import { draftBondMeanings, draftCharacter, draftGoalMeanings, draftPlayerGoals, fleshOutCharacter, fleshOutRelationships } from '../ai/engine';
 import { BondTrackBlock, PlayerGoalsEditor } from '../components/BondScores';
 import { StoryWeightPicker } from '../components/StoryWeightPicker';
@@ -187,7 +188,7 @@ export function Cast() {
     try {
       const result = await fleshOutCharacter(world ?? null, draft, cast);
       setUndoSnapshot(draft);
-      patch(result);
+      patch(withCharacterMarks(draft, result));
     } catch (e) {
       setFleshError(formatUserError(e));
     } finally {
@@ -229,7 +230,7 @@ export function Cast() {
     setError('');
     try {
       const result = await draftCharacter(world, aiDesc.trim());
-      await addCharacter(result);
+      await addCharacter(withCharacterMarks(undefined, result));
     } catch (e) {
       setError(formatUserError(e));
     } finally {

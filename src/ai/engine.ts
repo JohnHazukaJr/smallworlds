@@ -32,7 +32,7 @@ import { AIError, streamChat, isPromptPackRetryError, type ChatMessage } from '.
 import { contextWindowFor, imageModelFor, proseModelFor, utilityModelFor } from './models';
 import { LIVE_MEMORY_TOOL, utilityCall, type ToolSpec } from './utilityCall';
 import { BIBLE_SECTIONS, bibleFor, composeBible, isSectionedBible, missingSections, parseBible, type BibleSectionKey } from './worldBible';
-import { characterTexts, placeTexts, seasonTexts, stampAiWrite, stampDrafted, worldTexts } from '../provenance';
+import { characterTexts, placeTexts, seasonTexts, stampAiWrite, stampDrafted, withPlaceMarks, worldTexts } from '../provenance';
 import { auditWorld, repairPatches, reviewWorld } from './worldCheck';
 import { suggestWorldLook } from './worldLook';
 import { promptCharBudget } from './contextBudget';
@@ -1984,7 +1984,7 @@ async function applySceneMove(
         const fresh = await db.locations.get(target.id);
         if (!fresh) return;
         const { name: _name, parentId: _parent, ...rest } = sheet;
-        await db.locations.update(target.id, { ...rest, updatedAt: Date.now() });
+        await db.locations.update(target.id, { ...withPlaceMarks(fresh, rest), updatedAt: Date.now() });
       })
       .catch(() => undefined);
   }
@@ -4467,6 +4467,20 @@ export async function fleshOutWorldLore(world: World, call: CreateCall = {}, hin
   };
 }
 
+/**
+ * What a lore draft saves onto the world: its text and marks, and the calendar's name when
+ * the world has none yet. The one save for the build, the start screen, and the world editor.
+ */
+export function lorePatch(world: World, lore: WorldLoreResult): Partial<World> {
+  const calendar = lore.calendarSystem && !(world.calendar?.system ?? '').trim()
+    ? calendarPatch(world, { system: lore.calendarSystem })
+    : undefined;
+  return {
+    title: lore.title, line: lore.line, bible: lore.bible, aiDraft: lore.aiDraft,
+    ...(calendar ? { calendar } : {})
+  };
+}
+
 /** AI-assisted flesh-out of the season premise (the plot). */
 export async function fleshOutPremise(world: World, season: Season, call: CreateCall = {}): Promise<string> {
   const { provider, model } = utilityModelFor(world);
@@ -4753,7 +4767,8 @@ export function fleshSectionsToRun(input: {
 async function linkEpisodeOpening(episode: Episode, open: Location): Promise<Episode> {
   const patch: Partial<Episode> = {
     location: open.name,
-    locationId: open.id
+    locationId: open.id,
+    updatedAt: Date.now()
   };
   if (!(episode.title ?? '').trim() && open.name.trim()) {
     patch.title = open.name.trim();
@@ -4929,14 +4944,7 @@ export async function fleshOutWorldEverything(
       () => fleshOutWorldLore(world, call, { ...opts.hints, shape: opts.hints?.shape ?? opts.shape }),
       opts.signal
     );
-    const calPatch =
-      lore.calendarSystem && !(world.calendar?.system ?? '').trim()
-        ? calendarPatch(world, { system: lore.calendarSystem })
-        : undefined;
-    const patch: Partial<World> = {
-      title: lore.title, line: lore.line, bible: lore.bible, aiDraft: lore.aiDraft,
-      ...(calPatch ? { calendar: calPatch } : {})
-    };
+    const patch = lorePatch(world, lore);
     await db.worlds.update(world.id, { ...patch, updatedAt: Date.now() });
     live = { ...world, ...patch };
   }

@@ -143,3 +143,32 @@ export function stampAuthorWrite(marks: DraftMarks | undefined, keys: string[]):
   for (const key of keys) delete next[key];
   return next;
 }
+
+/**
+ * A character draft with its marks: what the AI changed is the AI's, the rest keeps its origin.
+ * With no row yet (a brand-new draft), everything it wrote is the AI's.
+ */
+export function withCharacterMarks(before: Character | undefined, sheet: Partial<Character>): Partial<Character> {
+  const aiDraft = before
+    ? stampAiWrite(before.aiDraft, characterTexts(before), characterTexts({ ...before, ...sheet }))
+    : stampDrafted(undefined, characterTexts(sheet));
+  return { ...sheet, aiDraft };
+}
+
+/** A place draft with its marks, as withCharacterMarks. */
+export function withPlaceMarks(before: Location | undefined, sheet: Partial<Location>): Partial<Location> {
+  const aiDraft = before
+    ? stampAiWrite(before.aiDraft, placeTexts(before), placeTexts({ ...before, ...sheet }))
+    : stampDrafted(undefined, placeTexts(sheet));
+  return { ...sheet, aiDraft };
+}
+
+/** The season's marks after the AI wrote its premise (the opening). */
+export function premiseMarks(season: Pick<Season, 'premise' | 'aiDraft'>, premise: string): DraftMarks {
+  return stampAiWrite(season.aiDraft, seasonTexts(season), seasonTexts({ premise }));
+}
+
+/** The world's marks after the AI wrote its narrator rules. */
+export function rulesMarks(world: Pick<World, 'title' | 'line' | 'bible' | 'ai' | 'aiDraft'>, rules: string[]): DraftMarks {
+  return stampAiWrite(world.aiDraft, worldTexts(world), worldTexts({ ...world, ai: { ...world.ai, narratorRules: rules } }));
+}

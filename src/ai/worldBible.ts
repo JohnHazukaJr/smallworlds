@@ -294,3 +294,25 @@ export function fillerIn(text: string): string[] {
   const t = (text ?? '').toLowerCase();
   return WORLD_FILLER.filter((phrase) => t.includes(phrase));
 }
+
+/** A logline from the world's text: the first sentence of prose (headings skipped), at most 140 characters. */
+export function loglineFrom(text: string): string {
+  const prose = (text ?? '')
+    .split(/\r?\n/)
+    .filter((line) => line.trim() && !/^\s*#/.test(line))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const first = prose.match(/^.*?[.!?…](?=\s|$)/)?.[0] ?? prose;
+  return first.length <= 140 ? first : `${first.slice(0, 139).trimEnd()}…`;
+}
+
+/**
+ * A logline nobody chose: empty, or the one the app cut from the text (older worlds took the
+ * first 140 characters). Such a line may be rewritten; a drafted or typed one is kept.
+ */
+export function isAutoLogline(line: string, bible: string): boolean {
+  const l = (line ?? '').trim();
+  if (!l) return true;
+  return l === loglineFrom(bible) || l === (bible ?? '').trim().slice(0, 140).trim();
+}

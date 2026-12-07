@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useRef, useState, type ReactNode } from 'react';
-import { fleshOutNarratorRules, fleshOutPremise, fleshOutWorldLore } from '../ai/engine';
+import { fleshOutNarratorRules, fleshOutPremise, fleshOutWorldLore, lorePatch } from '../ai/engine';
+import { premiseMarks, rulesMarks } from '../provenance';
 import {
   episodeSceneDay, preferBucketsForEpisodes, selectSceneFacts, selectSceneThreads
 } from '../ai/prompts';
@@ -57,9 +58,9 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
   const [flesh, setFlesh] = useState<{ busy: 'lore' | 'plot' | 'rules' | null; error: string; errorFor: 'lore' | 'plot' | 'rules' | null }>(
     { busy: null, error: '', errorFor: null }
   );
-  const [undoLore, setUndoLore] = useState<Pick<World, 'title' | 'line' | 'bible' | 'aiDraft'> | null>(null);
-  const [undoPlot, setUndoPlot] = useState<string | null>(null);
-  const [undoRules, setUndoRules] = useState<string[] | null>(null);
+  const [undoLore, setUndoLore] = useState<Pick<World, 'title' | 'line' | 'bible' | 'aiDraft' | 'calendar'> | null>(null);
+  const [undoPlot, setUndoPlot] = useState<Pick<Season, 'premise' | 'aiDraft'> | null>(null);
+  const [undoRules, setUndoRules] = useState<{ rules: string[]; aiDraft: World['aiDraft'] } | null>(null);
   const [saveError, setSaveError] = useState('');
 
   const onSaveFail = (msg: string) => setSaveError(msg);
@@ -114,23 +115,27 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
 
   const handleFleshLore = () => void runFlesh('lore', async () => {
     const result = await fleshOutWorldLore(world);
-    setUndoLore({ title: world.title, line: world.line, bible: world.bible, aiDraft: world.aiDraft });
-    patchWorld({ title: result.title, line: result.line, bible: result.bible, aiDraft: result.aiDraft });
+    setUndoLore({ title: world.title, line: world.line, bible: world.bible, aiDraft: world.aiDraft, calendar: world.calendar });
+    patchWorld(lorePatch(world, result));
   });
   const handleFleshPlot = () => void runFlesh('plot', async () => {
     const premise = await fleshOutPremise(world, season);
-    setUndoPlot(season.premise);
-    patchSeason({ premise });
+    setUndoPlot({ premise: season.premise, aiDraft: season.aiDraft });
+    patchSeason({ premise, aiDraft: premiseMarks(season, premise) });
   });
   const handleFleshRules = () => void runFlesh('rules', async () => {
     const narratorRules = await fleshOutNarratorRules(world);
-    setUndoRules(world.ai.narratorRules);
+    setUndoRules({ rules: world.ai.narratorRules, aiDraft: world.aiDraft });
     patchAI({ narratorRules });
+    patchWorld({ aiDraft: rulesMarks(world, narratorRules) });
   });
 
   const undoLoreFn = () => { if (undoLore) { patchWorld(undoLore); setAiVersion((v) => v + 1); } setUndoLore(null); };
-  const undoPlotFn = () => { if (undoPlot !== null) { patchSeason({ premise: undoPlot }); setAiVersion((v) => v + 1); } setUndoPlot(null); };
-  const undoRulesFn = () => { if (undoRules) { patchAI({ narratorRules: undoRules }); setAiVersion((v) => v + 1); } setUndoRules(null); };
+  const undoPlotFn = () => { if (undoPlot !== null) { patchSeason(undoPlot); setAiVersion((v) => v + 1); } setUndoPlot(null); };
+  const undoRulesFn = () => {
+    if (undoRules) { patchAI({ narratorRules: undoRules.rules }); patchWorld({ aiDraft: undoRules.aiDraft }); setAiVersion((v) => v + 1); }
+    setUndoRules(null);
+  };
   const monoPx = 'var(--text-xs)';
 
   return (

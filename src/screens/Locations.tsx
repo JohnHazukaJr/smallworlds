@@ -5,6 +5,7 @@ import { ChevronDownIcon, ChevronRightIcon } from '../ui/kit';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
 import { draftLocation, fleshOutLocation, seedBlankResidentLocations } from '../ai/engine';
+import { withPlaceMarks } from '../provenance';
 import { PlacePhotoTools } from '../components/PlacePhotoTools';
 import { PlaceRulesEditor, PlaceSettingFields } from '../components/PlaceSettingFields';
 import { db, safeWrite } from '../db';
@@ -174,7 +175,7 @@ export function Locations() {
         dismissedIds: dismissedByPlace.current.get(draft.id) ?? []
       });
       setUndoSnapshot(draft);
-      patch(result);
+      patch(withPlaceMarks(draft, result));
       await seedBlankResidentLocations(result.residentIds, (result.name || draft.name).trim());
     } catch (e) {
       setFleshError(formatUserError(e));
@@ -229,7 +230,7 @@ export function Locations() {
         selectedIds: newResidentIds,
         dismissedIds: newDismissed
       });
-      await addLocation(result);
+      await addLocation(withPlaceMarks(undefined, result));
       await seedBlankResidentLocations(result.residentIds, (result.name || '').trim());
     } catch (e) {
       setError(formatUserError(e));

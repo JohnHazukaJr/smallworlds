@@ -4,8 +4,8 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type C
 import {
   askWorldQuestions, draftColdOpenNarration, draftGoalMeanings, draftPlayerGoals, fleshOutCharacter, fleshOutLocation,
   fleshOutNarratorRules, fleshOutPremise, fleshOutRelationships, fleshOutWorldEverything,
-  fleshOutWorldLore, fleshSectionsToRun, seedBlankResidentLocations, seedOpeningMemory,
-  THIN_SEED_CHARS, worldAnswersText, type WorldSeedHints
+  fleshOutWorldLore, fleshSectionsToRun, lorePatch, seedBlankResidentLocations, seedOpeningMemory,
+  THIN_SEED_CHARS, worldAnswersText, type WorldLoreResult, type WorldSeedHints
 } from '../ai/engine';
 import { characterImportance } from '../ai/characterWeight';
 import { PlayerGoalsEditor, WorldBondPaceChips } from '../components/BondScores';
@@ -17,13 +17,15 @@ import { PlaceSettingFields } from '../components/PlaceSettingFields';
 import { StartDateFields } from '../components/StoryDateFields';
 import { patchPlace as writePlacePatch, placeWhereLine, removePlace, setScenePlace } from '../places';
 import { db, deleteWorld, safeWrite } from '../db';
+import { premiseMarks, rulesMarks, withCharacterMarks, withPlaceMarks } from '../provenance';
+import { isAutoLogline, loglineFrom } from '../ai/worldBible';
 import { formatUserError } from '../errors';
 import { normalizeRelationships } from '../relationships';
 import { useApp } from '../store/app';
 import { resolveModel, useSettings } from '../store/settings';
 import type { Character, CharacterState, Episode, Location, Season, World, WorldAISettings } from '../types';
 import { characterAvatarStyle } from '../ui/avatar';
-import { Bar, Chip, ErrorNote, Field, Spinner, Toggle, editorsStacked, useViewport } from '../ui/bits';
+import { Bar, Chip, ErrorNote, Field, Toggle, editorsStacked, useViewport } from '../ui/bits';
 import { avatarStyle, ACCENT } from '../ui/theme';
 import { LegalLinks } from './Legal';
 import { WorldReveal } from '../components/WorldReveal';
@@ -287,6 +289,14 @@ export function Onboard() {
     aiTimerRef.current = window.setTimeout(flushAiPatch, 400);
   };
 
+  /** Save an opening still waiting on its typing pause, so the build sees it. */
+  const flushPremise = async () => {
+    if (premiseTimerRef.current == null || !seasonId) return;
+    window.clearTimeout(premiseTimerRef.current);
+    premiseTimerRef.current = null;
+    await safeWrite(() => db.seasons.update(seasonId, { premise, updatedAt: Date.now() }), setError);
+  };
+
   const setPremiseAndSave = (v: string) => {
     setPremise(v);
     if (!seasonId) return;
@@ -320,12 +330,19 @@ export function Onboard() {
     answers: answered ? worldAnswersText(answered) : ''
   });
 
-  /** The world sheet as the person typed it: no shape tag or cast list folded into the bible. */
+  /**
+   * The world sheet as the person typed it: no shape tag or cast list folded into the bible.
+   * A logline the app cut from the text is left blank, so the AI writes a real one.
+   */
   const seedWorld = async (): Promise<World> => {
     const base = previewWorld(title.trim(), seed.trim(), ai, storyStance);
     const saved = worldId ? await db.worlds.get(worldId) : undefined;
-    return saved ? { ...saved, title: base.title, bible: base.bible, ai } : base;
+    if (!saved) return { ...base, line: '' };
+    return { ...saved, title: base.title, bible: base.bible, ai, line: isAutoLogline(saved.line, saved.bible) ? '' : saved.line };
   };
+
+  /** A lore draft made before the world is saved: its logline, calendar, and marks go in with it. */
+  const pendingLoreRef = useRef<WorldLoreResult | null>(null);
 
   /** A thin seed gets a few questions first; their answers are canon for the bible. */
   const askQuestions = async () => {
@@ -355,16 +372,12 @@ export function Onboard() {
       setTitle(result.title);
       setSeed(result.bible);
       if (worldId) {
-        const patch: Partial<World> = {
-          title: result.title, line: result.line, bible: result.bible, aiDraft: result.aiDraft, updatedAt: Date.now()
-        };
-        if (result.calendarSystem) {
+        void safeWrite(async () => {
           const w = await db.worlds.get(worldId);
-          if (w && !(w.calendar?.system ?? '').trim()) {
-            patch.calendar = { ...w.calendar!, system: result.calendarSystem };
-          }
-        }
-        void safeWrite(() => db.worlds.update(worldId, patch), setError);
+          if (w) await db.worlds.update(worldId, { ...lorePatch(w, result), updatedAt: Date.now() });
+        }, setError);
+      } else {
+        pendingLoreRef.current = result;
       }
     } catch (e) {
       setError(formatUserError(e));
@@ -378,7 +391,18 @@ export function Onboard() {
     setError('');
     try {
       const rules = await fleshOutNarratorRules(worldContext());
-      patchAI({ narratorRules: rules });
+      setAi((prev) => ({ ...prev, narratorRules: rules }));
+      if (worldId) {
+        // Typed changes go first, so the draft lands on top of them and not the other way round.
+        flushAiPatch();
+        await safeWrite(async () => {
+          const row = await db.worlds.get(worldId);
+          if (!row) return;
+          await db.worlds.update(worldId, {
+            ai: { ...row.ai, narratorRules: rules }, aiDraft: rulesMarks(row, rules), updatedAt: Date.now()
+          });
+        }, setError);
+      }
     } catch (e) {
       setError(formatUserError(e));
     } finally {
@@ -391,7 +415,16 @@ export function Onboard() {
     setError('');
     try {
       const result = await fleshOutPremise(worldContext(), previewSeason(premise));
-      setPremiseAndSave(result);
+      if (premiseTimerRef.current != null) window.clearTimeout(premiseTimerRef.current);
+      premiseTimerRef.current = null;
+      setPremise(result);
+      if (seasonId) {
+        await safeWrite(async () => {
+          const row = await db.seasons.get(seasonId);
+          if (!row) return;
+          await db.seasons.update(seasonId, { premise: result, aiDraft: premiseMarks(row, result), updatedAt: Date.now() });
+        }, setError);
+      }
     } catch (e) {
       setError(formatUserError(e));
     } finally {
@@ -406,7 +439,8 @@ export function Onboard() {
     try {
       const cast = await db.characters.where('worldId').equals(worldId).toArray();
       const sheet = await fleshOutCharacter(worldContext(), player, cast);
-      await db.characters.update(player.id, { ...sheet, isPlayer: true, updatedAt: Date.now() });
+      const row = (await db.characters.get(player.id)) ?? player;
+      await db.characters.update(player.id, { ...withCharacterMarks(row, sheet), isPlayer: true, updatedAt: Date.now() });
     } catch (e) {
       setError(formatUserError(e));
     } finally {
@@ -486,7 +520,8 @@ export function Onboard() {
     try {
       const existingCast = await db.characters.where('worldId').equals(worldId).toArray();
       const sheet = await fleshOutCharacter(worldContext(), draft, existingCast);
-      await db.characters.update(draft.id, { ...sheet, updatedAt: Date.now() });
+      // What was typed stays the author's; what the AI added is marked as its draft.
+      await db.characters.update(draft.id, { ...withCharacterMarks(draft, sheet), updatedAt: Date.now() });
     } catch (e) {
       setError(`${formatUserError(e)} ${draft.name || 'They'} was kept with what you typed — press Draft it for me on the card to try again.`);
     } finally {
@@ -570,7 +605,7 @@ export function Onboard() {
         selectedIds: draft.residentIds,
         dismissedIds: dismissed
       });
-      await writePlacePatch(draft.id, sheet);
+      await writePlacePatch(draft.id, withPlaceMarks(draft, sheet));
       const l = (await db.locations.get(draft.id)) ?? { ...draft, ...sheet };
       await seedBlankResidentLocations(l.residentIds, l.name);
     } catch (e) {
@@ -807,6 +842,7 @@ export function Onboard() {
     setError('');
     setBusy('Planning cast & places…');
     flushAiPatch();
+    await flushPremise();
     const ctrl = new AbortController();
     fleshAbortRef.current = ctrl;
     try {
@@ -992,7 +1028,7 @@ export function Onboard() {
                   busy={!!busy}
                   onChange={setQuestions}
                   onUse={() => void fleshOutSeed()}
-                  onSkip={() => { setQuestions([]); }}
+                  onSkip={() => { setQuestions([]); void fleshOutSeed([]); }}
                 />
               )}
             </div>
@@ -1227,7 +1263,8 @@ export function Onboard() {
                     try {
                       const cast = await db.characters.where('worldId').equals(worldId!).toArray();
                       const sheet = await fleshOutCharacter(worldContext(), c, cast);
-                      await db.characters.update(c.id, { ...sheet, updatedAt: Date.now() });
+                      const row = (await db.characters.get(c.id)) ?? c;
+                      await db.characters.update(c.id, { ...withCharacterMarks(row, sheet), updatedAt: Date.now() });
                     } catch (e) {
                       setError(formatUserError(e));
                     } finally {
@@ -1248,10 +1285,9 @@ export function Onboard() {
             {hasAI && (
               <button className="btn-ghost" style={{ padding: '8px 16px', fontSize: 'var(--text-xs)' }}
                 disabled={!!busy || (!castName.trim() && !castNotes.trim())} onClick={() => void addCastGenerate()}>
-                {busy === 'Generating…' ? 'Writing…' : 'Draft it for me'}
+                Draft it for me
               </button>
             )}
-            {busy === 'Generating…' && <Spinner label="Writing a first draft…" />}
           </div>
           {npcCast.length > 0 && (
             <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }} onClick={() => openFullEditor('cast')}>
@@ -1297,7 +1333,8 @@ export function Onboard() {
                         places: places.map((place) => ({ id: place.id, name: place.name })),
                         dismissedIds: placeDismissedById.current.get(l.id) ?? []
                       });
-                      await writePlacePatch(l.id, sheet);
+                      const row = (await db.locations.get(l.id)) ?? l;
+                      await writePlacePatch(l.id, withPlaceMarks(row, sheet));
                       await seedBlankResidentLocations(sheet.residentIds, (sheet.name || l.name).trim());
                     } catch (e) {
                       setError(formatUserError(e));
@@ -1331,10 +1368,9 @@ export function Onboard() {
             {hasAI && (
               <button className="btn-ghost" style={{ padding: '8px 16px', fontSize: 'var(--text-xs)' }}
                 disabled={!!busy || (!placeName.trim() && !placeNotes.trim())} onClick={() => void addPlaceGenerate()}>
-                {busy === 'Generating…' ? 'Writing…' : 'Draft it for me'}
+                Draft it for me
               </button>
             )}
-            {busy === 'Generating…' && <Spinner label="Writing a first draft…" />}
           </div>
           {places.length > 0 && (
             <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }} onClick={() => openFullEditor('locations')}>
@@ -1448,12 +1484,24 @@ export function Onboard() {
         setBusy('Saving the world…');
         try {
           const custom = (ai.customInstructions ?? '').trim() ? ai.customInstructions : shapeTag(shape);
+          const lore = pendingLoreRef.current;
           const world = await createWorld({
-            title: t, line: s.slice(0, 140), bible: s, premise: '',
+            title: t, line: lore?.line.trim() || loglineFrom(s), bible: s, premise: '',
             hue: hueFromText(s || t),
             storyStance,
             ai: { ...ai, customInstructions: custom }
           });
+          if (lore) {
+            // The text is what is in the boxes now; marks for anything since edited stop matching.
+            pendingLoreRef.current = null;
+            const row = await db.worlds.get(world.id);
+            if (row) {
+              await db.worlds.update(world.id, {
+                ...lorePatch(row, { ...lore, title: t, bible: s, line: lore.line.trim() || loglineFrom(s) }),
+                updatedAt: Date.now()
+              });
+            }
+          }
           setWorldId(world.id);
           setSeasonId(world.activeSeasonId);
           setAi(world.ai);
@@ -1464,10 +1512,13 @@ export function Onboard() {
         }
         setBusy(null);
       } else {
-        void safeWrite(
-          () => db.worlds.update(worldId, { title: t, line: s.slice(0, 140), bible: s, updatedAt: Date.now() }),
-          setError
-        );
+        // A drafted or typed logline stays; only one the app cut from the old text follows the new text.
+        void safeWrite(async () => {
+          const row = await db.worlds.get(worldId);
+          if (!row) return;
+          const line = isAutoLogline(row.line, row.bible) ? { line: loglineFrom(s) } : {};
+          await db.worlds.update(worldId, { title: t, bible: s, ...line, updatedAt: Date.now() });
+        }, setError);
       }
       setStep(2);
       return;
@@ -1523,7 +1574,7 @@ export function Onboard() {
         {ob.content}
 
         {error && <ErrorNote error={error} onDismiss={() => setError('')} />}
-        {busy && !busy.startsWith('Generating') && (
+        {busy && (
           <div role="status" className="flex flex-wrap items-center gap-3 text-sm text-fg-muted">
             <Spin className="text-accent" />
             <span>{busy}</span>
