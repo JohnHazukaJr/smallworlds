@@ -2,7 +2,9 @@ import { plateFill } from '../ui/theme';
 import { lookOf, ThemeScope } from '../ui/worldLook';
 import { WorldChangeBox } from '../components/WorldChangeBox';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useRef, useState } from 'react';
+import { RedraftButton } from '../ui/kit/RedraftButton';
+import { redraftCharacter, redraftTies } from '../ai/redraft';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { characterImportance } from '../ai/characterWeight';
 import { withCharacterMarks } from '../provenance';
 import { draftBondMeanings, draftCharacter, draftGoalMeanings, draftPlayerGoals, fleshOutCharacter, fleshOutRelationships } from '../ai/engine';
@@ -42,9 +44,9 @@ function useAutosave(draft: Character | null, onError: (msg: string) => void) {
   const first = useRef(true);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
-  const flush = (d: Character) => {
+  const flushAwait = async (d: Character) => {
     if (!shouldFlushAutosave(d.id, removed.current, true)) return;
-    void safeWrite(async () => {
+    await safeWrite(async () => {
       if (!shouldFlushAutosave(d.id, removed.current, true)) return;
       const row = await db.characters.get(d.id);
       if (!shouldFlushAutosave(d.id, removed.current, !!row)) return;
@@ -60,6 +62,7 @@ function useAutosave(draft: Character | null, onError: (msg: string) => void) {
       });
     }, (msg) => onErrorRef.current(msg));
   };
+  const flush = (d: Parameters<typeof flushAwait>[0]) => { void flushAwait(d); };
   // Mark a freshly loaded card before the save effect runs, so the skip applies
   // to that load and the first real edit still persists.
   useEffect(() => { first.current = true; }, [draft?.id]);
@@ -81,6 +84,13 @@ function useAutosave(draft: Character | null, onError: (msg: string) => void) {
     };
   }, [draft]);
   return {
+    /** Save typing still waiting on its pause, now: a redraft must start from it. */
+    async flushNow() {
+      window.clearTimeout(timer.current);
+      const d = pending.current;
+      pending.current = null;
+      if (d) await flushAwait(d);
+    },
     discard(id: string) {
       removed.current.add(id);
       if (pending.current?.id === id) {
@@ -166,7 +176,7 @@ export function Cast() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.id]);
 
-  const { discard: discardAutosave, release: releaseAutosave } = useAutosave(draft, setError);
+  const { discard: discardAutosave, release: releaseAutosave, flushNow } = useAutosave(draft, setError);
 
   const patch = (p: Partial<Character>) => setDraft((d) => (d ? { ...d, ...p } : d));
 
@@ -429,6 +439,15 @@ export function Cast() {
                     {undoSnapshot && (
                       <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={undoFleshOut}>undo</button>
                     )}
+                    <RedraftButton
+                      key={d.id}
+                      worldId={world.id}
+                      what={d.name ? `${d.name}’s sheet` : 'this sheet'}
+                      disabled={fleshBusy}
+                      before={flushNow}
+                      after={reloadDraft}
+                      run={(opts) => redraftCharacter(world.id, d.id, opts)}
+                    />
                   </div>
                   {fleshBusy && <Spinner label="Writing a first draft…" />}
                   {fleshError && <ErrorNote error={fleshError} onDismiss={() => setFleshError('')} />}
@@ -674,6 +693,17 @@ export function Cast() {
                     }
                   }}
                   fleshBusy={fleshBusy}
+                  redraft={
+                    <RedraftButton
+                      key={d.id}
+                      worldId={world.id}
+                      what={d.name ? `${d.name}’s ties` : 'these ties'}
+                      disabled={fleshBusy}
+                      before={flushNow}
+                      after={reloadDraft}
+                      run={(opts) => redraftTies(world.id, d.id, opts)}
+                    />
+                  }
                 />
               )}
 
@@ -734,7 +764,7 @@ export function Cast() {
 }
 
 function RelationsEditor({
-  character, cast, world, narrow, onChange, onSelectCharacter, onFleshOut, fleshBusy
+  character, cast, world, narrow, onChange, onSelectCharacter, onFleshOut, fleshBusy, redraft
 }: {
   character: Character;
   cast: Character[];
@@ -744,6 +774,8 @@ function RelationsEditor({
   onSelectCharacter: (id: string) => void;
   onFleshOut: () => Promise<void>;
   fleshBusy: boolean;
+  /** Redraft the AI's ties, beside the fill button. */
+  redraft?: ReactNode;
 }) {
   const [mode, setMode] = useState<RelationshipMapMode | 'list'>('map');
   const [focusTargetId, setFocusTargetId] = useState<string | null>(null);
@@ -884,6 +916,7 @@ function RelationsEditor({
         >
           {fleshBusy ? 'Filling in relationships…' : 'Fill in relationships'}
         </button>
+        {redraft}
       </div>
 
       {notice && (

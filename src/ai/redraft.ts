@@ -127,6 +127,21 @@ export function blankDraftedPlace(l: Location): { blank: Location; fields: strin
   return { blank, fields };
 }
 
+/**
+ * A new sheet less any field the author wrote while it was being drafted: those are the author's
+ * now, and a redraft never writes over the author.
+ */
+export function withoutAuthorEdits<T extends object>(
+  sheet: Partial<T>, marks: Record<string, string> | undefined, texts: Record<string, string>
+): Partial<T> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(sheet)) {
+    if (key in texts && originOf(marks, key, texts[key]) === 'author') continue;
+    out[key] = value;
+  }
+  return out as Partial<T>;
+}
+
 /** Nothing on this person is the author's: every field empty or still the AI's, and no picture. */
 export function aiMadeCharacter(c: Character): boolean {
   if (c.isPlayer || c.portrait || (c.portraits ?? []).length > 0) return false;
@@ -179,7 +194,10 @@ export async function redraftOpening(worldId: string, seasonId: string, opts: Re
   if (!season || originOf(season.aiDraft, 'premise', season.premise) === 'author') return false;
   const premise = await fleshOutPremise(world, { ...season, premise: '' }, callOf(opts));
   if (!premise.trim()) return false;
-  await guardStorage(() => db.seasons.update(seasonId, { premise, aiDraft: premiseMarks(season, premise), updatedAt: Date.now() }));
+  // Typed over while it was drafting: the author's text stands.
+  const fresh = (await db.seasons.get(seasonId)) ?? season;
+  if (originOf(fresh.aiDraft, 'premise', fresh.premise) === 'author') return false;
+  await guardStorage(() => db.seasons.update(seasonId, { premise, aiDraft: premiseMarks(fresh, premise), updatedAt: Date.now() }));
   return true;
 }
 
@@ -190,6 +208,7 @@ export async function redraftRules(worldId: string, opts: RedraftOpts = {}): Pro
   const rules = await fleshOutNarratorRules({ ...world, ai: { ...world.ai, narratorRules: [] } }, callOf(opts));
   if (rules.length === 0) return false;
   const fresh = await worldRow(worldId);
+  if (originOf(fresh.aiDraft, 'rules', listText(fresh.ai.narratorRules)) === 'author') return false;
   await guardStorage(() => db.worlds.update(worldId, {
     ai: { ...fresh.ai, narratorRules: rules }, aiDraft: rulesMarks(fresh, rules), updatedAt: Date.now()
   }));
@@ -208,8 +227,9 @@ export async function redraftCharacter(worldId: string, characterId: string, opt
   const { name: _name, ...rest } = sheet;
   // Marks are taken against the sheet as it was, so a field the AI rewrote stays the AI's.
   const fresh = (await db.characters.get(characterId)) ?? c;
+  const keep = withoutAuthorEdits<Character>(rest, fresh.aiDraft, characterTexts(fresh));
   await guardStorage(() => db.characters.update(characterId, {
-    ...withCharacterMarks(fresh, { ...rest, relationships: fresh.relationships }),
+    ...withCharacterMarks(fresh, { ...keep, relationships: fresh.relationships }),
     ...(c.isPlayer ? { isPlayer: true } : {}),
     updatedAt: Date.now()
   }));
@@ -232,7 +252,8 @@ export async function redraftPlace(worldId: string, placeId: string, opts: Redra
   }, callOf(opts));
   const { name: _name, parentId: _parent, residentIds: _residents, ...rest } = sheet;
   const fresh = (await db.locations.get(placeId)) ?? l;
-  await guardStorage(() => db.locations.update(placeId, { ...withPlaceMarks(fresh, rest), updatedAt: Date.now() }));
+  const keep = withoutAuthorEdits<Location>(rest, fresh.aiDraft, placeTexts(fresh));
+  await guardStorage(() => db.locations.update(placeId, { ...withPlaceMarks(fresh, keep), updatedAt: Date.now() }));
   return true;
 }
 
@@ -322,6 +343,17 @@ export interface RedraftWorldResult {
   untouched: RedraftPart[];
   /** Steps that failed; the rest was kept. */
   missed: string[];
+}
+
+const labelOf = (id: RedraftPart) => REDRAFT_PARTS.find((p) => p.id === id)?.label.toLowerCase() ?? id;
+
+/** One line saying what happened to each ticked part. */
+export function redraftSummary(r: RedraftWorldResult): string {
+  const bits: string[] = [];
+  if (r.redrafted.length) bits.push(`Redrafted ${r.redrafted.map(labelOf).join(', ')}.`);
+  if (r.untouched.length) bits.push(`Left as you wrote it: ${r.untouched.map(labelOf).join(', ')}.`);
+  if (r.missed.length) bits.push(`Did not finish: ${r.missed.join(', ')}; press Redraft again to retry.`);
+  return bits.join(' ') || 'Nothing was ticked.';
 }
 
 /**

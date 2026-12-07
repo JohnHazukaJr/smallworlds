@@ -4,10 +4,11 @@ vi.mock('../store/settings', () => ({ useSettings: { getState: () => ({}) } }));
 
 import { stampDrafted, tieIsDrafted, withCharacterMarks, withPlaceMarks } from '../provenance';
 import { emptyCharacter, emptyLocation } from '../worldOps';
-import { draftNoteLine } from './engine';
+import { draftNoteLine, notesWithAnswers } from './engine';
 import { BIBLE_SECTIONS, composeBible } from './worldBible';
-import { aiMadeCharacter, aiMadePlace, blankDraftedCharacter, blankDraftedPlace, draftedBibleSections, undoPlan } from './redraft';
-import { worldTexts } from '../provenance';
+import { aiMadeCharacter, aiMadePlace, blankDraftedCharacter, blankDraftedPlace, draftedBibleSections, redraftSummary, undoPlan, withoutAuthorEdits } from './redraft';
+import type { Character } from '../types';
+import { characterTexts, worldTexts } from '../provenance';
 
 describe('what a redraft may replace', () => {
   it('blanks only the fields the AI wrote, and never the name', () => {
@@ -43,6 +44,13 @@ describe('what a redraft may replace', () => {
     const place = { ...emptyLocation('w', { name: 'Quay' }), ...withPlaceMarks(undefined, { name: 'Quay' }) };
     expect(aiMadePlace(place)).toBe(true);
     expect(aiMadePlace({ ...place, summary: 'Where I grew up.' })).toBe(false);
+  });
+
+  it('a field the author edits while the new draft is written stays the author\'s', () => {
+    const c = { ...emptyCharacter('w', { name: 'Ada' }), ...withCharacterMarks(undefined, { name: 'Ada', fears: 'Audits.', traits: 'Exact.' }) };
+    const meanwhile = { ...c, traits: 'Exact; typed by me.' };
+    const keep = withoutAuthorEdits<Character>({ fears: 'Floods.', traits: 'Loose.', hue: 40 }, meanwhile.aiDraft, characterTexts(meanwhile));
+    expect(keep).toEqual({ fears: 'Floods.', hue: 40 });
   });
 
   it('finds the bible sections still as the AI wrote them', () => {
@@ -83,5 +91,25 @@ describe('the steering note', () => {
     expect(draftNoteLine('darker')).toContain('"darker"');
     expect(draftNoteLine('  ')).toBe('');
     expect(draftNoteLine(undefined)).toBe('');
+  });
+});
+
+describe('the author\'s answers stay with the notes', () => {
+  it('keeps the answers under the notes, once', () => {
+    const a = 'Q: Who are you? A: A registrar hiding under a false name.';
+    const kept = notesWithAnswers('A port where debts are public.', a);
+    expect(kept).toContain('A port where debts are public.');
+    expect(kept).toContain(a);
+    expect(notesWithAnswers(kept, a)).toBe(kept);
+    expect(notesWithAnswers('Notes.', '  ')).toBe('Notes.');
+  });
+});
+
+describe('whole-world redraft summary', () => {
+  it('says what was redrafted, what was left as written, and what did not finish', () => {
+    const line = redraftSummary({ redrafted: ['bible', 'opening'], untouched: ['rules'], missed: ['its look'] });
+    expect(line).toContain('Redrafted the world bible, the opening.');
+    expect(line).toContain('Left as you wrote it: narrator rules.');
+    expect(line).toContain('Did not finish: its look');
   });
 });

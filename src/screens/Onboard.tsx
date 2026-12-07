@@ -1,9 +1,12 @@
 import { confirmDialog } from '../ui/kit';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ChangeEvent, type MutableRefObject } from 'react';
+import { RedraftButton } from '../ui/kit/RedraftButton';
+import { WorldRedraftPanel } from '../components/WorldRedraftPanel';
+import { redraftBible, redraftCharacter, redraftOpening, redraftPlace, redraftRules, redraftTies } from '../ai/redraft';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ChangeEvent, type MutableRefObject, type ReactNode } from 'react';
 import {
   askWorldQuestions, draftColdOpenNarration, draftGoalMeanings, draftPlayerGoals, fleshOutCharacter, fleshOutLocation,
-  fleshOutNarratorRules, fleshOutPremise, fleshOutRelationships, fleshOutWorldEverything,
+  fleshOutNarratorRules, fleshOutPremise, fleshOutWorldEverything,
   fleshOutWorldLore, fleshSectionsToRun, lorePatch, seedBlankResidentLocations, seedOpeningMemory,
   THIN_SEED_CHARS, worldAnswersText, type WorldLoreResult, type WorldSeedHints
 } from '../ai/engine';
@@ -20,7 +23,6 @@ import { db, deleteWorld, safeWrite } from '../db';
 import { premiseMarks, rulesMarks, withCharacterMarks, withPlaceMarks } from '../provenance';
 import { isAutoLogline, loglineFrom } from '../ai/worldBible';
 import { formatUserError } from '../errors';
-import { normalizeRelationships } from '../relationships';
 import { useApp } from '../store/app';
 import { resolveModel, useSettings } from '../store/settings';
 import type { Character, CharacterState, Episode, Location, Season, World, WorldAISettings } from '../types';
@@ -269,13 +271,13 @@ export function Onboard() {
   const aiPatchRef = useRef<Partial<WorldAISettings>>({});
   const aiTimerRef = useRef<number | null>(null);
   const premiseTimerRef = useRef<number | null>(null);
-  const flushAiPatch = () => {
+  const flushAiPatch = async (): Promise<void> => {
     if (aiTimerRef.current != null) window.clearTimeout(aiTimerRef.current);
     aiTimerRef.current = null;
     const patch = aiPatchRef.current;
     aiPatchRef.current = {};
     if (!worldId || Object.keys(patch).length === 0) return;
-    void safeWrite(async () => {
+    await safeWrite(async () => {
       const row = await db.worlds.get(worldId);
       if (!row) return;
       await db.worlds.update(worldId, { ai: { ...row.ai, ...patch }, updatedAt: Date.now() });
@@ -314,7 +316,12 @@ export function Onboard() {
 
   /** Current world state (title/seed/ai + who's already in it) shaped for AI context, live or not. */
   const worldContext = (): World => {
-    const base = previewWorld(title.trim(), seed.trim(), ai, storyStance);
+    const preview = previewWorld(title.trim(), seed.trim(), ai, storyStance);
+    // Once saved, the real logline and season: the preview's line is only the notes cut short.
+    const base = worldRow
+      ? { ...preview, id: worldRow.id, activeSeasonId: worldRow.activeSeasonId, aiDraft: worldRow.aiDraft,
+          line: isAutoLogline(worldRow.line, worldRow.bible) ? '' : worldRow.line }
+      : { ...preview, line: '' };
     const bits = [shapeTag(shape)];
     const castNames = npcCast.map((c) => c.name).filter(Boolean).join(', ');
     const placeNames = places.map((l) => l.name).filter(Boolean).join(', ');
@@ -339,6 +346,38 @@ export function Onboard() {
     const saved = worldId ? await db.worlds.get(worldId) : undefined;
     if (!saved) return { ...base, line: '' };
     return { ...saved, title: base.title, bible: base.bible, ai, line: isAutoLogline(saved.line, saved.bible) ? '' : saved.line };
+  };
+
+  /**
+   * Before a redraft: everything typed is saved, so the redraft starts from it (and Undo puts it
+   * back). On step 1 the world text in the boxes is saved too.
+   */
+  const saveForRedraft = async () => {
+    await commitFocusedField();
+    await flushAiPatch();
+    await flushPremise();
+    if (step === 1 && worldId) {
+      const t = title.trim();
+      const s = seed.trim();
+      await safeWrite(async () => {
+        const row = await db.worlds.get(worldId);
+        if (!row || (row.title === t && row.bible === s)) return;
+        const line = isAutoLogline(row.line, row.bible) ? { line: loglineFrom(s) } : {};
+        await db.worlds.update(worldId, { title: t, bible: s, ...line, updatedAt: Date.now() });
+      }, setError);
+    }
+  };
+
+  /** After a redraft or its undo: the boxes this screen holds show the rows again. */
+  const reloadFromRows = async () => {
+    if (!worldId) return;
+    const [w, se] = await Promise.all([db.worlds.get(worldId), seasonId ? db.seasons.get(seasonId) : undefined]);
+    if (w) {
+      setTitle(w.title);
+      setSeed(w.bible);
+      setAi(w.ai);
+    }
+    if (se) setPremise(se.premise);
   };
 
   /** A lore draft made before the world is saved: its logline, calendar, and marks go in with it. */
@@ -438,7 +477,7 @@ export function Onboard() {
     setError('');
     try {
       const cast = await db.characters.where('worldId').equals(worldId).toArray();
-      const sheet = await fleshOutCharacter(worldContext(), player, cast);
+      const sheet = await fleshOutCharacter(worldContext(), player, cast, { opening: premise });
       const row = (await db.characters.get(player.id)) ?? player;
       await db.characters.update(player.id, { ...withCharacterMarks(row, sheet), isPlayer: true, updatedAt: Date.now() });
     } catch (e) {
@@ -519,7 +558,7 @@ export function Onboard() {
     setBusy(`Writing ${draft.name || 'them'}…`);
     try {
       const existingCast = await db.characters.where('worldId').equals(worldId).toArray();
-      const sheet = await fleshOutCharacter(worldContext(), draft, existingCast);
+      const sheet = await fleshOutCharacter(worldContext(), draft, existingCast, { opening: premise });
       // What was typed stays the author's; what the AI added is marked as its draft.
       await db.characters.update(draft.id, { ...withCharacterMarks(draft, sheet), updatedAt: Date.now() });
     } catch (e) {
@@ -683,29 +722,6 @@ export function Onboard() {
       if (!world || !s) throw new Error('World not found.');
       const text = await draftColdOpenNarration(world, s, ep);
       if (!text) setGateNote('This chapter has already begun, so no opening scene was written.');
-    } catch (e) {
-      setError(formatUserError(e));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const runRelinkRelationships = async () => {
-    if (!worldId || !hasAI) return;
-    setBusy('Linking relationships…');
-    setError('');
-    try {
-      const world = await db.worlds.get(worldId);
-      if (!world) throw new Error('World not found.');
-      const cast = await db.characters.where('worldId').equals(worldId).toArray();
-      const ids = cast.map((c) => c.id);
-      for (const npc of cast.filter((c) => !c.isPlayer)) {
-        const next = await fleshOutRelationships(world, npc, cast);
-        await db.characters.update(npc.id, {
-          ...withCharacterMarks(npc, { relationships: normalizeRelationships(next, ids, npc.id) }),
-          updatedAt: Date.now()
-        });
-      }
     } catch (e) {
       setError(formatUserError(e));
     } finally {
@@ -940,6 +956,7 @@ export function Onboard() {
       >
         {busy || 'Build the rest for me'}
       </button>
+      <WorldRedraftPanel worldId={worldId} disabled={!!busy} before={saveForRedraft} after={reloadFromRows} />
     </div>
   ) : null;
 
@@ -982,10 +999,14 @@ export function Onboard() {
                 placeholder="Title (optional — leave blank to name it yourself later)"
               />
               {hasAI && (
-                <div>
+                <div className="flex flex-wrap items-start gap-2">
                   <button className="btn-ghost" disabled={!!busy || (!title.trim() && !seed.trim())} onClick={() => void fleshOutSeed()}>
                     {busy === 'Writing the world…' ? 'Writing…' : 'Draft it for me'}
                   </button>
+                  {worldId && (
+                    <RedraftButton worldId={worldId} what="the world" disabled={!!busy}
+                      before={saveForRedraft} after={reloadFromRows} run={(opts) => redraftBible(worldId, opts)} />
+                  )}
                 </div>
               )}
               {questions && questions.length > 0 && (
@@ -1019,10 +1040,14 @@ export function Onboard() {
               />
               <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Title (optional)" />
               {hasAI && (
-                <div>
+                <div className="flex flex-wrap items-start gap-2">
                   <button className="btn-ghost" disabled={!!busy || (!title.trim() && !seed.trim())} onClick={() => void fleshOutSeed()}>
                     {busy === 'Writing the world…' ? 'Writing…' : 'Draft it for me'}
                   </button>
+                  {worldId && (
+                    <RedraftButton worldId={worldId} what="the world" disabled={!!busy}
+                      before={saveForRedraft} after={reloadFromRows} run={(opts) => redraftBible(worldId, opts)} />
+                  )}
                 </div>
               )}
               {questions && questions.length > 0 && (
@@ -1101,10 +1126,14 @@ export function Onboard() {
                 />
               </Field>
               {hasAI && (
-                <div>
+                <div className="flex flex-wrap items-start gap-2">
                   <button className="btn-ghost" disabled={!!busy} onClick={() => void fleshOutPremiseField()}>
                     {busy === 'Writing the opening…' ? 'Writing…' : 'Draft it for me'}
                   </button>
+                  {worldId && seasonId && (
+                    <RedraftButton worldId={worldId} what="the opening" disabled={!!busy}
+                      before={saveForRedraft} after={reloadFromRows} run={(opts) => redraftOpening(worldId, seasonId, opts)} />
+                  )}
                 </div>
               )}
 
@@ -1120,10 +1149,14 @@ export function Onboard() {
                 />
               </Field>
               {hasAI && (
-                <div>
+                <div className="flex flex-wrap items-start gap-2">
                   <button className="btn-ghost" disabled={!!busy} onClick={() => void fleshOutRules()}>
                     {busy === 'Writing the rules…' ? 'Writing…' : 'Draft it for me'}
                   </button>
+                  {worldId && (
+                    <RedraftButton worldId={worldId} what="the narrator rules" disabled={!!busy}
+                      before={saveForRedraft} after={reloadFromRows} run={(opts) => redraftRules(worldId, opts)} />
+                  )}
                 </div>
               )}
               <Field label="Content boundaries" note="lines that are never crossed">
@@ -1230,9 +1263,15 @@ export function Onboard() {
                 onChange={(next) => patchPlayer(next)}
               />
               {hasAI && (
-                <button className="btn-ghost" style={{ alignSelf: 'flex-start' }} disabled={!!busy} onClick={() => void fleshPlayer()}>
-                  {busy === 'Writing you…' ? 'Writing…' : 'Draft it for me'}
-                </button>
+                <div className="flex flex-wrap items-start gap-2">
+                  <button className="btn-ghost" disabled={!!busy} onClick={() => void fleshPlayer()}>
+                    {busy === 'Writing you…' ? 'Writing…' : 'Draft it for me'}
+                  </button>
+                  {worldId && (
+                    <RedraftButton worldId={worldId} what="your sheet" disabled={!!busy}
+                      before={saveForRedraft} run={(opts) => redraftCharacter(worldId, player.id, opts)} />
+                  )}
+                </div>
               )}
             </>
           )}
@@ -1260,12 +1299,16 @@ export function Onboard() {
                   onRemove={() => void removeCastEntry(c.id)}
                   onPatch={(p) => { void patchCharacter(c.id, p); }}
                   onToggleSelfTag={() => void toggleSelfTag(c.id)}
+                  redraft={worldId ? (
+                    <RedraftButton worldId={worldId} what={c.name ? `${c.name}’s sheet` : 'this sheet'} disabled={!!busy}
+                      before={saveForRedraft} run={(opts) => redraftCharacter(worldId, c.id, opts)} />
+                  ) : undefined}
                   onFlesh={() => void (async () => {
                     setBusy(`Writing ${c.name || 'them'}…`);
                     setError('');
                     try {
                       const cast = await db.characters.where('worldId').equals(worldId!).toArray();
-                      const sheet = await fleshOutCharacter(worldContext(), c, cast);
+                      const sheet = await fleshOutCharacter(worldContext(), c, cast, { opening: premise });
                       const row = (await db.characters.get(c.id)) ?? c;
                       await db.characters.update(c.id, { ...withCharacterMarks(row, sheet), updatedAt: Date.now() });
                     } catch (e) {
@@ -1327,6 +1370,10 @@ export function Onboard() {
                   onSetOpening={() => void setOpeningPlace(l.id)}
                   onPatch={(p) => { void patchPlace(l.id, p); }}
                   onDismissedIds={(ids) => { placeDismissedById.current.set(l.id, ids); }}
+                  redraft={worldId ? (
+                    <RedraftButton worldId={worldId} what={l.name ? `${l.name}’s sheet` : 'this sheet'} disabled={!!busy}
+                      before={saveForRedraft} run={(opts) => redraftPlace(worldId, l.id, opts)} />
+                  ) : undefined}
                   onFlesh={() => void (async () => {
                     setBusy(`Writing ${l.name || 'the place'}…`);
                     setError('');
@@ -1431,10 +1478,9 @@ export function Onboard() {
               ))
             )}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {hasAI && npcCast.length > 0 && (
-                <button className="btn-ghost" disabled={!!busy} onClick={() => void runRelinkRelationships()}>
-                  {busy === 'Linking relationships…' ? 'Linking…' : 'Draw the ties again'}
-                </button>
+              {hasAI && worldId && npcCast.length > 0 && (
+                <RedraftButton worldId={worldId} what="the ties" disabled={!!busy}
+                  before={saveForRedraft} run={(opts) => redraftTies(worldId, null, opts)} />
               )}
               {npcCast.length > 0 && (
                 <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={() => openFullEditor('cast')}>
@@ -1733,8 +1779,8 @@ function SheetText({
   );
 }
 
-function CastCard({ c, expanded, world, hasAI, fleshBusy, onToggle, onRemove, onPatch, onToggleSelfTag, onFlesh }: {
-  c: Character; expanded: boolean; world: World; hasAI: boolean; fleshBusy: boolean;
+function CastCard({ c, expanded, world, hasAI, fleshBusy, onToggle, onRemove, onPatch, onToggleSelfTag, onFlesh, redraft }: {
+  c: Character; expanded: boolean; world: World; hasAI: boolean; fleshBusy: boolean; redraft?: ReactNode;
   onToggle: () => void; onRemove: () => void;
   onPatch: (p: CharacterSheetPatch) => void; onToggleSelfTag: () => void; onFlesh: () => void;
 }) {
@@ -1775,9 +1821,12 @@ function CastCard({ c, expanded, world, hasAI, fleshBusy, onToggle, onRemove, on
             {c.selfTag ? 'This is me (undo)' : 'This is me'}
           </button>
           {hasAI && (
-            <button className="btn-ghost" style={{ fontSize: 'var(--text-xs)', padding: '6px 12px', alignSelf: 'flex-start' }} disabled={fleshBusy} onClick={onFlesh}>
-              {fleshBusy ? 'Working…' : 'Fill in this sheet'}
-            </button>
+            <div className="flex flex-wrap items-start gap-2">
+              <button className="btn-ghost" style={{ fontSize: 'var(--text-xs)', padding: '6px 12px' }} disabled={fleshBusy} onClick={onFlesh}>
+                {fleshBusy ? 'Working…' : 'Fill in this sheet'}
+              </button>
+              {redraft}
+            </div>
           )}
           <Field label="Role">
             <SheetText value={c.role} onCommit={(role) => onPatch({ role })} />
@@ -1854,9 +1903,9 @@ function CastCard({ c, expanded, world, hasAI, fleshBusy, onToggle, onRemove, on
   );
 }
 
-function PlaceCard({ l, world, cast, places, dismissedIds, expanded, isOpening, hasAI, fleshBusy, onToggle, onRemove, onSetOpening, onPatch, onDismissedIds, onFlesh }: {
+function PlaceCard({ l, world, cast, places, dismissedIds, expanded, isOpening, hasAI, fleshBusy, onToggle, onRemove, onSetOpening, onPatch, onDismissedIds, onFlesh, redraft }: {
   l: Location; world: World; cast: Character[]; places: Location[]; dismissedIds: string[];
-  expanded: boolean; isOpening: boolean; hasAI: boolean; fleshBusy: boolean;
+  expanded: boolean; isOpening: boolean; hasAI: boolean; fleshBusy: boolean; redraft?: ReactNode;
   onToggle: () => void; onRemove: () => void;
   onSetOpening: () => void; onPatch: (p: Partial<Location>) => void;
   onDismissedIds: (ids: string[]) => void;
@@ -1898,6 +1947,7 @@ function PlaceCard({ l, world, cast, places, dismissedIds, expanded, isOpening, 
                 {fleshBusy ? 'Working…' : 'Fill in this sheet'}
               </button>
             )}
+            {hasAI && redraft}
           </div>
           <Field label="Name">
             <SheetText value={l.name} onCommit={(name) => {

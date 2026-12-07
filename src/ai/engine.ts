@@ -245,6 +245,11 @@ export interface CreateCall {
   context?: string;
   /** Redraft: what the author asks of the new draft ("darker", "make her older"). */
   note?: string;
+  /**
+   * The opening as typed, for a caller whose season row may lag behind the screen. Left out,
+   * a character draft reads it from the world's season.
+   */
+  opening?: string;
 }
 
 /** The author's note for a redraft, as the closing line of a drafting prompt. */
@@ -3983,13 +3988,27 @@ const RELATIONSHIP_POV_RULES =
   '"the protagonist" or by their role — not as if the Subject were the reader. ' +
   'Prefer 2-5 concrete links. When other NPCs are on the roster, include peer NPC links, not only Subject↔protagonist.';
 
-function worldFleshPreamble(world: World | null): string {
+function worldFleshPreamble(world: World | null, opts: { subjectIsPlayer?: boolean; opening?: string } = {}): string {
   if (!world) return '';
+  const lineLabel = opts.subjectIsPlayer
+    ? `addresses the player protagonist, who is the Subject, in ${povPersonLabel(world.ai.pov)}; canon for who they are`
+    : `addresses the player protagonist in ${povPersonLabel(world.ai.pov)}; does NOT describe the Subject`;
+  const opening = (opts.opening ?? '').trim();
   return (
     `World: ${world.title}\n` +
-    `World logline (addresses the player protagonist in ${povPersonLabel(world.ai.pov)}; does NOT describe the Subject): ${world.line}\n` +
-    `World bible:\n${bibleFor(world.bible, 'character', 2200)}\n\n`
+    `World logline (${lineLabel}): ${world.line}\n` +
+    `World bible:\n${bibleFor(world.bible, 'character', 2200)}\n\n` +
+    (opening
+      ? `The opening (canon: where the story starts${opts.subjectIsPlayer ? '; what it says about the protagonist is canon for this sheet' : ''}):\n${opening.slice(0, 1500)}\n\n`
+      : '')
   );
+}
+
+/** The opening a character draft should fit: the caller's, or the world's season's. */
+async function openingFor(world: World | null, call: CreateCall): Promise<string> {
+  if (call.opening !== undefined) return call.opening;
+  if (!world?.activeSeasonId) return '';
+  return (await db.seasons.get(world.activeSeasonId))?.premise ?? '';
 }
 
 function castRosterEntry(c: Character, summaryLen = 200) {
@@ -4075,7 +4094,10 @@ export async function fleshOutCharacter(
 ): Promise<Partial<Character>> {
   const others = cast.filter((c) => c.id !== character.id && c.name.trim());
   const subjectFrame = character.isPlayer
-    ? `SUBJECT is the player protagonist sheet (${povPersonLabel(world?.ai.pov ?? 'second')} in play). Fill their card; relationships still use third-person notes about them as the protagonist.`
+    ? `SUBJECT is the player protagonist sheet (${povPersonLabel(world?.ai.pov ?? 'second')} in play). Fill their card; relationships still use third-person notes about them as the protagonist. ` +
+      'Who the protagonist is comes from the author: the notes and answers at the top of the bible, the logline, and the opening. ' +
+      'Keep everything those say about them (name, situation, past, what they want, who they know) and invent only what they leave open; ' +
+      'the sheet must read as the same person the opening describes.'
     : 'SUBJECT is this NPC — not the player. Do not rewrite them as the reader or address them as "you".';
   const current = {
     isPlayer: !!character.isPlayer,
@@ -4114,7 +4136,8 @@ export async function fleshOutCharacter(
     `"relationships":[{"targetName":"<exact name from Other cast>","kind":"ally|rival|lover|debt|family|…","note":"<one-line history>"}]}\n` +
     `Only link to names listed in Other cast. Prefer unlinked cast first. If Other cast is empty, return relationships: []. ` +
     `state is live opening condition (goal/emotion/where/condition), separate from enduring voice fields. ${RELATIONSHIP_POV_RULES}`,
-    worldFleshPreamble(world) +
+    worldFleshPreamble(world, { subjectIsPlayer: !!character.isPlayer, opening: await openingFor(world, call) }) +
+    (call.context ? `The rest of the world (fit it; use its names):\n${call.context}\n\n` : '') +
     `Other cast (relationship targets):\n${JSON.stringify(roster, null, 2)}\n\n` +
     `SUBJECT sheet (JSON, blank strings/arrays mean unset):\n${JSON.stringify(current, null, 2)}` + draftNoteLine(call.note),
     2000,
@@ -4411,6 +4434,17 @@ export function worldAnswersText(answers: Array<{ question: string; answer: stri
 }
 
 /**
+ * The author's notes with their answers to the start questions kept under them. The answers
+ * are canon, and often the only place the author said who they are in the story: every later
+ * draft (you, the people, the opening) reads the notes, so the answers must stay with them.
+ */
+export function notesWithAnswers(notes: string, answers?: string): string {
+  const a = (answers ?? '').trim();
+  if (!a || notes.includes(a)) return notes;
+  return `${notes.trim()}\n\nFrom my answers:\n${a}`.trim();
+}
+
+/**
  * The world bible, in sections. The author's own text is kept word for word as the notes at
  * the top, and sections they already wrote are kept; only missing sections are drafted.
  */
@@ -4464,7 +4498,7 @@ export async function fleshOutWorldLore(world: World, call: CreateCall = {}, hin
       .filter((d) => missing.includes(d.key) && typeof drafted[d.key] === 'string' && drafted[d.key]!.trim())
       .map((d) => ({ key: d.key, title: d.title, body: drafted[d.key]!.trim() }))
   ];
-  const bible = composeBible({ preamble: notes, sections });
+  const bible = composeBible({ preamble: notesWithAnswers(notes, hints.answers), sections });
   const next = {
     title: titleSet ? world.title : (result.title?.trim() || world.title),
     line: keepIfBlank(world.line, result.line),

@@ -3,6 +3,8 @@ import { lookOf, ThemeScope } from '../ui/worldLook';
 import { WorldChangeBox } from '../components/WorldChangeBox';
 import { ChevronDownIcon, ChevronRightIcon } from '../ui/kit';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { RedraftButton } from '../ui/kit/RedraftButton';
+import { redraftPlace } from '../ai/redraft';
 import { useEffect, useRef, useState } from 'react';
 import { draftLocation, fleshOutLocation, seedBlankResidentLocations } from '../ai/engine';
 import { withPlaceMarks } from '../provenance';
@@ -26,9 +28,9 @@ function useAutosave(draft: Location | null, onError: (msg: string) => void) {
   const first = useRef(true);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
-  const flush = (d: Location) => {
+  const flushAwait = async (d: Location) => {
     if (!shouldFlushAutosave(d.id, removed.current, true)) return;
-    void safeWrite(async () => {
+    await safeWrite(async () => {
       if (!shouldFlushAutosave(d.id, removed.current, true)) return;
       const row = await db.locations.get(d.id);
       if (!shouldFlushAutosave(d.id, removed.current, !!row)) return;
@@ -36,6 +38,7 @@ function useAutosave(draft: Location | null, onError: (msg: string) => void) {
       await db.locations.put({ ...d, updatedAt: Date.now() });
     }, (msg) => onErrorRef.current(msg));
   };
+  const flush = (d: Parameters<typeof flushAwait>[0]) => { void flushAwait(d); };
   useEffect(() => {
     if (!draft || removed.current.has(draft.id)) return;
     if (first.current) { first.current = false; return; }
@@ -55,6 +58,13 @@ function useAutosave(draft: Location | null, onError: (msg: string) => void) {
   }, [draft]);
   useEffect(() => { first.current = true; }, [draft?.id]);
   return {
+    /** Save typing still waiting on its pause, now: a redraft must start from it. */
+    async flushNow() {
+      window.clearTimeout(timer.current);
+      const d = pending.current;
+      pending.current = null;
+      if (d) await flushAwait(d);
+    },
     discard(id: string) {
       removed.current.add(id);
       if (pending.current?.id === id) {
@@ -154,7 +164,7 @@ export function Locations() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.id]);
 
-  const { discard: discardAutosave, release: releaseAutosave } = useAutosave(draft, setError);
+  const { discard: discardAutosave, release: releaseAutosave, flushNow } = useAutosave(draft, setError);
 
   const patch = (p: Partial<Location>) => setDraft((d) => (d ? { ...d, ...p } : d));
 
@@ -449,6 +459,17 @@ export function Locations() {
                 >{fleshBusy ? 'Writing…' : 'Draft it for me'}</button>
                 {undoSnapshot && (
                   <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={undoFleshOut}>undo</button>
+                )}
+                {world && (
+                  <RedraftButton
+                    key={d.id}
+                    worldId={world.id}
+                    what={d.name.trim() ? `${d.name.trim()}’s sheet` : 'this sheet'}
+                    disabled={fleshBusy}
+                    before={flushNow}
+                    after={reloadDraft}
+                    run={(opts) => redraftPlace(world.id, d.id, opts)}
+                  />
                 )}
               </div>
               {fleshBusy && <Spinner label="filling in the sheet" />}

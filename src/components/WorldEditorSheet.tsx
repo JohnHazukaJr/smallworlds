@@ -1,7 +1,10 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { RedraftButton } from '../ui/kit/RedraftButton';
+import { WorldRedraftPanel } from './WorldRedraftPanel';
+import { redraftBible, redraftOpening, redraftRules } from '../ai/redraft';
 import { fleshOutNarratorRules, fleshOutPremise, fleshOutWorldLore, lorePatch } from '../ai/engine';
-import { premiseMarks, rulesMarks } from '../provenance';
+import { listText, premiseMarks, rulesMarks } from '../provenance';
 import {
   episodeSceneDay, preferBucketsForEpisodes, selectSceneFacts, selectSceneThreads
 } from '../ai/prompts';
@@ -130,6 +133,26 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
     patchWorld({ aiDraft: rulesMarks(world, narratorRules) });
   });
 
+  // A redraft writes straight to the rows; the fields here remount from the props once those
+  // show what it wrote (a remount sooner would put the old text back on screen).
+  const [remountWhen, setRemountWhen] = useState<{ bible: string; premise: string; rules: string } | null>(null);
+  useEffect(() => {
+    if (!remountWhen) return;
+    if (world.bible === remountWhen.bible && season.premise === remountWhen.premise && listText(world.ai.narratorRules) === remountWhen.rules) {
+      setRemountWhen(null);
+      setAiVersion((v) => v + 1);
+    }
+  }, [remountWhen, world.bible, season.premise, world.ai.narratorRules]);
+  /** Save the field being typed in, so a redraft starts from it. */
+  const saveTyping = async () => {
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    await worldWrites.current;
+  };
+  const remountFromRows = async () => {
+    const [w, se] = await Promise.all([db.worlds.get(world.id), db.seasons.get(season.id)]);
+    if (w && se) setRemountWhen({ bible: w.bible, premise: se.premise, rules: listText(w.ai.narratorRules) });
+  };
+
   const undoLoreFn = () => { if (undoLore) { patchWorld(undoLore); setAiVersion((v) => v + 1); } setUndoLore(null); };
   const undoPlotFn = () => { if (undoPlot !== null) { patchSeason(undoPlot); setAiVersion((v) => v + 1); } setUndoPlot(null); };
   const undoRulesFn = () => {
@@ -160,6 +183,7 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
 
       <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 16, paddingRight: 2 }}>
         {tab === 'context' && <WorldChangeBox worldId={world.id} onApplied={() => setAiVersion((v) => v + 1)} />}
+        {tab === 'context' && <WorldRedraftPanel worldId={world.id} before={saveTyping} after={remountFromRows} />}
         {tab === 'look' && <WorldLookEditor world={world} onSaveError={onSaveFail} />}
         <TrackedScoreSection
           characters={characters}
@@ -198,6 +222,8 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
                   {flesh.busy === 'lore' ? 'Writing…' : 'Draft it for me'}
                 </button>
                 {undoLore && <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={undoLoreFn}>undo</button>}
+                <RedraftButton worldId={world.id} what="the world notes" disabled={flesh.busy === 'lore'}
+                  before={saveTyping} after={remountFromRows} run={(opts) => redraftBible(world.id, opts)} />
               </div>
               {flesh.busy === 'lore' && <Spinner label="Writing the world’s notes…" />}
               {flesh.errorFor === 'lore' && (
@@ -221,6 +247,8 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
                   {flesh.busy === 'plot' ? 'Writing…' : 'Draft it for me'}
                 </button>
                 {undoPlot !== null && <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={undoPlotFn}>undo</button>}
+                <RedraftButton worldId={world.id} what="the opening" disabled={flesh.busy === 'plot'}
+                  before={saveTyping} after={remountFromRows} run={(opts) => redraftOpening(world.id, season.id, opts)} />
               </div>
               {flesh.busy === 'plot' && <Spinner label="Writing the opening…" />}
               {flesh.errorFor === 'plot' && (
@@ -396,6 +424,8 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
                   {flesh.busy === 'rules' ? 'Writing…' : 'Draft it for me'}
                 </button>
                 {undoRules && <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={undoRulesFn}>undo</button>}
+                <RedraftButton worldId={world.id} what="the narrator rules" disabled={flesh.busy === 'rules'}
+                  before={saveTyping} after={remountFromRows} run={(opts) => redraftRules(world.id, opts)} />
               </div>
               {flesh.busy === 'rules' && <Spinner label="Writing the rules…" />}
               {flesh.errorFor === 'rules' && (
