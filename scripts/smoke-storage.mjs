@@ -40,7 +40,7 @@ try {
       await import('/src/db.ts'); await import('/src/sync/serialize.ts');
       await import('/src/security/vault.ts'); await import('/src/worldOps.ts');
       await import('/src/ai/engine.ts'); await import('/src/checkpoints.ts');
-      await import('/src/places.ts');
+      await import('/src/places.ts'); await import('/src/ai/redraft.ts');
     });
   } catch { /* reloaded */ }
   await page.waitForTimeout(3000);
@@ -173,6 +173,21 @@ try {
       ok(back.location === 'the old mill' && !back.locationId, 'undoing a move puts a written-in place back');
       ok(back.title === before.title, 'and the chapter title');
       ok(!(await db.locations.get(made.id)) && !!(await db.tombstones.get(`locations:${made.id}`)), 'and removes the place the move made');
+
+      // Undo of a redraft (vault still on): changed rows come back, made rows go, removed rows return.
+      const redraft = await import('/src/ai/redraft.ts');
+      const keepPlace = emptyLocation(w3.id, { name: 'Old quay' });
+      await db.locations.add(keepPlace);
+      const ada = await db.characters.where('worldId').equals(w3.id).first();
+      const snap = await redraft.snapshotWorld(w3.id, 'test');
+      await db.characters.update(ada.id, { summary: 'Redrafted summary.', updatedAt: Date.now() + 1 });
+      await places.removePlace(keepPlace);
+      const fresh = emptyLocation(w3.id, { name: 'New harbour' });
+      await db.locations.add(fresh);
+      await redraft.undoRedraft(snap);
+      ok((await db.characters.get(ada.id)).summary === ada.summary, 'undoing a redraft puts a changed sheet back');
+      ok(!!(await db.locations.get(keepPlace.id)) && !(await db.tombstones.get(`locations:${keepPlace.id}`)), 'and brings back a place it removed');
+      ok(!(await db.locations.get(fresh.id)), 'and removes a place it made');
     } catch (e) {
       log.push(`FAIL  stopped early: ${e.message}`);
     }

@@ -32,7 +32,7 @@ import { AIError, streamChat, isPromptPackRetryError, type ChatMessage } from '.
 import { contextWindowFor, imageModelFor, proseModelFor, utilityModelFor } from './models';
 import { LIVE_MEMORY_TOOL, utilityCall, type ToolSpec } from './utilityCall';
 import { BIBLE_SECTIONS, bibleFor, composeBible, isSectionedBible, missingSections, parseBible, type BibleSectionKey } from './worldBible';
-import { characterTexts, placeTexts, seasonTexts, stampAiWrite, stampDrafted, withPlaceMarks, worldTexts } from '../provenance';
+import { characterTexts, placeTexts, seasonTexts, stampAiWrite, stampDrafted, withCharacterMarks, withPlaceMarks, worldTexts } from '../provenance';
 import { auditWorld, repairPatches, reviewWorld } from './worldCheck';
 import { suggestWorldLook } from './worldLook';
 import { promptCharBudget } from './contextBudget';
@@ -243,6 +243,16 @@ export interface CreateCall {
   lean?: boolean;
   /** The rest of the world being built: the draft must fit it and may name what it names. */
   context?: string;
+  /** Redraft: what the author asks of the new draft ("darker", "make her older"). */
+  note?: string;
+}
+
+/** The author's note for a redraft, as the closing line of a drafting prompt. */
+export function draftNoteLine(note?: string): string {
+  const n = (note ?? '').trim().slice(0, 400);
+  return n
+    ? `\n\nThe author asks for this new draft: "${n}". Follow it wherever it does not contradict text already written.`
+    : '';
 }
 
 /** A shared pool: at most `n` jobs in flight across every caller; the rest queue in order. */
@@ -4106,7 +4116,7 @@ export async function fleshOutCharacter(
     `state is live opening condition (goal/emotion/where/condition), separate from enduring voice fields. ${RELATIONSHIP_POV_RULES}`,
     worldFleshPreamble(world) +
     `Other cast (relationship targets):\n${JSON.stringify(roster, null, 2)}\n\n` +
-    `SUBJECT sheet (JSON, blank strings/arrays mean unset):\n${JSON.stringify(current, null, 2)}`,
+    `SUBJECT sheet (JSON, blank strings/arrays mean unset):\n${JSON.stringify(current, null, 2)}` + draftNoteLine(call.note),
     2000,
     call.signal,
     call.timeoutMs ?? CREATE_TIMEOUT_MS
@@ -4202,7 +4212,7 @@ export async function fleshOutRelationships(
     (call.context ? `The rest of the world (fit it; use its names):\n${call.context}\n\n` : '') +
     `SUBJECT (the character whose outbound relationships you are writing — not the player unless isPlayer is true):\n` +
     `${JSON.stringify(subject, null, 2)}\n\n` +
-    `Other cast roster:\n${JSON.stringify(roster, null, 2)}`,
+    `Other cast roster:\n${JSON.stringify(roster, null, 2)}` + draftNoteLine(call.note),
     700,
     call.signal,
     call.timeoutMs ?? CREATE_TIMEOUT_MS
@@ -4326,7 +4336,7 @@ export async function fleshOutLocation(
     `Call return_json with this shape: ${PLACE_SHEET_SHAPE}\n` +
     'inside names an existing place this one is within, or stays empty.',
     `${world ? `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'place', 2200)}\n\n` : ''}` +
-    `${guidance}\n\nCurrent location sheet (JSON, blank strings/arrays mean unset):\n${JSON.stringify(current, null, 2)}`,
+    `${guidance}\n\nCurrent location sheet (JSON, blank strings/arrays mean unset):\n${JSON.stringify(current, null, 2)}` + draftNoteLine(call.note),
     1000,
     call.signal,
     call.timeoutMs ?? CREATE_TIMEOUT_MS
@@ -4442,7 +4452,7 @@ export async function fleshOutWorldLore(world: World, call: CreateCall = {}, hin
     `\nAuthor's notes (canon):\n${notes || '(none)'}\n` +
     (hints.answers?.trim() ? `\nThe author's answers (canon):\n${hints.answers.trim()}\n` : '') +
     (written ? `\nSections already written (canon, keep):\n${written}\n` : '') +
-    `\nWrite the missing sections: ${missing.join(', ')}.`,
+    `\nWrite the missing sections: ${missing.join(', ')}.` + draftNoteLine(call.note),
     2800,
     call.signal,
     call.timeoutMs ?? CREATE_TIMEOUT_MS
@@ -4495,7 +4505,7 @@ export async function fleshOutPremise(world: World, season: Season, call: Create
     system: `You flesh out season premises for longform interactive fiction. ${playbookFor(world)} ${NON_DESTRUCTIVE_RULE} If the premise is blank, write one from the world context. One paragraph, 2-5 sentences, present tense, concrete situation. Return only the premise.`,
     messages: [{
       role: 'user',
-      content: `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'premise', 3200)}\n\nSeason ${season.number} current premise (may be blank):\n${season.premise || '(blank)'}`
+      content: `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'premise', 3200)}\n\nSeason ${season.number} current premise (may be blank):\n${season.premise || '(blank)'}` + draftNoteLine(call.note)
     }],
     maxTokens: paddedMaxTokens(model, 500), temperature: 0.7
   }).catch((e) => {
@@ -4512,7 +4522,7 @@ export async function fleshOutNarratorRules(world: World, call: CreateCall = {})
   const result = await utilityJson<{ rules: string[] }>(
     world,
     `You propose hard narrator rules for longform interactive fiction — non-negotiable behavioural constraints the narrator must never break. ${NON_DESTRUCTIVE_RULE} Call return_json with this shape: {"rules": string[]}. Include every existing rule (reworded for clarity if needed) plus 2-5 new ones suited to this world.`,
-    `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'rules', 2000)}\n\nExisting narrator rules (may be empty):\n${world.ai.narratorRules.join('\n') || '(none)'}`,
+    `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'rules', 2000)}\n\nExisting narrator rules (may be empty):\n${world.ai.narratorRules.join('\n') || '(none)'}` + draftNoteLine(call.note),
     700,
     call.signal,
     call.timeoutMs ?? CREATE_TIMEOUT_MS
@@ -4800,10 +4810,12 @@ export async function seedOpeningMemory(
   season: Season,
   episode: Episode,
   cast: Character[],
-  call: CreateCall = {}
+  call: CreateCall = {},
+  opts: { redraft?: boolean } = {}
 ): Promise<{ continuityIds: string[]; threadIds: string[] }> {
+  // A redraft has already taken the drafted memory away; facts the author wrote stay beside the new ones.
   const existingFacts = await db.continuity.where('seasonId').equals(season.id).count();
-  if (existingFacts > 0) return { continuityIds: [], threadIds: [] };
+  if (existingFacts > 0 && !opts.redraft) return { continuityIds: [], threadIds: [] };
 
   const castBrief = cast
     .filter((c) => c.name.trim())
@@ -4825,7 +4837,7 @@ export async function seedOpeningMemory(
     `World: ${world.title} — ${world.line}\nBible:\n${bibleFor(world.bible, 'memory', 2400)}\n\n` +
     `Season ${season.number} premise:\n${season.premise || '(blank)'}\n\n` +
     `Opening location: ${episode.location || '(unset)'}\n` +
-    `Cast:\n${JSON.stringify(castBrief, null, 2)}`,
+    `Cast:\n${JSON.stringify(castBrief, null, 2)}` + draftNoteLine(call.note),
     800,
     call.signal,
     call.timeoutMs ?? CREATE_TIMEOUT_MS
@@ -5148,8 +5160,10 @@ export async function fleshOutWorldEverything(
     for (const [id, rels] of incoming) {
       const c = allChars.find((x) => x.id === id)!;
       const relationships = normalizeRelationships(mergeRelationships(c.relationships, rels), castIds, c.id);
-      await db.characters.update(id, { relationships, updatedAt: Date.now() });
+      const marked = withCharacterMarks(c, { relationships });
+      await db.characters.update(id, { ...marked, updatedAt: Date.now() });
       c.relationships = relationships;
+      c.aiDraft = marked.aiDraft;
     }
   }
   // The player too: the cast's ties to them are not theirs to the cast.
@@ -5159,7 +5173,8 @@ export async function fleshOutWorldEverything(
   const linksJob = Promise.all(unlinked.map((npc) => soft(`${npc.isPlayer ? 'your' : npc.name.trim() || 'a character'}: relationships`, async () => {
     stopIfCancelled();
     const relationships = await fleshOutRelationships(live, npc, allChars, { ...call, context });
-    await db.characters.update(npc.id, { relationships, updatedAt: Date.now() });
+    const row = (await db.characters.get(npc.id)) ?? npc;
+    await db.characters.update(npc.id, { ...withCharacterMarks(row, { relationships }), updatedAt: Date.now() });
   }).finally(() => { linksDone += 1; report(); })));
   const rest = () => settle(placesJob, linksJob, openingJobs);
 
@@ -5259,8 +5274,10 @@ export async function fleshOutWorldEverything(
       await runLimited(isolated, CREATE_PARALLEL, async (npc) => {
         try {
           const relationships = await fleshOutRelationships(fresh.world, npc, fresh.characters, { ...call, context });
-          await db.characters.update(npc.id, { relationships, updatedAt: Date.now() });
+          const marked = withCharacterMarks(npc, { relationships });
+          await db.characters.update(npc.id, { ...marked, updatedAt: Date.now() });
           npc.relationships = relationships;
+          npc.aiDraft = marked.aiDraft;
         } catch (e) {
           if (isAbortError(e)) throw e;
         }

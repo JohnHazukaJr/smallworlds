@@ -666,7 +666,7 @@ export function Cast() {
                       const next = await fleshOutRelationships(world ?? null, d, cast);
                       setUndoSnapshot(draft);
                       const ids = cast.map((c) => c.id);
-                      patch({ relationships: normalizeRelationships(next, ids, d.id) });
+                      patch(withCharacterMarks(d, { relationships: normalizeRelationships(next, ids, d.id) }));
                     } catch (e) {
                       setFleshError(formatUserError(e));
                     } finally {

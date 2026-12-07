@@ -52,7 +52,7 @@ export function sanitizeLook(raw: unknown, fallback: WorldLook): WorldLook {
  * A look chosen for this world by reading it: its palette, typefaces, texture, ornament, and
  * cover. One small call that picks from fixed options; whatever it gets wrong stays derived.
  */
-export async function suggestWorldLook(world: World, signal?: AbortSignal): Promise<WorldLook> {
+export async function suggestWorldLook(world: World, signal?: AbortSignal, note?: string): Promise<WorldLook> {
   const fallback = { ...deriveLook(world), cover: { ...deriveLook(world).cover, image: world.look?.cover.image ?? null } };
   const pairings = TYPES.map((t) => `${t} (${PAIRINGS[t].note})`).join('; ');
   const raw = await utilityCall<unknown>({
@@ -70,7 +70,8 @@ export async function suggestWorldLook(world: World, signal?: AbortSignal): Prom
       'Hue is degrees on the color wheel (0 red, 60 yellow, 140 green, 200 blue, 280 violet).',
     user:
       `World: ${world.title}\nLogline: ${world.line}\n\n${bibleFor(world.bible, 'opening', 2400)}\n\n` +
-      `The look it would get without you: ${JSON.stringify({ type: fallback.type, ground: fallback.palette.ground, hue: fallback.palette.hue })}`,
+      `The look it would get without you: ${JSON.stringify({ type: fallback.type, ground: fallback.palette.ground, hue: fallback.palette.hue })}` +
+      (note?.trim() ? `\n\nThe author asks for this new look: "${note.trim().slice(0, 400)}".` : ''),
     maxTokens: 400,
     signal,
     timeoutMs: 60_000,

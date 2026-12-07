@@ -702,7 +702,7 @@ export function Onboard() {
       for (const npc of cast.filter((c) => !c.isPlayer)) {
         const next = await fleshOutRelationships(world, npc, cast);
         await db.characters.update(npc.id, {
-          relationships: normalizeRelationships(next, ids, npc.id),
+          ...withCharacterMarks(npc, { relationships: normalizeRelationships(next, ids, npc.id) }),
           updatedAt: Date.now()
         });
       }

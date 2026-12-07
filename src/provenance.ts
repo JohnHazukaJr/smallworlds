@@ -139,10 +139,31 @@ export function stampAuthorWrite(marks: DraftMarks | undefined, keys: string[]):
  * With no row yet (a brand-new draft), everything it wrote is the AI's.
  */
 export function withCharacterMarks(before: Character | undefined, sheet: Partial<Character>): Partial<Character> {
+  const texts = (c: Partial<Character>) => ({ ...characterTexts(c), ...tieTexts(c) });
   const aiDraft = before
-    ? stampAiWrite(before.aiDraft, characterTexts(before), characterTexts({ ...before, ...sheet }))
-    : stampDrafted(undefined, characterTexts(sheet));
+    ? stampAiWrite(before.aiDraft, texts(before), texts({ ...before, ...sheet }))
+    : stampDrafted(undefined, texts(sheet));
   return { ...sheet, aiDraft };
+}
+
+/**
+ * Each tie as a markable text, under "tie:<target id>": kind and note. An edit to either makes
+ * the tie the author's, like any other field.
+ */
+export function tieTexts(c: Partial<Character>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const r of c.relationships ?? []) out[`tie:${r.targetId}`] = tieText(r);
+  return out;
+}
+
+function tieText(r: { kind?: string; note?: string }): string {
+  return `${r.kind ?? ''}\n${r.note ?? ''}`;
+}
+
+/** A tie the AI may replace: still as the AI wrote it, and not carrying a score play has moved. */
+export function tieIsDrafted(c: Pick<Character, 'aiDraft'>, r: { targetId: string; kind: string; note: string; track?: true; locked?: true }): boolean {
+  if (r.track || r.locked) return false;
+  return originOf(c.aiDraft, `tie:${r.targetId}`, tieText(r)) === 'drafted';
 }
 
 /** A place draft with its marks, as withCharacterMarks. */
