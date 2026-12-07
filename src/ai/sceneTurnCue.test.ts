@@ -26,6 +26,16 @@ describe('sceneTurnCue by kind of turn', () => {
     expect(cue).toContain('anyone it brings in arrives');
   });
 
+  it('an author direction happens on the page; it is not dialogue about it', () => {
+    const cue = sceneTurnCue({ ...base, mode: 'steer', playerText: 'They ride to the coast and find the wreck.' });
+    expect(cue).toContain('not a line anyone said');
+    expect(cue).toContain('show it happening in action and narration');
+    expect(cue).toContain('go there and write the scene from there');
+    expect(cue).toContain('Do not turn it into a conversation');
+    expect(cue).not.toContain('Spoken lines lead');
+    expect(HUMAN_DIALOGUE).toContain('After an author\'s direction, nobody answers it');
+  });
+
   it('Continue carries the scene on from its own cue', () => {
     const cue = sceneTurnCue({ ...base, mode: 'continue', playerText: '', momentum: 'Let it land.' });
     expect(cue).toContain('Let it land.');

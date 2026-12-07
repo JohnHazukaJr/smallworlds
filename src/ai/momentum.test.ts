@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  asksForDirection, continueCue, exchangesOf, playerLinesForPace, goesAlong, leads, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale
+  asksForDirection, continueCue, exchangesOf, momentumCue, playerLinesForPace, goesAlong, leads, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale
 } from './momentum';
 import { worldMoveCue } from '../worldMove';
 
@@ -27,8 +27,18 @@ describe('reading the player', () => {
 });
 
 describe('readMomentum', () => {
-  it('follows a player who is steering, even in a quiet scene', () => {
-    expect(read({ playerLines: ['Who killed the ferryman?'], quietExchanges: 9 }).level).toBe('hold');
+  it('follows a player who is steering, and answers a question first even in a quiet scene', () => {
+    const steer = read({ playerLines: ['I climb the bell tower and look out over the harbour for the smugglers\' lights.'] });
+    expect(steer).toEqual({ level: 'follow', why: 'the player is steering' });
+    expect(momentumCue(steer)).toContain('they arrive');
+    expect(read({ playerLines: ['Who killed the ferryman?'], quietExchanges: 9 }).level).toBe('follow');
+  });
+
+  it('a long steering line in a scene stuck for twice the limit still moves on', () => {
+    const line = 'I keep sorting the ledgers by year and stacking them on the long table by the window.';
+    expect(read({ playerLines: [line], quietExchanges: 7 }).level).toBe('follow');
+    expect(read({ playerLines: [line], quietExchanges: 8 }).level).toBe('push');
+    expect(momentumCue(read({ playerLines: [line], quietExchanges: 8 }))).toContain('cut to where things pick up next');
   });
 
   it('holds on a turn marked as just a moment', () => {

@@ -245,6 +245,20 @@ async function run(browser, label, device) {
   await step('"Let time pass" is offered', async () => {
     await page.getByRole('button', { name: 'Let time pass' }).waitFor({ timeout: 4000 });
   });
+  await step('Direct is on screen without opening Options, and switches the line', async () => {
+    const direct = page.getByRole('button', { name: 'Direct', exact: true });
+    await direct.waitFor({ timeout: 4000 });
+    const box = await direct.boundingBox();
+    const view = page.viewportSize();
+    if (!box || !view || box.y < 0 || box.y + box.height > view.height || box.x + box.width > view.width) {
+      throw new Error(`Direct is off screen: ${JSON.stringify(box)} in ${JSON.stringify(view)}`);
+    }
+    await direct.click();
+    await page.getByPlaceholder('What should happen next?').waitFor({ timeout: 3000 });
+    if ((await direct.getAttribute('aria-pressed')) !== 'true') throw new Error('Direct did not stay pressed');
+    await direct.click();
+    await page.getByPlaceholder('What do you do, or what do you say?').waitFor({ timeout: 3000 });
+  });
   await step('rewind to here, then undo', async () => {
     // Each passage has one options menu; open them in turn until one offers a rewind.
     let rewound = false;

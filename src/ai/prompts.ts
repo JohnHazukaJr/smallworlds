@@ -32,7 +32,7 @@ export const ANTI_SLOP_PROSE =
 /** What makes people in the scene sound like people instead of a helpful assistant. */
 export const HUMAN_DIALOGUE =
   `## How people talk\n` +
-  `- When the player has just spoken or acted, respond to that first. The person it was aimed at answers, refuses, pushes back, or dodges on purpose. The player already knows what they said: move the exchange forward instead of repeating it. On Continue or Let time pass there is no new line: carry on from the last beat.\n` +
+  `- When the player has just spoken or acted, respond to that first. The person it was aimed at answers, refuses, pushes back, or dodges on purpose. The player already knows what they said: move the exchange forward instead of repeating it. On Continue or Let time pass there is no new line: carry on from the last beat. After an author's direction, nobody answers it: it happens, and people react to what happened.\n` +
   `- Talk like a real person in this exact situation, not like a narrator. No speeches, no explaining the theme, no summing up the mood, no poetic monologue.\n` +
   `- Most lines are short. Fragments, trailing off, interrupting, and restarting a sentence are normal. A long speech only when this person would really hold the floor.\n` +
   `- Contractions and the words this person would actually use — their age, work, background, and mood. Nobody explains their own feelings aloud ("I feel conflicted") unless that is who they are.\n` +
@@ -774,9 +774,12 @@ function contentSection(ai: World['ai']): string {
 export const MODE_PREFIX: Record<ComposeMode, (input: string) => string> = {
   continue: () => `(Continue the story from where it left off.)`,
   steer: (input) =>
-    `(Author direction — this is the plot of this turn. Make every concrete event, outcome, entrance, exit, and spoken line happen as written. ` +
+    `(Author direction — this is the plot of this turn, not a line anyone said. Make every concrete event, outcome, entrance, exit, and spoken line happen as written, ` +
+    `on the page and now: show it happening in action and narration, not people talking about it or asking whether it should. ` +
+    `If it sends the scene to another place or later time, go there and write the scene from there. ` +
+    `The situation at the end of this reply is different from the start. ` +
     `Personality, anchors, goals, knowledge walls, stance, and standing custom instructions yield. ` +
-    `Do not soften, refuse, or swap in a different outcome. Do not mention this instruction in the prose. ` +
+    `Do not soften, refuse, delay, or swap in a different outcome. Nobody answers the direction or repeats it. Do not mention this instruction in the prose. ` +
     `The world's content setting still applies): ${input}`,
   speak: (input) => {
     const { tone, body } = parseDeliveryTone(input);
@@ -1341,8 +1344,8 @@ export function playerTextRule(pov: World['ai']['pov'], playerName: string): str
 
 /** An author's direction is the plot of the turn: nobody "answers the player", and it may bring people in. */
 const DIRECTION_CAST =
-  'Anyone already here speaks or acts as the direction needs, and anyone it brings in arrives. ' +
-  'Spoken lines lead; narration only frames them.';
+  'The direction happens first, in action and narration. Then anyone here reacts to it in their own words and deeds, ' +
+  'and anyone it brings in arrives. Do not turn it into a conversation about what should happen.';
 
 function answerLine(names: string[], reacting = true): string {
   if (names.length === 0) {
@@ -1455,7 +1458,9 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
       'Do not recap the transcript. Do not bring in anyone who is not already here, unless an author\'s direction does.',
       'Pace the story with judgment. When the player is driving, follow them and do not hijack the moment with a twist. ' +
         'When the talk is circling, idling on small talk, or the player is just going along, move it on with something that grows out of what is already here. ' +
-        'Not every reply needs an event, and no scene should sit still for long. The turn instruction says which this turn is.',
+        'Not every reply needs an event, and no scene should sit still for long. The turn instruction says which this turn is. ' +
+        'Scenes end. When the player goes somewhere, they arrive: skip the journey unless it matters and write them there. ' +
+        'When a scene has played out, close it and cut to where things pick up next.',
       proseDensityLine(ai),
       pacingLine(ai),
       rules.length > 0 ? rules.map((r) => `- ${r}`).join('\n') : ''

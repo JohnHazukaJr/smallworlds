@@ -2845,6 +2845,15 @@ export function Story() {
               <button className="btn-quiet" style={{ alignSelf: 'flex-end', minHeight: 44 }} onClick={() => abortRef.current?.abort()}>Stop</button>
             ) : (
               <>
+                {/* Direct sits with Send, never behind Options: on a folded phone that panel is out of reach. */}
+                <button
+                  className={`${direct ? 'btn-ghost' : 'btn-quiet'} self-end min-h-11`}
+                  aria-pressed={direct}
+                  title={direct ? 'Directing: what you write happens. Press to speak and act again.' : 'Direct: write what happens next'}
+                  onClick={() => setDirect((d) => !d)}
+                >
+                  Direct
+                </button>
                 <button
                   className="btn-quiet"
                   style={{ alignSelf: 'flex-end', minHeight: 44, ...(stackInput ? { marginLeft: 'auto' } : {}) }}
