@@ -6,8 +6,8 @@ export function LegalLinks() {
   const open = useLegal((s) => s.open);
   return (
     <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
-      <button className="btn-quiet" style={{ fontSize: 12 }} onClick={() => open('privacy')}>Privacy</button>
-      <button className="btn-quiet" style={{ fontSize: 12 }} onClick={() => open('terms')}>Terms</button>
+      <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={() => open('privacy')}>Privacy</button>
+      <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={() => open('terms')}>Terms</button>
     </div>
   );
 }
@@ -32,18 +32,18 @@ export function LegalOverlay() {
         paddingLeft: phone ? 20 : 40
       }}>
         <button className="btn-ghost" style={{ marginBottom: 22 }} onClick={close}>Back</button>
-        <Mono style={{ letterSpacing: '0.16em', marginBottom: 10 }}>{doc === 'privacy' ? 'privacy' : 'terms'}</Mono>
-        <h1 className="serif" style={{ fontWeight: 300, fontSize: phone ? 32 : 42, margin: '0 0 8px', color: 'var(--ink-heading)' }}>
+        <Mono style={{ letterSpacing: '0.01em', marginBottom: 10 }}>{doc === 'privacy' ? 'privacy' : 'terms'}</Mono>
+        <h1 className="serif" style={{ fontWeight: 300, fontSize: phone ? 'var(--text-2xl)' : 'var(--text-display)', margin: '0 0 8px', color: 'var(--ink-heading)' }}>
           {doc === 'privacy' ? 'Privacy' : 'Terms'}
         </h1>
-        <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 22 }}>
+        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginBottom: 22 }}>
           {COPYRIGHT_HOLDER} · {COPYRIGHT_YEAR}
           <div style={{ marginTop: 6 }}>{legalContactSentence()}</div>
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16, fontSize: 15, lineHeight: 1.65, color: 'var(--paper)', maxWidth: '68ch' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16, fontSize: 'var(--text-base)', lineHeight: 1.65, color: 'var(--paper)', maxWidth: '68ch' }}>
           {(doc === 'privacy' ? PRIVACY : TERMS).map((block) => (
             <section key={block.title}>
-              <h2 style={{ fontSize: 16, fontWeight: 600, color: 'var(--ink-heading)', margin: '0 0 6px' }}>{block.title}</h2>
+              <h2 style={{ fontSize: 'var(--text-base)', fontWeight: 600, color: 'var(--ink-heading)', margin: '0 0 6px' }}>{block.title}</h2>
               {block.body.map((p) => <p key={p} style={{ margin: '0 0 8px' }}>{p}</p>)}
             </section>
           ))}

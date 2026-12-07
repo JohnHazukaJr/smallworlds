@@ -18,7 +18,7 @@ function originTag(c: WorldChange): string | null {
   return null;
 }
 
-const muted = { fontSize: 12, lineHeight: 1.55, color: 'var(--ink-muted)' } as const;
+const muted = { fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' } as const;
 
 function ChangeRow(props: {
   change: WorldChange;
@@ -35,9 +35,9 @@ function ChangeRow(props: {
       <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer' }}>
         <input type="checkbox" checked={checked} onChange={onToggle} style={{ marginTop: 3, width: 'auto' }} />
         <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-heading)' }}>
+          <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>
             {c.label}
-            {tag && <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 500, color: 'var(--ink-muted)' }}>{tag}</span>}
+            {tag && <span style={{ marginLeft: 8, fontSize: 'var(--text-xs)', fontWeight: 500, color: 'var(--ink-muted)' }}>{tag}</span>}
           </span>
           {c.why && <span style={muted}>{c.why}</span>}
         </span>
@@ -45,12 +45,12 @@ function ChangeRow(props: {
       {c.kind === 'fact' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 26 }}>
           <div style={muted}>What happened: {c.before}</div>
-          <label style={{ display: 'flex', gap: 8, fontSize: 12.5, lineHeight: 1.5 }}>
+          <label style={{ display: 'flex', gap: 8, fontSize: 'var(--text-xs)', lineHeight: 1.5 }}>
             <input type="radio" checked={factChoice === 'retcon'} onChange={() => onFactChoice('retcon')} style={{ width: 'auto' }} />
             <span><b>Rewrite history:</b> {c.after}</span>
           </label>
           {c.forward && (
-            <label style={{ display: 'flex', gap: 8, fontSize: 12.5, lineHeight: 1.5 }}>
+            <label style={{ display: 'flex', gap: 8, fontSize: 'var(--text-xs)', lineHeight: 1.5 }}>
               <input type="radio" checked={factChoice === 'forward'} onChange={() => onFactChoice('forward')} style={{ width: 'auto' }} />
               <span><b>Change from now on:</b> {c.forward}</span>
             </label>
@@ -63,15 +63,15 @@ function ChangeRow(props: {
           {open || !c.before ? (
             <>
               {c.before && <div style={{ ...muted, textDecoration: 'line-through', whiteSpace: 'pre-wrap' }}>{c.before}</div>}
-              <div style={{ fontSize: 12.5, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{c.after}</div>
+              <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{c.after}</div>
             </>
           ) : (
-            <div style={{ fontSize: 12.5, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
+            <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
               {c.after.length > 220 ? `${c.after.slice(0, 220)}…` : c.after}
             </div>
           )}
           {c.before && (
-            <button className="btn-quiet" style={{ fontSize: 11, alignSelf: 'flex-start', padding: 0 }} onClick={() => setOpen(!open)}>
+            <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', alignSelf: 'flex-start', padding: 0 }} onClick={() => setOpen(!open)}>
               {open ? 'hide before' : 'show before and after'}
             </button>
           )}
@@ -174,7 +174,7 @@ export function WorldChangeBox(props: {
 
   return (
     <div className="craft-row" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>{title}</div>
+      <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>{title}</div>
       {!proposal && (
         <>
           <textarea
@@ -182,10 +182,10 @@ export function WorldChangeBox(props: {
             value={request}
             onChange={(e) => setRequest(e.target.value)}
             placeholder={placeholder ?? 'e.g. Magic should cost the caster a memory. Or: add a rival smuggler who wants the ledger.'}
-            style={{ fontSize: 14, lineHeight: 1.55 }}
+            style={{ fontSize: 'var(--text-sm)', lineHeight: 1.55 }}
           />
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <button className="btn-ghost" style={{ fontSize: 12, padding: '7px 14px' }} disabled={!!busy || !request.trim()} onClick={suggest}>
+            <button className="btn-ghost" style={{ fontSize: 'var(--text-xs)', padding: '7px 14px' }} disabled={!!busy || !request.trim()} onClick={suggest}>
               Suggest changes
             </button>
           </div>
@@ -194,7 +194,7 @@ export function WorldChangeBox(props: {
       {busy && (
         <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
           <Spinner label={busy} />
-          <button className="btn-quiet" style={{ fontSize: 11 }} onClick={() => abortRef.current?.abort()}>Cancel</button>
+          <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={() => abortRef.current?.abort()}>Cancel</button>
         </div>
       )}
       {error && <ErrorNote error={error} onDismiss={() => setError('')} />}
@@ -202,7 +202,7 @@ export function WorldChangeBox(props: {
 
       {proposal && proposal.changes.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {proposal.reply && <div style={{ fontSize: 13, lineHeight: 1.6 }}>{proposal.reply}</div>}
+          {proposal.reply && <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.6 }}>{proposal.reply}</div>}
           {proposal.changes.map((c) => (
             <ChangeRow
               key={c.id}
@@ -229,27 +229,27 @@ export function WorldChangeBox(props: {
               placeholder="Refine it: less grim, keep Ada out of it…"
               style={{ flex: 1, minWidth: 0 }}
             />
-            <button className="btn-quiet" style={{ fontSize: 12 }} disabled={!!busy || !followUp.trim()} onClick={refine}>Revise</button>
+            <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} disabled={!!busy || !followUp.trim()} onClick={refine}>Revise</button>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button className="btn-ghost" style={{ fontSize: 12, padding: '7px 14px' }} disabled={!!busy || selected.size === 0} onClick={apply}>
+            <button className="btn-ghost" style={{ fontSize: 'var(--text-xs)', padding: '7px 14px' }} disabled={!!busy || selected.size === 0} onClick={apply}>
               Apply {selected.size} {selected.size === 1 ? 'change' : 'changes'}
             </button>
-            <button className="btn-quiet" style={{ fontSize: 12 }} disabled={!!busy} onClick={() => setProposal(null)}>Discard</button>
+            <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} disabled={!!busy} onClick={() => setProposal(null)}>Discard</button>
           </div>
         </div>
       )}
 
       {history.length > 0 && !proposal && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
-          <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-muted)' }}>Recent changes</div>
+          <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-muted)' }}>Recent changes</div>
           {history.map((h) => (
             <div key={h.id} style={{ display: 'flex', gap: 8, alignItems: 'baseline', ...muted, opacity: h.undoneAt ? 0.55 : 1 }}>
               <span style={{ flex: 1, minWidth: 0 }}>
                 {h.request}{h.undoneAt ? ' (undone)' : ` · ${h.summary.length} ${h.summary.length === 1 ? 'change' : 'changes'}`}
               </span>
               {undoable?.id === h.id && (
-                <button className="btn-quiet" style={{ fontSize: 11 }} disabled={!!busy} onClick={() => undo(h.id)}>undo</button>
+                <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} disabled={!!busy} onClick={() => undo(h.id)}>undo</button>
               )}
             </div>
           ))}

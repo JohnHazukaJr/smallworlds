@@ -107,3 +107,8 @@ export function hueRim(hue: number, alpha: number): string {
 export function faceFill(hue: number): string {
   return `radial-gradient(circle at 32% 28%, light-dark(oklch(0.93 0.03 ${hue}), oklch(0.42 0.05 ${hue})), light-dark(oklch(0.84 0.045 ${hue}), oklch(0.3 0.04 ${hue})) 72%)`;
 }
+
+/** The empty picture plate for a person or place, tinted by its hue, for either theme. */
+export function plateFill(hue: number): string {
+  return `linear-gradient(155deg, light-dark(oklch(0.9 0.04 ${hue}), oklch(0.36 0.05 ${hue})), light-dark(oklch(0.96 0.015 85), oklch(0.24 0.02 ${hue})))`;
+}

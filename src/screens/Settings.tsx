@@ -1,4 +1,4 @@
-import { confirmDialog } from '../ui/kit';
+import { ChoiceGroup, confirmDialog } from '../ui/kit';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useId, useRef, useState } from 'react';
 import { testConnection } from '../ai/client';
@@ -38,6 +38,8 @@ export function Settings() {
     [currentWorldId]
   );
   const [addOpen, setAddOpen] = useState(() => !s.providers.some((p) => !isHostedProvider(p)));
+  const appearance = useApp((st) => st.display.appearance);
+  const setDisplay = useApp((st) => st.setDisplay);
 
   return (
     <div className="fade-in" style={{
@@ -49,12 +51,22 @@ export function Settings() {
     }}>
       <div style={{ marginBottom: 30, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
         <div>
-          <Mono style={{ letterSpacing: '0.16em', marginBottom: 10 }}>preferences</Mono>
-          <h1 className="serif" style={{ fontWeight: 300, fontSize: compact ? 28 : phone ? 32 : 40, margin: 0, color: 'var(--ink-heading)' }}>Settings</h1>
+          <h1 className="serif" style={{ fontWeight: 300, fontSize: compact ? 'var(--text-2xl)' : phone ? 'var(--text-2xl)' : 'var(--text-display)', margin: 0, color: 'var(--ink-heading)' }}>Settings</h1>
         </div>
-        <button className="btn-ghost" style={{ fontSize: 12, marginTop: 8 }} onClick={() => go('profile')}>
+        <button className="btn-ghost" style={{ fontSize: 'var(--text-xs)', marginTop: 8 }} onClick={() => go('profile')}>
           Profile &amp; backups
         </button>
+      </div>
+
+      <div className="mb-10 flex flex-col gap-3">
+        <div className="text-sm font-medium text-fg">Theme</div>
+        <ChoiceGroup
+          label="Theme"
+          value={appearance}
+          onChange={(v) => setDisplay({ appearance: v })}
+          options={[{ id: 'system', label: 'Match my device' }, { id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }]}
+        />
+        <p className="m-0 text-xs text-fg-muted">Each world keeps its own colors in either theme; a world set at night stays dark.</p>
       </div>
 
       {/* providers — your own key first; hosted is optional and lives below */}
@@ -62,7 +74,7 @@ export function Settings() {
         title="Your AI providers"
         note="keys live in this device's storage, sent only to the endpoint you name"
       >
-        <div style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--ink-muted)', maxWidth: '68ch', marginBottom: 4 }}>
+        <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.6, color: 'var(--ink-muted)', maxWidth: '68ch', marginBottom: 4 }}>
           Start here with your own key — no Small Worlds account, subscription, or credits needed. Any OpenAI-compatible
           endpoint, Anthropic, or Gemini — and any model ID, including ones released after this app was built. OpenRouter
           is the easiest start: one key, hundreds of models to compare.
@@ -80,40 +92,40 @@ export function Settings() {
       <HostedSection />
 
       {/* default models */}
-      <Section title="Default models" note="per-world overrides live below">
+      <Section title="Models" note="Each world can choose its own in Edit world.">
         <div style={{ display: 'grid', gridTemplateColumns: band === 'wide' ? '1fr 1fr 1fr' : '1fr', gap: 14 }}>
           <div className="craft-row" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>Prose model</div>
-            <div style={{ fontSize: 12, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
-              Writes the story. Recommended: glm-5.3. Kimi K2.6 and glm-5.2 write as well and cost more. Small models (Llama 4 Scout) echo the player and drift.
+            <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>Writing model</div>
+            <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+              Writes the story. GLM 5.3 is a good start; Kimi K2.6 and GLM 5.2 write as well and cost more. Very small models tend to repeat you and lose the thread.
             </div>
             <ModelPicker value={s.proseModel} onChange={s.setProseModel} />
           </div>
           <div className="craft-row" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>Helper model</div>
-            <div style={{ fontSize: 12, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
-              Chapter memory, drafts, live canon. It must return clean JSON every turn, or the story loses track of itself. Recommended: glm-5.3, or deepseek-v4.1-flash to save money. Falls back to prose if unset.
+            <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>Helper model</div>
+            <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+              Keeps the story's memory and drafts people, places, and changes. It needs to be reliable more than eloquent: GLM 5.3, or DeepSeek V4.1 Flash to save money. Without one, the writing model does this too.
             </div>
             <ModelPicker value={s.utilityModel} onChange={s.setUtilityModel} />
           </div>
           <div className="craft-row" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>Image model</div>
-            <div style={{ fontSize: 12, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
-              Character portraits. Recommended: glm-image on Z.ai, or an OpenRouter image model. A prose model is not used for pictures.
+            <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>Picture model</div>
+            <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+              Portraits and scenes. GLM Image on Z.ai, or an image model on OpenRouter. Writing models can't draw.
             </div>
             <ModelPicker value={s.imageModel ?? null} onChange={s.setImageModel} kind="image" />
           </div>
         </div>
         <div style={{ marginTop: 14, maxWidth: 440, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>Context window</div>
-          <div style={{ fontSize: 12, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+          <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>Context window</div>
+          <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
             Auto reads the model name. Set this when a local or oddly named model is smaller or larger than that guess, so the chapter the writer can see matches the model.
           </div>
           <select
             aria-label="Context window"
             value={s.contextWindowTokens ?? ''}
             onChange={(e) => s.setContextWindowTokens(e.target.value ? Number(e.target.value) : null)}
-            style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 12 }}
+            style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)' }}
           >
             <option value="">Auto</option>
             <option value="8192">8k</option>
@@ -125,7 +137,7 @@ export function Settings() {
             <option value="1048576">1M</option>
           </select>
         </div>
-        <div style={{ fontSize: 12, lineHeight: 1.55, color: 'var(--ink-muted)', marginTop: 10 }}>
+        <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)', marginTop: 10 }}>
           Z.ai in the browser may fail CORS — use OpenRouter’s <span className="mono">z-ai/glm-5.2</span> or sign in
           so the cloud relay can reach Z.ai. Custom still covers BigModel China
           (<span className="mono">open.bigmodel.cn/api/paas/v4</span>).
@@ -142,8 +154,8 @@ export function Settings() {
         <div className="craft-row" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 18 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
             <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>Mature content on new worlds</div>
-              <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+              <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>Mature content on new worlds</div>
+              <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
                 Unlocks graphic violence, sex, and darker themes for new worlds. Whether the model complies also
                 depends on the provider you point it at. Per-world override in each world's settings.
               </div>
@@ -190,7 +202,7 @@ function AdultPictures() {
   return (
     <Section title="Adult pictures" note="optional">
       <div className="craft-row" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+        <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
           In an adult world, explicit pictures and portraits of adult characters go through Venice.
           With a portrait it keeps that face; without one it draws from the character's description.
           Anyone who reads as under 18 is never sent. Everything else keeps using the image model above.
@@ -199,7 +211,7 @@ function AdultPictures() {
           )}
         </div>
         {armed && (
-          <div style={{ fontSize: 13, color: 'var(--paper)' }}>
+          <div style={{ fontSize: 'var(--text-sm)', color: 'var(--paper)' }}>
             Adult pictures use <span className="mono">{VENICE_ADULT_EDIT_MODEL}</span> to keep a face
             and <span className="mono">{VENICE_ADULT_GENERATE_MODEL}</span> to draw from a description.
           </div>
@@ -211,7 +223,7 @@ function AdultPictures() {
             onChange={(e) => setKey(e.target.value)}
             placeholder="venice-…"
             autoComplete="off"
-            style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 12 }}
+            style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)' }}
           />
         </Field>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -261,27 +273,27 @@ function HostedSection() {
 
   return (
     <Section title="Small Worlds hosted" note="billed in credits — your own keys stay free">
-      <div style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--ink-muted)', maxWidth: '68ch' }}>
+      <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.6, color: 'var(--ink-muted)', maxWidth: '68ch' }}>
         Prose costs {COST_BEAT} credits, short utility calls cost {COST_UTILITY}, images cost {COST_IMAGE}.
         Sign in to spend credits. The model key stays on the server.
       </div>
       {byokWriting ? (
-        <div style={{ fontSize: 13, lineHeight: 1.55, color: 'var(--paper)' }}>
+        <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.55, color: 'var(--paper)' }}>
           Your own key is in use — {proseProvider?.label} writes the story. Hosted is off for writing, so no
           Small Worlds credits or subscription are needed.
         </div>
       ) : hostedWritingWithByok ? (
-        <div style={{ fontSize: 13, lineHeight: 1.55, color: 'var(--paper)' }}>
+        <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.55, color: 'var(--paper)' }}>
           Your writing model still points at Small Worlds hosted, which uses credits. To use your own key instead,
           pick your provider under Default models below.
         </div>
       ) : !user ? (
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <div style={{ fontSize: 13, color: 'var(--paper)' }}>Sign in on Profile to use hosted models.</div>
+          <div style={{ fontSize: 'var(--text-sm)', color: 'var(--paper)' }}>Sign in on Profile to use hosted models.</div>
           <button className="btn-ghost" onClick={() => go('profile')}>Open Profile</button>
         </div>
       ) : hosted ? (
-        <div style={{ fontSize: 13, color: 'var(--paper)' }}>
+        <div style={{ fontSize: 'var(--text-sm)', color: 'var(--paper)' }}>
           Hosted provider is on. Pick <span className="mono">{HOSTED_PROSE_MODEL}</span>,{' '}
           <span className="mono">{HOSTED_UTILITY_MODEL}</span>, or <span className="mono">{HOSTED_IMAGE_MODEL}</span> in
           the model lists below. Balance and checkout live on Profile.
@@ -312,7 +324,7 @@ function DiagnosticsSection() {
   };
   return (
     <Section title="Diagnostics" note="kept on this device — no story text, no keys">
-      <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+      <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
         {total === 0
           ? 'No problems recorded.'
           : `${total} problem${total === 1 ? '' : 's'} recorded. Export the log to attach it to a bug report.`}
@@ -320,15 +332,15 @@ function DiagnosticsSection() {
       {recent.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           {recent.map((e) => (
-            <Mono key={`${e.at}-${e.code}`} style={{ fontSize: 11, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+            <Mono key={`${e.at}-${e.code}`} style={{ fontSize: 'var(--text-xs)', whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
               {new Date(e.lastAt ?? e.at).toLocaleString()} · {e.code}{e.context ? ` · ${e.context}` : ''}{e.count > 1 ? ` ×${e.count}` : ''} — {e.message}
             </Mono>
           ))}
         </div>
       )}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <button className="btn-ghost" style={{ fontSize: 12 }} onClick={exportLog}>Export log</button>
-        <button className="btn-quiet" style={{ fontSize: 12 }} disabled={total === 0}
+        <button className="btn-ghost" style={{ fontSize: 'var(--text-xs)' }} onClick={exportLog}>Export log</button>
+        <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} disabled={total === 0}
           onClick={() => { clearProblems(); setEntries([]); }}>Clear</button>
       </div>
     </Section>
@@ -366,17 +378,17 @@ function SecuritySection() {
       <div className="craft-row" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 18 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
           <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
-            <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>
+            <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>
               App lock &amp; key encryption
               {vault.enabled && (
                 <span style={{
-                  fontFamily: "'IBM Plex Mono', monospace", fontSize: 9, letterSpacing: '0.1em', textTransform: 'uppercase',
+                  fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', letterSpacing: '0.01em',
                   marginLeft: 10, padding: '3px 8px', borderRadius: 6, border: '1px solid var(--rule)',
-                  color: vault.corrupt ? 'oklch(0.4 0.12 25)' : 'oklch(0.38 0.08 145)'
+                  color: vault.corrupt ? 'var(--color-danger)' : 'var(--color-success)'
                 }}>{vault.corrupt ? 'corrupt' : 'on'}</span>
               )}
             </div>
-            <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+            <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
               Set a passphrase to lock the app and encrypt your stories and keys on this device.
               The passphrase is never stored and cannot be recovered. If you forget it, sealed worlds on this device
               stay unreadable until you restore a backup — export one from Profile first. With the lock off, story
@@ -409,13 +421,13 @@ function SecuritySection() {
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap', borderTop: '1px solid var(--rule)', paddingTop: 16 }}>
           <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
-            <div style={{ fontSize: 13.5, fontWeight: 600, color: 'oklch(0.4 0.12 25)' }}>Erase everything</div>
-            <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+            <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--color-danger)' }}>Erase everything</div>
+            <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
               Deletes all worlds, characters, settings and keys from this device. A cloud account, if you have one,
               is left in place. Export a backup first — this cannot be undone.
             </div>
           </div>
-          <button className="btn-quiet" style={{ color: 'oklch(0.4 0.12 25)', borderColor: 'oklch(0.4 0.1 25)' }} onClick={async () => {
+          <button className="btn-quiet" style={{ color: 'var(--color-danger)', borderColor: 'var(--color-danger)' }} onClick={async () => {
             const ok = await confirmDialog({
               title: 'Erase everything on this device?',
               body: 'Every world, character, setting, and key on this device is deleted. A cloud account, if you have one, keeps its copies. This cannot be undone.',
@@ -428,12 +440,12 @@ function SecuritySection() {
         {signedIn && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap', borderTop: '1px solid var(--rule)', paddingTop: 16 }}>
             <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <div style={{ fontSize: 13.5, fontWeight: 600, color: 'oklch(0.4 0.12 25)' }}>Delete cloud account</div>
-              <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+              <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--color-danger)' }}>Delete cloud account</div>
+              <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
                 Deletes the signed-in account, synced stories, encrypted secrets, and credits, then erases this device.
               </div>
             </div>
-            <button className="btn-quiet" style={{ color: 'oklch(0.4 0.12 25)', borderColor: 'oklch(0.4 0.1 25)' }} onClick={async () => {
+            <button className="btn-quiet" style={{ color: 'var(--color-danger)', borderColor: 'var(--color-danger)' }} onClick={async () => {
               const ok = await confirmDialog({
                 title: 'Delete your cloud account?',
                 body: 'Your synced stories, saved keys, and credits are removed, and this device is erased. Export a backup first if you want to keep your stories. This cannot be undone.',
@@ -514,8 +526,8 @@ function Section({ title, note, children }: { title: string; note?: string; chil
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 13, marginBottom: 34 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-        <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--ink-heading)' }}>{title}</div>
-        {note && <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: 'var(--ink-muted)' }}>{note}</div>}
+        <div style={{ fontSize: 'var(--text-base)', fontWeight: 600, color: 'var(--ink-heading)' }}>{title}</div>
+        {note && <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{note}</div>}
       </div>
       {children}
     </div>
@@ -539,7 +551,7 @@ function AddProvider({ onDone }: { onDone: () => void }) {
   return (
     <div className="craft-row" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink-heading)' }}>Add a provider</div>
+        <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>Add a provider</div>
         <button className="btn-quiet" onClick={onDone}>cancel</button>
       </div>
       <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
@@ -547,7 +559,7 @@ function AddProvider({ onDone }: { onDone: () => void }) {
           <Chip key={p.id} active={preset.id === p.id} onClick={() => pick(p)}>{p.label}</Chip>
         ))}
       </div>
-      <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+      <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
         {preset.note}
         {preset.keyUrl && (
           <> Get a key at <a href={preset.keyUrl} target="_blank" rel="noreferrer">{preset.keyUrl.replace('https://', '')}</a>.</>
@@ -555,10 +567,10 @@ function AddProvider({ onDone }: { onDone: () => void }) {
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 230px), 1fr))', gap: 12 }}>
         <Field label="Base URL">
-          <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 12 }} />
+          <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 'var(--text-xs)' }} />
         </Field>
         <Field label="API key" note={preset.id === 'ollama' || preset.id === 'custom' ? 'optional for local servers' : 'required'}>
-          <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-…" style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 12 }} />
+          <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-…" style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 'var(--text-xs)' }} />
         </Field>
       </div>
       <div>
@@ -597,36 +609,36 @@ function ProviderCard({ config }: { config: ProviderConfig }) {
   return (
     <div className="craft-row" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <div style={{ fontSize: 14.5, fontWeight: 600, color: 'var(--ink-heading)' }}>{config.label}</div>
+        <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>{config.label}</div>
         <div style={{
-          fontFamily: "'IBM Plex Mono', monospace", fontSize: 9.5, letterSpacing: '0.1em', textTransform: 'uppercase',
+          fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', letterSpacing: '0.01em',
           borderRadius: 6, padding: '3px 8px', border: '1px solid var(--rule)',
-          color: testState === 'ok' ? 'oklch(0.4 0.08 145)' : testState === 'fail' ? 'oklch(0.4 0.12 25)' : 'oklch(0.32 0.12 25)'
+          color: testState === 'ok' ? 'var(--color-success)' : testState === 'fail' ? 'var(--color-danger)' : 'var(--color-accent)'
         }}>
           {testState === 'ok' ? 'connected' : testState === 'fail' ? 'failed' : testState === 'busy' ? 'testing…' : 'not verified'}
         </div>
-        <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: 'var(--ink-muted)', marginLeft: 'auto', wordBreak: 'break-all' }}>
+        <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginLeft: 'auto', wordBreak: 'break-all' }}>
           {config.baseUrl}
         </div>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 12 }}>
         <Field label={isHostedProvider(config) ? 'Billing' : 'API key'}>
           {isHostedProvider(config) ? (
-            <div style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--paper)', padding: '8px 0' }}>
+            <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--paper)', padding: '8px 0' }}>
               No API key. Calls are billed to your Small Worlds credits.
             </div>
           ) : editKey ? (
             <input
               type="password" defaultValue={config.apiKey} autoFocus
               onBlur={(e) => { s.updateProvider(config.id, { apiKey: e.target.value.trim() }); setEditKey(false); }}
-              style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 12 }}
+              style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 'var(--text-xs)' }}
             />
           ) : (
             <div
               onClick={() => setEditKey(true)}
               style={{
                 border: '1px solid var(--rule)', borderRadius: 11, padding: '11px 13px',
-                background: 'transparent', fontFamily: "'IBM Plex Mono', monospace", fontSize: 12,
+                background: 'transparent', fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)',
                 color: 'var(--paper)', cursor: 'pointer'
               }}
             >
@@ -637,7 +649,7 @@ function ProviderCard({ config }: { config: ProviderConfig }) {
         <Field label="Test with model">
           <input
             value={testModel} onChange={(e) => setTestModel(e.target.value)}
-            placeholder="model id" style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 12 }}
+            placeholder="model id" style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 'var(--text-xs)' }}
           />
         </Field>
       </div>
@@ -649,7 +661,7 @@ function ProviderCard({ config }: { config: ProviderConfig }) {
           if (await confirmDialog({ title: `Remove ${config.label}?`, body: 'Worlds that use one of its models will need another.', confirmLabel: 'Remove', tone: 'danger' })) s.removeProvider(config.id);
         }}>Remove</button>
         {testState !== 'fail' && (
-          <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: 'var(--ink-muted)', marginLeft: 'auto', maxWidth: '100%', wordBreak: 'break-word' }}>
+          <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginLeft: 'auto', maxWidth: '100%', wordBreak: 'break-word' }}>
             {testMsg || 'run a test before writing a chapter'}
           </div>
         )}
@@ -681,7 +693,7 @@ export function ModelPicker({
   const suggestions = [...new Set([...suggestedModelsFor(preset, kind), ...catalog])];
 
   if (providers.length === 0) {
-    return <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Add a provider above first.</div>;
+    return <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>Add a provider above first.</div>;
   }
 
   return (
@@ -707,10 +719,10 @@ export function ModelPicker({
           value={value?.providerId === provider?.id ? value?.model ?? '' : ''}
           placeholder="model id — type anything"
           onChange={(e) => provider && onChange({ providerId: provider.id, model: e.target.value })}
-          style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 12, flex: 1 }}
+          style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', flex: 1 }}
         />
         <button
-          className="btn-ghost" style={{ fontSize: 11, padding: '7px 10px', whiteSpace: 'nowrap' }}
+          className="btn-ghost" style={{ fontSize: 'var(--text-xs)', padding: '7px 10px', whiteSpace: 'nowrap' }}
           disabled={loading || !provider}
           onClick={async () => {
             if (!provider) return;
@@ -730,7 +742,7 @@ export function ModelPicker({
         </button>
       </div>
       {listError && (
-        <div style={{ fontSize: 11.5, lineHeight: 1.4, color: 'oklch(0.78 0.1 35)' }}>{listError}</div>
+        <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.4, color: 'var(--color-danger)' }}>{listError}</div>
       )}
       <datalist id={listId}>
         {suggestions.map((m) => <option key={m} value={m} />)}
@@ -790,7 +802,7 @@ function WorldSettings({ world }: { world: World }) {
           <Field label="Mature content">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <Toggle on={world.ai.mature} onClick={() => patchAI({ mature: !world.ai.mature })} />
-              <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: 'var(--ink-muted)' }}>
+              <span style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                 {world.ai.mature ? 'adult world · unrestricted' : 'general audience'}
               </span>
             </div>
@@ -855,13 +867,13 @@ function WorldSettings({ world }: { world: World }) {
         </Field>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 14, borderTop: '1px solid var(--rule)', paddingTop: 16 }}>
-          <Field label="Prose model override" note="unset = global default">
+          <Field label="Writing model for this world" note="Leave unset to use the default">
             <ModelPicker
               value={world.proseModel}
               onChange={(m) => patchWorld({ proseModel: m })}
             />
             {world.proseModel && (
-              <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }}
+              <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }}
                 onClick={() => patchWorld({ proseModel: null })}>use global default</button>
             )}
           </Field>
@@ -871,7 +883,7 @@ function WorldSettings({ world }: { world: World }) {
               onChange={(m) => patchWorld({ utilityModel: m })}
             />
             {world.utilityModel && (
-              <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }}
+              <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }}
                 onClick={() => patchWorld({ utilityModel: null })}>use global default</button>
             )}
           </Field>
@@ -882,7 +894,7 @@ function WorldSettings({ world }: { world: World }) {
               kind="image"
             />
             {world.imageModel && (
-              <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }}
+              <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }}
                 onClick={() => patchWorld({ imageModel: null })}>use global default</button>
             )}
           </Field>
@@ -900,8 +912,8 @@ function SliderCard({ label, value, onChange, note, valueLabel }: {
   return (
     <div className="craft-row" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
-        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-heading)' }}>{label}</div>
-        <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10.5, color: 'oklch(0.32 0.12 25)' }}>{valueLabel}</div>
+        <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>{label}</div>
+        <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--color-accent)' }}>{valueLabel}</div>
       </div>
       <Bar pct={value} />
       <input
@@ -909,7 +921,7 @@ function SliderCard({ label, value, onChange, note, valueLabel }: {
         onChange={(e) => onChange(Number(e.target.value))}
         style={{ padding: 0, height: 4 }}
       />
-      <div style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--ink-muted)' }}>{note}</div>
+      <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>{note}</div>
     </div>
   );
 }
@@ -927,7 +939,7 @@ function WorldBibleEditor({ world, onError }: { world: World; onError: (msg: str
             () => db.worlds.update(world.id, { bible: e.target.value, updatedAt: Date.now() }),
             onError
           )}
-          style={{ fontSize: 15, lineHeight: 1.7 }}
+          style={{ fontSize: 'var(--text-base)', lineHeight: 1.7 }}
         />
       </Field>
       <Field label="Logline" note="the one-line pitch on the world card">

@@ -141,8 +141,8 @@ function HtmlNode({
         <div style={{
           marginTop: -4,
           textAlign: 'center',
-          fontFamily: "'IBM Plex Mono', monospace",
-          fontSize: 9,
+          fontFamily: 'var(--font-ui)',
+          fontSize: 'var(--text-xs)',
           letterSpacing: '0.04em',
           color: 'var(--paper)',
           whiteSpace: 'nowrap',
@@ -234,8 +234,7 @@ export function RelationshipMap({
           ))}
         </svg>
         <div style={{
-          fontFamily: "'IBM Plex Mono', monospace", fontSize: 9.5, letterSpacing: '0.08em',
-          textTransform: 'uppercase', opacity: 0.45, textAlign: 'center', paddingTop: 6,
+          fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', letterSpacing: '0.01em', opacity: 0.45, textAlign: 'center', paddingTop: 6,
           lineHeight: 1.4
         }}>
           cast web · tap a face · {edges.length} link{edges.length === 1 ? '' : 's'}
@@ -348,8 +347,7 @@ export function RelationshipMap({
         ))}
       </svg>
       <div style={{
-        fontFamily: "'IBM Plex Mono', monospace", fontSize: 9.5, letterSpacing: '0.08em',
-        textTransform: 'uppercase', opacity: 0.45, textAlign: 'center', paddingTop: 6,
+        fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', letterSpacing: '0.01em', opacity: 0.45, textAlign: 'center', paddingTop: 6,
         lineHeight: 1.4, paddingLeft: 8, paddingRight: 8
       }}>
         solid = outbound · dashed = inbound only

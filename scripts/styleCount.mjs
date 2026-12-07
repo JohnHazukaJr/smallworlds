@@ -21,7 +21,10 @@ export function countStyle(path, text) {
   return {
     inline: path.endsWith('.tsx') ? (text.match(/style=\{/g)?.length ?? 0) : 0,
     colors: allowColors ? 0 : (text.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\boklch\(|\bhsla?\(/g)?.length ?? 0),
-    fontSize: text.match(/\bfontSize:/g)?.length ?? 0,
+    // Only literal sizes count: a size from the type scale (var(--text-…)) is the point.
+    fontSize: (text.match(/\bfontSize: [^,}\n]+/g) ?? [])
+      .filter((m) => /(?<![\w.-])\d+(?:\.\d+)?(?![\w.])/.test(m.replace(/var\(--[\w-]+\)/g, '')))
+      .length,
     arbitrary: allowArbitrary ? 0 : arbitrary
   };
 }

@@ -86,6 +86,23 @@ export function heldOpenPiece(episodeId: string): string | null {
   return openPieces.get(episodeId) ?? null;
 }
 
+/**
+ * Where the reader lands when the pages are laid out again for a reason other than a reply:
+ * the story arriving after the first layout, the page resizing as the composer opens, the
+ * screen turning. At the end stays at the end; reading back keeps the passage that was open.
+ * Null when the current page is already right.
+ */
+export function pageAfterRelayout(input: {
+  following: boolean;
+  end: number;
+  /** Page now holding the passage that was open, or -1. */
+  heldPage: number;
+  current: number;
+}): number | null {
+  const land = input.following ? input.end : input.heldPage;
+  return land >= 0 && land !== input.current ? land : null;
+}
+
 /** Page index that still contains this piece, including a sliced key. */
 export function pageHolding(pages: string[][], pieceKey: string): number {
   if (!pieceKey) return -1;

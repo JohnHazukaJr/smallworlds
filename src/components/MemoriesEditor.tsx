@@ -46,13 +46,13 @@ export function MemoriesEditor({
               borderTop: '1px solid var(--rule)', paddingTop: 8
             }}>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div className="serif" style={{ fontSize: 15, lineHeight: 1.5, color: 'var(--ink-heading)' }}>{m.text}</div>
+                <div className="serif" style={{ fontSize: 'var(--text-base)', lineHeight: 1.5, color: 'var(--ink-heading)' }}>{m.text}</div>
                 {m.feeling && <div className="label" style={{ marginTop: 2 }}>left them {m.feeling}</div>}
               </div>
               <button
                 type="button"
                 className="btn-quiet"
-                style={{ fontSize: 11, padding: '4px 8px', minHeight: 30, flexShrink: 0 }}
+                style={{ fontSize: 'var(--text-xs)', padding: '4px 8px', minHeight: 30, flexShrink: 0 }}
                 title="How much this marked them. Stronger memories surface more often and are kept longest."
                 onClick={() => reweigh(m.id)}
               >
@@ -61,7 +61,7 @@ export function MemoriesEditor({
               <button
                 type="button"
                 className="btn-quiet"
-                style={{ fontSize: 12, padding: '4px 8px', minHeight: 30, flexShrink: 0 }}
+                style={{ fontSize: 'var(--text-xs)', padding: '4px 8px', minHeight: 30, flexShrink: 0 }}
                 aria-label={`Forget: ${m.text}`}
                 onClick={() => forget(m.id)}
               >×</button>

@@ -36,6 +36,7 @@ export const HUMAN_DIALOGUE =
   `- Most lines are short. Fragments, trailing off, interrupting, and restarting a sentence are normal. A long speech only when this person would really hold the floor.\n` +
   `- Contractions and the words this person would actually use — their age, work, background, and mood. Nobody explains their own feelings aloud ("I feel conflicted") unless that is who they are.\n` +
   `- Everyone wants something right now. Let it show mostly in what they do and choose, not in questions put to the player. They still deal with what is in front of them.\n` +
+  `- People have their own business. When the player hands them the floor or the talk runs dry, they make offers, decide things, share what they know, and suggest what to do next instead of waiting to be steered. When the player is steering, they follow.\n` +
   `- Take what the player gives. If the player answered, dodged, or changed the subject, that question is settled for now: the person accepts it, files it away, or acts on it. They do not ask it again, rephrase it, or demand it ("Give me a name", "Say it"). An interrogation is a scene the player starts, not every NPC's default.\n` +
   `- Never open by saying the player's words back as a question or a summary ("See who took it?", "So you think…", "You want to know about…"). Do not agree with or validate everything.\n` +
   `- Most replies end on a statement, an action, or a silence, not a question or an order aimed at the player. The player always knows it is their turn.\n` +
@@ -1232,6 +1233,8 @@ export interface SceneReplyInput {
   checkDirective?: string;
   /** "Let time pass": the instruction for a turn the world takes on its own. */
   worldMove?: string;
+  /** Whether this turn should hold, follow, or move the story on (see momentum.ts). */
+  momentum?: string;
 }
 
 /** A character's look for the story, intimate details only for an adult in an adult world. */
@@ -1313,6 +1316,8 @@ export function sceneTurnCue(opts: {
   rewrite?: { speakerName: string; prior: string };
   checkDirective?: string;
   worldMove?: string;
+  /** Whether this turn should hold, follow, or move the story on (see momentum.ts). */
+  momentum?: string;
 }): string {
   const names = (opts.answerers ?? opts.speakers).map((s) => s.name.trim()).filter(Boolean);
   const saidTo = opts.saidTo?.trim() ?? '';
@@ -1337,7 +1342,8 @@ export function sceneTurnCue(opts: {
           : 'Describe it. Do not quote a new speaker and do not hand the line to anyone else.'
       ].filter(Boolean).join(' ')}\n${opts.playerText.trim()}`
     : opts.mode === 'continue' && !opts.playerText.trim()
-      ? opts.worldMove?.trim() || 'No new player line. Continue the scene from the last beat. Do not recap. Do not wait for the player.'
+      ? opts.worldMove?.trim() || opts.momentum?.trim() ||
+        'No new player line. Continue the scene from the last beat. Do not recap. Do not wait for the player.'
       : MODE_PREFIX[opts.mode](opts.playerText);
   const rewrite = !opts.rewrite
     ? ''
@@ -1352,8 +1358,9 @@ export function sceneTurnCue(opts: {
     ? 'The first spoken words add something new: an answer, a refusal, news, a turn of their own. ' +
       'Do not restate, re-ask, or paraphrase what the player just said, and do not press again for anything the player has already answered or let pass.'
     : '';
+  const pace = reacting ? opts.momentum?.trim() ?? '' : '';
   // A settled check stays last: it is the one thing the reply must not overrule.
-  return [rewrite, move, said, who, noEcho, sceneLengthHint(opts.length), outcome].filter(Boolean).join('\n\n');
+  return [rewrite, move, said, who, noEcho, pace, sceneLengthHint(opts.length), outcome].filter(Boolean).join('\n\n');
 }
 
 /**
@@ -1379,6 +1386,9 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
       BEAT_FORMAT_RULES,
       'Never write the player\'s dialogue, decisions, or inner thoughts. Do not repeat their line.',
       'Do not recap the transcript. Do not bring in anyone who is not already here.',
+      'Pace the story with judgment. When the player is driving, follow them and do not hijack the moment with a twist. ' +
+        'When the talk is circling, idling on small talk, or the player is just going along, move it on with something that grows out of what is already here. ' +
+        'Not every reply needs an event, and no scene should sit still for long. The turn instruction says which this turn is.',
       proseDensityLine(ai),
       pacingLine(ai),
       rules.length > 0 ? rules.map((r) => `- ${r}`).join('\n') : ''

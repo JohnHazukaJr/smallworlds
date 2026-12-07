@@ -29,7 +29,7 @@ import {
 
 type Tab = 'context' | 'look' | 'lore' | 'plot' | 'instructions' | 'settings' | 'cast' | 'locations';
 
-const MONO_INPUT = { fontFamily: "'IBM Plex Mono', monospace", fontSize: 12 } as const;
+const MONO_INPUT = { fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)' } as const;
 
 /**
  * Live world editing without leaving the story. Every field writes straight to the
@@ -131,16 +131,16 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
   const undoLoreFn = () => { if (undoLore) { patchWorld(undoLore); setAiVersion((v) => v + 1); } setUndoLore(null); };
   const undoPlotFn = () => { if (undoPlot !== null) { patchSeason({ premise: undoPlot }); setAiVersion((v) => v + 1); } setUndoPlot(null); };
   const undoRulesFn = () => { if (undoRules) { patchAI({ narratorRules: undoRules }); setAiVersion((v) => v + 1); } setUndoRules(null); };
-  const monoPx = narrow ? 11 : 9;
+  const monoPx = 'var(--text-xs)';
 
   return (
     <Sheet open={open} onClose={onClose} narrow={narrow} width={520}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          <div className="serif" style={{ fontWeight: 300, fontSize: 24, color: 'var(--ink-heading)' }}>Edit the world</div>
+          <div className="serif" style={{ fontWeight: 300, fontSize: 'var(--text-xl)', color: 'var(--ink-heading)' }}>Edit the world</div>
           <Mono style={{ fontSize: monoPx }}>changes apply from the next turn</Mono>
         </div>
-        <button className="btn-ghost" style={{ width: narrow ? 44 : 30, height: narrow ? 44 : 30, padding: 0, flexShrink: 0, fontSize: narrow ? 18 : undefined }} onClick={onClose}>×</button>
+        <button className="btn-ghost" style={{ width: narrow ? 44 : 30, height: narrow ? 44 : 30, padding: 0, flexShrink: 0, fontSize: narrow ? 'var(--text-lg)' : undefined }} onClick={onClose}>×</button>
       </div>
 
       <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
@@ -184,15 +184,15 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
             <Field label="World notes" note="The setting and how the world works. Every scene reads these.">
               <textarea key={world.id + '-bible-' + aiVersion} rows={14} defaultValue={world.bible}
                 onBlur={(e) => patchWorld({ bible: e.target.value })}
-                style={{ fontSize: 14.5, lineHeight: 1.65 }} />
+                style={{ fontSize: 'var(--text-sm)', lineHeight: 1.65 }} />
             </Field>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <button className="btn-ghost" style={{ fontSize: 11, padding: '6px 12px' }}
+                <button className="btn-ghost" style={{ fontSize: 'var(--text-xs)', padding: '6px 12px' }}
                   disabled={flesh.busy === 'lore'} onClick={handleFleshLore}>
                   {flesh.busy === 'lore' ? 'Writing…' : 'Draft it for me'}
                 </button>
-                {undoLore && <button className="btn-quiet" style={{ fontSize: 11 }} onClick={undoLoreFn}>undo</button>}
+                {undoLore && <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={undoLoreFn}>undo</button>}
               </div>
               {flesh.busy === 'lore' && <Spinner label="Writing the world’s notes…" />}
               {flesh.errorFor === 'lore' && (
@@ -207,15 +207,15 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
             <Field label="Opening" note="the situation this story opens on">
               <textarea key={season.id + '-premise-' + aiVersion} rows={5} defaultValue={season.premise}
                 onBlur={(e) => patchSeason({ premise: e.target.value })}
-                style={{ fontSize: 14.5, lineHeight: 1.65 }} />
+                style={{ fontSize: 'var(--text-sm)', lineHeight: 1.65 }} />
             </Field>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <button className="btn-ghost" style={{ fontSize: 11, padding: '6px 12px' }}
+                <button className="btn-ghost" style={{ fontSize: 'var(--text-xs)', padding: '6px 12px' }}
                   disabled={flesh.busy === 'plot'} onClick={handleFleshPlot}>
                   {flesh.busy === 'plot' ? 'Writing…' : 'Draft it for me'}
                 </button>
-                {undoPlot !== null && <button className="btn-quiet" style={{ fontSize: 11 }} onClick={undoPlotFn}>undo</button>}
+                {undoPlot !== null && <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={undoPlotFn}>undo</button>}
               </div>
               {flesh.busy === 'plot' && <Spinner label="Writing the opening…" />}
               {flesh.errorFor === 'plot' && (
@@ -230,7 +230,7 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <StoryDateFields world={world} season={season} episode={episode} narrow={narrow} />
-                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, opacity: 0.75 }}>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--text-xs)', opacity: 0.75 }}>
                       Days to advance when a chapter ends
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
                         {[0, 1, 2, 7, 14].map((n) => (
@@ -251,12 +251,12 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
                         />
                       </div>
                     </label>
-                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, opacity: 0.75 }}>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--text-xs)', opacity: 0.75 }}>
                       Weekday of story day 1
                       <select
                         value={cal.dayOneWeekday}
                         onChange={(e) => patchCal({ dayOneWeekday: Number(e.target.value) })}
-                        style={{ fontSize: 13, padding: '8px 10px' }}
+                        style={{ fontSize: 'var(--text-sm)', padding: '8px 10px' }}
                       >
                         {cal.weekdays.map((name, i) => (
                           <option key={name + i} value={i}>{name}</option>
@@ -264,19 +264,19 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
                       </select>
                     </label>
                     <div style={{ display: 'grid', gridTemplateColumns: narrow ? '1fr' : '1.4fr 0.9fr', gap: 8 }}>
-                      <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, opacity: 0.75 }}>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--text-xs)', opacity: 0.75 }}>
                         Month of day 1
                         <select
                           value={cal.dayOneMonth}
                           onChange={(e) => patchCal({ dayOneMonth: Number(e.target.value) })}
-                          style={{ fontSize: 13, padding: '8px 10px' }}
+                          style={{ fontSize: 'var(--text-sm)', padding: '8px 10px' }}
                         >
                           {cal.months.map((name, i) => (
                             <option key={name + i} value={i}>{name}</option>
                           ))}
                         </select>
                       </label>
-                      <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, opacity: 0.75 }}>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--text-xs)', opacity: 0.75 }}>
                         Date of day 1
                         <input
                           type="number"
@@ -353,7 +353,7 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
               <Field label="Previously" note="carried into this story">
                 <textarea key={season.id + '-recap'} rows={6} defaultValue={season.bible.recap}
                   onBlur={(e) => patchSeason({ bible: { ...season.bible!, recap: e.target.value } })}
-                  style={{ fontSize: 14, lineHeight: 1.6 }} />
+                  style={{ fontSize: 'var(--text-sm)', lineHeight: 1.6 }} />
               </Field>
             )}
           </>
@@ -386,11 +386,11 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
             </Field>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <button className="btn-ghost" style={{ fontSize: 11, padding: '6px 12px' }}
+                <button className="btn-ghost" style={{ fontSize: 'var(--text-xs)', padding: '6px 12px' }}
                   disabled={flesh.busy === 'rules'} onClick={handleFleshRules}>
                   {flesh.busy === 'rules' ? 'Writing…' : 'Draft it for me'}
                 </button>
-                {undoRules && <button className="btn-quiet" style={{ fontSize: 11 }} onClick={undoRulesFn}>undo</button>}
+                {undoRules && <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={undoRulesFn}>undo</button>}
               </div>
               {flesh.busy === 'rules' && <Spinner label="Writing the rules…" />}
               {flesh.errorFor === 'rules' && (
@@ -425,7 +425,7 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <Toggle on={world.ai.mature} onClick={() => patchAI({ mature: !world.ai.mature })} />
-              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                 {world.ai.mature ? 'Adult world — unrestricted' : 'General audience'}
               </div>
             </div>
@@ -474,7 +474,7 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
                   onChange={(m) => patchWorld({ proseModel: m })}
                 />
                 {world.proseModel && (
-                  <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }}
+                  <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }}
                     onClick={() => patchWorld({ proseModel: null })}>use global default</button>
                 )}
               </Field>
@@ -484,7 +484,7 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
                   onChange={(m) => patchWorld({ utilityModel: m })}
                 />
                 {world.utilityModel && (
-                  <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }}
+                  <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }}
                     onClick={() => patchWorld({ utilityModel: null })}>use global default</button>
                 )}
               </Field>
@@ -495,13 +495,13 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
                   kind="image"
                 />
                 {world.imageModel && (
-                  <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }}
+                  <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }}
                     onClick={() => patchWorld({ imageModel: null })}>use global default</button>
                 )}
               </Field>
             </div>
 
-            <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }}
+            <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }}
               onClick={() => { onClose(); go('settings'); }}>
               providers, keys & app settings → Settings
             </button>
@@ -518,10 +518,10 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
               }}>
                 <div style={characterAvatarStyle(c, 34)} />
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 }}>
-                  <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>
+                  <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>
                     {c.name || 'unnamed'}{c.isPlayer ? ' · player' : ''}
                   </div>
-                  <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 9.5, opacity: 0.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', opacity: 0.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {c.role || 'no role set'}
                   </div>
                 </div>
@@ -540,12 +540,12 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
         {tab === 'cast' && selected && (
           <>
             <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-              <button className="btn-quiet" style={{ fontSize: 11, padding: '4px 6px' }} onClick={() => setCharId(null)}>← cast</button>
+              <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', padding: '4px 6px' }} onClick={() => setCharId(null)}>← cast</button>
               <div style={characterAvatarStyle(selected, 30)} />
-              <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink-heading)', flex: 1 }}>
+              <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)', flex: 1 }}>
                 {selected.name || 'unnamed'}{selected.isPlayer ? ' · player' : ''}
               </div>
-              <button className="btn-quiet" style={{ fontSize: 10 }} onClick={() => { onClose(); goCast(selected.id); }}>full editor</button>
+              <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={() => { onClose(); goCast(selected.id); }}>full editor</button>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))', gap: 12 }}>
               <Field label="Name">
@@ -635,17 +635,17 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
                     ? { width: 32, height: 32, borderRadius: '50%', flexShrink: 0, backgroundImage: `url(${l.portrait})`, backgroundSize: 'cover', backgroundPosition: 'center', border: '1px solid var(--rule)' }
                     : avatarStyle(l.hue, 32)} />
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 }}>
-                    <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>
+                    <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>
                       {l.name || 'Unnamed place'}{here ? ' · the story is here' : ''}
                     </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {clipPreview(l.summary || l.atmosphere || 'No description yet', 90)}
                     </div>
                   </div>
                   {!here && (
-                    <button className="btn-quiet" style={{ fontSize: 10 }} onClick={() => { void setScenePlace(episode.id, l.id); }}>Go here</button>
+                    <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={() => { void setScenePlace(episode.id, l.id); }}>Go here</button>
                   )}
-                  <button className="btn-quiet" style={{ fontSize: 10 }} onClick={() => { onClose(); goLocations(l.id); }}>edit</button>
+                  <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={() => { onClose(); goLocations(l.id); }}>edit</button>
                 </div>
               );
             })}
@@ -669,14 +669,14 @@ function ContextSection({ title, children, note }: { title: string; children: Re
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
-        <Mono style={{ fontSize: 9, opacity: 0.55 }}>{title}</Mono>
-        {note && <span style={{ fontSize: 11, opacity: 0.45 }}>{note}</span>}
+        <Mono style={{ fontSize: 'var(--text-xs)', opacity: 0.55 }}>{title}</Mono>
+        {note && <span style={{ fontSize: 'var(--text-xs)', opacity: 0.45 }}>{note}</span>}
       </div>
       <div style={{
         border: '1px solid var(--rule)', borderRadius: 12,
         padding: '12px 14px', background: 'var(--page)',
         display: 'flex', flexDirection: 'column', gap: 8,
-        fontSize: 13, lineHeight: 1.55, color: 'var(--paper)'
+        fontSize: 'var(--text-sm)', lineHeight: 1.55, color: 'var(--paper)'
       }}>
         {children}
       </div>
@@ -695,7 +695,7 @@ function ContextPreview({
   locations: Location[];
   onEditLore: () => void;
   onEditPlot: () => void;
-  monoPx: number;
+  monoPx: string;
 }) {
   const continuity = useLiveQuery(
     () => db.continuity.where('seasonId').equals(season.id).toArray(),
@@ -750,12 +750,12 @@ function ContextPreview({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+      <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
         What the next turn uses: the place, who is here, the opening, and what came before. The world text is below.
       </div>
 
       <ContextSection title="now" note="chapter · date · place · who is here">
-        <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: monoPx }}>
+        <div style={{ fontFamily: 'var(--font-ui)', fontSize: monoPx }}>
           Chapter {episode.number}
           {episode.title ? ` — ${episode.title}` : ''}
         </div>
@@ -801,7 +801,7 @@ function ContextPreview({
         <div style={{ whiteSpace: 'pre-wrap' }}>
           {season.premise?.trim() || '(unwritten)'}
         </div>
-        <button type="button" className="btn-quiet" style={{ fontSize: 11, alignSelf: 'flex-start' }} onClick={onEditPlot}>
+        <button type="button" className="btn-quiet" style={{ fontSize: 'var(--text-xs)', alignSelf: 'flex-start' }} onClick={onEditPlot}>
           Edit in Plot
         </button>
       </ContextSection>
@@ -823,7 +823,7 @@ function ContextPreview({
             )}
             {inMotion.length > 0 && (
               <>
-                <div style={{ opacity: 0.55, fontSize: 12 }}>In motion (AI currents; pressures, not a script)</div>
+                <div style={{ opacity: 0.55, fontSize: 'var(--text-xs)' }}>In motion (AI currents; pressures, not a script)</div>
                 <ul style={{ margin: 0, paddingLeft: 18, opacity: 0.85 }}>
                   {inMotion.map((t) => (
                     <li key={t.id}>
@@ -836,7 +836,7 @@ function ContextPreview({
             )}
             {seaTargets.length > 0 && (
               <>
-                <div style={{ opacity: 0.55, fontSize: 12 }}>Still open</div>
+                <div style={{ opacity: 0.55, fontSize: 'var(--text-xs)' }}>Still open</div>
                 <ul style={{ margin: 0, paddingLeft: 18, opacity: 0.85 }}>
                   {seaTargets.slice(0, PLOT_TARGET_CAP).map((t) => (
                     <li key={t.id}>{t.text}</li>
@@ -852,7 +852,7 @@ function ContextPreview({
         <ContextSection title="previously" note="the last few chapters">
           {[...priorEps].reverse().map((ep, idx) => (
             <div key={ep.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: monoPx, opacity: 0.65 }}>
+              <div style={{ fontFamily: 'var(--font-ui)', fontSize: monoPx, opacity: 0.65 }}>
                 Chapter {ep.number}{ep.title ? ` — ${ep.title}` : ''}{idx === 0 ? ' · the one before' : ''}
               </div>
               <div style={{ whiteSpace: 'pre-wrap' }}>
@@ -877,7 +877,7 @@ function ContextPreview({
               )}
               {idx === 0 && (ep.wrap?.offscreen?.length ?? 0) > 0 && (
                 <>
-                  <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: monoPx, opacity: 0.65, marginTop: 4 }}>
+                  <div style={{ fontFamily: 'var(--font-ui)', fontSize: monoPx, opacity: 0.65, marginTop: 4 }}>
                     meanwhile, elsewhere
                   </div>
                   <ul style={{ margin: 0, paddingLeft: 18, opacity: 0.75 }}>
@@ -959,7 +959,7 @@ function ContextPreview({
 
       <ContextSection title="world bible" note="narrator system · clipped">
         <div style={{ whiteSpace: 'pre-wrap' }}>{worldClip || '(empty)'}</div>
-        <button type="button" className="btn-quiet" style={{ fontSize: 11, alignSelf: 'flex-start' }} onClick={onEditLore}>
+        <button type="button" className="btn-quiet" style={{ fontSize: 'var(--text-xs)', alignSelf: 'flex-start' }} onClick={onEditLore}>
           Edit in Lore
         </button>
       </ContextSection>
@@ -973,8 +973,8 @@ function MiniSlider({ label, value, onChange, valueLabel }: {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
-        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-heading)' }}>{label}</div>
-        <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10.5, color: 'oklch(0.32 0.12 25)' }}>{valueLabel}</div>
+        <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>{label}</div>
+        <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--color-accent)' }}>{valueLabel}</div>
       </div>
       <Bar pct={value} />
       <input

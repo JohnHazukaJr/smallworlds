@@ -52,15 +52,15 @@ export function PassphraseDialog(p: PassphraseDialogProps) {
 
   return (
     <>
-      <div onClick={p.onCancel} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'rgba(0,0,0,0.28)' }} />
+      <div onClick={p.onCancel} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'var(--color-overlay)' }} />
       <div className="craft-row fade-in" style={{
         position: 'fixed', zIndex: 51, top: '50%', left: '50%', transform: 'translate(-50%, -50%)',
         width: 'min(420px, calc(100% - 32px))', maxWidth: 'calc(100% - 32px)', padding: '24px 24px 20px',
         display: 'flex', flexDirection: 'column', gap: 14
       }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div className="serif" style={{ fontWeight: 300, fontSize: 22, color: 'var(--ink-heading)' }}>{p.title}</div>
-          <div style={{ fontSize: 12.5, lineHeight: 1.6, color: 'var(--ink-muted)' }}>{p.description}</div>
+          <div className="serif" style={{ fontWeight: 300, fontSize: 'var(--text-xl)', color: 'var(--ink-heading)' }}>{p.title}</div>
+          <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.6, color: 'var(--ink-muted)' }}>{p.description}</div>
         </div>
         <input
           type="password" autoFocus value={pass}
@@ -84,7 +84,7 @@ export function PassphraseDialog(p: PassphraseDialogProps) {
             {p.busy ? 'Working…' : p.submitLabel}
           </button>
           {p.allowEmpty && !pass && (
-            <Mono style={{ fontSize: 9, letterSpacing: '0.08em', textTransform: 'none' }}>
+            <Mono style={{ fontSize: 'var(--text-xs)', letterSpacing: '0.01em', textTransform: 'none' }}>
               {p.emptyLabel ?? 'leave blank to skip encryption'}
             </Mono>
           )}

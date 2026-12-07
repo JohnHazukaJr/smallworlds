@@ -30,7 +30,7 @@ export interface DisplayPrefs {
   scrollBackdrop: ScrollBackdrop;
   /** When true, generating a scene photo switches the scroll to Auto so it shows. */
   aiSetsScrollBg: boolean;
-  /** Light, dark, or follow the device. Light until every screen is on the tokens. */
+  /** Light, dark, or follow the device (the default). */
   appearance: Appearance;
 }
 
@@ -65,7 +65,7 @@ export const DEFAULT_DISPLAY: DisplayPrefs = {
   imageBlur: 0,
   scrollBackdrop: 'auto',
   aiSetsScrollBg: true,
-  appearance: 'light'
+  appearance: 'system'
 };
 
 /** Plate height for every speaker. The chosen size is the height on every screen. */

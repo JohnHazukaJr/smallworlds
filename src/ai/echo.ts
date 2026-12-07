@@ -86,3 +86,79 @@ export function opensWithEcho(playerLine: string, text: string, beats?: TurnBeat
   const reAsked = run >= 3 && runHasContent && /\?\s*$/.test(opener);
   return reAsked || run >= 5 ? opener : null;
 }
+
+/*
+ * Re-ask: an NPC pressing again for something the player already answered, dodged,
+ * or let pass ("Who sent you?" … "I came alone." … "Who sent you, then?"). The rules
+ * say not to; small models do it anyway, so the scene writer checks in code.
+ */
+
+const QUESTION_WORD = /^(who|whom|whose|what|where|when|why|how|which)\b/;
+/** Orders that are really a question: "Tell me who sent you." "Give me a name." */
+const DEMAND = /^(?:tell me|give me|answer me|answer the question|say it|out with it|name (?:him|her|them|it|names)|spit it out)\b/i;
+
+/** Plural and simple tense endings off, so "names" meets "name" and "sent" stays "sent". */
+function stem(word: string): string {
+  const w = word.replace(/'s$/, '');
+  if (w.length > 4 && w.endsWith('ing')) return w.slice(0, -3);
+  if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
+  return w;
+}
+
+function contentKeys(sentence: string): Set<string> {
+  return new Set(words(sentence).filter(isContent).map(stem));
+}
+
+/** What a line says aloud: its quotes, or the whole line less *actions* when nothing is quoted. */
+function spokenParts(text: string): string[] {
+  const quoted = [...text.matchAll(QUOTED)].map((m) => m[1].trim());
+  if (quoted.length > 0) return quoted;
+  return [text.replace(/\*[^*]*\*/g, ' ').trim()].filter(Boolean);
+}
+
+/** The questions and demands a spoken line puts to someone. */
+export function asksIn(line: string): string[] {
+  return spokenParts(line)
+    .flatMap((part) => part.match(/[^.!?…]+[.!?…]*/g) ?? [])
+    .map((s) => s.trim())
+    .filter((s) => /\?\s*$/.test(s) || DEMAND.test(s));
+}
+
+/**
+ * Two asks want the same thing: they share most of their real words, or they are
+ * the same short question word for word ("Who sent you?" / "Who sent you, then?").
+ */
+export function sameAsk(a: string, b: string): boolean {
+  const ka = contentKeys(a);
+  const kb = contentKeys(b);
+  if (ka.size === 0 || kb.size === 0) return false;
+  const shared = [...ka].filter((k) => kb.has(k)).length;
+  if (shared >= 2 && shared / Math.min(ka.size, kb.size) >= 0.6) return true;
+  // The same question word, and the shorter ask holds nothing the longer one did not:
+  // "Who sent you here, stranger?" → "Who sent you?"
+  const qa = words(a)[0];
+  const qb = words(b)[0];
+  return shared === Math.min(ka.size, kb.size) && QUESTION_WORD.test(qa ?? '') && qa === qb;
+}
+
+/** What the NPCs say aloud in a reply. */
+function spokenInReply(text: string, beats?: TurnBeat[]): string[] {
+  const lines = beats?.filter((b) => b.role === 'character').map((b) => b.text);
+  if (lines && lines.length > 0) return lines.flatMap((l) => [...l.matchAll(QUOTED)].map((m) => m[1].trim()));
+  return [...text.matchAll(QUOTED)].map((m) => m[1].trim());
+}
+
+/**
+ * The ask in this reply that presses again for something already put to the player.
+ * `earlier` is what the people here said before the player's latest line.
+ */
+export function reAskedQuestion(earlier: string[], text: string, beats?: TurnBeat[]): string | null {
+  const before = earlier.flatMap(asksIn);
+  if (before.length === 0) return null;
+  for (const part of spokenInReply(text, beats)) {
+    for (const ask of asksIn(`"${part}"`)) {
+      if (before.some((b) => sameAsk(ask, b))) return ask;
+    }
+  }
+  return null;
+}

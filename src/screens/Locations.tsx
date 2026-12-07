@@ -1,3 +1,5 @@
+import { plateFill } from '../ui/theme';
+import { lookOf, ThemeScope } from '../ui/worldLook';
 import { WorldChangeBox } from '../components/WorldChangeBox';
 import { ChevronDownIcon, ChevronRightIcon } from '../ui/kit';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -65,7 +67,7 @@ function useAutosave(draft: Location | null, onError: (msg: string) => void) {
   };
 }
 
-const monoSmall = { fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: 'var(--ink-muted)' } as const;
+const monoSmall = { fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' } as const;
 
 export function Locations() {
   const { band } = useViewport();
@@ -243,7 +245,7 @@ export function Locations() {
     return (
       <div className="fade-in" style={{ padding: phone ? '40px 20px' : '80px 60px', display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 560 }}>
         <Mono>no world open</Mono>
-        <div className="serif" style={{ fontWeight: 300, fontSize: 30, color: 'var(--ink-heading)' }}>Open a world to walk its places.</div>
+        <div className="serif" style={{ fontWeight: 300, fontSize: 'var(--text-2xl)', color: 'var(--ink-heading)' }}>Open a world to walk its places.</div>
         <div><button className="btn-primary" onClick={() => go('library')}>Go to Worlds</button></div>
       </div>
     );
@@ -272,7 +274,7 @@ export function Locations() {
   const where = d ? placeWhereLine(d, places) : '';
 
   return (
-    <div className="fade-in" style={{
+    <ThemeScope look={lookOf(world)} mode="accent" className="fade-in" style={{
       display: 'grid', flex: 1, height: '100%', minHeight: 0, overflow: 'hidden',
       gridTemplateColumns: stacked ? 'minmax(0, 1fr)' : '280px minmax(0, 1fr)',
       gridTemplateRows: stacked ? 'auto minmax(0, 1fr)' : 'minmax(0, 1fr)'
@@ -300,11 +302,11 @@ export function Locations() {
               <span className="seed-mark" />
               Places · {world.title}
             </div>
-            <button className="btn-ghost" style={{ padding: '5px 11px', fontSize: 11 }} onClick={() => setCreating(true)}>+ new</button>
+            <button className="btn-ghost" style={{ padding: '5px 11px', fontSize: 'var(--text-xs)' }} onClick={() => setCreating(true)}>+ new</button>
           </div>
         )}
         {narrow && (
-          <button className="btn-ghost" style={{ padding: '5px 11px', fontSize: 11, flexShrink: 0 }} onClick={() => setCreating(true)}>+ new</button>
+          <button className="btn-ghost" style={{ padding: '5px 11px', fontSize: 'var(--text-xs)', flexShrink: 0 }} onClick={() => setCreating(true)}>+ new</button>
         )}
         {visibleRows.map(({ place: l, depth, hasChildren }) => {
           const active = selected?.id === l.id;
@@ -332,13 +334,13 @@ export function Locations() {
                   onClick={(e) => { e.stopPropagation(); if (hasChildren) toggleCollapsed(l.id); }}
                   style={{
                     width: 14, border: 0, background: 'transparent', padding: 0, cursor: hasChildren ? 'pointer' : 'default',
-                    color: 'var(--ink-muted)', fontSize: 10, visibility: hasChildren ? 'visible' : 'hidden'
+                    color: 'var(--ink-muted)', fontSize: 'var(--text-xs)', visibility: hasChildren ? 'visible' : 'hidden'
                   }}
                 >{collapsed.has(l.id) ? <ChevronRightIcon size={14} /> : <ChevronDownIcon size={14} />}</button>
               )}
               <div style={{ ...avatarStyle(l.hue, stacked ? 28 : 30), flexShrink: 0, ...(l.portrait ? { backgroundImage: `url(${l.portrait})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}) }} />
               <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 }}>
-                <div style={{ fontSize: stacked ? 12.5 : 13.5, fontWeight: 600, color: 'var(--ink-heading)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                <div style={{ fontSize: stacked ? 'var(--text-xs)' : 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {l.name || 'Unnamed place'}
                 </div>
                 {!narrow && here && <div style={{ ...monoSmall, color: 'var(--accent-strong)' }}>The story is here</div>}
@@ -347,7 +349,7 @@ export function Locations() {
                 <button
                   type="button"
                   className="btn-quiet"
-                  style={{ fontSize: 10, padding: '2px 6px', flexShrink: 0, whiteSpace: 'nowrap' }}
+                  style={{ fontSize: 'var(--text-xs)', padding: '2px 6px', flexShrink: 0, whiteSpace: 'nowrap' }}
                   title="Move this chapter's scene here"
                   onClick={(e) => { e.stopPropagation(); goHere(l.id); }}
                 >Go here</button>
@@ -362,10 +364,10 @@ export function Locations() {
         {creating && (
           <div className="craft-row" style={{ padding: 20, marginBottom: 28, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink-heading)' }}>New place</div>
+              <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>New place</div>
               <button className="btn-quiet" onClick={() => setCreating(false)}>cancel</button>
             </div>
-            <div style={{ fontSize: 12.5, lineHeight: 1.6, color: 'var(--ink-muted)' }}>
+            <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.6, color: 'var(--ink-muted)' }}>
               Describe it in a sentence and the AI drafts the sheet for you to edit — or start blank.
             </div>
             <textarea
@@ -397,8 +399,8 @@ export function Locations() {
 
         {!d && !creating && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 520 }}>
-            <div className="serif" style={{ fontSize: 24, fontWeight: 300, color: 'var(--ink-heading)' }}>No places yet.</div>
-            <div style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--ink-muted)' }}>
+            <div className="serif" style={{ fontSize: 'var(--text-xl)', fontWeight: 300, color: 'var(--ink-heading)' }}>No places yet.</div>
+            <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.6, color: 'var(--ink-muted)' }}>
               Places can sit inside each other — a town, a street in it, a room in a house. The story follows you between them.
             </div>
             <div><button className="btn-primary" onClick={() => setCreating(true)}>Add the first place</button></div>
@@ -413,10 +415,10 @@ export function Locations() {
                 display: 'flex', alignItems: 'flex-end', padding: 12,
                 backgroundImage: d.portrait
                   ? `url(${d.portrait})`
-                  : `linear-gradient(155deg, oklch(0.9 0.04 ${d.hue}), #f7f3ea)`,
+                  : plateFill(d.hue),
                 backgroundSize: 'cover', backgroundPosition: 'center'
               }}>
-                {!d.portrait && <span style={{ ...monoSmall, padding: '5px 8px' }}>no photo yet</span>}
+                {!d.portrait && <span style={{ ...monoSmall, padding: '5px 8px' }}>No picture yet</span>}
               </div>
               <PlacePhotoTools
                 location={d}
@@ -429,7 +431,7 @@ export function Locations() {
               />
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <Mono style={{ fontSize: 9 }}>story tint</Mono>
+                  <Mono style={{ fontSize: 'var(--text-xs)' }}>story tint</Mono>
                   <input
                     type="range" min={0} max={359} value={d.hue}
                     aria-label="Story tint"
@@ -437,15 +439,15 @@ export function Locations() {
                     style={{ padding: 0, height: 4 }}
                   />
                 </div>
-                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.4 }}>The Story screen takes this colour while the scene is here.</div>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', lineHeight: 1.4 }}>The Story screen takes this colour while the scene is here.</div>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 <button
-                  className="btn-ghost" style={{ fontSize: 11, padding: '6px 12px' }}
+                  className="btn-ghost" style={{ fontSize: 'var(--text-xs)', padding: '6px 12px' }}
                   disabled={fleshBusy} onClick={() => void fleshOut()}
                 >{fleshBusy ? 'Writing…' : 'Draft it for me'}</button>
                 {undoSnapshot && (
-                  <button className="btn-quiet" style={{ fontSize: 11 }} onClick={undoFleshOut}>undo</button>
+                  <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={undoFleshOut}>undo</button>
                 )}
               </div>
               {fleshBusy && <Spinner label="filling in the sheet" />}
@@ -462,17 +464,17 @@ export function Locations() {
               )}
               {episode && (
                 isHere(d.id) ? (
-                  <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }} onClick={() => goHere(null)}>
+                  <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }} onClick={() => goHere(null)}>
                     The story is here (unset)
                   </button>
                 ) : (
-                  <button className="btn-primary" style={{ alignSelf: 'flex-start', fontSize: 12, padding: '7px 14px' }} onClick={() => goHere(d.id)}>
+                  <button className="btn-primary" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)', padding: '7px 14px' }} onClick={() => goHere(d.id)}>
                     Go here
                   </button>
                 )
               )}
               <button
-                className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }}
+                className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }}
                 onClick={() => setConfirmRemove(true)}
               >remove from world</button>
               {confirmRemove && (
@@ -514,16 +516,16 @@ export function Locations() {
                   placeholder="Name"
                   aria-label="Place name"
                   className="serif"
-                  style={{ fontWeight: 300, fontSize: narrow ? 28 : 38, color: 'var(--ink-heading)', lineHeight: 1.08, background: 'transparent', border: 0, padding: 0, borderRadius: 0, width: '100%' }}
+                  style={{ fontWeight: 300, fontSize: narrow ? 'var(--text-2xl)' : 'var(--text-display)', color: 'var(--ink-heading)', lineHeight: 1.08, background: 'transparent', border: 0, padding: 0, borderRadius: 0, width: '100%' }}
                 />
-                <div style={{ ...monoSmall, fontSize: 11, marginTop: 6 }}>
+                <div style={{ ...monoSmall, fontSize: 'var(--text-xs)', marginTop: 6 }}>
                   {where ? `in ${where}` : 'top-level place'}
                 </div>
               </div>
 
               <Field label="What it is" note="first impression and what is here">
                 <textarea rows={4} value={d.summary} onChange={(e) => patch({ summary: e.target.value })}
-                  className="serif" style={{ fontSize: 15.5, lineHeight: 1.7 }} />
+                  className="serif" style={{ fontSize: 'var(--text-base)', lineHeight: 1.7 }} />
               </Field>
               <Field label="Feel" note="sight, sound, smell, texture — what the writer leans on">
                 <textarea rows={3} value={d.atmosphere} onChange={(e) => patch({ atmosphere: e.target.value })}
@@ -572,6 +574,6 @@ export function Locations() {
           </div>
         )}
       </div>
-    </div>
+    </ThemeScope>
   );
 }

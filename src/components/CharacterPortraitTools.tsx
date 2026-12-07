@@ -18,7 +18,7 @@ function aborted(e: unknown): boolean {
 type PortraitPatch = Partial<Pick<Character, 'portraits' | 'portrait' | 'figures' | 'portraitStyles'>>;
 
 const chipStyle = (on: boolean) => ({
-  fontSize: 11, padding: '6px 12px', minHeight: 36,
+  fontSize: 'var(--text-xs)', padding: '6px 12px', minHeight: 36,
   borderColor: on ? ACCENT : undefined,
   fontWeight: on ? 600 : 500
 });
@@ -155,8 +155,8 @@ export function CharacterPortraitTools({
               />
               {i === 0 && (
                 <span style={{
-                  position: 'absolute', left: 4, bottom: 4, fontFamily: "'IBM Plex Mono', monospace",
-                  fontSize: 8, letterSpacing: '0.04em', color: '#fff', background: 'rgba(0,0,0,0.55)',
+                  position: 'absolute', left: 4, bottom: 4, fontFamily: 'var(--font-ui)',
+                  fontSize: 'var(--text-xs)', letterSpacing: '0.04em', color: '#fff', background: 'rgba(0,0,0,0.55)',
                   padding: '1px 4px', borderRadius: 3, pointerEvents: 'none'
                 }}>main</span>
               )}
@@ -169,7 +169,7 @@ export function CharacterPortraitTools({
                 onClick={() => void onChange(portraitsPatch(gallery.filter((_, j) => j !== i)))}
                 style={{
                   position: 'absolute', top: -6, right: -6, width: 18, height: 18, padding: 0,
-                  borderRadius: '50%', fontSize: 10, lineHeight: '18px',
+                  borderRadius: '50%', fontSize: 'var(--text-xs)', lineHeight: '18px',
                   background: 'var(--page)', border: '1px solid var(--rule)'
                 }}
               >×</button>
@@ -218,13 +218,13 @@ export function CharacterPortraitTools({
         value={scene}
         onChange={(e) => setScene(e.target.value)}
         disabled={generating}
-        style={{ fontSize: 13 }}
+        style={{ fontSize: 'var(--text-sm)' }}
       />
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <button
           type="button"
           className="btn-ghost"
-          style={{ fontSize: 11, padding: '6px 12px', minHeight: 36 }}
+          style={{ fontSize: 'var(--text-xs)', padding: '6px 12px', minHeight: 36 }}
           disabled={busy || full}
           onClick={() => fileRef.current?.click()}
         >
@@ -233,19 +233,19 @@ export function CharacterPortraitTools({
         <button
           type="button"
           className="btn-ghost"
-          style={{ fontSize: 11, padding: '6px 12px', minHeight: 36 }}
+          style={{ fontSize: 'var(--text-xs)', padding: '6px 12px', minHeight: 36 }}
           disabled={(uploadBusy || targetFull) && !generating}
           onClick={() => void generate()}
         >
           {generateLabel}
         </button>
         {gallery.length > 0 && (
-          <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, opacity: 0.55 }}>
+          <span style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', opacity: 0.55 }}>
             {gallery.length}/{MAX_CHARACTER_PORTRAITS}
           </span>
         )}
       </div>
-      <div style={{ fontSize: 12, lineHeight: 1.45, color: 'var(--ink-muted)' }}>
+      <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.45, color: 'var(--ink-muted)' }}>
         {makesFigure
           ? 'Full-body and scene pictures keep the main photo’s face and the written appearance. They go in their own row and never replace the avatar.'
           : gallery.length > 0
@@ -255,7 +255,7 @@ export function CharacterPortraitTools({
 
       {figures.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 9.5, letterSpacing: '0.12em', textTransform: 'uppercase', opacity: 0.7 }}>
+          <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', letterSpacing: '0.01em', opacity: 0.7 }}>
             Full body &amp; scenes · {figures.length}/{MAX_CHARACTER_PORTRAITS}
           </div>
           <div role="list" aria-label="Full body and scene pictures" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -280,7 +280,7 @@ export function CharacterPortraitTools({
                   onClick={() => void onChange({ figures: figures.filter((_, j) => j !== i) })}
                   style={{
                     position: 'absolute', top: -6, right: -6, width: 18, height: 18, padding: 0,
-                    borderRadius: '50%', fontSize: 10, lineHeight: '18px',
+                    borderRadius: '50%', fontSize: 'var(--text-xs)', lineHeight: '18px',
                     background: 'var(--page)', border: '1px solid var(--rule)'
                   }}
                 >×</button>

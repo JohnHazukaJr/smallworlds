@@ -74,6 +74,8 @@ const ACCENT: Record<string, string> = {
   '--color-on-accent': 'var(--w-on-accent)',
   '--color-focus': 'var(--w-accent)',
   '--font-display': 'var(--w-font-display)',
+  // Prose fields (who someone is, what a place feels like) are written in the world's own face.
+  '--font-read': 'var(--w-font-read)',
   '--accent': 'var(--w-accent)',
   '--accent-strong': 'var(--w-accent)',
   '--accent-ink': 'var(--w-on-accent)',

@@ -122,8 +122,8 @@ export function Profile() {
       <div style={{ display: 'flex', gap: 22, alignItems: 'flex-start', flexWrap: 'wrap', marginBottom: 34 }}>
         <div style={avatarStyle(60, 84, 'var(--rule)')} />
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 9 }}>
-          <div className="serif" style={{ fontWeight: 300, fontSize: compact ? 26 : phone ? 28 : 36, lineHeight: 1.1, color: 'var(--ink-heading)' }}>Profile</div>
-          <div style={{ fontSize: 13.5, lineHeight: 1.65, color: 'var(--ink-muted)', maxWidth: '58ch' }}>
+          <div className="serif" style={{ fontWeight: 300, fontSize: compact ? 'var(--text-2xl)' : phone ? 'var(--text-2xl)' : 'var(--text-display)', lineHeight: 1.1, color: 'var(--ink-heading)' }}>Profile</div>
+          <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.65, color: 'var(--ink-muted)', maxWidth: '58ch' }}>
             Worlds live in this browser first. Back up the whole device (stories + settings + encrypted keys), or sign in
             to sync across machines. AI keys never leave your device unencrypted.
           </div>
@@ -139,11 +139,11 @@ export function Profile() {
 
       {storageWarn && (
         <div className="craft-row" style={{
-          padding: '14px 16px', marginBottom: 22, borderColor: 'oklch(0.32 0.12 25 / 0.35)',
+          padding: '14px 16px', marginBottom: 22, borderColor: 'var(--color-line-strong)',
           display: 'flex', flexDirection: 'column', gap: 8
         }}>
-          <Mono style={{ fontSize: 9, color: 'var(--accent)' }}>storage pressure</Mono>
-          <div style={{ fontSize: 13, lineHeight: 1.55, color: 'var(--paper)' }}>
+          <Mono style={{ fontSize: 'var(--text-xs)', color: 'var(--accent)' }}>storage pressure</Mono>
+          <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.55, color: 'var(--paper)' }}>
             This browser is running low on space{storage ? ` (${storage.label})` : ''}. Export a device backup now —
             if storage fills up, worlds or keys can fail to save.
           </div>
@@ -164,16 +164,16 @@ export function Profile() {
           ['storage', storage ? `${storage.label}${persisted === true ? ' · kept' : persisted === false ? ' · may be cleared by the browser' : ''}` : '—']
         ].map(([k, v]) => (
           <div key={k} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <div className="serif" style={{ fontSize: 24, color: 'var(--ink-heading)' }}>{v}</div>
-            <Mono style={{ fontSize: 9 }}>{k}</Mono>
+            <div className="serif" style={{ fontSize: 'var(--text-xl)', color: 'var(--ink-heading)' }}>{v}</div>
+            <Mono style={{ fontSize: 'var(--text-xs)' }}>{k}</Mono>
           </div>
         ))}
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 13, marginBottom: 34 }}>
         <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-          <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--ink-heading)' }}>Your worlds</div>
-          <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: 'var(--ink-muted)' }}>
+          <div style={{ fontSize: 'var(--text-base)', fontWeight: 600, color: 'var(--ink-heading)' }}>Your worlds</div>
+          <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
             sharing is a future feature — every world is private today
           </div>
         </div>
@@ -181,12 +181,12 @@ export function Profile() {
           <div key={w.id} className="craft-row" style={{ padding: '14px 16px', display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
             <div style={{ ...plateStyle(w.hue, 46), width: 46, borderRadius: 12, border: '1px solid var(--rule)', padding: 0 }} />
             <div style={{ flex: 1, minWidth: 180, display: 'flex', flexDirection: 'column', gap: 3 }}>
-              <div className="serif" style={{ fontSize: 17, color: 'var(--ink-heading)' }}>{w.title}</div>
-              <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: 'var(--ink-muted)' }}>{w.line.slice(0, 60)}</div>
+              <div className="serif" style={{ fontSize: 'var(--text-lg)', color: 'var(--ink-heading)' }}>{w.title}</div>
+              <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{w.line.slice(0, 60)}</div>
             </div>
             <div style={{ display: 'flex', gap: 6 }}>
               <button
-                className="btn-ghost" style={{ fontSize: 11, padding: '6px 12px' }}
+                className="btn-ghost" style={{ fontSize: 'var(--text-xs)', padding: '6px 12px' }}
                 onClick={async () => {
                   try {
                     download(await exportWorld(w.id), `${fileSlug(w.title)}.smallworlds.json`);
@@ -198,32 +198,32 @@ export function Profile() {
             </div>
           </div>
         ))}
-        {worlds.length === 0 && <div style={{ fontSize: 13, opacity: 0.5 }}>No worlds yet.</div>}
+        {worlds.length === 0 && <div style={{ fontSize: 'var(--text-sm)', opacity: 0.5 }}>No worlds yet.</div>}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: 15 }}>
         <div className="craft-row" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 13 }}>
-          <Mono style={{ fontSize: 9 }}>default for new worlds</Mono>
+          <Mono style={{ fontSize: 'var(--text-xs)' }}>default for new worlds</Mono>
           {(Object.entries(VIS) as Array<[Visibility, typeof VIS[Visibility]]>).map(([id, v]) => {
             const active = s.defaultVisibility === id;
             return (
               <button key={id} onClick={() => s.setDefaultVisibility(id)} style={{
                 textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 5,
                 border: '1px solid var(--rule)',
-                background: active ? 'oklch(0.32 0.12 25 / 0.08)' : 'transparent',
+                background: active ? 'var(--color-surface-2)' : 'transparent',
                 color: active ? 'var(--ink-heading)' : 'var(--ink-muted)',
                 borderRadius: 4, padding: '13px 15px', cursor: 'pointer',
-                boxShadow: active ? 'inset 0 -2px 0 oklch(0.32 0.12 25)' : 'none'
+                boxShadow: active ? 'inset 0 -2px 0 var(--color-accent)' : 'none'
               }}>
-                <div style={{ fontSize: 13.5, fontWeight: 600 }}>{v.label}</div>
-                <div style={{ fontSize: 12, lineHeight: 1.5, opacity: 0.68 }}>{v.line}</div>
+                <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{v.label}</div>
+                <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, opacity: 0.68 }}>{v.line}</div>
               </button>
             );
           })}
         </div>
 
         <div className="craft-row" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <Mono style={{ fontSize: 9 }}>your data</Mono>
+          <Mono style={{ fontSize: 'var(--text-xs)' }}>your data</Mono>
           {[
             ['All stories & cast', 'IndexedDB, this device'],
             ['API keys', vaultEnabled ? 'Encrypted with your passphrase' : 'Stored on this device. Add a passphrase in Settings to encrypt them.'],
@@ -231,8 +231,8 @@ export function Profile() {
             ['Cloud sync', isCloudConfigured() ? 'optional — sign in above' : 'configure VITE_SUPABASE_* to enable']
           ].map(([label, value]) => (
             <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 12, justifyContent: 'space-between' }}>
-              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>{label}</div>
-              <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 11, color: 'var(--ink-heading)', textAlign: 'right' }}>{value}</div>
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{label}</div>
+              <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-heading)', textAlign: 'right' }}>{value}</div>
             </div>
           ))}
           <div style={{ borderTop: '1px solid var(--rule)', paddingTop: 14, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -247,7 +247,7 @@ export function Profile() {
               onChange={(e) => { const f = e.target.files?.[0]; if (f) void onRestoreFile(f); e.target.value = ''; }}
             />
           </div>
-          <div style={{ fontSize: 11.5, lineHeight: 1.5, color: 'var(--ink-muted)' }}>
+          <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>
             Device backup includes worlds, settings, and the encrypted key vault. Prefer a passphrase whenever keys are present.
           </div>
           <LegalLinks />
@@ -315,11 +315,11 @@ function AccountSection({
   if (!auth.configured) {
     return (
       <div className="craft-row" style={{ padding: 20, marginBottom: 28, display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <Mono style={{ fontSize: 9 }}>account · cloud sync</Mono>
-        <div style={{ fontSize: 13.5, lineHeight: 1.6, color: 'var(--ink-muted)' }}>
-          Cloud sync is off. Copy <code style={{ fontFamily: 'IBM Plex Mono, monospace', fontSize: 11 }}>.env.example</code> to
-          <code style={{ fontFamily: 'IBM Plex Mono, monospace', fontSize: 11 }}> .env.local</code>, add your Supabase URL and anon key,
-          run every file in <code style={{ fontFamily: 'IBM Plex Mono, monospace', fontSize: 11 }}>supabase/migrations/</code> in order,
+        <Mono style={{ fontSize: 'var(--text-xs)' }}>account · cloud sync</Mono>
+        <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.6, color: 'var(--ink-muted)' }}>
+          Cloud sync is off. Copy <code style={{ fontFamily: 'IBM Plex Mono, monospace', fontSize: 'var(--text-xs)' }}>.env.example</code> to
+          <code style={{ fontFamily: 'IBM Plex Mono, monospace', fontSize: 'var(--text-xs)' }}> .env.local</code>, add your Supabase URL and anon key,
+          run every file in <code style={{ fontFamily: 'IBM Plex Mono, monospace', fontSize: 'var(--text-xs)' }}>supabase/migrations/</code> in order,
           then restart the dev server. Phone SMS needs Twilio (paid); email and Google are free-tier friendly; TOTP MFA is optional.
         </div>
       </div>
@@ -343,8 +343,8 @@ function AccountSection({
   if (!auth.user) {
     return (
       <div className="craft-row" style={{ padding: 20, marginBottom: 28, display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <Mono style={{ fontSize: 9 }}>sign in · equal options</Mono>
-        <div style={{ fontSize: 13, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+        <Mono style={{ fontSize: 'var(--text-xs)' }}>sign in · equal options</Mono>
+        <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
           Phone, email, or Google — pick whichever you prefer. None is required to play locally.
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -352,7 +352,7 @@ function AccountSection({
             <button
               key={t}
               className={tab === t ? 'btn-primary' : 'btn-ghost'}
-              style={{ fontSize: 11, padding: '6px 12px', textTransform: 'capitalize' }}
+              style={{ fontSize: 'var(--text-xs)', padding: '6px 12px', textTransform: 'capitalize' }}
               onClick={() => setTab(t)}
             >{t}</button>
           ))}
@@ -397,7 +397,7 @@ function AccountSection({
                 </button>
               </>
             )}
-            <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>SMS is billed via Twilio on your Supabase project.</div>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>SMS is billed via Twilio on your Supabase project.</div>
           </div>
         )}
 
@@ -413,8 +413,8 @@ function AccountSection({
   if (auth.mfaRequired) {
     return (
       <div className="craft-row" style={{ padding: 20, marginBottom: 28, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <Mono style={{ fontSize: 9 }}>two-step sign-in</Mono>
-        <div style={{ fontSize: 13.5, lineHeight: 1.6, color: 'var(--paper)' }}>
+        <Mono style={{ fontSize: 'var(--text-xs)' }}>two-step sign-in</Mono>
+        <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.6, color: 'var(--paper)' }}>
           This account uses an authenticator app. Enter its current code to finish signing in. Sync stays paused until you do.
         </div>
         <input autoComplete="one-time-code" inputMode="numeric" placeholder="6-digit code" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} />
@@ -436,13 +436,13 @@ function AccountSection({
   return (
     <div className="craft-row" style={{ padding: 20, marginBottom: 28, display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-        <Mono style={{ fontSize: 9 }}>signed in</Mono>
-        <button className="btn-quiet" style={{ fontSize: 11 }} disabled={busy} onClick={() => void run(() => auth.signOut())}>Sign out</button>
+        <Mono style={{ fontSize: 'var(--text-xs)' }}>signed in</Mono>
+        <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} disabled={busy} onClick={() => void run(() => auth.signOut())}>Sign out</button>
       </div>
-      <div style={{ fontSize: 13.5, color: 'var(--paper)' }}>
+      <div style={{ fontSize: 'var(--text-sm)', color: 'var(--paper)' }}>
         {auth.user.email || auth.user.phone || auth.user.id.slice(0, 8)}
       </div>
-      <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: 'var(--ink-muted)' }}>
+      <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
         last synced · {last}
         {sync.lastResult ? ` · ${sync.lastResult}` : ''}
       </div>
@@ -465,8 +465,8 @@ function AccountSection({
       <BillingPanel userId={auth.user.id} onError={onError} />
 
       <div style={{ borderTop: '1px solid var(--rule)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <Mono style={{ fontSize: 9 }}>encrypted API keys (E2E)</Mono>
-        <div style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--ink-muted)' }}>
+        <Mono style={{ fontSize: 'var(--text-xs)' }}>encrypted API keys (E2E)</Mono>
+        <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>
           Separate from your account password. Encrypts provider keys so the server only stores ciphertext.
         </div>
         <input
@@ -489,14 +489,14 @@ function AccountSection({
       </div>
 
       <div style={{ borderTop: '1px solid var(--rule)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <Mono style={{ fontSize: 9 }}>optional TOTP MFA</Mono>
+        <Mono style={{ fontSize: 'var(--text-xs)' }}>optional TOTP MFA</Mono>
         {auth.factors.length > 0 ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
               {auth.factors.length} authenticator factor{auth.factors.length > 1 ? 's' : ''} enrolled.
             </div>
             {auth.factors.map((f) => (
-              <button key={f.id} className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }}
+              <button key={f.id} className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }}
                 onClick={() => void run(() => auth.unenrollFactor(f.id))}>
                 Remove {f.friendly_name || 'factor'}
               </button>
@@ -508,9 +508,9 @@ function AccountSection({
           })}>Enroll authenticator</button>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Scan with your authenticator, then enter a code.</div>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>Scan with your authenticator, then enter a code.</div>
             <img src={totp.qr} alt="TOTP QR" style={{ width: 160, height: 160, borderRadius: 8, background: '#fff' }} />
-            <Mono style={{ fontSize: 10 }}>{totp.secret}</Mono>
+            <Mono style={{ fontSize: 'var(--text-xs)' }}>{totp.secret}</Mono>
             <input placeholder="6-digit code" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} />
             <button className="btn-primary" disabled={busy || totpCode.length < 6} onClick={() => void run(async () => {
               await auth.challengeTotp(totp.factorId, totpCode);

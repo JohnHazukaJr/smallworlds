@@ -27,7 +27,7 @@ export function StoryWeightPicker({
           </Chip>
         ))}
       </div>
-      <div style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--ink-muted)' }}>
+      <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>
         Lead is often. Regular when the place fits. Occasional when the moment needs them. Background unless called on.
       </div>
     </Field>

@@ -1,3 +1,5 @@
+import { plateFill } from '../ui/theme';
+import { lookOf, ThemeScope } from '../ui/worldLook';
 import { WorldChangeBox } from '../components/WorldChangeBox';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
@@ -242,7 +244,7 @@ export function Cast() {
     return (
       <div className="fade-in" style={{ padding: phone ? '40px 20px' : '80px 60px', display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 560 }}>
         <Mono>no world open</Mono>
-        <div className="serif" style={{ fontWeight: 300, fontSize: 30, color: 'var(--ink-heading)' }}>Open a world to meet its inhabitants.</div>
+        <div className="serif" style={{ fontWeight: 300, fontSize: 'var(--text-2xl)', color: 'var(--ink-heading)' }}>Open a world to meet its inhabitants.</div>
         <div><button className="btn-primary" onClick={() => go('library')}>Go to Worlds</button></div>
       </div>
     );
@@ -251,7 +253,7 @@ export function Cast() {
   const d = draft;
 
   return (
-    <div className="fade-in" style={{
+    <ThemeScope look={lookOf(world)} mode="accent" className="fade-in" style={{
       display: 'grid', flex: 1, height: '100%', minHeight: 0, overflow: 'hidden',
       gridTemplateColumns: stacked ? 'minmax(0, 1fr)' : '264px minmax(0, 1fr)',
       gridTemplateRows: stacked ? 'auto minmax(0, 1fr)' : 'minmax(0, 1fr)'
@@ -279,11 +281,11 @@ export function Cast() {
               <span className="seed-mark" />
               Characters · {world.title}
             </div>
-            <button className="btn-ghost" style={{ padding: '5px 11px', fontSize: 11 }} onClick={() => setCreating(true)}>+ new</button>
+            <button className="btn-ghost" style={{ padding: '5px 11px', fontSize: 'var(--text-xs)' }} onClick={() => setCreating(true)}>+ new</button>
           </div>
         )}
         {narrow && (
-          <button className="btn-ghost" style={{ padding: '5px 11px', fontSize: 11, flexShrink: 0 }} onClick={() => setCreating(true)}>+ new</button>
+          <button className="btn-ghost" style={{ padding: '5px 11px', fontSize: 'var(--text-xs)', flexShrink: 0 }} onClick={() => setCreating(true)}>+ new</button>
         )}
         {cast.map((c) => {
           const active = selected?.id === c.id;
@@ -302,12 +304,12 @@ export function Cast() {
             }}>
                   <div style={characterAvatarStyle(c, stacked ? 28 : 34)} />
               <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 }}>
-                <div style={{ fontSize: stacked ? 12.5 : 13.5, fontWeight: 600, color: 'var(--ink-heading)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                <div style={{ fontSize: stacked ? 'var(--text-xs)' : 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {c.name || 'unnamed'}{c.selfTag ? ' · me' : ''}
                   {!c.isPlayer && characterImportance(c) !== 'regular' ? ` · ${characterImportance(c)}` : ''}
                 </div>
                 {!narrow && (
-                  <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {c.role || (c.isPlayer ? 'protagonist' : 'no role yet')}
                     {episode && !c.isPlayer ? (inScene ? ' · in this chapter' : ' · not here') : ''}
                   </div>
@@ -317,7 +319,7 @@ export function Cast() {
                 <button
                   type="button"
                   className="btn-quiet"
-                  style={{ fontSize: 10, padding: '2px 6px', flexShrink: 0 }}
+                  style={{ fontSize: 'var(--text-xs)', padding: '2px 6px', flexShrink: 0 }}
                   onClick={(e) => {
                     e.stopPropagation();
                     void safeWrite(
@@ -340,10 +342,10 @@ export function Cast() {
         {creating && (
           <div className="craft-row" style={{ padding: 20, marginBottom: 28, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink-heading)' }}>New character</div>
+              <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>New character</div>
               <button className="btn-quiet" onClick={() => setCreating(false)}>cancel</button>
             </div>
-            <div style={{ fontSize: 12.5, lineHeight: 1.6, color: 'var(--ink-muted)' }}>
+            <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.6, color: 'var(--ink-muted)' }}>
               Describe them in a sentence and the AI drafts the rest, or start from a blank page.
             </div>
             <textarea
@@ -363,7 +365,7 @@ export function Cast() {
 
         {!d && !creating && (
           <div style={{ opacity: 0.6 }}>
-            <div className="serif" style={{ fontSize: 24, fontWeight: 300 }}>No cast yet.</div>
+            <div className="serif" style={{ fontSize: 'var(--text-xl)', fontWeight: 300 }}>No cast yet.</div>
             <button className="btn-primary" style={{ marginTop: 14 }} onClick={() => setCreating(true)}>Create the first character</button>
           </div>
         )}
@@ -382,18 +384,18 @@ export function Cast() {
                         display: 'flex', alignItems: 'flex-end', padding: 12, position: 'relative', overflow: 'hidden',
                         backgroundImage: primary
                           ? `url(${primary})`
-                          : `linear-gradient(155deg, oklch(0.9 0.04 ${d.hue}), #f7f3ea)`,
+                          : plateFill(d.hue),
                         backgroundSize: 'cover', backgroundPosition: 'center'
                       }}>
                       {gallery.length === 0 && (
-                        <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: 'var(--ink-muted)', background: 'transparent', padding: '5px 8px', borderRadius: 6 }}>
-                          no photo yet
+                        <span style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', background: 'transparent', padding: '5px 8px', borderRadius: 6 }}>
+                          No picture yet
                         </span>
                       )}
                       {d.selfTag && (
                         <span style={{
-                          position: 'absolute', top: 10, right: 10, fontFamily: "'IBM Plex Mono', monospace", fontSize: 9.5,
-                          letterSpacing: '0.06em', color: 'var(--accent-ink)', background: ACCENT, padding: '4px 8px', borderRadius: 4
+                          position: 'absolute', top: 10, right: 10, fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)',
+                          letterSpacing: '0.01em', color: 'var(--accent-ink)', background: ACCENT, padding: '4px 8px', borderRadius: 4
                         }}>this is me</span>
                       )}
                     </div>
@@ -410,7 +412,7 @@ export function Cast() {
                 );
               })()}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <Mono style={{ fontSize: 9 }}>color</Mono>
+                  <Mono style={{ fontSize: 'var(--text-xs)' }}>color</Mono>
                   <input
                     type="range" min={0} max={359} value={d.hue}
                     onChange={(e) => patch({ hue: Number(e.target.value) })}
@@ -420,11 +422,11 @@ export function Cast() {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                     <button
-                      className="btn-ghost" style={{ fontSize: 11, padding: '6px 12px' }}
+                      className="btn-ghost" style={{ fontSize: 'var(--text-xs)', padding: '6px 12px' }}
                       disabled={fleshBusy} onClick={() => void fleshOut()}
                     >{fleshBusy ? 'Writing…' : 'Draft it for me'}</button>
                     {undoSnapshot && (
-                      <button className="btn-quiet" style={{ fontSize: 11 }} onClick={undoFleshOut}>undo</button>
+                      <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={undoFleshOut}>undo</button>
                     )}
                   </div>
                   {fleshBusy && <Spinner label="Writing a first draft…" />}
@@ -442,13 +444,13 @@ export function Cast() {
                 )}
                 {!d.isPlayer && (
                   <button
-                    className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }}
+                    className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }}
                     onClick={() => void toggleSelfTag()}
                   >{d.selfTag ? 'This is me (undo)' : 'This is me'}</button>
                 )}
                 {!d.isPlayer && episode && (
                   <button
-                    className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }}
+                    className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }}
                     onClick={() => void safeWrite(
                       () => db.episodes.update(episode.id, {
                         castIds: nextSceneCastIds(episode.castIds, d.id, false),
@@ -460,7 +462,7 @@ export function Cast() {
                 )}
                 {!d.isPlayer && (
                   <button
-                    className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }}
+                    className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }}
                     onClick={() => setConfirmRemove(true)}
                   >remove from world</button>
                 )}
@@ -509,16 +511,16 @@ export function Cast() {
 
               <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 20 }}>
                 <div>
-                  <Mono style={{ letterSpacing: '0.16em', marginBottom: 8 }}>{d.isPlayer ? 'the player' : 'character'}</Mono>
+                  <Mono style={{ letterSpacing: '0.01em', marginBottom: 8 }}>{d.isPlayer ? 'the player' : 'character'}</Mono>
                   <input
                     value={d.name} onChange={(e) => patch({ name: e.target.value })} placeholder="Name"
                     className="serif"
-                    style={{ fontWeight: 300, fontSize: narrow ? 28 : 38, color: 'var(--ink-heading)', lineHeight: 1.08, background: 'transparent', border: 0, padding: 0, borderRadius: 0 }}
+                    style={{ fontWeight: 300, fontSize: narrow ? 'var(--text-2xl)' : 'var(--text-display)', color: 'var(--ink-heading)', lineHeight: 1.08, background: 'transparent', border: 0, padding: 0, borderRadius: 0 }}
                   />
                   <input
                     value={d.role} onChange={(e) => patch({ role: e.target.value })}
                     placeholder="role · relation to the protagonist"
-                    style={{ fontSize: 13.5, color: 'var(--paper)', marginTop: 8, background: 'transparent', border: 0, padding: 0, borderRadius: 0 }}
+                    style={{ fontSize: 'var(--text-sm)', color: 'var(--paper)', marginTop: 8, background: 'transparent', border: 0, padding: 0, borderRadius: 0 }}
                   />
                   {!d.isPlayer && (
                     <div style={{ marginTop: 14 }}>
@@ -535,15 +537,15 @@ export function Cast() {
                     ['wearing now', d.state.wearing ?? '', (v: string) => patch({ state: { ...d.state, wearing: v } })]
                   ] as Array<[string, string, (v: string) => void]>).map(([k, v, set]) => (
                     <div key={k} className="craft-row" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      <Mono style={{ fontSize: 9, letterSpacing: '0.12em' }}>{k}</Mono>
+                      <Mono style={{ fontSize: 'var(--text-xs)', letterSpacing: '0.01em' }}>{k}</Mono>
                       <input
                         value={v} onChange={(e) => set(e.target.value)} placeholder="—"
-                        style={{ fontSize: 13, background: 'transparent', border: 0, padding: 0, borderRadius: 0, color: 'var(--ink-heading)' }}
+                        style={{ fontSize: 'var(--text-sm)', background: 'transparent', border: 0, padding: 0, borderRadius: 0, color: 'var(--ink-heading)' }}
                       />
                     </div>
                   ))}
                 </div>
-                <div style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--ink-muted)' }}>
+                <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>
                   Live state updates lightly mid-episode and fully at wrap. Voice, anchors, and psyche stay who they are.
                 </div>
               </div>
@@ -555,7 +557,7 @@ export function Cast() {
                   border: 0, background: 'transparent',
                   color: tab === id ? 'var(--ink-heading)' : 'var(--ink-muted)',
                   borderBottom: `2px solid ${tab === id ? ACCENT : 'transparent'}`,
-                  padding: '10px 14px', fontSize: 13, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap'
+                  padding: '10px 14px', fontSize: 'var(--text-sm)', fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap'
                 }}>{label}</button>
               ))}
             </div>
@@ -565,7 +567,7 @@ export function Cast() {
                 <>
                   <Field label="Who they are" note="prose, not bullet points — this is the core of the sheet">
                     <textarea rows={4} value={d.summary} onChange={(e) => patch({ summary: e.target.value })}
-                      className="serif" style={{ fontSize: 15.5, lineHeight: 1.7 }} />
+                      className="serif" style={{ fontSize: 'var(--text-base)', lineHeight: 1.7 }} />
                   </Field>
                   <Field label="Age / read"><input value={d.age} onChange={(e) => patch({ age: e.target.value })} placeholder="Late thirties. Tired in a competent way." /></Field>
                   <Field label="Pronouns" note="how the story refers to them. Leave blank and nobody will guess.">
@@ -650,8 +652,8 @@ export function Cast() {
                     <textarea rows={3} value={d.secrets} onChange={(e) => patch({ secrets: e.target.value })} />
                   </Field>
                   <div className="craft-row" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-heading)' }}>Must not know yet</div>
-                    <div style={{ fontSize: 12.5, lineHeight: 1.6, color: 'var(--ink-muted)' }}>
+                    <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>Must not know yet</div>
+                    <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.6, color: 'var(--ink-muted)' }}>
                       Plot knowledge this character is walled off from. The narrator will never let them learn,
                       reference, or act on any of it until you remove it from this box.
                     </div>
@@ -694,12 +696,12 @@ export function Cast() {
                 <div className="craft-row" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                     <div style={{ width: 6, height: 6, borderRadius: '50%', background: ACCENT }} />
-                    <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-heading)' }}>Behaviour anchors</div>
-                    <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: 'var(--ink-muted)', marginLeft: 'auto' }}>
+                    <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>Behaviour anchors</div>
+                    <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginLeft: 'auto' }}>
                       what keeps them human
                     </div>
                   </div>
-                  <div style={{ fontSize: 13, lineHeight: 1.65, color: 'var(--ink-muted)' }}>
+                  <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.65, color: 'var(--ink-muted)' }}>
                     Hard rules, rendered as a non-negotiable block when this character is in the chapter.
                     One per line.
                   </div>
@@ -714,8 +716,8 @@ export function Cast() {
                   />
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {d.anchors.filter((a) => a.trim()).map((a, i) => (
-                      <div key={i} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 13, lineHeight: 1.5, color: 'var(--ink-heading)' }}>
-                        <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: ACCENT, paddingTop: 3 }}>
+                      <div key={i} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 'var(--text-sm)', lineHeight: 1.5, color: 'var(--ink-heading)' }}>
+                        <span style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: ACCENT, paddingTop: 3 }}>
                           {String(i + 1).padStart(2, '0')}
                         </span>
                         <span>{a}</span>
@@ -742,7 +744,7 @@ export function Cast() {
           </>
         )}
       </div>
-    </div>
+    </ThemeScope>
   );
 }
 
@@ -862,7 +864,7 @@ function RelationsEditor({
       display: 'flex', flexDirection: 'column', gap: 16,
       paddingBottom: narrow ? 24 : 0
     }}>
-      <div style={{ fontSize: 12.5, lineHeight: 1.6, color: 'var(--ink-muted)' }}>
+      <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.6, color: 'var(--ink-muted)' }}>
         Outbound links from <strong style={{ color: 'var(--paper)', fontWeight: 600 }}>{character.name || 'this character'}</strong>.
         Map shows the web; dashed edges are inbound-only. The cast card named “you” is the story protagonist — not you the author.
       </div>
@@ -891,7 +893,7 @@ function RelationsEditor({
         </div>
         <button
           className="btn-ghost"
-          style={{ width: narrow ? '100%' : undefined, alignSelf: narrow ? 'stretch' : 'flex-start', fontSize: 12, minHeight: 44 }}
+          style={{ width: narrow ? '100%' : undefined, alignSelf: narrow ? 'stretch' : 'flex-start', fontSize: 'var(--text-xs)', minHeight: 44 }}
           disabled={fleshBusy || others.length === 0}
           onClick={() => void onFleshOut()}
         >
@@ -901,12 +903,12 @@ function RelationsEditor({
 
       {notice && (
         <div style={{
-          fontSize: 12.5, color: 'var(--paper)',
+          fontSize: 'var(--text-xs)', color: 'var(--paper)',
           border: `1px solid ${ACCENT_RGBA.a35}`, borderRadius: 6, padding: '10px 12px',
           background: ACCENT_RGBA.a08, display: 'flex', gap: 10
         }}>
           <span style={{ flex: 1 }}>{notice}</span>
-          <button className="btn-quiet" style={{ fontSize: 12, minHeight: 40 }} onClick={() => setNotice('')}>×</button>
+          <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', minHeight: 40 }} onClick={() => setNotice('')}>×</button>
         </div>
       )}
 
@@ -928,12 +930,12 @@ function RelationsEditor({
       )}
 
       {others.length === 0 && (
-        <div style={{ fontSize: 12.5, opacity: 0.5 }}>Add another cast member to map relationships.</div>
+        <div style={{ fontSize: 'var(--text-xs)', opacity: 0.5 }}>Add another cast member to map relationships.</div>
       )}
 
       {showEditor && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <Mono style={{ fontSize: 9 }}>outbound from {character.name || 'subject'}</Mono>
+          <Mono style={{ fontSize: 'var(--text-xs)' }}>outbound from {character.name || 'subject'}</Mono>
           {character.relationships.map((r) => {
             const target = cast.find((c) => c.id === r.targetId);
             const kindIsPreset = KIND_PRESETS.includes(r.kind as typeof KIND_PRESETS[number]);
@@ -974,7 +976,7 @@ function RelationsEditor({
                   </select>
                   <button
                     className="btn-quiet"
-                    style={{ marginLeft: narrow ? 0 : 'auto', fontSize: 12, minHeight: 44 }}
+                    style={{ marginLeft: narrow ? 0 : 'auto', fontSize: 'var(--text-xs)', minHeight: 44 }}
                     onClick={() => setRels(removeLink(character.relationships, r.targetId))}
                   >remove</button>
                 </div>
@@ -1011,7 +1013,7 @@ function RelationsEditor({
                   <>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       <Toggle on={!!r.track} label="Track this bond" onClick={() => toggleTrack(r)} />
-                      <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Track this bond</span>
+                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>Track this bond</span>
                     </div>
                     {r.track && (
                       <BondTrackBlock
@@ -1025,19 +1027,19 @@ function RelationsEditor({
                 )}
                 {target && (
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <button className="btn-quiet" style={{ fontSize: 12, minHeight: 44 }} onClick={() => onSelectCharacter(target.id)}>
+                    <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', minHeight: 44 }} onClick={() => onSelectCharacter(target.id)}>
                       Open {target.name || 'them'}
                     </button>
                     {!hasLink(target.relationships, character.id) ? (
                       <button
                         className="btn-quiet"
-                        style={{ fontSize: 12, minHeight: 44 }}
+                        style={{ fontSize: 'var(--text-xs)', minHeight: 44 }}
                         onClick={() => void addReverseOnThem(target, r)}
                       >
                         Add reverse on them
                       </button>
                     ) : (
-                      <span style={{ fontSize: 11, opacity: 0.45, alignSelf: 'center' }}>they link back</span>
+                      <span style={{ fontSize: 'var(--text-xs)', opacity: 0.45, alignSelf: 'center' }}>they link back</span>
                     )}
                   </div>
                 )}
@@ -1047,37 +1049,37 @@ function RelationsEditor({
           {available.length > 0 ? (
             <div><Chip onClick={add}>+ add relationship</Chip></div>
           ) : character.relationships.length > 0 ? (
-            <div style={{ fontSize: 12, opacity: 0.45 }}>Linked to everyone in the cast.</div>
+            <div style={{ fontSize: 'var(--text-xs)', opacity: 0.45 }}>Linked to everyone in the cast.</div>
           ) : null}
         </div>
       )}
 
       {!narrow && mode === 'web' && character.relationships.length > 0 && (
-        <button className="btn-quiet" style={{ fontSize: 12, alignSelf: 'flex-start' }} onClick={() => setMode('list')}>
+        <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', alignSelf: 'flex-start' }} onClick={() => setMode('list')}>
           Edit outbound list
         </button>
       )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <Mono style={{ fontSize: 9 }}>linked from · inbound</Mono>
+        <Mono style={{ fontSize: 'var(--text-xs)' }}>linked from · inbound</Mono>
         {inbound.length === 0 && (
-          <div style={{ fontSize: 12.5, opacity: 0.45 }}>No one links here yet.</div>
+          <div style={{ fontSize: 'var(--text-xs)', opacity: 0.45 }}>No one links here yet.</div>
         )}
         {inbound.map(({ from, rel }) => (
           <div key={from.id} className="craft-row" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: 13, color: 'var(--ink-heading)' }}>
+            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-heading)' }}>
               <strong>{from.name || 'unnamed'}</strong>
               <span style={{ opacity: 0.55 }}> · {rel.kind}</span>
             </div>
             {rel.note && (
-              <div style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--ink-muted)' }}>{rel.note}</div>
+              <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>{rel.note}</div>
             )}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button className="btn-quiet" style={{ fontSize: 12, minHeight: 44 }} onClick={() => onSelectCharacter(from.id)}>
+              <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', minHeight: 44 }} onClick={() => onSelectCharacter(from.id)}>
                 Open
               </button>
               {!hasLink(character.relationships, from.id) && (
-                <button className="btn-quiet" style={{ fontSize: 12, minHeight: 44 }} onClick={() => addReverseHere(from, rel)}>
+                <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', minHeight: 44 }} onClick={() => addReverseHere(from, rel)}>
                   Add reverse here
                 </button>
               )}

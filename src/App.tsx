@@ -10,6 +10,7 @@ import { useVault } from './security/vault';
 import { hasStoragePressure, STORAGE_PRESSURE_EVENT } from './storage/quota';
 import { useApp } from './store/app';
 import { Mono, phoneChrome, tabBarInset, useViewport } from './ui/bits';
+import { RAIL_WIDTH } from './ui/viewport';
 import { ConfirmHost, ToastHost } from './ui/kit';
 
 /** Every kit component in light and dark, at #kit. Development builds only. */
@@ -153,7 +154,7 @@ export default function App() {
         position: 'relative', zIndex: 1, flex: 1, minHeight: 0,
         display: phone || readMode ? 'flex' : 'grid',
         flexDirection: phone || readMode ? 'column' : undefined,
-        gridTemplateColumns: phone || readMode ? undefined : '226px minmax(0, 1fr)',
+        gridTemplateColumns: phone || readMode ? undefined : `${RAIL_WIDTH}px minmax(0, 1fr)`,
         paddingBottom: tabsVisible ? tabBarInset(true) : 0
       }}>
         {!phone && !readMode && <Rail />}

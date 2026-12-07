@@ -105,8 +105,7 @@ export function AppearanceFields({
               <label
                 htmlFor={`look-${section.key}`}
                 style={{
-                  fontFamily: "'IBM Plex Mono', monospace", fontSize: 9.5, letterSpacing: '0.12em',
-                  textTransform: 'uppercase', color: 'var(--ink-muted)'
+                  fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', letterSpacing: '0.01em', color: 'var(--ink-muted)'
                 }}
               >
                 {section.label}{section.adultOnly ? ' · 18+' : ''}
@@ -128,7 +127,7 @@ export function AppearanceFields({
                 }}
               />
               {locked && (
-                <div className="label" style={{ fontSize: 11 }}>
+                <div className="label" style={{ fontSize: 'var(--text-xs)' }}>
                   Not used while this character reads as under 18. Set an age of 18 or over to use it.
                 </div>
               )}

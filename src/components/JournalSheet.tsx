@@ -17,7 +17,7 @@ const KIND_LABEL: Record<CurrentKind, string> = {
 function Section({ title, empty, children }: { title: string; empty?: string; children?: ReactNode }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <Mono style={{ fontSize: 9.5, letterSpacing: '0.14em', textTransform: 'uppercase' }}>{title}</Mono>
+      <Mono style={{ fontSize: 'var(--text-xs)', letterSpacing: '0.01em', }}>{title}</Mono>
       {children ?? <div className="label">{empty}</div>}
     </div>
   );
@@ -30,7 +30,7 @@ function Row({ text, meta, actions, faded }: { text: string; meta?: string; acti
       borderTop: '1px solid var(--rule)', paddingTop: 8, opacity: faded ? 0.6 : 1
     }}>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div className="serif" style={{ fontSize: 15, lineHeight: 1.5, color: 'var(--ink-heading)' }}>{text}</div>
+        <div className="serif" style={{ fontSize: 'var(--text-base)', lineHeight: 1.5, color: 'var(--ink-heading)' }}>{text}</div>
         {meta && <div className="label" style={{ marginTop: 2 }}>{meta}</div>}
       </div>
       {actions && <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>{actions}</div>}
@@ -104,13 +104,13 @@ export function JournalSheet({
   const patchThread = (thread: OpenThread, patch: Partial<OpenThread>) =>
     void safeWrite(() => db.threads.update(thread.id, { ...patch, updatedAt: Date.now() }), setSaveError);
 
-  const small = { fontSize: 11, padding: '4px 8px', minHeight: 30 } as const;
+  const small = { fontSize: 'var(--text-xs)', padding: '4px 8px', minHeight: 30 } as const;
 
   return (
     <Sheet open={open} onClose={onClose} narrow={narrow} width={480}
       footer={<button className="btn-primary" style={{ width: '100%', minHeight: 44 }} onClick={onClose}>Done</button>}
     >
-      <div className="serif" style={{ fontWeight: 300, fontSize: 24, color: 'var(--ink-heading)' }}>Journal</div>
+      <div className="serif" style={{ fontWeight: 300, fontSize: 'var(--text-xl)', color: 'var(--ink-heading)' }}>Journal</div>
       {saveError && <div className="label" style={{ color: 'var(--danger, inherit)' }}>{saveError}</div>}
 
       <Section title={`Open threads · ${openThreads.length}`} empty="Nothing unresolved yet.">
@@ -135,7 +135,7 @@ export function JournalSheet({
           />
         )) : undefined}
         {resolved.length > 0 && (
-          <button type="button" className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }}
+          <button type="button" className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }}
             onClick={() => setShowResolved((v) => !v)}>
             {showResolved ? 'Hide' : 'Show'} resolved ({resolved.length})
           </button>

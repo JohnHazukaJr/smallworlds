@@ -105,9 +105,9 @@ export function PlaceSettingFields({
       </Field>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-heading)' }}>Belongs to</div>
+        <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>Belongs to</div>
         {named.length === 0 ? (
-          <div style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--ink-muted)' }}>
+          <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>
             Add people on Cast first. Whoever you tap here lives or works here.
           </div>
         ) : (
@@ -124,14 +124,14 @@ export function PlaceSettingFields({
           </div>
         )}
         {ambiguous && (
-          <div style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--ink-muted)' }}>{ambiguous}</div>
+          <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>{ambiguous}</div>
         )}
       </div>
 
       {onNearIds && others.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-heading)' }}>
-            Nearby <span style={{ fontWeight: 400, color: 'var(--ink-muted)', fontSize: 12 }}>· a short walk or ride away</span>
+          <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>
+            Nearby <span style={{ fontWeight: 400, color: 'var(--ink-muted)', fontSize: 'var(--text-xs)' }}>· a short walk or ride away</span>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {others.map((p) => {
@@ -164,12 +164,12 @@ export function PlaceRulesEditor({ rules, onRules }: { rules: string[]; onRules:
             placeholder="e.g. The causeway floods at high tide — no crossing after the bell."
             style={{ flex: 1, minWidth: 0 }}
           />
-          <button type="button" className="btn-quiet" style={{ fontSize: 11 }} onClick={() => onRules(rows.filter((_, i) => i !== index))}>
+          <button type="button" className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={() => onRules(rows.filter((_, i) => i !== index))}>
             remove
           </button>
         </div>
       ))}
-      <button type="button" className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }} onClick={() => onRules([...rows, ''])}>
+      <button type="button" className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }} onClick={() => onRules([...rows, ''])}>
         + add a rule
       </button>
     </div>

@@ -81,7 +81,7 @@ export function GameRulesSection({
           label="Game rules"
           onClick={() => patchRules({ enabled: !rules.enabled, stats })}
         />
-        <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
           {rules.enabled
             ? 'Game rules on — risky moves are settled by hidden dice before the story answers'
             : 'Game rules off — the story decides every outcome'}
@@ -129,7 +129,7 @@ export function GameRulesSection({
                   <button
                     type="button"
                     className="btn-quiet"
-                    style={{ fontSize: 12, minHeight: 36 }}
+                    style={{ fontSize: 'var(--text-xs)', minHeight: 36 }}
                     aria-label={`Remove ${stat.name}`}
                     disabled={stats.length <= 1}
                     onClick={() => removeStat(index)}
@@ -137,7 +137,7 @@ export function GameRulesSection({
                 </div>
               ))}
               {stats.length < STAT_CAP && (
-                <button type="button" className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }} onClick={addStat}>
+                <button type="button" className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }} onClick={addStat}>
                   + add a stat
                 </button>
               )}
@@ -153,7 +153,7 @@ export function GameRulesSection({
                 {items.length === 0 && <div className="label">Nothing yet.</div>}
                 {items.map((item) => (
                   <div key={item.id} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <div style={{ flex: 1, fontSize: 13, color: 'var(--ink-heading)' }}>
+                    <div style={{ flex: 1, fontSize: 'var(--text-sm)', color: 'var(--ink-heading)' }}>
                       {item.name}
                       {item.note && <span style={{ color: 'var(--ink-muted)' }}> — {item.note}</span>}
                     </div>
@@ -172,7 +172,7 @@ export function GameRulesSection({
                     <button
                       type="button"
                       className="btn-quiet"
-                      style={{ fontSize: 12, minHeight: 36 }}
+                      style={{ fontSize: 'var(--text-xs)', minHeight: 36 }}
                       aria-label={`Remove ${item.name}`}
                       onClick={() => setItems(items.filter((row) => row.id !== item.id))}
                     >×</button>
@@ -188,7 +188,7 @@ export function GameRulesSection({
                       onKeyDown={(e) => { if (e.key === 'Enter') addItem(); }}
                       style={{ flex: 1 }}
                     />
-                    <button type="button" className="btn-quiet" style={{ fontSize: 12, minHeight: 36 }} onClick={addItem}>
+                    <button type="button" className="btn-quiet" style={{ fontSize: 'var(--text-xs)', minHeight: 36 }} onClick={addItem}>
                       add
                     </button>
                   </div>

@@ -4,7 +4,7 @@ import {
 } from 'react';
 import {
   dragProgress, flickSettles, heldOpenPiece, leafAngle, leafEdge, leafMotion, leafShadow,
-  packPages, pageHolding, pageTurnPending, readingEnd, rememberOpenPiece, replyTurn, sliceToFit
+  packPages, pageAfterRelayout, pageHolding, pageTurnPending, readingEnd, rememberOpenPiece, replyTurn, sliceToFit
 } from './bookPage';
 
 export type BookPiece = {
@@ -161,6 +161,8 @@ export function BookStage({
       return;
     }
     setScrollFlow(false);
+    // The passage open on the old layout, to find again on the new one.
+    const heldKey = openPieceKey();
     host.style.width = `${width}px`;
     probe.style.width = `${width}px`;
     probe.style.fontSize = `${fontPx}px`;
@@ -303,6 +305,23 @@ export function BookStage({
       follow.current = land === end;
       if (pageRef.current !== land) {
         pendingPage.current = null;
+        setLeaf(null);
+        setPage(land);
+      }
+      return;
+    }
+
+    // Not a reply: the story arrived, the sheet resized, or the screen turned. Without this the
+    // page number held while what was on it moved, and a story that loaded after the first
+    // layout opened on page one.
+    if (!streaming && !dragRef.current && !pageTurnPending(pendingPage.current)) {
+      const land = pageAfterRelayout({
+        following: follow.current,
+        end,
+        heldPage: heldKey ? pageHolding(pages, heldKey) : -1,
+        current: pageRef.current
+      });
+      if (land != null) {
         setLeaf(null);
         setPage(land);
       }

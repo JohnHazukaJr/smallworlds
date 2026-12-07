@@ -31,23 +31,28 @@ a:hover { color: var(--color-accent); }
 body { font-family: var(--font-ui); -webkit-font-smoothing: antialiased; }
 
 button { font-family: var(--font-ui); }
-input, textarea, select {
+/* Fields are boxed, like the kit's: a hairline, a little radius, the surface behind them. */
+input:not([type='range']):not([type='checkbox']):not([type='radio']):not([type='file']), textarea, select {
   font-family: inherit;
-  color: var(--paper);
-  background: transparent;
-  border: 0;
-  border-bottom: 1px solid var(--rule);
-  border-radius: 0;
-  padding: 10px 2px;
-  font-size: 13px;
+  color: var(--color-fg);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-md);
+  padding: 8px 12px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
   outline: none;
   width: 100%;
+  transition: border-color var(--dur-1) ease;
+}
+input:not([type='range']):not([type='checkbox']):not([type='radio']):hover, textarea:hover, select:hover {
+  border-color: var(--color-fg-faint);
 }
 /* iOS Safari zooms the page on focus for any field under 16px. */
 @media (pointer: coarse) {
   input, textarea, select { font-size: 16px; }
 }
-input:focus, textarea:focus, select:focus { border-color: var(--accent); }
+input:focus, textarea:focus, select:focus { border-color: var(--color-accent); }
 button:focus-visible,
 .nav-btn:focus-visible,
 .tabbar button:focus-visible,
@@ -252,6 +257,21 @@ input[type="range"] { accent-color: var(--accent); }
   -webkit-backdrop-filter: none;
   box-shadow: none;
 }
+/* Short and wide (an open Fold or a phone on its side): the composer is a column beside the story. */
+.story-side {
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 36%, 400px);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-areas: "head head" "note side" "body side";
+}
+.story-side > .story-head { grid-area: head; }
+.story-side > .story-note { grid-area: note; }
+.story-side > .story-body { grid-area: body; }
+.story-side > .compose-air {
+  grid-area: side;
+  min-height: 0;
+  border-top: 0;
+  border-left: 1px solid var(--rule);
+}
 .compose-air textarea,
 .compose-air input {
   touch-action: manipulation;
@@ -262,6 +282,10 @@ input[type="range"] { accent-color: var(--accent); }
   border-radius: 0;
   padding: 0;
   box-shadow: none;
+}
+/* Rows in the composer's scrolling part keep their height and scroll; shrunk, they overlapped and hid. */
+.compose-scroll > * {
+  flex-shrink: 0;
 }
 .compose-air textarea:not(.line-edit):focus {
   border-color: transparent;
@@ -584,6 +608,7 @@ input[type="range"] { accent-color: var(--accent); }
 }
 
 /* Mobile bottom tab bar */
+:root { --tabbar-h: 58px; }
 .tabbar {
   position: fixed;
   left: 0; right: 0; bottom: 0;
@@ -633,6 +658,14 @@ input[type="range"] { accent-color: var(--accent); }
 .tabbar button:disabled {
   opacity: 0.35;
   cursor: default;
+}
+/* A phone on its side: every pixel of height counts. The tab labels sit beside their icons,
+   and the story header keeps to its title (chapter, place, and date head the page itself).
+   After the tab bar rules above, so it wins. */
+@media (max-height: 499px) {
+  :root { --tabbar-h: 44px; }
+  .tabbar button { min-height: 43px; flex-direction: row; gap: 6px; padding: 4px 2px; }
+  .story-head-sub { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

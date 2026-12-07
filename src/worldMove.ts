@@ -51,18 +51,35 @@ export function dueEventsLine(events: CalendarEvent[], today: number): string {
 }
 
 /** The instruction for a world turn. */
-export function worldMoveCue(input: { mover: Pick<Character, 'name'> & { goal?: string } | null; due?: string }): string {
+/**
+ * The instruction for a world turn. `short`: a little while passes and the move is modest,
+ * because the player has been steering. `long`: later the same day, and something comes due,
+ * because the scene was idling or an event is near.
+ */
+export function worldMoveCue(input: {
+  mover: Pick<Character, 'name'> & { goal?: string } | null;
+  due?: string;
+  scale?: 'short' | 'long';
+}): string {
   const due = input.due?.trim() ? ` If it fits, let this bear on it: ${input.due.trim()}.` : '';
+  const long = input.scale === 'long';
+  const time = long
+    ? 'Time moves on without waiting for the player: skip ahead to later the same day, and say plainly how much time has passed. '
+    : 'A little time passes, a few minutes or so, without waiting for the player. ';
+  const close = `End on something the player can answer.${due} Do not write the player's response.`;
   if (!input.mover) {
-    return 'Time moves without waiting for the player. Something in the world shifts on its own: news arrives, ' +
-      'a consequence of earlier events catches up, the weather or the crowd turns, a stranger appears at the edge. ' +
-      `Make it concrete, and end on something the player can answer.${due} Do not write the player's response.`;
+    return time + (long
+      ? 'Something in the world comes to a head on its own: an open thread comes due, a consequence of earlier events catches up, or news arrives that changes things. '
+      : 'Something small shifts on its own: the weather or the crowd turns, someone passes through, a sound or a detail draws attention. ') +
+      `Make it concrete. ${close}`;
   }
   const goal = input.mover.goal?.trim();
-  return `Time moves without waiting for the player. ${input.mover.name} acts on what they want` +
+  return time + `${input.mover.name} acts on what they want` +
     (goal ? ` (${goal})` : '') +
-    ': a concrete move that changes the situation here, not small talk and not a recap. ' +
-    `Others here may react. End on something the player can answer.${due} Do not write the player's response.`;
+    (long
+      ? ': a decisive move that changes the situation, or brings an open thread to a turn. Not small talk and not a recap. '
+      : ': a concrete, modest step that fits what was already happening. Not small talk, not a recap, and no twist that takes the scene away from the player. ') +
+    `Others here may react. ${close}`;
 }
 
 /** Clean the live pass's next-move ideas: short, distinct, at most three. */

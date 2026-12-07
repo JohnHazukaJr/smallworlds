@@ -57,11 +57,15 @@ import {
   type PromptBuildOpts,
   playerMoveLabel
 } from './prompts';
-import { opensWithEcho, playerSpokenWords } from './echo';
+import { opensWithEcho, playerSpokenWords, reAskedQuestion } from './echo';
+import {
+  continueCue, exchangesOf, momentumCue, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale
+} from './momentum';
 import { normalizeLiveMemory } from './liveShape';
 import { rowList, textList } from './modelShape';
 import {
   detectHardAddressees,
+  linesBeforeLastUser,
   sceneReplySpeakerCap,
   selectAnswerers,
   speakerCandidates,
@@ -739,6 +743,50 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     ? inScene.filter((c) => c.id !== opts.asCharacterId)
     : inScene;
   const candidates = speakerCandidates(stage, sceneGuests());
+  // What the room already put to the player, read before this reply lands in the transcript.
+  const askedBefore = injectionReply ? [] : linesBeforeLastUser(ctx.turns, candidates);
+  // How hard this reply should move the story: follow the player, carry on, or move on.
+  // A player move, Continue, and Let time pass each read the chapter their own way.
+  let paceCue = '';
+  let timeScale: 'short' | 'long' | undefined;
+  const isContinue = opts.mode === 'continue' && !moveText.trim();
+  if (!injectionReply && (isContinue || opts.mode === 'speak' || opts.mode === 'play' || opts.mode === 'act')) {
+    const chapterTurns = ctx.turns.filter((t) => t.episodeId === ctx.episode.id);
+    const { playerLines, replies } = exchangesOf(chapterTurns);
+    if (!isContinue && !userTurnId) playerLines.push(moveText);
+    const chapterStart = chapterTurns[0]?.createdAt ?? 0;
+    const filed = [
+      ...ctx.continuity.filter((f) => f.episodeId === ctx.episode.id && f.source === 'auto').map((f) => f.createdAt),
+      ...ctx.threads.map((t) => t.updatedAt ?? t.createdAt).filter((at) => at >= chapterStart)
+    ];
+    const scene = {
+      playerLines,
+      quietExchanges: quietExchangesOf(
+        chapterTurns,
+        filed.length > 0 ? Math.max(...filed) : undefined,
+        (ctx.episode.liveCanonAtChars ?? 0) > 0
+      ),
+      pacing: opts.world.ai.pacing,
+      stance: storyStanceOf(opts.world)
+    };
+    if (!isContinue) {
+      paceCue = momentumCue(readMomentum({ ...scene, replies, weight: opts.weight }));
+    } else {
+      const everyReply = chapterTurns.filter((t) => t.role === 'narrator' || t.role === 'character').map((t) => t.text);
+      const pressedInRow = repliesSinceMove(chapterTurns);
+      if (opts.worldMove) {
+        const day = episodeSceneDay(ctx.episode, worldCalendar(opts.world));
+        timeScale = timePassScale({
+          ...scene,
+          replies: everyReply,
+          pressedInRow,
+          dueSoon: !!dueEventsLine(ctx.calendarEvents ?? [], day)
+        });
+      } else {
+        paceCue = continueCue(readContinue({ ...scene, replies: everyReply, pressedInRow, weight: opts.weight }));
+      }
+    }
+  }
   const addressed = detectHardAddressees(moveText, candidates).length;
   let worldCue = '';
   let moverId: string | undefined;
@@ -753,7 +801,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     })).filter((c) => c.name));
     moverId = mover?.id;
     const day = episodeSceneDay(ctx.episode, worldCalendar(opts.world));
-    worldCue = worldMoveCue({ mover, due: dueEventsLine(ctx.calendarEvents ?? [], day) });
+    worldCue = worldMoveCue({ mover, due: dueEventsLine(ctx.calendarEvents ?? [], day), scale: timeScale });
     progress(mover ? `${mover.name} makes a move…` : 'time passes…');
   }
   const picked = injectionReply
@@ -864,7 +912,8 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       totalCap: budget,
       narrationOnly: injectionReply,
       ...(checkOrder ? { checkDirective: checkOrder } : {}),
-      ...(worldCue ? { worldMove: worldCue } : {})
+      ...(worldCue ? { worldMove: worldCue } : {}),
+      ...(paceCue ? { momentum: paceCue } : {})
     });
     let local = '';
     const shownPrefix = prefix.text;
@@ -982,6 +1031,45 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       } catch (e) {
         if (isAbortError(e)) throw e;
         // The first reply is still a reply. A failed rewrite must not cost the turn.
+        restore();
+      }
+      acc = text;
+      accBeats = beats;
+      opts.onDelta(text, { ...meta, ...(beats ? { beats } : {}) });
+    }
+    // Pressing again for what the player already answered or let pass gets one rewrite too.
+    const reAsked = opts.mode === 'steer' ? null : reAskedQuestion(askedBefore, text, beats);
+    if (reAsked) {
+      progress('letting the question go…');
+      const kept = { text, beats, safeText, safeBeats };
+      const restore = () => {
+        ({ text, beats, safeText, safeBeats } = kept);
+      };
+      const playerName = ctx.characters.find((c) => c.isPlayer)?.name.trim() || 'the player';
+      try {
+        const redo = await withOverflowRetry(
+          (pack) => streamScene(pack, [
+            { role: 'assistant', content: asWritten() },
+            {
+              role: 'user',
+              content:
+                `That asks again for something already put to ${playerName} ("${reAsked}"). ` +
+                `${playerName} has answered it, dodged it, or let it pass, and that is settled. ` +
+                'Rewrite the scene so nobody asks it again in any wording. They take the answer they got and act on it: ' +
+                'decide something, reveal something, make their own move, or change the subject. Keep the same people.'
+            }
+          ]),
+          opts.onNotice
+        );
+        const fresh = redo.text.trim();
+        if (fresh && !reAskedQuestion(askedBefore, fresh, redo.beats)) {
+          text = fresh;
+          beats = redo.beats;
+        } else {
+          restore();
+        }
+      } catch (e) {
+        if (isAbortError(e)) throw e;
         restore();
       }
       acc = text;

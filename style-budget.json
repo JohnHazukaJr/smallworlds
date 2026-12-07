@@ -8,97 +8,97 @@
   "src/components/AppearanceFields.tsx": {
     "inline": 5,
     "colors": 0,
-    "fontSize": 2,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/components/BillingPanel.tsx": {
     "inline": 11,
-    "colors": 3,
-    "fontSize": 8,
+    "colors": 0,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/components/BondScores.tsx": {
     "inline": 36,
     "colors": 0,
-    "fontSize": 18,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/components/CharacterPortraitTools.tsx": {
     "inline": 24,
     "colors": 3,
-    "fontSize": 10,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/components/GameRulesSection.tsx": {
     "inline": 19,
     "colors": 0,
-    "fontSize": 6,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/components/JournalSheet.tsx": {
     "inline": 20,
     "colors": 0,
-    "fontSize": 5,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/components/LockScreen.tsx": {
     "inline": 9,
     "colors": 0,
-    "fontSize": 3,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/components/MemoriesEditor.tsx": {
     "inline": 7,
     "colors": 0,
-    "fontSize": 3,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/components/PassphraseDialog.tsx": {
     "inline": 8,
-    "colors": 1,
-    "fontSize": 3,
+    "colors": 0,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/components/PlacePhotoTools.tsx": {
     "inline": 9,
     "colors": 0,
-    "fontSize": 5,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/components/PlaceSettingFields.tsx": {
     "inline": 16,
     "colors": 1,
-    "fontSize": 7,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/components/RelationshipMap.tsx": {
     "inline": 12,
     "colors": 3,
-    "fontSize": 3,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/components/StoryDateFields.tsx": {
     "inline": 23,
     "colors": 0,
-    "fontSize": 11,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/components/StoryWeightPicker.tsx": {
     "inline": 2,
     "colors": 0,
-    "fontSize": 1,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/components/WorldChangeBox.tsx": {
     "inline": 41,
     "colors": 1,
-    "fontSize": 18,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/components/WorldEditorSheet.tsx": {
     "inline": 124,
-    "colors": 1,
-    "fontSize": 49,
+    "colors": 0,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/components/WorldLookEditor.tsx": {
@@ -109,56 +109,56 @@
   },
   "src/screens/Cast.tsx": {
     "inline": 102,
-    "colors": 2,
-    "fontSize": 50,
+    "colors": 0,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/screens/Legal.tsx": {
     "inline": 13,
     "colors": 0,
-    "fontSize": 6,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/screens/Locations.tsx": {
     "inline": 44,
-    "colors": 2,
-    "fontSize": 21,
+    "colors": 0,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/screens/Onboard.tsx": {
     "inline": 96,
     "colors": 0,
-    "fontSize": 47,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/screens/Profile.tsx": {
     "inline": 81,
-    "colors": 4,
-    "fontSize": 41,
+    "colors": 1,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/screens/Sequel.tsx": {
     "inline": 91,
-    "colors": 2,
-    "fontSize": 42,
+    "colors": 0,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/screens/Settings.tsx": {
-    "inline": 111,
-    "colors": 13,
-    "fontSize": 60,
+    "inline": 110,
+    "colors": 0,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/screens/Story.tsx": {
     "inline": 173,
-    "colors": 1,
-    "fontSize": 83,
+    "colors": 0,
+    "fontSize": 1,
     "arbitrary": 0
   },
   "src/ui/bits.tsx": {
     "inline": 30,
-    "colors": 5,
-    "fontSize": 10,
+    "colors": 1,
+    "fontSize": 0,
     "arbitrary": 0
   },
   "src/ui/BookStage.tsx": {

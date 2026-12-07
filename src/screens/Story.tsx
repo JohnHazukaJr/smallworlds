@@ -57,7 +57,7 @@ import type {
 import { AppError, classifyError } from '../errors';
 import {
   Chip, ErrorNote, Mono, Sheet, Spinner,
-  bookStageOpen, phoneChrome, sheetsFromBottom, tuckSceneHudOnScroll, useViewport
+  bookStageOpen, composerBeside, phoneChrome, sheetsFromBottom, shortStoryChrome, tuckSceneHudOnScroll, useViewport
 } from '../ui/bits';
 import { BookStage, type BookPiece } from '../ui/BookStage';
 import { placeChapterPictures } from '../ui/chapterPictures';
@@ -144,7 +144,7 @@ function SceneCastStrip({
         ))}
       </div>
       <div style={{
-        fontSize: empty ? 13.5 : 12,
+        fontSize: empty ? 'var(--text-sm)' : 'var(--text-xs)',
         fontStyle: 'italic',
         lineHeight: 1.4,
         color: 'var(--ink-muted)'
@@ -403,7 +403,7 @@ function SpeakerLead({ b }: { b: ProseBlock }) {
       color: ink,
       fontWeight: 600,
       fontVariant: 'small-caps',
-      letterSpacing: '0.06em',
+      letterSpacing: '0.01em',
       marginRight: 8
     }}>
       {b.speaker}
@@ -467,10 +467,9 @@ function CheckChip({ check, fromPlayer }: { check: CheckResult; fromPlayer?: boo
       }}
     >
       <span style={{
-        fontFamily: "'IBM Plex Mono', monospace",
-        fontSize: 10,
-        letterSpacing: '0.08em',
-        textTransform: 'uppercase',
+        fontFamily: 'var(--font-ui)',
+        fontSize: 'var(--text-xs)',
+        letterSpacing: '0.01em',
         color: tone,
         border: '1px solid var(--rule)',
         borderRadius: 999,
@@ -537,7 +536,7 @@ function ProseBlockBody({
     if (b.kind === 'direction') {
       return (
         <div className={`prose-block ${kindClass}`}>
-          <div className="label" style={{ fontSize: 11, marginBottom: 4 }}>Direction</div>
+          <div className="label" style={{ fontSize: 'var(--text-xs)', marginBottom: 4 }}>Direction</div>
           <p
             className="serif"
             data-book-copy
@@ -616,15 +615,14 @@ function ProseBlockBody({
       }}>
         {isDialog && b.speaker && (
           <div style={{
-            fontFamily: "'IBM Plex Mono', monospace", fontSize: 9.5, letterSpacing: '0.14em',
-            textTransform: 'uppercase', color: accent, marginBottom: 6,
+            fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', letterSpacing: '0.01em', color: accent, marginBottom: 6,
             display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
             justifyContent: fromPlayer ? 'flex-end' : 'flex-start'
           }}>
             <span>{b.speaker}{b.kind === 'action' ? ' · acts' : ''}</span>
             {b.deliveryTone && (
               <span style={{
-                letterSpacing: '0.08em', fontSize: 9, fontWeight: 500,
+                letterSpacing: '0.01em', fontSize: 'var(--text-xs)', fontWeight: 500,
                 color: 'var(--ink-muted)',
                 border: '1px solid var(--rule)',
                 borderRadius: 6, padding: '2px 7px'
@@ -636,7 +634,7 @@ function ProseBlockBody({
         )}
         {b.kind === 'direction' ? (
           <p style={{
-            fontFamily: "'IBM Plex Mono', monospace", fontSize: 11.5, lineHeight: 1.7, margin: 0,
+            fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', lineHeight: 1.7, margin: 0,
             color: 'var(--ink-muted)', borderLeft: '1px solid var(--rule)', paddingLeft: 12
           }}>
             you direct: {b.text}
@@ -872,7 +870,7 @@ function StoryDateButton({
       title="Edit the story date"
       style={opening
         ? {
-          marginTop: 10, fontSize: 15, lineHeight: 1.55, fontStyle: 'italic',
+          marginTop: 10, fontSize: 'var(--text-base)', lineHeight: 1.55, fontStyle: 'italic',
           color: 'var(--ink-muted)', border: 0, background: 'transparent',
           padding: 0, cursor: 'pointer', textAlign: 'left'
         }
@@ -897,7 +895,7 @@ function ChapterFigure({ picture }: { picture: ChapterIllustration }) {
         />
       </div>
       <figcaption className="serif" style={{
-        fontSize: 13, fontStyle: 'italic', color: 'var(--ink-muted)', marginTop: 8
+        fontSize: 'var(--text-sm)', fontStyle: 'italic', color: 'var(--ink-muted)', marginTop: 8
       }}>
         {picture.prompt}
       </figcaption>
@@ -908,11 +906,13 @@ function ChapterFigure({ picture }: { picture: ChapterIllustration }) {
 const WRITE_BUSY_NOTE = 'The last reply is still finishing its notes — try again in a moment.';
 
 export function Story() {
-  const { band, height, keyboardOffset, keyboardOpen } = useViewport();
+  const { band, width, height, keyboardOffset, keyboardOpen } = useViewport();
   const book = bookStageOpen(band, keyboardOpen, height);
   const phone = phoneChrome(band);
   /** Phone width (and a Fold's cover screen): the composer stacks instead of squeezing. */
   const compactComposer = band === 'compact';
+  /** Phone width or a short screen (an open Fold on its side): rows of chips keep to one line and scroll sideways. */
+  const shortRows = shortStoryChrome(band, height);
   const sheetBottom = sheetsFromBottom(band);
   const narrow = phone;
   const { currentWorldId, layout, setLayout, mood, setMood, go, display, goLocations: openLocations, goCast: openCast, closeWorld } = useApp(useShallow((s) => ({
@@ -1075,6 +1075,12 @@ export function Story() {
   const [dateOpen, setDateOpen] = useState(false);
   const [displayOpen, setDisplayOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
+  /** Short and wide (an open Fold or a phone on its side): the composer gets its own column beside the story. */
+  const side = composerBeside(width, height, !phone && !readMode) && !(readMode && !composerOpen);
+  /** Under the story on a short screen, rows of chips keep to one line and scroll sideways. */
+  const oneLineRows = shortRows && !side;
+  /** A narrow composer: the text takes its own line and the buttons sit beneath it. */
+  const stackInput = compactComposer || side;
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [hudTucked, setHudTucked] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -1729,7 +1735,7 @@ export function Story() {
     return (
       <div key="story-empty" className="fade-in" style={{ padding: narrow ? '40px 20px' : '80px 60px', display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 560 }}>
         <Mono>no world open</Mono>
-        <div className="serif" style={{ fontWeight: 300, fontSize: 30, color: 'var(--ink-heading)' }}>Open a world to start writing.</div>
+        <div className="serif" style={{ fontWeight: 300, fontSize: 'var(--text-2xl)', color: 'var(--ink-heading)' }}>Open a world to start writing.</div>
         <div style={{ display: 'flex', gap: 10 }}>
           <button className="btn-primary" onClick={() => go('library')}>Go to Worlds</button>
         </div>
@@ -1743,7 +1749,7 @@ export function Story() {
     return (
       <div className="fade-in" style={recoverPad}>
         <Mono>no chapter</Mono>
-        <div className="serif" style={{ fontWeight: 300, fontSize: 30, color: 'var(--ink-heading)' }}>This world has no chapter open.</div>
+        <div className="serif" style={{ fontWeight: 300, fontSize: 'var(--text-2xl)', color: 'var(--ink-heading)' }}>This world has no chapter open.</div>
         {error && <ErrorNote error={error} onDismiss={() => setError('')} />}
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <button className="btn-primary" onClick={() => go('library')}>Worlds</button>
@@ -1755,7 +1761,7 @@ export function Story() {
     return (
       <div className="fade-in" style={recoverPad}>
         <Mono>chapter ended</Mono>
-        <div className="serif" style={{ fontWeight: 300, fontSize: 30, color: 'var(--ink-heading)' }}>
+        <div className="serif" style={{ fontWeight: 300, fontSize: 'var(--text-2xl)', color: 'var(--ink-heading)' }}>
           {lastEndedEpisode
             ? `Chapter ${lastEndedEpisode.number} is filed. Open the next chapter.`
             : 'No chapters yet.'}
@@ -1853,7 +1859,7 @@ export function Story() {
               onClick={() => setTurnWindow((n) => n + 60)}
               style={{
                 border: 0, background: 'transparent', cursor: 'pointer',
-                fontSize: 14, fontStyle: 'italic', color: 'var(--ink-muted)', padding: '6px 8px'
+                fontSize: 'var(--text-sm)', fontStyle: 'italic', color: 'var(--ink-muted)', padding: '6px 8px'
               }}
             >
               Show earlier turns
@@ -1873,16 +1879,16 @@ export function Story() {
             <div style={{ minWidth: 0, flex: 1 }}>
               {turns.length === 0 ? (
                 <>
-                  <div className="serif" style={{ fontSize: 11, letterSpacing: '0.18em', textTransform: 'uppercase', color: 'var(--ink-muted)', fontWeight: 500 }}>
+                  <div className="serif" style={{ fontSize: 'var(--text-xs)', letterSpacing: '0.01em', color: 'var(--ink-muted)', fontWeight: 500 }}>
                     Chapter {numberWord(episode.number)}
                   </div>
-                  <div className="serif" style={{ fontSize: 32, fontWeight: 400, lineHeight: 1.2, margin: '12px 0 0', color: 'var(--ink-heading)' }}>
+                  <div className="serif" style={{ fontSize: 'var(--text-2xl)', fontWeight: 400, lineHeight: 1.2, margin: '12px 0 0', color: 'var(--ink-heading)' }}>
                     {chapterTitle}
                   </div>
                   <StoryDateButton date={sceneDate} opening onEdit={() => setDateOpen(true)} />
                 </>
               ) : (
-                <div className="serif" style={{ fontSize: 13, letterSpacing: '0.14em', textTransform: 'uppercase', lineHeight: 1.45, color: 'var(--ink-muted)' }}>
+                <div className="serif" style={{ fontSize: 'var(--text-sm)', letterSpacing: '0.01em', lineHeight: 1.45, color: 'var(--ink-muted)' }}>
                   {chapterTitle}{sceneDate ? ' · ' : ''}
                   <StoryDateButton date={sceneDate} onEdit={() => setDateOpen(true)} />
                 </div>
@@ -1910,7 +1916,7 @@ export function Story() {
       bookPieces.push({
         key: 'empty',
         node: (
-          <div style={{ fontSize: 14, lineHeight: 1.7, display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.7, display: 'flex', flexDirection: 'column', gap: 16 }}>
             {episode.number === 1 && season.premise ? (
               <p className="serif" style={{ fontSize: fontPx, lineHeight: 1.82, margin: 0, fontStyle: 'italic', color: 'var(--ink-muted)' }}>
                 {season.premise}
@@ -1923,7 +1929,7 @@ export function Story() {
             {hasAI && (
               <button
                 className="btn-ghost"
-                style={{ fontSize: 12, padding: '8px 14px', alignSelf: 'flex-start' }}
+                style={{ fontSize: 'var(--text-xs)', padding: '8px 14px', alignSelf: 'flex-start' }}
                 disabled={!!streaming}
                 onClick={() => {
                   void (async () => {
@@ -1967,10 +1973,10 @@ export function Story() {
           key: `break-${chapter.id}`,
           node: (
             <div style={{ margin: '1.6em 0 1.2em', textAlign: 'center' }}>
-              <div className="serif" style={{ fontSize: 11, letterSpacing: '0.2em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+              <div className="serif" style={{ fontSize: 'var(--text-xs)', letterSpacing: '0.01em', color: 'var(--ink-muted)' }}>
                 Chapter {chapter.number}
               </div>
-              <div className="serif" style={{ fontSize: 26, fontWeight: 400, marginTop: 10, color: 'var(--ink-heading)' }}>{breakTitle}</div>
+              <div className="serif" style={{ fontSize: 'var(--text-2xl)', fontWeight: 400, marginTop: 10, color: 'var(--ink-heading)' }}>{breakTitle}</div>
             </div>
           )
         });
@@ -2056,14 +2062,14 @@ export function Story() {
       key="story-shell"
       look={look}
       placeHue={activeLocation?.hue}
-      className={cx('story-world', readMode && 'read-mode')}
+      className={cx('story-world', readMode && 'read-mode', side && 'story-side')}
       style={{
       position: 'relative',
       flex: 1,
       minHeight: 0,
       height: shellHeight,
       overflow: 'hidden',
-      display: 'flex',
+      display: side ? 'grid' : 'flex',
       flexDirection: 'column',
       color: M.text,
       paddingTop: 0,
@@ -2076,7 +2082,7 @@ export function Story() {
       {/* Header: the world's title, where and when, and the few things you do from here. */}
       <header
         className={cx(
-          'relative z-10 shrink-0 flex items-center justify-between gap-3 border-b border-line',
+          'story-head relative z-10 shrink-0 flex items-center justify-between gap-3 border-b border-line',
           readMode ? 'scene-hud bg-transparent' : 'bg-canvas',
           readMode && hudTucked && !composerOpen && 'tucked',
           narrow ? 'px-4 pb-2 story-header-safe' : 'px-6 py-3'
@@ -2086,7 +2092,7 @@ export function Story() {
         <div className="flex flex-col min-w-0 gap-0.5">
           <div className={cx('world-display truncate text-fg', readMode ? 'text-base' : 'text-lg')}>{world.title}</div>
           {!readMode && (
-            <div className="text-xs text-fg-muted truncate">
+            <div className="story-head-sub text-xs text-fg-muted truncate">
               Chapter {episode.number}{locLabel ? ` · ${locLabel}` : ''}{sceneDate ? ' · ' : ''}
               <StoryDateButton date={sceneDate} onEdit={() => setDateOpen(true)} />
             </div>
@@ -2136,6 +2142,7 @@ export function Story() {
 
       {/* body — the manuscript column, or a book on the open Fold */}
       <div
+        className="story-body"
         aria-busy={streaming}
         style={{
           position: 'relative', zIndex: 2, flex: 1, display: 'grid', minHeight: 0, overflow: 'hidden',
@@ -2215,7 +2222,7 @@ export function Story() {
                   aria-haspopup="menu"
                   aria-expanded={placeMenuOpen}
                   onClick={() => setPlaceMenuOpen((open) => !open)}
-                  style={{ fontSize: 12, padding: '4px 8px', display: 'inline-flex', gap: 6, alignItems: 'center' }}
+                  style={{ fontSize: 'var(--text-xs)', padding: '4px 8px', display: 'inline-flex', gap: 6, alignItems: 'center' }}
                 >
                   <PlaceIcon size={15} />
                   {activeLocation
@@ -2224,14 +2231,14 @@ export function Story() {
                   <ChevronDownIcon size={14} />
                 </button>
                 {sceneMove && sceneMove.toId === episode.locationId && (
-                  <span style={{ fontSize: 12, color: 'var(--ink-muted)', display: 'inline-flex', gap: 8, alignItems: 'center' }}>
+                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', display: 'inline-flex', gap: 8, alignItems: 'center' }}>
                     {sceneMove.created ? `New place: ${sceneMove.toName}` : `Moved to ${sceneMove.toName}`}
-                    <button type="button" className="btn-quiet" style={{ fontSize: 11 }} onClick={() => {
+                    <button type="button" className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={() => {
                       const back = sceneMove.fromId;
                       setSceneMove(null);
                       void safeWrite(() => setScenePlace(episode.id, back), setError);
                     }}>undo</button>
-                    <button type="button" className="btn-quiet" style={{ fontSize: 11 }} onClick={() => setSceneMove(null)}>ok</button>
+                    <button type="button" className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={() => setSceneMove(null)}>ok</button>
                   </span>
                 )}
                 {placeMenuOpen && (
@@ -2242,7 +2249,7 @@ export function Story() {
                     display: 'flex', flexDirection: 'column', gap: 2
                   }}>
                     {locations.length === 0 && (
-                      <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', padding: '6px 8px' }}>No places yet.</div>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', padding: '6px 8px' }}>No places yet.</div>
                     )}
                     {placeTree(locations).map(({ place, depth }) => {
                       const here = place.id === activeLocation?.id;
@@ -2260,7 +2267,7 @@ export function Story() {
                           style={{
                             textAlign: 'left', border: 0, background: here ? 'var(--rule)' : 'transparent',
                             padding: '7px 8px', paddingLeft: 8 + depth * 14, borderRadius: 8, cursor: here ? 'default' : 'pointer',
-                            fontSize: 13, color: 'var(--ink-heading)'
+                            fontSize: 'var(--text-sm)', color: 'var(--ink-heading)'
                           }}
                         >
                           {place.name.trim() || 'Unnamed place'}{here ? ' · here' : ''}
@@ -2268,7 +2275,7 @@ export function Story() {
                       );
                     })}
                     <div style={{ borderTop: '1px solid var(--rule)', marginTop: 4, paddingTop: 4 }}>
-                      <button type="button" role="menuitem" className="btn-quiet" style={{ fontSize: 12 }}
+                      <button type="button" role="menuitem" className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }}
                         onClick={() => { setPlaceMenuOpen(false); goLocations(); }}>
                         Add or edit places…
                       </button>
@@ -2305,7 +2312,7 @@ export function Story() {
             )}
 
             {turns.length === 0 && !streaming && (
-              <div style={{ fontSize: 14, lineHeight: 1.7, display: 'flex', flexDirection: 'column', gap: 16, marginBottom: 8 }}>
+              <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.7, display: 'flex', flexDirection: 'column', gap: 16, marginBottom: 8 }}>
                 {episode.number === 1 && season.premise ? (
                   <p className="serif" style={{
                     fontSize: fontPx, lineHeight: 1.82, margin: 0, fontStyle: 'italic',
@@ -2322,19 +2329,19 @@ export function Story() {
                   </p>
                 ) : null}
                 {writeReady && writeReady.missing.length > 0 && !writeAnyway && (
-                  <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 12.5, lineHeight: 1.55, color: 'var(--paper)' }}>
+                  <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--paper)' }}>
                     <span>Still missing: {writeReady.missing.join(' ')}</span>
-                    <button className="btn-quiet" style={{ fontSize: 11 }}
+                    <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }}
                       onClick={() => setWriteAnyway(true)}>Write anyway</button>
                   </div>
                 )}
                 {writeReady && writeReady.warnings.length > 0 && (writeAnyway || writeReady.missing.length === 0) && (
-                  <div style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--ink-muted)' }}>
+                  <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>
                     {writeReady.warnings[0]}
                   </div>
                 )}
                 {(!hasAI || (writeReady && writeReady.missing.length > 0 && !writeAnyway)) && (
-                <p style={{ fontSize: 14, margin: 0, color: 'var(--paper)' }}>
+                <p style={{ fontSize: 'var(--text-sm)', margin: 0, color: 'var(--paper)' }}>
                   {!hasAI
                     ? 'Add a writing model in Settings to write.'
                     : 'Add the missing items above, or press Write anyway.'}
@@ -2344,7 +2351,7 @@ export function Story() {
                   {hasAI && (
                     <button
                       className="btn-ghost"
-                      style={{ fontSize: 12, padding: '8px 14px' }}
+                      style={{ fontSize: 'var(--text-xs)', padding: '8px 14px' }}
                       disabled={!!streaming}
                       onClick={() => {
                         void (async () => {
@@ -2369,13 +2376,13 @@ export function Story() {
                     </button>
                   )}
                   {!hasAI && (
-                    <button className="btn-ghost" style={{ fontSize: 12, padding: '7px 12px' }}
+                    <button className="btn-ghost" style={{ fontSize: 'var(--text-xs)', padding: '7px 12px' }}
                       onClick={() => go('settings')}>
                       Add a writing model in Settings
                     </button>
                   )}
                   {(continuity.length > 0 || threads.length > 0) && (
-                    <button type="button" className="btn-quiet label" style={{ opacity: 0.7, fontSize: 11 }}
+                    <button type="button" className="btn-quiet label" style={{ opacity: 0.7, fontSize: 'var(--text-xs)' }}
                       onClick={() => setJournalOpen(true)} title="Open the journal">
                       {continuity.length} fact{continuity.length === 1 ? '' : 's'} · {threads.length} thread{threads.length === 1 ? '' : 's'}
                     </button>
@@ -2393,7 +2400,7 @@ export function Story() {
                   title={`${manuscript.length - turnWindow} earlier turns`}
                   style={{
                     border: 0, background: 'transparent', cursor: 'pointer',
-                    fontSize: 14, fontStyle: 'italic', color: 'var(--ink-muted)',
+                    fontSize: 'var(--text-sm)', fontStyle: 'italic', color: 'var(--ink-muted)',
                     padding: '6px 8px'
                   }}
                 >
@@ -2487,7 +2494,7 @@ export function Story() {
       </div>
 
       {(error || notice || rewound) && (
-        <div style={{
+        <div className="story-note" style={{
           position: 'relative', zIndex: 3, flexShrink: 0,
           padding: narrow ? '10px 12px 0' : '12px 24px 0',
           display: 'flex', flexDirection: 'column', gap: 10
@@ -2498,11 +2505,11 @@ export function Story() {
               border: `1px solid ${ACCENT_RGBA.a35}`,
               background: ACCENT_RGBA.a08, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap'
             }}>
-              <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--paper)', flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--paper)', flex: 1, minWidth: 0 }}>
                 Rewound {rewound.removed.length} line{rewound.removed.length === 1 ? '' : 's'}.
               </div>
-              <button className="btn-quiet" style={{ fontSize: 11, minHeight: 28 }} onClick={() => void undoLastRewind()}>Undo</button>
-              <button className="btn-quiet" style={{ padding: '0 2px', fontSize: 14 }} aria-label="Dismiss" onClick={() => setRewound(null)}>×</button>
+              <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', minHeight: 28 }} onClick={() => void undoLastRewind()}>Undo</button>
+              <button className="btn-quiet" style={{ padding: '0 2px', fontSize: 'var(--text-sm)' }} aria-label="Dismiss" onClick={() => setRewound(null)}>×</button>
             </div>
           )}
           {notice && (
@@ -2510,9 +2517,9 @@ export function Story() {
               border: `1px solid ${ACCENT_RGBA.a35}`,
               background: ACCENT_RGBA.a08, display: 'flex', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap'
             }}>
-              <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--paper)', flex: 1, minWidth: 0 }}>{notice}</div>
+              <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--paper)', flex: 1, minWidth: 0 }}>{notice}</div>
               {noticeNavAction(notice) && (
-                <button className="btn-quiet" style={{ fontSize: 11, minHeight: 28 }}
+                <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', minHeight: 28 }}
                   onClick={() => {
                     const nav = noticeNavAction(notice);
                     setNotice('');
@@ -2521,7 +2528,7 @@ export function Story() {
                   {noticeNavAction(notice)?.label}
                 </button>
               )}
-              <button className="btn-quiet" style={{ padding: '0 2px', fontSize: 14 }} onClick={() => setNotice('')}>×</button>
+              <button className="btn-quiet" style={{ padding: '0 2px', fontSize: 'var(--text-sm)' }} onClick={() => setNotice('')}>×</button>
             </div>
           )}
         </div>
@@ -2542,7 +2549,7 @@ export function Story() {
             style={{
               border: 0, background: 'transparent',
               color: 'inherit', padding: '10px 18px', cursor: 'pointer',
-              fontSize: 16, fontStyle: 'italic', opacity: 0.7
+              fontSize: 'var(--text-base)', fontStyle: 'italic', opacity: 0.7
             }}
           >
             Write
@@ -2552,7 +2559,9 @@ export function Story() {
         <div className="compose-air" style={{
           position: 'relative', zIndex: 4,
           flexShrink: 0,
-          maxHeight: editing ? '70%' : '45%',
+          // Options and the picture box need room of their own; on a short screen 45% left them none.
+          // The book lays out whole pages, so it keeps half the screen; the options scroll in the rest.
+          maxHeight: side ? 'none' : editing ? '70%' : optionsOpen || pictureOpen ? (book ? '50%' : '65%') : '45%',
           minHeight: 0,
           overflow: 'hidden',
           padding: narrow
@@ -2560,27 +2569,27 @@ export function Story() {
             : '12px 24px 16px',
           display: 'flex', flexDirection: 'column', gap: 10
         }}>
-          <div style={{
+          <div className="compose-scroll" style={{
             overflow: 'auto', minHeight: 0, flex: '1 1 auto',
             display: 'flex', flexDirection: 'column', gap: 10
           }}>
           {!hasAI && turns.length > 0 && (
             <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', maxWidth: '40rem', margin: '0 auto', width: '100%' }}>
-              <p style={{ fontSize: 14, margin: 0, color: 'var(--paper)', flex: 1, minWidth: 180 }}>
+              <p style={{ fontSize: 'var(--text-sm)', margin: 0, color: 'var(--paper)', flex: 1, minWidth: 180 }}>
                 Add a writing model in Settings to write.
               </p>
-              <button className="btn-ghost" style={{ fontSize: 12, padding: '7px 12px' }}
+              <button className="btn-ghost" style={{ fontSize: 'var(--text-xs)', padding: '7px 12px' }}
                 onClick={() => go('settings')}>
                 Add a writing model in Settings
               </button>
             </div>
           )}
           <div style={{ maxWidth: '40rem', margin: '0 auto', width: '100%', display: 'flex', gap: 8 }}>
-            <button className="btn-quiet" style={{ fontSize: 12, minHeight: 32, padding: '4px 6px' }}
+            <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', minHeight: 32, padding: '4px 6px' }}
               onClick={() => setOptionsOpen((o) => !o)}>
               {optionsOpen ? 'Hide options' : 'Options'}
             </button>
-            <button className="btn-quiet" style={{ fontSize: 12, minHeight: 32, padding: '4px 6px' }}
+            <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', minHeight: 32, padding: '4px 6px' }}
               onClick={() => {
                 if (pictureOpen) setPictureAnchor(null);
                 setPictureOpen((o) => !o);
@@ -2599,21 +2608,21 @@ export function Story() {
                 disabled={pictureBusy || pictureDrafting}
                 style={{
                   width: '100%', resize: 'vertical',
-                  fontFamily: 'var(--serif)', fontSize: 16, lineHeight: 1.5,
+                  fontFamily: 'var(--serif)', fontSize: 'var(--text-base)', lineHeight: 1.5,
                   padding: '8px 10px', border: '1px solid var(--rule)', borderRadius: 8,
                   background: 'var(--page)', color: 'var(--page-ink)'
                 }}
               />
               {pictureAnchor && (
-                <div className="label" style={{ fontSize: 11, display: 'flex', gap: 6, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                <div className="label" style={{ fontSize: 'var(--text-xs)', display: 'flex', gap: 6, alignItems: 'baseline', flexWrap: 'wrap' }}>
                   <span>Of the passage “{pictureAnchor.excerpt}”. It will sit beside it.</span>
-                  <button className="btn-quiet" style={{ fontSize: 11, padding: '0 4px', minHeight: 0 }}
+                  <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', padding: '0 4px', minHeight: 0 }}
                     disabled={pictureBusy || pictureDrafting}
                     onClick={() => setPictureAnchor(null)}>Unlink</button>
                 </div>
               )}
               <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                <span className="label" style={{ fontSize: 11 }}>Style</span>
+                <span className="label" style={{ fontSize: 'var(--text-xs)' }}>Style</span>
                 {(['realistic', 'comic'] as const).map((id) => (
                   <Chip key={id} active={pictureStyle === id} onClick={() => {
                     setPictureStyle(id);
@@ -2623,14 +2632,14 @@ export function Story() {
                   </Chip>
                 ))}
               </div>
-              <div className="label" style={{ fontSize: 11 }}>
+              <div className="label" style={{ fontSize: 'var(--text-xs)' }}>
                 Name characters to keep their face and written look. Add “full body” for head to toe.
               </div>
               {pictureBusy ? (
                 <button className="btn-quiet" style={{ alignSelf: 'flex-start', minHeight: 36 }}
                   onClick={() => pictureAbortRef.current?.abort()}>Stop</button>
               ) : (
-                <button className="btn-ghost" style={{ alignSelf: 'flex-start', fontSize: 12, padding: '7px 12px' }}
+                <button className="btn-ghost" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)', padding: '7px 12px' }}
                   disabled={!picturePrompt.trim() || pictureDrafting}
                   onClick={() => { void makePicture(); }}>
                   Generate
@@ -2641,7 +2650,7 @@ export function Story() {
           {optionsOpen && (
           <div style={{ maxWidth: '40rem', margin: '0 auto', width: '100%', display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-            <span className="label" style={{ fontSize: 11 }}>
+            <span className="label" style={{ fontSize: 'var(--text-xs)' }}>
               Write as
             </span>
             <Chip active={!direct && asCharacterId === null} onClick={() => { setDirect(false); setAsCharacterId(null); }}>You</Chip>
@@ -2659,7 +2668,7 @@ export function Story() {
           {!direct && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-              <span className="label" style={{ fontSize: 11 }}>
+              <span className="label" style={{ fontSize: 'var(--text-xs)' }}>
                 How it's said
               </span>
               <Chip active={speechTone === null} onClick={() => setSpeechTone(null)}>Plain</Chip>
@@ -2689,14 +2698,14 @@ export function Story() {
           </div>
           )}
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-            <span className="label" style={{ fontSize: 11 }}>
+            <span className="label" style={{ fontSize: 'var(--text-xs)' }}>
               This turn
             </span>
             <Chip active={weight === 'matters'} onClick={() => setWeight('matters')}>Changes things</Chip>
             <Chip active={weight === 'moment'} onClick={() => setWeight('moment')}>Just this moment</Chip>
           </div>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-            <span className="label" style={{ fontSize: 11 }}>
+            <span className="label" style={{ fontSize: 'var(--text-xs)' }}>
               Reply length
             </span>
             <Chip active={length === 'beat'} onClick={() => setLength('beat')}>Short</Chip>
@@ -2705,45 +2714,15 @@ export function Story() {
           </div>
           </div>
           )}
-          </div>
-          {editing && (
-            <div style={{
-              flexShrink: 0,
-              maxWidth: '40rem', margin: '0 auto', width: '100%',
-              display: 'flex', flexDirection: 'column', gap: 8
-            }}>
-              <textarea
-                className="line-edit"
-                value={editing.text}
-                rows={4}
-                aria-label="Edit this line"
-                onChange={(e) => {
-                  const text = e.target.value;
-                  setEditing((current) => current ? { ...current, text } : current);
-                }}
-                style={{
-                  width: '100%', resize: 'vertical', touchAction: 'manipulation',
-                  fontFamily: 'var(--serif)', fontSize: 16, lineHeight: 1.6,
-                  padding: '10px 12px', border: '1px solid var(--rule)', borderRadius: 8,
-                  background: 'var(--page)', color: 'var(--page-ink)'
-                }}
-              />
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button className="btn-primary" style={{ minHeight: 40, padding: '8px 14px' }}
-                  disabled={editBusy || !editing.text.trim()}
-                  onClick={() => { void saveEdit(); }}>Save</button>
-                <button className="btn-quiet" style={{ minHeight: 40 }} disabled={editBusy}
-                  onClick={() => setEditing(null)}>Cancel</button>
-              </div>
-            </div>
-          )}
+          {/* Who it is said to, and the ideas, scroll with the options so a short screen keeps room for them all. */}
           {!direct && (
             <div style={{
               flexShrink: 0,
               maxWidth: '40rem', margin: '0 auto', width: '100%',
-              display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap'
+              display: 'flex', gap: 6, alignItems: 'center',
+              flexWrap: oneLineRows ? 'nowrap' : 'wrap', overflowX: oneLineRows ? 'auto' : undefined
             }}>
-              <span className="label" style={{ fontSize: 11 }}>To</span>
+              <span className="label" style={{ fontSize: 'var(--text-xs)' }}>To</span>
               {asCharacterId ? (
                 <>
                   <Chip active={speakTo?.kind !== 'player'} onClick={() => setSpeakTo(null)}>The room</Chip>
@@ -2781,7 +2760,7 @@ export function Story() {
           <div className="label" style={{
             flexShrink: 0,
             maxWidth: '40rem', margin: '0 auto', width: '100%',
-            fontSize: 12
+            fontSize: 'var(--text-xs)'
           }}>
             {composeStatus}
           </div>
@@ -2789,22 +2768,54 @@ export function Story() {
             <div role="group" aria-label="Ideas for your next move" className="idea-row" style={{
               flexShrink: 0, display: 'flex', gap: 6,
               // On a phone the ideas scroll sideways in one line instead of stacking three rows.
-              flexWrap: compactComposer ? 'nowrap' : 'wrap',
-              overflowX: compactComposer ? 'auto' : undefined,
+              flexWrap: oneLineRows ? 'nowrap' : 'wrap',
+              overflowX: oneLineRows ? 'auto' : undefined,
               maxWidth: '40rem', margin: '0 auto', width: '100%'
             }}>
               {nextIdeas.map((idea) => (
-                <span key={idea} style={{ flexShrink: 0, whiteSpace: compactComposer ? 'nowrap' : undefined }}>
+                <span key={idea} style={{ flexShrink: 0, whiteSpace: oneLineRows ? 'nowrap' : undefined }}>
                   <Chip active={input.trim() === idea} onClick={() => setInput(idea)}>{idea}</Chip>
                 </span>
               ))}
             </div>
           )}
+          </div>
+          {editing && (
+            <div style={{
+              flexShrink: 0,
+              maxWidth: '40rem', margin: '0 auto', width: '100%',
+              display: 'flex', flexDirection: 'column', gap: 8
+            }}>
+              <textarea
+                className="line-edit"
+                value={editing.text}
+                rows={4}
+                aria-label="Edit this line"
+                onChange={(e) => {
+                  const text = e.target.value;
+                  setEditing((current) => current ? { ...current, text } : current);
+                }}
+                style={{
+                  width: '100%', resize: 'vertical', touchAction: 'manipulation',
+                  fontFamily: 'var(--serif)', fontSize: 'var(--text-base)', lineHeight: 1.6,
+                  padding: '10px 12px', border: '1px solid var(--rule)', borderRadius: 8,
+                  background: 'var(--page)', color: 'var(--page-ink)'
+                }}
+              />
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button className="btn-primary" style={{ minHeight: 40, padding: '8px 14px' }}
+                  disabled={editBusy || !editing.text.trim()}
+                  onClick={() => { void saveEdit(); }}>Save</button>
+                <button className="btn-quiet" style={{ minHeight: 40 }} disabled={editBusy}
+                  onClick={() => setEditing(null)}>Cancel</button>
+              </div>
+            </div>
+          )}
           <div style={{
             flexShrink: 0,
-            display: 'flex', gap: compactComposer ? 8 : 13, alignItems: 'flex-end',
+            display: 'flex', gap: stackInput ? 8 : 13, alignItems: 'flex-end',
             // On a phone the text gets its own full line and the buttons sit beneath it.
-            flexWrap: compactComposer ? 'wrap' : 'nowrap',
+            flexWrap: stackInput ? 'wrap' : 'nowrap',
             maxWidth: '40rem', margin: '0 auto', width: '100%',
             padding: '4px 0'
           }}>
@@ -2816,11 +2827,11 @@ export function Story() {
               }}
               aria-label={composePrompt}
               placeholder={composePrompt}
-              rows={2}
+              rows={side && height >= 560 ? 3 : 2}
               disabled={streaming}
               style={{
-                flex: compactComposer ? '1 1 100%' : 1, border: 0, background: 'transparent', padding: '4px 0',
-                fontSize: narrow ? 16 : 18, lineHeight: 1.7,
+                flex: stackInput ? '1 1 100%' : 1, border: 0, background: 'transparent', padding: '4px 0',
+                fontSize: narrow ? 'var(--text-base)' : 'var(--text-lg)', lineHeight: 1.7,
                 minHeight: 44
               }}
             />
@@ -2830,7 +2841,7 @@ export function Story() {
               <>
                 <button
                   className="btn-quiet"
-                  style={{ alignSelf: 'flex-end', minHeight: 44, ...(compactComposer ? { marginLeft: 'auto' } : {}) }}
+                  style={{ alignSelf: 'flex-end', minHeight: 44, ...(stackInput ? { marginLeft: 'auto' } : {}) }}
                   title="Continue the story from here"
                   onClick={() => void continueStory()}
                 >
@@ -2867,7 +2878,7 @@ export function Story() {
           <button className="btn-primary" style={{ width: '100%', minHeight: 44 }} onClick={() => setDateOpen(false)}>Done</button>
         }
       >
-        <div className="serif" style={{ fontWeight: 300, fontSize: 24, color: 'var(--ink-heading)' }}>Story date</div>
+        <div className="serif" style={{ fontWeight: 300, fontSize: 'var(--text-xl)', color: 'var(--ink-heading)' }}>Story date</div>
         <StoryDateFields world={world} season={season} episode={episode} narrow={sheetBottom} />
       </Sheet>
 
@@ -2911,8 +2922,8 @@ function SliderRow({ label, value, min, max, step, unit, onChange }: {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <Mono style={{ fontSize: 9 }}>{label}</Mono>
-        <span style={{ fontSize: 10.5, color: 'var(--accent-strong)' }}>
+        <Mono style={{ fontSize: 'var(--text-xs)' }}>{label}</Mono>
+        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--accent-strong)' }}>
           {value}{unit ?? ''}
         </span>
       </div>
@@ -2932,13 +2943,13 @@ function DisplaySheet({ open, onClose, narrow }: {
   return (
     <Sheet open={open} onClose={onClose} narrow={narrow}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-        <div className="serif" style={{ fontWeight: 500, fontSize: 20, color: 'var(--ink-heading)' }}>Display</div>
+        <div className="serif" style={{ fontWeight: 500, fontSize: 'var(--text-xl)', color: 'var(--ink-heading)' }}>Display</div>
         <button className="btn-ghost" style={{ width: 30, height: 30, padding: 0, flexShrink: 0 }} onClick={onClose}>x</button>
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <Mono style={{ fontSize: 9 }}>text</Mono>
+          <Mono style={{ fontSize: 'var(--text-xs)' }}>text</Mono>
           <SliderRow label="Text size" value={display.textSize} min={15} max={24} unit="px"
             onChange={(v) => setDisplay({ textSize: v })} />
           <SliderRow
@@ -2949,7 +2960,7 @@ function DisplaySheet({ open, onClose, narrow }: {
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, borderTop: '1px solid var(--rule)', paddingTop: 16 }}>
-          <Mono style={{ fontSize: 9 }}>dialogue</Mono>
+          <Mono style={{ fontSize: 'var(--text-xs)' }}>dialogue</Mono>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <Chip
               active={display.dialogueStyle === 'prose'}
@@ -2964,14 +2975,14 @@ function DisplaySheet({ open, onClose, narrow }: {
               Staged
             </Chip>
           </div>
-          <div style={{ fontSize: 11.5, lineHeight: 1.5, color: 'var(--ink-muted)' }}>
+          <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>
             {display.dialogueStyle === 'prose'
               ? 'Speech runs in the text with the speaker named once.'
               : 'Every line gets a name and portrait.'}
           </div>
         </div>
 
-        <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }}
+        <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }}
           onClick={() => setDisplay(DEFAULT_DISPLAY)}>Reset display to defaults</button>
       </div>
     </Sheet>
@@ -3150,15 +3161,15 @@ function PlaceCard({ card, tint, onDone }: { card: PlaceCardInfo; tint: string; 
         onAnimationEnd={onDone}
       >
         {card.within && (
-          <div className="serif" style={{ fontSize: 11, letterSpacing: '0.2em', textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+          <div className="serif" style={{ fontSize: 'var(--text-xs)', letterSpacing: '0.01em', color: 'var(--ink-muted)' }}>
             {card.within}
           </div>
         )}
-        <div className="serif" style={{ fontSize: 26, fontWeight: 400, marginTop: card.within ? 8 : 0, color: 'var(--ink-heading)' }}>
+        <div className="serif" style={{ fontSize: 'var(--text-2xl)', fontWeight: 400, marginTop: card.within ? 8 : 0, color: 'var(--ink-heading)' }}>
           {card.name}
         </div>
         {card.line && (
-          <div className="serif" style={{ fontSize: 14, fontStyle: 'italic', marginTop: 10, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+          <div className="serif" style={{ fontSize: 'var(--text-sm)', fontStyle: 'italic', marginTop: 10, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
             {card.line}
           </div>
         )}
@@ -3172,7 +3183,7 @@ function locationThumb(l: Location, size = 30): CSSProperties {
     return {
       width: size, height: size, borderRadius: '50%', flexShrink: 0,
       backgroundImage: `url(${JSON.stringify(l.portrait)})`, backgroundSize: 'cover', backgroundPosition: 'center',
-      border: '1px solid rgba(0,0,0,0.28)',
+      border: '1px solid var(--color-line-strong)',
       boxShadow: 'none'
     };
   }

@@ -8,7 +8,7 @@ import {
   partsForDay, startDatePatch, worldCalendar
 } from '../worldOps';
 
-const MONO_INPUT = { fontFamily: "'IBM Plex Mono', monospace", fontSize: 12 } as const;
+const MONO_INPUT = { fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)' } as const;
 
 /**
  * Day, month, and year for the scene. Saving moves the world clock and the
@@ -38,7 +38,7 @@ export function StoryDateFields({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 13, color: 'var(--ink-heading)' }}>
+      <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-sm)', color: 'var(--ink-heading)' }}>
         {formatStoryDateShort(cal, cal.currentDay)}
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -48,7 +48,7 @@ export function StoryDateFields({
         <Chip onClick={() => setDay(advanceMonths(cal, cal.currentDay, 1))}>+1 month</Chip>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: narrow ? '1fr' : '1fr 1.4fr 0.9fr', gap: 8 }}>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, opacity: 0.75 }}>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--text-xs)', opacity: 0.75 }}>
           Day
           <input
             type="number"
@@ -59,19 +59,19 @@ export function StoryDateFields({
             style={{ ...MONO_INPUT, width: '100%' }}
           />
         </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, opacity: 0.75 }}>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--text-xs)', opacity: 0.75 }}>
           Month
           <select
             value={today.monthIndex}
             onChange={(e) => setParts(today.year, Number(e.target.value), today.dayOfMonth)}
-            style={{ fontSize: 13, padding: '8px 10px' }}
+            style={{ fontSize: 'var(--text-sm)', padding: '8px 10px' }}
           >
             {cal.months.map((name, i) => (
               <option key={name + i} value={i}>{name}</option>
             ))}
           </select>
         </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, opacity: 0.75 }}>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--text-xs)', opacity: 0.75 }}>
           Year
           <input
             type="number"
@@ -81,7 +81,7 @@ export function StoryDateFields({
           />
         </label>
       </div>
-      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, opacity: 0.75 }}>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-xs)', opacity: 0.75 }}>
         Absolute day
         <input
           type="number"
@@ -120,7 +120,7 @@ export function StartDateFields({ world, narrow }: { world: World; narrow: boole
     );
   };
   const monthLen = cal.monthLengths[start.monthIndex] ?? 30;
-  const label = { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, opacity: 0.75 } as const;
+  const label = { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--text-xs)', opacity: 0.75 } as const;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -132,7 +132,7 @@ export function StartDateFields({ world, narrow }: { world: World; narrow: boole
             aria-label="Start day"
             value={start.dayOfMonth}
             onChange={(e) => save({ dayOfMonth: Number(e.target.value) })}
-            style={{ fontSize: 13, padding: '8px 10px' }}
+            style={{ fontSize: 'var(--text-sm)', padding: '8px 10px' }}
           >
             {Array.from({ length: monthLen }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{d}</option>)}
           </select>
@@ -143,7 +143,7 @@ export function StartDateFields({ world, narrow }: { world: World; narrow: boole
             aria-label="Start month"
             value={start.monthIndex}
             onChange={(e) => save({ monthIndex: Number(e.target.value) })}
-            style={{ fontSize: 13, padding: '8px 10px' }}
+            style={{ fontSize: 'var(--text-sm)', padding: '8px 10px' }}
           >
             {cal.months.map((name, i) => <option key={name + i} value={i}>{name}</option>)}
           </select>
@@ -168,7 +168,7 @@ export function StartDateFields({ world, narrow }: { world: World; narrow: boole
               aria-label="Start weekday"
               value={cal.dayOneWeekday}
               onChange={(e) => save({ weekdayIndex: Number(e.target.value) })}
-              style={{ fontSize: 13, padding: '8px 10px' }}
+              style={{ fontSize: 'var(--text-sm)', padding: '8px 10px' }}
             >
               {cal.weekdays.map((name, i) => <option key={name + i} value={i}>{name}</option>)}
             </select>

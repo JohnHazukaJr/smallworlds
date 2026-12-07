@@ -98,7 +98,7 @@ export function PlacePhotoTools({
             aria-checked={style === id}
             className="btn-ghost"
             style={{
-              fontSize: 11, padding: '6px 12px', minHeight: 36,
+              fontSize: 'var(--text-xs)', padding: '6px 12px', minHeight: 36,
               borderColor: style === id ? ACCENT : undefined,
               fontWeight: style === id ? 600 : 500
             }}
@@ -115,7 +115,7 @@ export function PlacePhotoTools({
         <button
           type="button"
           className="btn-ghost"
-          style={{ fontSize: 11, padding: '6px 12px', minHeight: 36 }}
+          style={{ fontSize: 'var(--text-xs)', padding: '6px 12px', minHeight: 36 }}
           disabled={busy}
           onClick={() => fileRef.current?.click()}
         >
@@ -124,7 +124,7 @@ export function PlacePhotoTools({
         <button
           type="button"
           className="btn-ghost"
-          style={{ fontSize: 11, padding: '6px 12px', minHeight: 36 }}
+          style={{ fontSize: 'var(--text-xs)', padding: '6px 12px', minHeight: 36 }}
           disabled={uploadBusy && !generating}
           onClick={() => void generate()}
         >
@@ -134,7 +134,7 @@ export function PlacePhotoTools({
           <button
             type="button"
             className="btn-quiet"
-            style={{ fontSize: 11, minHeight: 36 }}
+            style={{ fontSize: 'var(--text-xs)', minHeight: 36 }}
             disabled={busy}
             onClick={() => {
               void Promise.resolve(onChange({ portrait: null }))
@@ -145,7 +145,7 @@ export function PlacePhotoTools({
           </button>
         )}
       </div>
-      <div style={{ fontSize: 12, lineHeight: 1.45, color: 'var(--ink-muted)' }}>
+      <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.45, color: 'var(--ink-muted)' }}>
         A generated picture uses this place’s name, tagline, and atmosphere. Comic uses the same illustration style as character portraits. Realistic keeps today’s establishing shot.
       </div>
       {error && <ErrorNote error={error} onDismiss={() => setError('')} />}

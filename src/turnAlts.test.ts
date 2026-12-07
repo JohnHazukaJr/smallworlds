@@ -71,7 +71,8 @@ describe('world moves', () => {
     expect(cue).toContain('Ben acts on what they want (find the ledger)');
     expect(cue).toContain('the harbour auction');
     expect(cue).toContain("Do not write the player's response");
-    expect(worldMoveCue({ mover: null })).toContain('Something in the world shifts on its own');
+    expect(worldMoveCue({ mover: null })).toContain('Something small shifts on its own');
+    expect(worldMoveCue({ mover: null, scale: 'long' })).toContain('Something in the world comes to a head on its own');
   });
 
   it('lists calendar events due today or tomorrow', () => {

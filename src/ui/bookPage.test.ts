@@ -6,6 +6,7 @@ import {
   leafMotion,
   leafSettles,
   packPages,
+  pageAfterRelayout,
   flickSettles,
   heldOpenPiece,
   pageHolding,
@@ -152,5 +153,22 @@ describe('writingLineText', () => {
   it('steps aside once prose is on the page, and when nothing is generating', () => {
     expect(writingLineText(true, true, 'Writing…')).toBeNull();
     expect(writingLineText(false, false, 'Writing…')).toBeNull();
+  });
+});
+
+describe('pageAfterRelayout', () => {
+  it('keeps a reader at the end on the new end', () => {
+    // The story loaded after the first layout: page one was the end then, page three is now.
+    expect(pageAfterRelayout({ following: true, end: 2, heldPage: 0, current: 0 })).toBe(2);
+  });
+
+  it('keeps a reader who paged back on the passage they had open', () => {
+    // The sheet shrank as the composer opened: the passage moved from page two to page four.
+    expect(pageAfterRelayout({ following: false, end: 6, heldPage: 3, current: 1 })).toBe(3);
+  });
+
+  it('leaves the page alone when it is already right, or the passage is gone', () => {
+    expect(pageAfterRelayout({ following: true, end: 2, heldPage: -1, current: 2 })).toBeNull();
+    expect(pageAfterRelayout({ following: false, end: 2, heldPage: -1, current: 1 })).toBeNull();
   });
 });

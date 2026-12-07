@@ -110,7 +110,7 @@ function MeaningEditor({
             <button
               type="button"
               className="btn-quiet"
-              style={{ fontSize: 12, minHeight: 36 }}
+              style={{ fontSize: 'var(--text-xs)', minHeight: 36 }}
               onClick={() => commit(baseRows().filter((_, row) => row !== index))}
             >×</button>
           </div>
@@ -120,7 +120,7 @@ function MeaningEditor({
         <button
           type="button"
           className="btn-quiet"
-          style={{ alignSelf: 'flex-start', fontSize: 12, minHeight: 36 }}
+          style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)', minHeight: 36 }}
           onClick={() => {
             const base = readingFallback ? fallback.map((mark) => ({ ...mark })) : custom;
             if (base.length >= 6) return;
@@ -130,7 +130,7 @@ function MeaningEditor({
         >Add a meaning</button>
       )}
       {usingFallback && readingFallback && (
-        <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>These stand in until you write your own.</div>
+        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>These stand in until you write your own.</div>
       )}
     </div>
   );
@@ -188,7 +188,7 @@ export function BondTrackBlock({
           label="Keep kind and note"
           onClick={() => onChange({ ...rel, locked: rel.locked ? undefined : true })}
         />
-        <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Keep the written kind and note</span>
+        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>Keep the written kind and note</span>
       </div>
       <MeaningEditor
         marks={rel.marks}
@@ -200,12 +200,12 @@ export function BondTrackBlock({
         <button
           type="button"
           className="btn-ghost"
-          style={{ alignSelf: 'flex-start', fontSize: 12 }}
+          style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }}
           disabled={busy}
           onClick={() => void draft()}
         >{busy ? 'Drafting meanings…' : hasMarks ? 'Draft meanings again' : 'Draft meanings'}</button>
       )}
-      {error && <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>{error}</div>}
+      {error && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{error}</div>}
     </div>
   );
 }
@@ -269,8 +269,8 @@ export function PlayerGoalsEditor({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div>
-        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-heading)' }}>Longer aims</div>
-        <div style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--ink-muted)', marginTop: 4 }}>
+        <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>Longer aims</div>
+        <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--ink-muted)', marginTop: 4 }}>
           Each one has its own points. The chapter page does not show the number. The scene goal is only what they want right now.
         </div>
       </div>
@@ -308,7 +308,7 @@ export function PlayerGoalsEditor({
                 <button
                   type="button"
                   className="btn-ghost"
-                  style={{ fontSize: 12 }}
+                  style={{ fontSize: 'var(--text-xs)' }}
                   disabled={busy === goal.id}
                   onClick={() => void draftMeanings(goal)}
                 >{busy === goal.id ? 'Drafting meanings…' : hasMarks ? 'Draft meanings again' : 'Draft meanings'}</button>
@@ -316,7 +316,7 @@ export function PlayerGoalsEditor({
               <button
                 type="button"
                 className="btn-quiet"
-                style={{ fontSize: 12 }}
+                style={{ fontSize: 'var(--text-xs)' }}
                 onClick={() => replace(list.filter((row) => row.id !== goal.id))}
               >Remove</button>
             </div>
@@ -328,7 +328,7 @@ export function PlayerGoalsEditor({
           <button
             type="button"
             className="btn-ghost"
-            style={{ fontSize: 12 }}
+            style={{ fontSize: 'var(--text-xs)' }}
             onClick={() => replace([...list, emptyPlayerGoal(uid())])}
           >Add a goal</button>
         )}
@@ -336,13 +336,13 @@ export function PlayerGoalsEditor({
           <button
             type="button"
             className="btn-ghost"
-            style={{ fontSize: 12 }}
+            style={{ fontSize: 'var(--text-xs)' }}
             disabled={busy === 'goals'}
             onClick={() => void draftGoals()}
           >{busy === 'goals' ? 'Drafting goals…' : 'Draft goals'}</button>
         )}
       </div>
-      {error && <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>{error}</div>}
+      {error && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{error}</div>}
     </div>
   );
 }
@@ -365,7 +365,7 @@ function ScorePeek({
   return (
     <div className="craft-row" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ fontSize: 14, color: 'var(--ink-heading)', minWidth: 0 }}>{name}</div>
+        <div style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-heading)', minWidth: 0 }}>{name}</div>
         <input
           type="number"
           min={0}
@@ -389,10 +389,10 @@ function ScorePeek({
         />
       </div>
       {pair.current && (
-        <div style={{ fontSize: 13, color: 'var(--ink-heading)' }}>{pair.current.text}</div>
+        <div style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-heading)' }}>{pair.current.text}</div>
       )}
       {pair.next && (
-        <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Next: {pair.next.text}</div>
+        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>Next: {pair.next.text}</div>
       )}
     </div>
   );
@@ -419,8 +419,8 @@ export function TrackedScoreSection({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <Mono style={{ fontSize: 9 }}>bonds and goals</Mono>
-      <div style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--ink-muted)' }}>
+      <Mono style={{ fontSize: 'var(--text-xs)' }}>bonds and goals</Mono>
+      <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>
         The chapter page does not show these numbers.
       </div>
       {bonds.map(({ person, rel }) => (

@@ -150,7 +150,7 @@ export function Sequel() {
     return (
       <div className="fade-in" style={{ padding: narrow ? '40px 20px' : '80px 60px', display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 560 }}>
         <Mono>no world open</Mono>
-        <div className="serif" style={{ fontWeight: 300, fontSize: 30, color: 'var(--ink-heading)' }}>Open a world to review its season.</div>
+        <div className="serif" style={{ fontWeight: 300, fontSize: 'var(--text-2xl)', color: 'var(--ink-heading)' }}>Open a world to review its season.</div>
         <div><button className="btn-primary" onClick={() => go('library')}>Go to Worlds</button></div>
       </div>
     );
@@ -162,7 +162,7 @@ export function Sequel() {
     return (
       <div className="fade-in" style={{ padding: narrow ? '40px 20px' : '80px 60px', display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 560 }}>
         <Mono>no season</Mono>
-        <div className="serif" style={{ fontWeight: 300, fontSize: 30, color: 'var(--ink-heading)' }}>This world has no season to review.</div>
+        <div className="serif" style={{ fontWeight: 300, fontSize: 'var(--text-2xl)', color: 'var(--ink-heading)' }}>This world has no season to review.</div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <button className="btn-primary" onClick={() => go('story')}>Back to story</button>
           <button className="btn-ghost" onClick={() => go('library')}>Go to Worlds</button>
@@ -182,13 +182,13 @@ export function Sequel() {
   if (!draft) {
     return (
       <div className="fade-in" style={{ ...pagePad, maxWidth: 1020 }}>
-        <button className="btn-quiet" style={{ fontSize: 12, marginBottom: 16, alignSelf: 'flex-start' }}
+        <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', marginBottom: 16, alignSelf: 'flex-start' }}
           onClick={() => go('story')}>← Back to writing</button>
-        <Mono style={{ letterSpacing: '0.16em', marginBottom: 11 }}>season {season.number} · {episodeCount} episode{episodeCount === 1 ? '' : 's'} so far</Mono>
-        <h1 className="serif" style={{ fontWeight: 300, fontSize: compact ? 26 : phone ? 30 : 40, lineHeight: 1.12, margin: '0 0 11px', color: 'var(--ink-heading)' }}>
+        <Mono style={{ letterSpacing: '0.01em', marginBottom: 11 }}>season {season.number} · {episodeCount} episode{episodeCount === 1 ? '' : 's'} so far</Mono>
+        <h1 className="serif" style={{ fontWeight: 300, fontSize: compact ? 'var(--text-2xl)' : phone ? 'var(--text-2xl)' : 'var(--text-display)', lineHeight: 1.12, margin: '0 0 11px', color: 'var(--ink-heading)' }}>
           When this season ends, say what mattered.
         </h1>
-        <div style={{ fontSize: 14.5, lineHeight: 1.65, color: 'var(--ink-muted)', maxWidth: '62ch', marginBottom: 28 }}>
+        <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.65, color: 'var(--ink-muted)', maxWidth: '62ch', marginBottom: 28 }}>
           The review reads the season back and proposes what the next one should carry. You mark each
           piece — leave it in the past, or let the people arrive already holding it. Then a time gap,
           who returns, and the premise the next season opens on.
@@ -230,15 +230,15 @@ export function Sequel() {
   return (
     <div className="fade-in" style={{ position: 'relative', maxWidth: 1020 }}>
       <div style={pagePad}>
-        <button className="btn-quiet" style={{ fontSize: 12, marginBottom: 16 }}
+        <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', marginBottom: 16 }}
           onClick={() => go('story')}>← Back to story</button>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 11, marginBottom: 28 }}>
-          <Mono style={{ letterSpacing: '0.16em' }}>season {season.number} closing · season {season.number + 1} setup</Mono>
-          <h1 className="serif" style={{ fontWeight: 300, fontSize: compact ? 26 : phone ? 30 : 40, lineHeight: 1.12, margin: 0, color: 'var(--ink-heading)' }}>
+          <Mono style={{ letterSpacing: '0.01em' }}>season {season.number} closing · season {season.number + 1} setup</Mono>
+          <h1 className="serif" style={{ fontWeight: 300, fontSize: compact ? 'var(--text-2xl)' : phone ? 'var(--text-2xl)' : 'var(--text-display)', lineHeight: 1.12, margin: 0, color: 'var(--ink-heading)' }}>
             Before the next season, say what mattered.
           </h1>
-          <div style={{ fontSize: 14.5, lineHeight: 1.65, color: 'var(--ink-muted)', maxWidth: '62ch' }}>
+          <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.65, color: 'var(--ink-muted)', maxWidth: '62ch' }}>
             I reviewed the season. Here is what I think happened. Mark what should shape the next one — anything
             you drop stays in the past, anything you raise is carried into season {season.number + 1}.
           </div>
@@ -253,7 +253,7 @@ export function Sequel() {
               border: '1px solid var(--rule)',
               background: i === 0 ? ACCENT_RGBA.a12 : 'transparent',
               color: i === 0 ? 'var(--ink-heading)' : 'var(--ink-muted)',
-              borderRadius: 4, padding: '8px 14px', fontSize: 12.5, fontWeight: 600,
+              borderRadius: 4, padding: '8px 14px', fontSize: 'var(--text-xs)', fontWeight: 600,
               boxShadow: i === 0 ? `inset 0 -2px 0 ${ACCENT}` : 'none'
             }}>
               <span className="mono meta" style={{ opacity: 0.55 }}>0{i + 1}</span>
@@ -285,7 +285,7 @@ export function Sequel() {
 
         {/* beats */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 11, marginBottom: 34 }}>
-          <div style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--ink-muted)', marginBottom: 4 }}>
+          <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--ink-muted)', marginBottom: 4 }}>
             Raised pieces become aims the next season works toward. What you keep stays as situation.
           </div>
           {draft.beats.map((b, i) => {
@@ -305,17 +305,17 @@ export function Sequel() {
                 opacity: b.disposition === 'drop' ? 0.42 : 1
               }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1, minWidth: 0 }}>
-                  <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, letterSpacing: '0.1em', color: 'var(--ink-muted)' }}>{b.where}</div>
+                  <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 'var(--text-xs)', letterSpacing: '0.01em', color: 'var(--ink-muted)' }}>{b.where}</div>
                   <input
                     className="serif"
                     value={b.text}
                     onChange={(e) => patch({ beats: draft.beats.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)) })}
-                    style={{ fontSize: 18, lineHeight: 1.45, color: 'var(--ink-heading)', background: 'transparent', border: 0, padding: 0, borderRadius: 0, width: '100%' }}
+                    style={{ fontSize: 'var(--text-lg)', lineHeight: 1.45, color: 'var(--ink-heading)', background: 'transparent', border: 0, padding: 0, borderRadius: 0, width: '100%' }}
                   />
                   <input
                     value={b.consequence}
                     onChange={(e) => patch({ beats: draft.beats.map((x, j) => (j === i ? { ...x, consequence: e.target.value } : x)) })}
-                    style={{ fontSize: 12.5, color: 'var(--ink-muted)', lineHeight: 1.5, background: 'transparent', border: 0, padding: 0, borderRadius: 0, width: '100%' }}
+                    style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', lineHeight: 1.5, background: 'transparent', border: 0, padding: 0, borderRadius: 0, width: '100%' }}
                   />
                 </div>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -325,7 +325,7 @@ export function Sequel() {
                       {label}
                     </Chip>
                   ))}
-                  <button className="btn-quiet" style={{ fontSize: 11, padding: '4px 4px', minHeight: 40 }}
+                  <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', padding: '4px 4px', minHeight: 40 }}
                     onClick={() => patch({ beats: draft.beats.filter((_, j) => j !== i) })}>×</button>
                 </div>
               </div>
@@ -341,14 +341,14 @@ export function Sequel() {
         {/* gap + returning */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 282px), 1fr))', gap: 15, marginBottom: 30 }}>
           <div className="craft-row" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 15, minWidth: 0 }}>
-            <Mono style={{ fontSize: 9 }}>time between</Mono>
-            <div className="serif" style={{ fontWeight: 300, fontSize: 27, color: 'var(--ink-heading)' }}>{gapLabel}</div>
+            <Mono style={{ fontSize: 'var(--text-xs)' }}>time between</Mono>
+            <div className="serif" style={{ fontWeight: 300, fontSize: 'var(--text-2xl)', color: 'var(--ink-heading)' }}>{gapLabel}</div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {GAP_LABELS.map((label, i) => (
                 <Chip key={label} active={draft.gap === i} onClick={() => patch({ gap: i })}>{label}</Chip>
               ))}
             </div>
-            <div style={{ fontSize: 12.5, lineHeight: 1.6, color: 'var(--ink-muted)', borderTop: '1px solid var(--rule)', paddingTop: 13 }}>
+            <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.6, color: 'var(--ink-muted)', borderTop: '1px solid var(--rule)', paddingTop: 13 }}>
               {GAP_EFFECTS[draft.gap]}
             </div>
             <button
@@ -362,20 +362,20 @@ export function Sequel() {
             >
               {busy === 'evolve' ? 'Evolving cast, relationships, and plot…' : 'Propose what changed off-screen'}
             </button>
-            <div style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--ink-muted)' }}>
+            <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>
               Begin applies only kept patches below. Voice and anchors stay identity.
             </div>
           </div>
 
           <div className="craft-row" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 11, minWidth: 0 }}>
-            <Mono style={{ fontSize: 9 }}>who returns</Mono>
+            <Mono style={{ fontSize: 'var(--text-xs)' }}>who returns</Mono>
             {draft.characters.map((c, i) => {
               const ch = characters.find((x) => x.id === c.characterId);
               return (
                 <div key={c.characterId} style={{
                   display: 'flex', flexDirection: 'column', gap: 8, padding: '9px 10px', borderRadius: 12,
                   border: '1px solid var(--rule)',
-                  background: c.returning ? 'oklch(0.32 0.12 25 / 0.06)' : 'transparent',
+                  background: c.returning ? 'var(--color-surface-2)' : 'transparent',
                   opacity: c.returning ? 1 : 0.45
                 }}>
                   <div
@@ -386,7 +386,7 @@ export function Sequel() {
                       ch ?? { hue: 200, portrait: null, portraits: [] },
                       28
                     )} />
-                    <div style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>{c.name}</div>
+                    <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, flex: 1 }}>{c.name}</div>
                     <div style={{
                       width: 16, height: 16, borderRadius: 6, flexShrink: 0,
                       border: `1px solid ${c.returning ? ACCENT : 'var(--rule)'}`,
@@ -400,7 +400,7 @@ export function Sequel() {
                     onChange={(e) => patch({
                       characters: patchCharacter(draft, i, { evolution: e.target.value })
                     })}
-                    style={{ fontSize: 11.5, padding: '7px 9px' }}
+                    style={{ fontSize: 'var(--text-xs)', padding: '7px 9px' }}
                   />
                 </div>
               );
@@ -413,7 +413,7 @@ export function Sequel() {
           || (draft.relationshipUpdates?.length ?? 0) > 0
           || (draft.plotArc?.length ?? 0) > 0) && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 18, marginBottom: 30 }}>
-            <Mono style={{ fontSize: 9 }}>handoff review · keep what Begin should apply</Mono>
+            <Mono style={{ fontSize: 'var(--text-xs)' }}>handoff review · keep what Begin should apply</Mono>
 
             {draft.characters.filter((c) => c.returning).map((c) => {
               const i = draft.characters.findIndex((x) => x.characterId === c.characterId);
@@ -425,7 +425,7 @@ export function Sequel() {
               return (
                 <div key={c.characterId} className="craft-row" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink-heading)', flex: 1 }}>{c.name}</div>
+                    <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)', flex: 1 }}>{c.name}</div>
                     {hasSheet && (
                       <Chip
                         active={c.keepSheet !== false}
@@ -462,7 +462,7 @@ export function Sequel() {
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
                       {STATE_FIELDS.map((field) => (
                         <label key={field} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          <Mono style={{ fontSize: 8, opacity: 0.55 }}>{field}</Mono>
+                          <Mono style={{ fontSize: 'var(--text-xs)', opacity: 0.55 }}>{field}</Mono>
                           <input
                             value={c.statePatch?.[field] ?? ''}
                             placeholder="—"
@@ -473,7 +473,7 @@ export function Sequel() {
                               };
                               patch({ characters: patchCharacter(draft, i, { statePatch }) });
                             }}
-                            style={{ fontSize: 12.5, background: 'transparent' }}
+                            style={{ fontSize: 'var(--text-xs)', background: 'transparent' }}
                           />
                         </label>
                       ))}
@@ -484,7 +484,7 @@ export function Sequel() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                       {SHEET_FIELDS.filter((f) => c.sheetPatch?.[f]).map((field) => (
                         <label key={field} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          <Mono style={{ fontSize: 8, opacity: 0.55 }}>{field}</Mono>
+                          <Mono style={{ fontSize: 'var(--text-xs)', opacity: 0.55 }}>{field}</Mono>
                           <textarea
                             rows={field === 'summary' ? 2 : 1}
                             value={c.sheetPatch?.[field] ?? ''}
@@ -492,7 +492,7 @@ export function Sequel() {
                               const sheetPatch = { ...(c.sheetPatch ?? {}), [field]: e.target.value };
                               patch({ characters: patchCharacter(draft, i, { sheetPatch }) });
                             }}
-                            style={{ fontSize: 12.5, background: 'transparent' }}
+                            style={{ fontSize: 'var(--text-xs)', background: 'transparent' }}
                           />
                         </label>
                       ))}
@@ -503,7 +503,7 @@ export function Sequel() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                       {c.knowledge?.nowKnows && (
                         <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          <Mono style={{ fontSize: 8, opacity: 0.55 }}>now knows</Mono>
+                          <Mono style={{ fontSize: 'var(--text-xs)', opacity: 0.55 }}>now knows</Mono>
                           <input
                             value={c.knowledge.nowKnows}
                             onChange={(e) => patch({
@@ -511,13 +511,13 @@ export function Sequel() {
                                 knowledge: { ...c.knowledge, nowKnows: e.target.value }
                               })
                             })}
-                            style={{ fontSize: 12.5, background: 'transparent' }}
+                            style={{ fontSize: 'var(--text-xs)', background: 'transparent' }}
                           />
                         </label>
                       )}
                       {c.knowledge?.clearMustNotKnow && (
                         <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          <Mono style={{ fontSize: 8, opacity: 0.55 }}>clear from must-not-know</Mono>
+                          <Mono style={{ fontSize: 'var(--text-xs)', opacity: 0.55 }}>clear from must-not-know</Mono>
                           <input
                             value={c.knowledge.clearMustNotKnow}
                             onChange={(e) => patch({
@@ -525,7 +525,7 @@ export function Sequel() {
                                 knowledge: { ...c.knowledge, clearMustNotKnow: e.target.value }
                               })
                             })}
-                            style={{ fontSize: 12.5, background: 'transparent' }}
+                            style={{ fontSize: 'var(--text-xs)', background: 'transparent' }}
                           />
                         </label>
                       )}
@@ -537,7 +537,7 @@ export function Sequel() {
 
             {(draft.relationshipUpdates?.length ?? 0) > 0 && (
               <div className="craft-row" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <Mono style={{ fontSize: 9 }}>relationship shifts</Mono>
+                <Mono style={{ fontSize: 'var(--text-xs)' }}>relationship shifts</Mono>
                 {draft.relationshipUpdates!.map((r, i) => (
                   <div key={`${r.from}-${r.to}-${i}`} style={{
                     display: 'flex', gap: 10, alignItems: 'flex-start', flexWrap: 'wrap',
@@ -545,11 +545,11 @@ export function Sequel() {
                     padding: '8px 0',
                     borderBottom: '1px solid var(--rule)'
                   }}>
-                    <div style={{ flex: 1, minWidth: 160, fontSize: 13, color: 'var(--ink-heading)' }}>
+                    <div style={{ flex: 1, minWidth: 160, fontSize: 'var(--text-sm)', color: 'var(--ink-heading)' }}>
                       <strong>{r.from}</strong>
                       <span style={{ opacity: 0.45 }}> → </span>
                       <strong>{r.to}</strong>
-                      <div style={{ fontSize: 12, opacity: 0.6, marginTop: 4 }}>
+                      <div style={{ fontSize: 'var(--text-xs)', opacity: 0.6, marginTop: 4 }}>
                         {(r.kind || 'linked')}{r.note ? ` — ${r.note}` : ''}
                       </div>
                     </div>
@@ -570,9 +570,9 @@ export function Sequel() {
 
             {(draft.plotArc?.length ?? 0) > 0 && (
               <div className="craft-row" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <Mono style={{ fontSize: 9 }}>extra plot situations · Raise beats already seed targets</Mono>
+                <Mono style={{ fontSize: 'var(--text-xs)' }}>extra plot situations · Raise beats already seed targets</Mono>
                 {raised > 0 && (
-                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', lineHeight: 1.45 }}>
                     {raised} piece{raised === 1 ? '' : 's'} will shape the next season.
                   </div>
                 )}
@@ -586,7 +586,7 @@ export function Sequel() {
                       onChange={(e) => patch({
                         plotArc: draft.plotArc!.map((x, j) => (j === i ? { ...x, text: e.target.value } : x))
                       })}
-                      style={{ flex: 1, minWidth: 160, fontSize: 13, background: 'transparent' }}
+                      style={{ flex: 1, minWidth: 160, fontSize: 'var(--text-sm)', background: 'transparent' }}
                     />
                     <Chip
                       active={p.keep !== false}
@@ -617,12 +617,12 @@ export function Sequel() {
             value={draft.premise}
             onChange={(e) => patch({ premise: e.target.value })}
             placeholder="Write it yourself, or have it drafted from your beat choices…"
-            style={{ fontSize: narrow ? 17 : 21, lineHeight: 1.55, color: 'var(--ink-heading)', background: 'transparent' }}
+            style={{ fontSize: narrow ? 'var(--text-lg)' : 'var(--text-xl)', lineHeight: 1.55, color: 'var(--ink-heading)', background: 'transparent' }}
           />
           {!narrow && (
             <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', paddingTop: 6 }}>
               <button
-                className="btn-primary" style={{ padding: '12px 22px', fontSize: 13.5, minHeight: 44 }}
+                className="btn-primary" style={{ padding: '12px 22px', fontSize: 'var(--text-sm)', minHeight: 44 }}
                 disabled={busy !== null || !draft.premise.trim()}
                 onClick={beginSeason}
               >
@@ -635,14 +635,14 @@ export function Sequel() {
               >
                 {busy === 'premise' ? 'Drafting…' : draft.premise ? 'Redraft the premise' : 'Draft the premise'}
               </button>
-              <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: 'var(--ink-muted)', marginLeft: 'auto' }}>
+              <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginLeft: 'auto' }}>
                 {raised} raised · {dropped} dropped · {draft.beats.length} beats reviewed
               </div>
             </div>
           )}
           {busy === 'begin' && <Spinner label="writing the recap and applying cast handoff" />}
           {narrow && (
-            <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: 'var(--ink-muted)' }}>
+            <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
               {raised} raised · {dropped} dropped · {draft.beats.length} beats reviewed
             </div>
           )}
@@ -664,11 +664,11 @@ export function Sequel() {
           display: 'flex',
           flexDirection: 'column',
           gap: 8,
-          boxShadow: '0 -8px 24px rgba(0,0,0,0.06)'
+          boxShadow: 'var(--shadow-md)'
         }}>
           <button
             className="btn-primary"
-            style={{ width: '100%', minHeight: 44, fontSize: 14 }}
+            style={{ width: '100%', minHeight: 44, fontSize: 'var(--text-sm)' }}
             disabled={busy !== null || !draft.premise.trim()}
             onClick={beginSeason}
           >

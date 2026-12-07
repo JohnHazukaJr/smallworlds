@@ -9,7 +9,7 @@ import {
 export type { ViewportBand };
 export {
   COMPACT_MAX, REGULAR_MAX, TAB_BAR_HEIGHT, TAB_LABEL_MIN, TALL_CHROME_MIN,
-  bandForWidth, bookStageOpen, editorsStacked, phoneChrome, sheetsFromBottom, shortStoryChrome, tabBarInset,
+  bandForWidth, bookStageOpen, composerBeside, editorsStacked, phoneChrome, sheetsFromBottom, shortStoryChrome, tabBarInset,
   tuckSceneHudOnScroll
 } from './viewport';
 
@@ -99,7 +99,7 @@ export function Chip({
         borderRadius: 2,
         padding: '8px 12px',
         minHeight: 36,
-        fontSize: 12,
+        fontSize: 'var(--text-xs)',
         fontWeight: active ? 600 : 500,
         cursor: disabled ? 'default' : 'pointer',
         whiteSpace: 'nowrap',
@@ -151,7 +151,7 @@ export function Field({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, justifyContent: 'space-between' }}>
-        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-heading)' }}>{label}</div>
+        <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>{label}</div>
         {note && <div className="label">{note}</div>}
       </div>
       {children}
@@ -187,15 +187,15 @@ export function ErrorNote({
   const warn = tone === 'warn';
   return (
     <div style={{
-      border: warn ? `1px solid ${ACCENT_RGBA.a45}` : '1px solid rgba(200,100,90,0.4)',
+      border: warn ? `1px solid ${ACCENT_RGBA.a45}` : '1px solid var(--color-danger)',
       borderRadius: 6, padding: '11px 14px',
-      background: warn ? ACCENT_RGBA.a08 : 'rgba(200,100,90,0.08)',
+      background: warn ? ACCENT_RGBA.a08 : 'var(--color-danger-soft)',
       display: 'flex', gap: 12, alignItems: 'flex-start'
     }}>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{
-          fontSize: 12.5, lineHeight: 1.55, wordBreak: 'break-word',
-          color: warn ? 'var(--paper)' : 'oklch(0.38 0.1 25)'
+          fontSize: 'var(--text-xs)', lineHeight: 1.55, wordBreak: 'break-word',
+          color: warn ? 'var(--paper)' : 'var(--color-danger)'
         }}>
           {message}
         </div>
@@ -204,15 +204,15 @@ export function ErrorNote({
             <button
               type="button"
               className="btn-quiet"
-              style={{ padding: 0, fontSize: 11, opacity: 0.75 }}
+              style={{ padding: 0, fontSize: 'var(--text-xs)', opacity: 0.75 }}
               onClick={() => setOpenDetail((v) => !v)}
             >
               {openDetail ? 'Hide details' : 'Details'}
             </button>
             {openDetail && (
               <div style={{
-                marginTop: 6, fontSize: 11, lineHeight: 1.45, opacity: 0.7,
-                wordBreak: 'break-word', fontFamily: "'IBM Plex Mono', monospace"
+                marginTop: 6, fontSize: 'var(--text-xs)', lineHeight: 1.45, opacity: 0.7,
+                wordBreak: 'break-word', fontFamily: 'var(--font-ui)'
               }}>
                 {detail}
               </div>
@@ -225,7 +225,7 @@ export function ErrorNote({
           type="button"
           className="btn-quiet"
           aria-label="Dismiss"
-          style={{ padding: '0 2px', fontSize: 14 }}
+          style={{ padding: '0 2px', fontSize: 'var(--text-sm)' }}
           onClick={onDismiss}
         >×</button>
       )}
@@ -265,16 +265,16 @@ export function ConfirmBar({
       style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}
     >
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div id="sw-confirm-title" style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-heading)' }}>{title}</div>
+        <div id="sw-confirm-title" style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>{title}</div>
         {body && (
-          <div style={{ marginTop: 4, fontSize: 12.5, lineHeight: 1.5, color: 'var(--ink-muted)' }}>{body}</div>
+          <div style={{ marginTop: 4, fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>{body}</div>
         )}
       </div>
       <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
-        <button type="button" className="btn-primary" style={{ padding: '7px 12px', fontSize: 12 }} onClick={onConfirm}>
+        <button type="button" className="btn-primary" style={{ padding: '7px 12px', fontSize: 'var(--text-xs)' }} onClick={onConfirm}>
           {confirmLabel}
         </button>
-        <button type="button" className="btn-quiet" style={{ fontSize: 11 }} onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={onCancel}>Cancel</button>
       </div>
     </div>
   );
@@ -303,7 +303,7 @@ export function Sheet({
     <>
       <div
         onClick={onClose}
-        style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'rgba(0,0,0,0.28)' }}
+        style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'var(--color-overlay)' }}
       />
       <aside
         className="sheet-panel"

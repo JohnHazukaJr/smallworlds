@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   bandForWidth,
   bookStageOpen,
+  composerBeside,
   editorsStacked,
   measureViewport,
   phoneChrome,
@@ -89,5 +90,20 @@ describe('measureViewport', () => {
     const open = measureViewport({ innerWidth: 390, innerHeight: 844, visualViewport: { height: 500, offsetTop: 0 } });
     expect(open.keyboardOpen).toBe(true);
     expect(open.keyboardOffset).toBe(344);
+  });
+});
+
+describe('composerBeside', () => {
+  it('puts the composer beside the story on a short, wide screen', () => {
+    expect(composerBeside(900, 616, false)).toBe(true); // open Fold on its side
+    expect(composerBeside(844, 390, false)).toBe(true); // phone on its side
+    expect(composerBeside(960, 640, true)).toBe(true); // 734 beside the rail
+  });
+
+  it('keeps it under the story when the screen is tall or too narrow', () => {
+    expect(composerBeside(884, 880, false)).toBe(false); // open Fold upright
+    expect(composerBeside(980, 780, true)).toBe(false);
+    expect(composerBeside(700, 500, false)).toBe(false);
+    expect(composerBeside(900, 560, true)).toBe(false); // 674 beside the rail
   });
 });

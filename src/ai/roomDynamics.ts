@@ -326,6 +326,29 @@ export function priorOpenQuestionText(
 }
 
 /**
+ * What the people here said in the few turns before the player's latest line:
+ * everything the player has since had a chance to answer, dodge, or let pass.
+ */
+export function linesBeforeLastUser(
+  turns: Turn[],
+  candidates: SpeakerCandidate[],
+  lookback = 8
+): string[] {
+  let userIdx = -1;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    if (turns[i].role === 'user') {
+      userIdx = i;
+      break;
+    }
+  }
+  if (userIdx < 0) return [];
+  const speakers = sceneSpeakersOf(candidates);
+  return turns
+    .slice(Math.max(0, userIdx - lookback), userIdx)
+    .flatMap((t) => creditedVoices(t, speakers).map((v) => v.text));
+}
+
+/**
  * Rank who should answer when the plan has no speak beat.
  * Being addressed dominates. A bare mention does not. After that, the person
  * who just spoke, then the person whose question is still open.

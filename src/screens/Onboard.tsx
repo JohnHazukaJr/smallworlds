@@ -79,8 +79,8 @@ function QuestionsPanel(props: {
   const { questions, busy, onChange, onUse, onSkip } = props;
   return (
     <div className="craft-row" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>A few questions first</div>
-      <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+      <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>A few questions first</div>
+      <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
         Your answers shape the world. Each has a suggestion; keep it, change it, or clear it.
       </div>
       {questions.map((q, i) => (
@@ -720,19 +720,19 @@ export function Onboard() {
 
   const checklistPanel = (compact: boolean) => (
     <div className="craft-row" style={{ padding: compact ? '12px 14px' : '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <div style={{ fontSize: compact ? 12.5 : 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>
+      <div style={{ fontSize: compact ? 'var(--text-xs)' : 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>
         {compact ? 'Ready' : 'Ready to begin'}
       </div>
       {ready.ok ? (
-        <div style={{ fontSize: 12.5, color: 'var(--color-success)' }}>Ready to enter Story.</div>
+        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-success)' }}>Ready to enter Story.</div>
       ) : (
-        <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+        <ul style={{ margin: 0, paddingLeft: 18, fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
           {ready.missing.map((m) => (
             <li key={m}>
               <button
                 type="button"
                 className="btn-quiet"
-                style={{ fontSize: 12.5, padding: 0, textAlign: 'left', color: 'var(--paper)' }}
+                style={{ fontSize: 'var(--text-xs)', padding: 0, textAlign: 'left', color: 'var(--paper)' }}
                 onClick={() => { void commitFocusedField().then(() => jumpForMissing(m)); }}
               >
                 {m}
@@ -746,7 +746,7 @@ export function Onboard() {
           key={w}
           type="button"
           className="btn-quiet"
-          style={{ fontSize: 12, padding: 0, textAlign: 'left', color: 'var(--color-accent)' }}
+          style={{ fontSize: 'var(--text-xs)', padding: 0, textAlign: 'left', color: 'var(--color-accent)' }}
           onClick={() => { void commitFocusedField().then(() => jumpForMissing(w)); }}
         >
           {w}
@@ -911,19 +911,19 @@ export function Onboard() {
 
   const fleshEverythingPanel = worldId && hasAI ? (
     <div className="craft-row" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>Build the rest for me</div>
-      <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+      <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>Build the rest for me</div>
+      <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
         Writes whatever is still empty: the world's notes, the opening, you, the people, the places, and how they know each other. Then it checks the whole world for contradictions. What you wrote stays as you wrote it.
         Or write each part yourself; the story opens once everything is ready.
       </div>
       {!utilityModel && (
-        <div style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--color-accent)' }}>
+        <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--color-accent)' }}>
           No helper model is set, so this uses your writing model. A fast helper model in Settings makes it several times quicker.
         </div>
       )}
       <button
         className="btn-ghost"
-        style={{ padding: '9px 16px', fontSize: 12.5, alignSelf: 'flex-start' }}
+        style={{ padding: '9px 16px', fontSize: 'var(--text-xs)', alignSelf: 'flex-start' }}
         disabled={!!busy}
         onClick={() => void runFleshEverything()}
       >
@@ -940,10 +940,10 @@ export function Onboard() {
       content: (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <OptionList options={LANES} value={lane} onChange={(i) => { setLane(i); setReviewBanner(''); }} />
-          <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--paper)' }}>Story shape</div>
+          <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--paper)' }}>Story shape</div>
           <OptionList options={STORY_STANCES} value={shape} onChange={persistShape} />
           {!hasAI && (
-            <div style={{ fontSize: 12.5, color: 'var(--color-accent)' }}>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-accent)' }}>
               No writing model yet. You can write every part yourself, and the AI can help once you add a model in Settings.
             </div>
           )}
@@ -963,7 +963,7 @@ export function Onboard() {
                 onChange={(e) => setSeed(e.target.value)}
                 placeholder="e.g. I want a tense harbour intrigue where I’m living under a false name, the debt ledger is public, and the registrar who noticed my handwriting has asked for a meeting in the long room…"
                 className="serif"
-                style={{ fontSize: 15.5, lineHeight: 1.65 }}
+                style={{ fontSize: 'var(--text-base)', lineHeight: 1.65 }}
               />
               <input
                 value={title}
@@ -1004,7 +1004,7 @@ export function Onboard() {
                   'The ice is going out three weeks early, and the town owes its god a winter.',
                   'Paste your notes here — a paragraph or a page.'
                 ][seedKind]}
-                className="serif" style={{ fontSize: 15.5, lineHeight: 1.65 }}
+                className="serif" style={{ fontSize: 'var(--text-base)', lineHeight: 1.65 }}
               />
               <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Title (optional)" />
               {hasAI && (
@@ -1069,7 +1069,7 @@ export function Onboard() {
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
                 <Toggle on={ai.mature} onClick={() => patchAI({ mature: !ai.mature })} />
-                <div style={{ flex: 1, minWidth: 0, fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink-muted)' }}>
+                <div style={{ flex: 1, minWidth: 0, fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
                   {ai.mature
                     ? 'Adult world — graphic violence, sex, and darker themes permitted where the story calls for them.'
                     : 'General audience — imply rather than depict.'}
@@ -1143,7 +1143,7 @@ export function Onboard() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {checklistPanel(true)}
           {!player ? (
-            <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>Player sheet not found — go back one step and recreate the world.</div>
+            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-muted)' }}>Player sheet not found — go back one step and recreate the world.</div>
           ) : (
             <>
               <Field label="Who you are">
@@ -1272,9 +1272,9 @@ export function Onboard() {
             placeholder="Anything you already know — optional. Traits, backstory, a line of dialogue…"
           />
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <button className="btn-primary" style={{ padding: '8px 16px', fontSize: 12.5 }} disabled={!!busy || (!castName.trim() && !castNotes.trim())} onClick={() => void addCastPlain()}>+ Add</button>
+            <button className="btn-primary" style={{ padding: '8px 16px', fontSize: 'var(--text-xs)' }} disabled={!!busy || (!castName.trim() && !castNotes.trim())} onClick={() => void addCastPlain()}>+ Add</button>
             {hasAI && (
-              <button className="btn-ghost" style={{ padding: '8px 16px', fontSize: 12.5 }}
+              <button className="btn-ghost" style={{ padding: '8px 16px', fontSize: 'var(--text-xs)' }}
                 disabled={!!busy || (!castName.trim() && !castNotes.trim())} onClick={() => void addCastGenerate()}>
                 {busy === 'Generating…' ? 'Writing…' : 'Draft it for me'}
               </button>
@@ -1282,7 +1282,7 @@ export function Onboard() {
             {busy === 'Generating…' && <Spinner label="Writing a first draft…" />}
           </div>
           {npcCast.length > 0 && (
-            <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }} onClick={() => openFullEditor('cast')}>
+            <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }} onClick={() => openFullEditor('cast')}>
               full editor → Cast
             </button>
           )}
@@ -1355,9 +1355,9 @@ export function Onboard() {
             onDismissedIds={setPlaceDismissed}
           />
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <button className="btn-primary" style={{ padding: '8px 16px', fontSize: 12.5 }} disabled={!!busy || (!placeName.trim() && !placeNotes.trim())} onClick={() => void addPlacePlain()}>+ Add</button>
+            <button className="btn-primary" style={{ padding: '8px 16px', fontSize: 'var(--text-xs)' }} disabled={!!busy || (!placeName.trim() && !placeNotes.trim())} onClick={() => void addPlacePlain()}>+ Add</button>
             {hasAI && (
-              <button className="btn-ghost" style={{ padding: '8px 16px', fontSize: 12.5 }}
+              <button className="btn-ghost" style={{ padding: '8px 16px', fontSize: 'var(--text-xs)' }}
                 disabled={!!busy || (!placeName.trim() && !placeNotes.trim())} onClick={() => void addPlaceGenerate()}>
                 {busy === 'Generating…' ? 'Writing…' : 'Draft it for me'}
               </button>
@@ -1365,7 +1365,7 @@ export function Onboard() {
             {busy === 'Generating…' && <Spinner label="Writing a first draft…" />}
           </div>
           {places.length > 0 && (
-            <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 11 }} onClick={() => openFullEditor('locations')}>
+            <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }} onClick={() => openFullEditor('locations')}>
               full editor → Places
             </button>
           )}
@@ -1381,16 +1381,16 @@ export function Onboard() {
           {checklistPanel(false)}
 
           <div className="craft-row" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>Opening continuity</div>
-            <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+            <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>Opening continuity</div>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
               {continuity.length} fact{continuity.length === 1 ? '' : 's'} · {threads.length} open thread{threads.length === 1 ? '' : 's'}
               {turnCount > 0 ? ` · ${turnCount} opening turn${turnCount === 1 ? '' : 's'}` : ''}
             </div>
             {continuity.slice(0, 4).map((f) => (
-              <div key={f.id} style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--paper)' }}>· {f.text}</div>
+              <div key={f.id} style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--paper)' }}>· {f.text}</div>
             ))}
             {threads.slice(0, 4).map((t) => (
-              <div key={t.id} style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--color-fg-muted)' }}>{t.text}</div>
+              <div key={t.id} style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--color-fg-muted)' }}>{t.text}</div>
             ))}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {hasAI && (
@@ -1407,14 +1407,14 @@ export function Onboard() {
           </div>
 
           <div className="craft-row" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>Relationships</div>
+            <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>Relationships</div>
             {relationshipLines.length === 0 ? (
-              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                 No cast links yet — flesh cast or re-link after NPCs exist.
               </div>
             ) : (
               relationshipLines.map((line) => (
-                <div key={line.key} style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--paper)' }}>
+                <div key={line.key} style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--paper)' }}>
                   {line.text}
                 </div>
               ))
@@ -1426,7 +1426,7 @@ export function Onboard() {
                 </button>
               )}
               {npcCast.length > 0 && (
-                <button className="btn-quiet" style={{ fontSize: 11 }} onClick={() => openFullEditor('cast')}>
+                <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={() => openFullEditor('cast')}>
                   full editor → Cast
                 </button>
               )}
@@ -1434,7 +1434,7 @@ export function Onboard() {
           </div>
 
           {gateNote && (
-            <div style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--ink-muted)' }}>{gateNote}</div>
+            <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>{gateNote}</div>
           )}
         </div>
       )
@@ -1606,8 +1606,8 @@ function SliderCard({ label, value, onChange, note, valueLabel }: {
   return (
     <div className="craft-row" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
-        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-heading)' }}>{label}</div>
-        <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10.5, color: 'var(--color-accent)' }}>{valueLabel}</div>
+        <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>{label}</div>
+        <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--color-accent)' }}>{valueLabel}</div>
       </div>
       <Bar pct={value} />
       <input
@@ -1615,7 +1615,7 @@ function SliderCard({ label, value, onChange, note, valueLabel }: {
         onChange={(e) => onChange(Number(e.target.value))}
         style={{ padding: 0, height: 4 }}
       />
-      <div style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--ink-muted)' }}>{note}</div>
+      <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>{note}</div>
     </div>
   );
 }
@@ -1720,16 +1720,16 @@ function CastCard({ c, expanded, world, hasAI, fleshBusy, onToggle, onRemove, on
       <div style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }} onClick={onToggle}>
         <div style={characterAvatarStyle(c, 34)} />
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 }}>
-          <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>{c.name || 'unnamed'}{c.selfTag ? ' · me' : ''}</div>
+          <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>{c.name || 'unnamed'}{c.selfTag ? ' · me' : ''}</div>
           {(c.role || (!c.isPlayer && characterImportance(c) !== 'regular')) && (
-            <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {c.role}
               {!c.isPlayer && characterImportance(c) !== 'regular' ? `${c.role ? ' · ' : ''}${characterImportance(c)}` : ''}
             </div>
           )}
         </div>
-        <button className="btn-quiet" style={{ fontSize: 11, flexShrink: 0 }} onClick={(e) => { e.stopPropagation(); onRemove(); }}>remove</button>
-        <span style={{ fontSize: 10, color: 'var(--ink-muted)', flexShrink: 0 }}>{expanded ? '▲' : '▼'}</span>
+        <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', flexShrink: 0 }} onClick={(e) => { e.stopPropagation(); onRemove(); }}>remove</button>
+        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', flexShrink: 0 }}>{expanded ? '▲' : '▼'}</span>
       </div>
       {expanded && (
         <div style={{ padding: '2px 14px 14px', display: 'flex', flexDirection: 'column', gap: 10 }} onClick={(e) => e.stopPropagation()}>
@@ -1745,11 +1745,11 @@ function CastCard({ c, expanded, world, hasAI, fleshBusy, onToggle, onRemove, on
             world={world}
             onChange={onPatch}
           />
-          <button className="btn-quiet" style={{ fontSize: 11, alignSelf: 'flex-start' }} onClick={onToggleSelfTag}>
+          <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', alignSelf: 'flex-start' }} onClick={onToggleSelfTag}>
             {c.selfTag ? 'This is me (undo)' : 'This is me'}
           </button>
           {hasAI && (
-            <button className="btn-ghost" style={{ fontSize: 11, padding: '6px 12px', alignSelf: 'flex-start' }} disabled={fleshBusy} onClick={onFlesh}>
+            <button className="btn-ghost" style={{ fontSize: 'var(--text-xs)', padding: '6px 12px', alignSelf: 'flex-start' }} disabled={fleshBusy} onClick={onFlesh}>
               {fleshBusy ? 'Working…' : 'Fill in this sheet'}
             </button>
           )}
@@ -1841,11 +1841,11 @@ function PlaceCard({ l, world, cast, places, dismissedIds, expanded, isOpening, 
       <div style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }} onClick={onToggle}>
         <div style={{ ...avatarStyle(l.hue, 34), flexShrink: 0, ...(l.portrait ? { backgroundImage: `url(${l.portrait})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}) }} />
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 }}>
-          <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-heading)' }}>
+          <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>
             {l.name || 'unnamed'}{isOpening ? ' · story opens here' : ''}
           </div>
           {(placeWhereLine(l, places) || (l.residentIds ?? []).length > 0) && (
-            <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {[
                 placeWhereLine(l, places) && `in ${placeWhereLine(l, places)}`,
                 (l.residentIds ?? []).map((id) => cast.find((person) => person.id === id)?.name.trim()).filter(Boolean).join(', ')
@@ -1853,8 +1853,8 @@ function PlaceCard({ l, world, cast, places, dismissedIds, expanded, isOpening, 
             </div>
           )}
         </div>
-        <button className="btn-quiet" style={{ fontSize: 11, flexShrink: 0 }} onClick={(e) => { e.stopPropagation(); onRemove(); }}>remove</button>
-        <span style={{ fontSize: 10, color: 'var(--ink-muted)', flexShrink: 0 }}>{expanded ? '▲' : '▼'}</span>
+        <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', flexShrink: 0 }} onClick={(e) => { e.stopPropagation(); onRemove(); }}>remove</button>
+        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', flexShrink: 0 }}>{expanded ? '▲' : '▼'}</span>
       </div>
       {expanded && (
         <div style={{ padding: '2px 14px 14px', display: 'flex', flexDirection: 'column', gap: 10 }} onClick={(e) => e.stopPropagation()}>
@@ -1865,10 +1865,10 @@ function PlaceCard({ l, world, cast, places, dismissedIds, expanded, isOpening, 
           />
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             {!isOpening && (
-              <button className="btn-quiet" style={{ fontSize: 11 }} onClick={onSetOpening}>open the story here</button>
+              <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={onSetOpening}>open the story here</button>
             )}
             {hasAI && (
-              <button className="btn-ghost" style={{ fontSize: 11, padding: '6px 12px' }} disabled={fleshBusy} onClick={onFlesh}>
+              <button className="btn-ghost" style={{ fontSize: 'var(--text-xs)', padding: '6px 12px' }} disabled={fleshBusy} onClick={onFlesh}>
                 {fleshBusy ? 'Working…' : 'Fill in this sheet'}
               </button>
             )}
