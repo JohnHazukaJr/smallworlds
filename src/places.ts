@@ -6,7 +6,8 @@
  * cached display name, written by setScenePlace.
  */
 
-import { db, recordTombstones } from './db';
+import { db, guardStorage } from './db';
+import { tombstoneFor } from './worldRows';
 import type { Character, Episode, Location } from './types';
 import { emptyLocation } from './worldOps';
 
@@ -262,22 +263,22 @@ export async function renamePlace(place: Location, nextName: string): Promise<vo
 /** Remove a place: its children move up a level, chapters there lose the link, nearby links drop it. */
 export async function removePlace(place: Location): Promise<void> {
   const now = Date.now();
-  const siblings = await db.locations.where('worldId').equals(place.worldId).toArray();
-  const episodes = await db.episodes.where('worldId').equals(place.worldId).toArray();
-  await recordTombstones([{ table: 'locations', id: place.id, worldId: place.worldId, payload: { id: place.id } }]);
-  await db.transaction('rw', db.locations, db.episodes, async () => {
-    for (const other of siblings) {
+  // One transaction: the place, everything that pointed at it, and its sync tombstone.
+  await guardStorage(() => db.transaction('rw', db.locations, db.episodes, db.tombstones, async () => {
+    for (const other of await db.locations.where('worldId').equals(place.worldId).toArray()) {
       if (other.id === place.id) continue;
       const patch: Partial<Location> = {};
       if (other.parentId === place.id) patch.parentId = place.parentId ?? null;
       if (other.nearIds?.includes(place.id)) patch.nearIds = other.nearIds.filter((id) => id !== place.id);
       if (Object.keys(patch).length) await db.locations.update(other.id, { ...patch, updatedAt: now });
     }
-    for (const ep of episodes) {
-      if (ep.locationId === place.id) await db.episodes.update(ep.id, { locationId: null, location: '', updatedAt: now });
+    // Chapters set there keep the place's name as plain text.
+    for (const ep of await db.episodes.where('worldId').equals(place.worldId).toArray()) {
+      if (ep.locationId === place.id) await db.episodes.update(ep.id, { locationId: null, location: place.name, updatedAt: now });
     }
     await db.locations.delete(place.id);
-  });
+    await db.tombstones.put(tombstoneFor('locations', place, place.worldId, now));
+  }));
 }
 
 /** People who belong to a place, by id. */

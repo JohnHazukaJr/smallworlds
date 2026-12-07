@@ -1,0 +1,137 @@
+// Storage checks against real IndexedDB and WebCrypto in a browser: sealed reads inside
+// transactions, "Replace" imports, and device backups restored with and without the vault.
+// Usage: npm run smoke:storage   (starts its own dev server on port 5197)
+import { createRequire } from 'node:module';
+import { spawn, execSync } from 'node:child_process';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(join(ROOT, 'package.json'));
+const { chromium } = require('playwright');
+const PORT = 5197;
+const BASE = `http://localhost:${PORT}/`;
+
+try {
+  await fetch(BASE);
+  console.error(`Port ${PORT} is already in use: stop that server first.`);
+  process.exit(1);
+} catch { /* free */ }
+
+const server = spawn(`npx vite --port ${PORT} --strictPort`, { shell: true, cwd: ROOT, stdio: 'ignore' });
+let browser;
+let lines = [];
+const pageErrors = [];
+try {
+  let up = false;
+  for (let i = 0; i < 200 && !up; i++) {
+    try { up = (await fetch(BASE)).ok; } catch { /* starting */ }
+    if (!up) await new Promise((r) => setTimeout(r, 300));
+  }
+  if (!up) throw new Error('dev server did not start');
+  browser = await chromium.launch();
+  const page = await browser.newPage();
+  page.on('pageerror', (e) => pageErrors.push(e.message));
+  await page.goto(BASE);
+  await page.waitForLoadState('networkidle');
+  // The first dynamic imports can make Vite optimize dependencies and reload the page.
+  try {
+    await page.evaluate(async () => {
+      await import('/src/db.ts'); await import('/src/sync/serialize.ts');
+      await import('/src/security/vault.ts'); await import('/src/worldOps.ts');
+    });
+  } catch { /* reloaded */ }
+  await page.waitForTimeout(3000);
+  await page.goto(BASE);
+  await page.waitForLoadState('networkidle');
+
+  lines = await page.evaluate(async () => {
+    const log = [];
+    const ok = (cond, msg) => log.push(`${cond ? 'PASS' : 'FAIL'}  ${msg}`);
+    const within = (p, ms, what) => Promise.race([
+      p, new Promise((_, rej) => setTimeout(() => rej(new Error(`${what} did not finish in ${ms}ms`)), ms))
+    ]);
+    const dbm = await import('/src/db.ts');
+    const ser = await import('/src/sync/serialize.ts');
+    const { useVault } = await import('/src/security/vault.ts');
+    const { createWorld } = await import('/src/worldOps.ts');
+    const { db } = dbm;
+    const sealedTurns = async () => {
+      const idb = db.backendDB();
+      const rows = await new Promise((res, rej) => {
+        const req = idb.transaction('turns', 'readonly').objectStore('turns').getAll();
+        req.onsuccess = () => res(req.result);
+        req.onerror = () => rej(req.error);
+      });
+      return rows.filter((r) => typeof r.text !== 'string').length;
+    };
+    try {
+      // Replace import.
+      const w = await createWorld({ title: 'Probe', line: 'x', bible: 'b', premise: 'p' });
+      const ep = await db.episodes.where('worldId').equals(w.id).first();
+      const turn = (id, text, worldId = w.id, episodeId = ep.id) => ({ id, worldId, episodeId, role: 'user', text, createdAt: Date.now() });
+      await db.turns.put(turn('keep', 'kept line'));
+      const file = await dbm.exportWorld(w.id);
+      await db.turns.put(turn('extra', 'added after the backup'));
+      await dbm.importAnyFile(file);
+      ok(!(await db.turns.get('extra')), 'replace import removes a turn the file does not have');
+      ok(!!(await db.turns.get('keep')), 'replace import keeps the file\'s turn');
+      ok(!!(await db.tombstones.get('turns:extra')), 'the removed turn gets a sync tombstone');
+
+      // Sealed reads inside one transaction.
+      const plainBackup = await ser.exportDevice();
+      await useVault.getState().enable('pass-one');
+      ok((await sealedTurns()) > 0, 'with the vault on, turns are sealed at rest');
+      const tables = [db.worlds, db.seasons, db.episodes, db.turns];
+      const parallel = await within(db.transaction('rw', tables, async () => {
+        const [a, b, c] = await Promise.all([
+          db.worlds.get(w.id),
+          db.seasons.where('worldId').equals(w.id).toArray(),
+          db.turns.where('worldId').equals(w.id).toArray()
+        ]);
+        await db.turns.put(c[0]);
+        return [a?.title, b.length, c.length];
+      }), 8000, 'parallel sealed reads').catch((e) => e.message);
+      ok(Array.isArray(parallel) && parallel[0] === 'Probe', `parallel sealed reads in one transaction finish (${JSON.stringify(parallel)})`);
+
+      // Device backup without a vault, onto a device with one.
+      await within(ser.importDevice(plainBackup), 15000, 'restore');
+      ok(!useVault.getState().enabled, 'restoring a backup without a vault turns the vault off');
+      ok((await sealedTurns()) === 0, 'and leaves no turn sealed');
+      ok((await db.turns.get('keep'))?.text === 'kept line', 'and the turn reads back');
+
+      // Device backup with a different vault.
+      await useVault.getState().enable('pass-two');
+      const vaultBackup = await ser.exportDevice();
+      await useVault.getState().disable();
+      await useVault.getState().enable('pass-three');
+      const w2 = await createWorld({ title: 'Local', line: 'x', bible: 'b', premise: 'p' });
+      const ep2 = await db.episodes.where('worldId').equals(w2.id).first();
+      await db.turns.put(turn('other-world', 'local world line', w2.id, ep2.id));
+      await within(ser.importDevice(vaultBackup), 15000, 'restore with a vault');
+      ok(useVault.getState().enabled && useVault.getState().locked, 'restoring a backup with a vault leaves the app locked');
+      ok(await useVault.getState().unlock('pass-two'), 'it unlocks with the backup\'s passphrase');
+      ok((await db.turns.get('other-world'))?.text === 'local world line', 'this device\'s other world still reads');
+      ok((await db.turns.get('keep'))?.text === 'kept line', 'the restored world reads');
+      ok((await sealedTurns()) === (await db.turns.count()), 'every turn is sealed again after unlocking');
+
+      await useVault.getState().lock();
+      let refused = false;
+      try { await ser.importDevice(plainBackup); } catch (e) { refused = /Unlock/.test(e.message); }
+      ok(refused, 'a locked device refuses to restore');
+    } catch (e) {
+      log.push(`FAIL  stopped early: ${e.message}`);
+    }
+    return log;
+  });
+} finally {
+  await browser?.close();
+  try {
+    execSync(process.platform === 'win32' ? `taskkill /pid ${server.pid} /T /F` : `kill ${server.pid}`, { stdio: 'ignore' });
+  } catch { /* already gone */ }
+}
+for (const e of pageErrors) lines.push(`FAIL  page error: ${e}`);
+console.log(lines.join('\n'));
+const failed = lines.filter((l) => l.startsWith('FAIL')).length;
+console.log(`\n${lines.length - failed}/${lines.length} passed`);
+process.exit(failed || !lines.length ? 1 : 0);

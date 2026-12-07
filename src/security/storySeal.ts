@@ -91,6 +91,63 @@ export function clearStoryCache(): void {
   for (const key of Object.keys(cache)) delete cache[key];
 }
 
+interface Waiter { settled: boolean; finish: () => void; release: () => void }
+interface Hold { waiters: Set<Waiter>; spinning: boolean }
+const holds = new WeakMap<object, Hold>();
+
+/**
+ * Keep an IndexedDB transaction open while crypto runs, and settle inside a request callback
+ * so the caller's next request still finds the transaction active. Dexie.waitFor does this
+ * for one wait at a time; two sealed reads in parallel in one transaction (Promise.all) hung
+ * forever. Here every wait on a transaction shares one spinner.
+ */
+function holdOpen<T>(trans: unknown, store: string, work: Promise<T>): Promise<T> {
+  const idb = trans as IDBTransaction | null;
+  if (!idb || typeof idb.objectStore !== 'function') return Dexie.waitFor(work);
+  return new Promise<T>((resolve, reject) => {
+    const waiter: Waiter = {
+      settled: false,
+      finish: () => void work.then(resolve, reject),
+      release: () => void work.then(resolve, reject)
+    };
+    work.then(() => { waiter.settled = true; }, () => { waiter.settled = true; });
+    let hold = holds.get(idb);
+    if (!hold) {
+      hold = { waiters: new Set(), spinning: false };
+      holds.set(idb, hold);
+    }
+    hold.waiters.add(waiter);
+    if (!hold.spinning) spin(idb, store, hold);
+  });
+}
+
+function spin(idb: IDBTransaction, store: string, hold: Hold): void {
+  hold.spinning = true;
+  const tick = () => {
+    for (const waiter of [...hold.waiters]) {
+      if (!waiter.settled) continue;
+      hold.waiters.delete(waiter);
+      waiter.finish();
+    }
+    if (hold.waiters.size === 0) {
+      hold.spinning = false;
+      return;
+    }
+    try {
+      // A cheap request for a key that never exists: it only keeps the transaction busy.
+      const req = idb.objectStore(store).get(-Infinity);
+      req.onsuccess = tick;
+      req.onerror = (e) => { e.preventDefault(); e.stopPropagation(); tick(); };
+    } catch {
+      // The transaction already ended (aborted elsewhere): settle when the work does.
+      hold.spinning = false;
+      for (const waiter of hold.waiters) waiter.release();
+      hold.waiters.clear();
+    }
+  };
+  tick();
+}
+
 function sealingOn(): CryptoKey | null {
   if (storySealSuspended()) return null;
   return getStoryKey();
@@ -108,7 +165,7 @@ async function mutateSealed(table: DBCoreTable, req: DBCoreMutateRequest) {
   if (req.type !== 'add' && req.type !== 'put') return table.mutate(req);
   const values = req.values ?? [];
   if (values.length === 0) return table.mutate(req);
-  const sealed = await Dexie.waitFor(
+  const sealed = await holdOpen(req.trans, table.name,
     Promise.all(values.map((v) => sealRecord(v as Record<string, unknown>, key)))
   );
   if (req.type === 'add') {
@@ -128,7 +185,7 @@ async function mutateSealed(table: DBCoreTable, req: DBCoreMutateRequest) {
   return table.mutate(next);
 }
 
-function wrapCursor(cursor: DBCoreCursor | null): DBCoreCursor | null {
+function wrapCursor(cursor: DBCoreCursor | null, tableName: string): DBCoreCursor | null {
   if (!cursor) return null;
   let value: unknown = cursor.value;
   const wrapped: DBCoreCursor = {
@@ -149,7 +206,7 @@ function wrapCursor(cursor: DBCoreCursor | null): DBCoreCursor | null {
           onNext();
           return;
         }
-        void Dexie.waitFor(openRecord(raw as Record<string, unknown>, key)).then((opened) => {
+        void holdOpen(cursor.trans, tableName, openRecord(raw as Record<string, unknown>, key)).then((opened) => {
           value = opened;
           onNext();
         }).catch((err: unknown) => {
@@ -159,7 +216,7 @@ function wrapCursor(cursor: DBCoreCursor | null): DBCoreCursor | null {
     },
     stop(v) { return cursor.stop(v); },
     next() {
-      return cursor.next().then((n) => wrapCursor(n) ?? n);
+      return cursor.next().then((n) => wrapCursor(n, tableName) ?? n);
     },
     fail(e) { cursor.fail(e); }
   };
@@ -179,21 +236,27 @@ export function installStorySeal(db: Dexie): void {
           return {
             ...table,
             mutate: (req: DBCoreMutateRequest) => mutateSealed(table, req),
-            get: async (req: DBCoreGetRequest) => decryptValue(await table.get(req)),
+            get: async (req: DBCoreGetRequest) => {
+              const row = await table.get(req);
+              // Keep the transaction alive while decrypting: otherwise the next request in the
+              // same transaction finds it already finished.
+              if (!sealingOn() || !isSealedRecord(row)) return row;
+              return holdOpen(req.trans, name, decryptValue(row));
+            },
             getMany: async (req: DBCoreGetManyRequest) => {
               const rows = await table.getMany(req);
               const key = sealingOn();
               if (!key) return rows;
-              return Dexie.waitFor(Promise.all(rows.map((row) => decryptValue(row))));
+              return holdOpen(req.trans, name, Promise.all(rows.map((row) => decryptValue(row))));
             },
             query: async (req: DBCoreQueryRequest) => {
               const res = await table.query(req);
               const key = sealingOn();
               if (!key || req.values === false) return res;
-              const result = await Dexie.waitFor(Promise.all(res.result.map((row) => decryptValue(row))));
+              const result = await holdOpen(req.trans, name, Promise.all(res.result.map((row) => decryptValue(row))));
               return { ...res, result };
             },
-            openCursor: async (req: DBCoreOpenCursorRequest) => wrapCursor(await table.openCursor(req))
+            openCursor: async (req: DBCoreOpenCursorRequest) => wrapCursor(await table.openCursor(req), name)
           };
         }
       };

@@ -16,9 +16,9 @@ import { PlacePhotoTools } from '../components/PlacePhotoTools';
 import { PlaceSettingFields } from '../components/PlaceSettingFields';
 import { StartDateFields } from '../components/StoryDateFields';
 import { placeWhereLine, removePlace, setScenePlace } from '../places';
-import { db, deleteWorld, recordTombstones, safeWrite } from '../db';
+import { db, deleteWorld, safeWrite } from '../db';
 import { formatUserError } from '../errors';
-import { normalizeRelationships, pruneRelationshipsToCast } from '../relationships';
+import { normalizeRelationships } from '../relationships';
 import { useApp } from '../store/app';
 import { resolveModel, useSettings } from '../store/settings';
 import type { Character, CharacterState, Episode, Location, Season, World, WorldAISettings } from '../types';
@@ -32,7 +32,7 @@ import { Cover, deriveLook, lookOf, PAIRINGS } from '../ui/worldLook';
 import {
   applyStanceToAi, characterPortraits, createWorld, DEFAULT_AI, emptyCharacter, emptyLocation,
   evaluateWorldWriteReady, shapeTagFor,
-  stanceFromShapeIndex, STORY_STANCES, worldWriteReady
+  stanceFromShapeIndex, STORY_STANCES, worldWriteReady, deleteCharacter
 } from '../worldOps';
 
 type CharacterSheetPatch = Omit<Partial<Character>, 'state'> & {
@@ -293,7 +293,7 @@ export function Onboard() {
     if (premiseTimerRef.current != null) window.clearTimeout(premiseTimerRef.current);
     premiseTimerRef.current = window.setTimeout(() => {
       premiseTimerRef.current = null;
-      void safeWrite(() => db.seasons.update(seasonId, { premise: v }), setError);
+      void safeWrite(() => db.seasons.update(seasonId, { premise: v, updatedAt: Date.now() }), setError);
     }, 400);
   };
 
@@ -496,35 +496,7 @@ export function Onboard() {
 
   const removeCastEntry = async (id: string) => {
     if (!worldId) return;
-    const row = characters.find((c) => c.id === id);
-    await recordTombstones([{
-      table: 'characters',
-      id,
-      worldId: row?.worldId ?? worldId,
-      payload: row ?? { id }
-    }]);
-    await db.transaction('rw', db.characters, db.episodes, async () => {
-      await db.characters.delete(id);
-      const remaining = (await db.characters.where('worldId').equals(worldId).toArray())
-        .filter((c) => c.id !== id);
-      const pruned = pruneRelationshipsToCast(remaining);
-      const now = Date.now();
-      for (const c of pruned) {
-        const before = remaining.find((x) => x.id === c.id);
-        if (!before) continue;
-        if (JSON.stringify(before.relationships) !== JSON.stringify(c.relationships)) {
-          await db.characters.update(c.id, { relationships: c.relationships, updatedAt: now });
-        }
-      }
-      const episodes = await db.episodes.where('worldId').equals(worldId).toArray();
-      for (const ep of episodes) {
-        if (!ep.castIds.includes(id)) continue;
-        await db.episodes.update(ep.id, {
-          castIds: ep.castIds.filter((cid) => cid !== id),
-          updatedAt: now
-        });
-      }
-    });
+    await safeWrite(() => deleteCharacter(worldId, id), setError);
   };
 
   const toggleSelfTag = async (id: string) => {

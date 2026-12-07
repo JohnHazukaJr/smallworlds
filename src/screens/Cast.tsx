@@ -11,11 +11,11 @@ import { MemoriesEditor } from '../components/MemoriesEditor';
 import { AppearanceFields } from '../components/AppearanceFields';
 import { CharacterPortraitTools } from '../components/CharacterPortraitTools';
 import { RelationshipMap, type RelationshipMapMode } from '../components/RelationshipMap';
-import { db, recordTombstones, safeWrite } from '../db';
+import { db, safeWrite } from '../db';
 import { formatUserError } from '../errors';
 import { authoredMarks, withBondTracked } from '../bonds';
 import {
-  hasLink, inboundFor, KIND_PRESETS, normalizeRelationships, pruneRelationshipsToCast,
+  hasLink, inboundFor, KIND_PRESETS, normalizeRelationships,
   removeLink, suggestInverseKind, trimRelationships, unlinkedOthers, upsertLink
 } from '../relationships';
 import { useApp } from '../store/app';
@@ -24,7 +24,7 @@ import type { Character, Relationship, World } from '../types';
 import { characterAvatarStyle } from '../ui/avatar';
 import { Chip, ConfirmBar, ErrorNote, Field, Mono, Spinner, Toggle, editorsStacked, phoneChrome, useViewport } from '../ui/bits';
 import { ACCENT, ACCENT_RGBA } from '../ui/theme';
-import { characterPortraits, emptyCharacter, nextSceneCastIds, pruneDeletedCharacterFromEpisodes } from '../worldOps';
+import { characterPortraits, emptyCharacter, nextSceneCastIds, deleteCharacter } from '../worldOps';
 import { shouldFlushAutosave } from '../ui/autosave';
 
 type Tab = 'persona' | 'voice' | 'psyche' | 'secrets' | 'relations' | 'anchors' | 'memory' | 'ai';
@@ -478,23 +478,7 @@ export function Cast() {
                       discardAutosave(removed.id);
                       void (async () => {
                         const saved = await safeWrite(async () => {
-                          await recordTombstones([{ table: 'characters', id: removed.id, worldId: removed.worldId, payload: removed }]);
-                          const remaining = cast.filter((c) => c.id !== removed.id);
-                          const pruned = pruneRelationshipsToCast(remaining);
-                          await db.transaction('rw', db.characters, db.episodes, async () => {
-                            await db.characters.delete(removed.id);
-                            await pruneDeletedCharacterFromEpisodes(removed.worldId, removed.id);
-                            for (const c of pruned) {
-                              const before = remaining.find((x) => x.id === c.id);
-                              if (!before) continue;
-                              if (JSON.stringify(before.relationships) !== JSON.stringify(c.relationships)) {
-                                await db.characters.update(c.id, {
-                                  relationships: c.relationships,
-                                  updatedAt: Date.now()
-                                });
-                              }
-                            }
-                          });
+                          await deleteCharacter(removed.worldId, removed.id);
                           return true;
                         }, setError);
                         if (!saved) {

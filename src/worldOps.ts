@@ -1,4 +1,5 @@
-import { db, uid } from './db';
+import { db, guardStorage, uid } from './db';
+import { tombstoneFor } from './worldRows';
 import { evaluateCalendarEvents } from './calendarEvents';
 import { useSettings } from './store/settings';
 import type {
@@ -536,6 +537,55 @@ export async function pruneDeletedCharacterFromEpisodes(
     castIds: p.castIds, updatedAt: now
   })));
   return patches.length;
+}
+
+/** Hears about each row a character removal changes, so an undo log can record it. */
+export type CharacterRemovalLog = (
+  table: 'characters' | 'locations' | 'episodes',
+  row: Character | Location | Episode,
+  keys: string[]
+) => void;
+
+/**
+ * Remove a person and every reference to them: other people's ties, places they live,
+ * and scene lists. Runs inside the caller's transaction when there is one. Returns the
+ * removed row, or undefined when it was already gone. No tombstone: see deleteCharacter.
+ */
+export async function removeCharacterRows(
+  worldId: string,
+  id: string,
+  log?: CharacterRemovalLog
+): Promise<Character | undefined> {
+  return db.transaction('rw', [db.characters, db.locations, db.episodes], async () => {
+    const row = await db.characters.get(id);
+    if (!row) return undefined;
+    const now = Date.now();
+    for (const other of await db.characters.where('worldId').equals(worldId).toArray()) {
+      if (other.id === id || !other.relationships.some((r) => r.targetId === id)) continue;
+      log?.('characters', other, ['relationships']);
+      await db.characters.update(other.id, { relationships: other.relationships.filter((r) => r.targetId !== id), updatedAt: now });
+    }
+    for (const place of await db.locations.where('worldId').equals(worldId).toArray()) {
+      if (!place.residentIds?.includes(id)) continue;
+      log?.('locations', place, ['residentIds']);
+      await db.locations.update(place.id, { residentIds: place.residentIds.filter((x) => x !== id), updatedAt: now });
+    }
+    const episodes = await db.episodes.where('worldId').equals(worldId).toArray();
+    for (const patch of pruneCharacterFromEpisodePatches(episodes, id)) {
+      log?.('episodes', episodes.find((e) => e.id === patch.id)!, ['castIds']);
+      await db.episodes.update(patch.id, { castIds: patch.castIds, updatedAt: now });
+    }
+    await db.characters.delete(id);
+    return row;
+  });
+}
+
+/** Delete a person from the world, and record the deletion for sync, in one transaction. */
+export async function deleteCharacter(worldId: string, id: string): Promise<void> {
+  await guardStorage(() => db.transaction('rw', [db.characters, db.locations, db.episodes, db.tombstones], async () => {
+    const row = await removeCharacterRows(worldId, id);
+    if (row) await db.tombstones.put(tombstoneFor('characters', row, worldId, Date.now()));
+  }));
 }
 
 /** Replace a generated Shape: line; leave author-written instructions alone. */

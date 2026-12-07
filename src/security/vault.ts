@@ -17,6 +17,8 @@ import { clearStoryCache } from './storySeal';
 import { getStoryKey, setStoryKey } from './storyKey';
 
 export const VAULT_STORAGE_KEY = 'small-worlds-vault';
+/** Set when a restored vault may sit over plaintext rows: the next unlock seals them. */
+export const RESEAL_PENDING_KEY = 'small-worlds-reseal-pending';
 const CHECK_PLAINTEXT = 'small-worlds-vault-ok';
 
 export interface VaultData {
@@ -187,6 +189,7 @@ export const useVault = create<VaultStore>()((set, get) => ({
     setStoryKey(null);
     clearStoryCache();
     localStorage.removeItem(VAULT_STORAGE_KEY);
+    localStorage.removeItem(RESEAL_PENDING_KEY);
     set({ enabled: false, locked: false, corrupt: false, sessionKey: null });
     repersistSettings(); // keys persist in plaintext again
   },
@@ -260,6 +263,7 @@ export const useVault = create<VaultStore>()((set, get) => ({
 
   importVaultBlob: (data) => {
     writeVault(data);
+    localStorage.setItem(RESEAL_PENDING_KEY, '1');
     setStoryKey(null);
     clearStoryCache();
     useSettings.setState((s) => ({ providers: s.providers.map((p) => ({ ...p, apiKey: '' })) }));
@@ -272,6 +276,11 @@ async function installStoryKey(sessionKey: CryptoKey, data: VaultData): Promise<
   if (data.story) {
     const raw = await decryptString(sessionKey, data.story);
     setStoryKey(await importAesKey(raw));
+    if (localStorage.getItem(RESEAL_PENDING_KEY)) {
+      const { resealStoryTables } = await import('../db');
+      await resealStoryTables();
+      localStorage.removeItem(RESEAL_PENDING_KEY);
+    }
     return;
   }
   const { key: storyKey, rawB64 } = await generateAesKey();

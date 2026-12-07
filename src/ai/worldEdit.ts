@@ -17,7 +17,7 @@ import {
   CHARACTER_TEXT_FIELDS, LIST_FIELDS, PLACE_TEXT_FIELDS, characterTexts, originOf, placeTexts, stampAuthorWrite,
   stampDrafted, worldTexts, type CharacterTextField, type Origin, type PlaceTextField
 } from '../provenance';
-import { emptyCharacter, emptyLocation } from '../worldOps';
+import { emptyCharacter, emptyLocation, removeCharacterRows } from '../worldOps';
 import { normalizeRelationships } from '../relationships';
 import { BIBLE_SECTIONS, bibleFor, bibleNotes, composeBible, parseBible, sectionBody, withNotes, withSection, type BibleSectionKey } from './worldBible';
 import { worldNames } from './worldCheck';
@@ -621,7 +621,7 @@ export async function applyWorldEdit(opts: {
       const season = (await db.seasons.get(snap.season.id))!;
       const patch: Partial<Season> = { premise: premise.after, aiDraft: stampAuthorWrite(season.aiDraft, ['premise']) };
       log.patched('seasons', season.id, season as unknown as Record<string, unknown>, Object.keys(patch));
-      await db.seasons.update(season.id, patch);
+      await db.seasons.update(season.id, { ...patch, updatedAt: now });
     }
 
     // Field edits on people and places.
@@ -672,25 +672,11 @@ export async function applyWorldEdit(opts: {
 
     // Removals, with everything that pointed at them.
     for (const c of live.filter((x) => x.kind === 'remove-character')) {
-      const row = await db.characters.get(c.targetId!);
+      const row = await removeCharacterRows(snap.world.id, c.targetId!, (table, changed, keys) => {
+        log.patched(table, changed.id, changed as unknown as Record<string, unknown>, keys);
+      });
       if (!row) continue;
-      for (const other of await db.characters.where('worldId').equals(snap.world.id).toArray()) {
-        if (other.id === row.id || !other.relationships.some((r) => r.targetId === row.id)) continue;
-        log.patched('characters', other.id, other as unknown as Record<string, unknown>, ['relationships']);
-        await db.characters.update(other.id, { relationships: other.relationships.filter((r) => r.targetId !== row.id), updatedAt: now });
-      }
-      for (const l of await db.locations.where('worldId').equals(snap.world.id).toArray()) {
-        if (!l.residentIds?.includes(row.id)) continue;
-        log.patched('locations', l.id, l as unknown as Record<string, unknown>, ['residentIds']);
-        await db.locations.update(l.id, { residentIds: l.residentIds.filter((x) => x !== row.id), updatedAt: now });
-      }
-      for (const ep of await db.episodes.where('worldId').equals(snap.world.id).toArray()) {
-        if (!ep.castIds.includes(row.id)) continue;
-        log.patched('episodes', ep.id, ep as unknown as Record<string, unknown>, ['castIds']);
-        await db.episodes.update(ep.id, { castIds: ep.castIds.filter((x) => x !== row.id), updatedAt: now });
-      }
       log.deleted('characters', row.id, row as unknown as Record<string, unknown>);
-      await db.characters.delete(row.id);
       tombstones.push({ table: 'characters', id: row.id, worldId: row.worldId });
     }
     for (const c of live.filter((x) => x.kind === 'remove-place')) {
@@ -786,7 +772,7 @@ export async function undoWorldEdit(editId: string): Promise<void> {
         if (!exists) continue;
         const fields: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(entry.fields)) fields[k] = v === null ? undefined : v;
-        await table(entry.table).update(entry.id, entry.table === 'seasons' ? fields : { ...fields, updatedAt: now });
+        await table(entry.table).update(entry.id, { ...fields, updatedAt: now });
       }
     }
     await db.worldEdits.update(edit.id, { undoneAt: now, updatedAt: now });

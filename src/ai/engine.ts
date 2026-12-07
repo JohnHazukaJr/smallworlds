@@ -4901,7 +4901,7 @@ export async function fleshOutWorldEverything(
     ? soft('the premise', async () => {
         const premise = await fleshOutPremise(live, liveSeason, call);
         const aiDraft = stampAiWrite(liveSeason.aiDraft, seasonTexts(liveSeason), seasonTexts({ premise }));
-        await db.seasons.update(season.id, { premise, aiDraft });
+        await db.seasons.update(season.id, { premise, aiDraft, updatedAt: Date.now() });
         liveSeason = { ...liveSeason, premise, aiDraft };
       })
     : Promise.resolve();
@@ -5161,7 +5161,7 @@ export async function fleshOutWorldEverything(
     const now = Date.now();
     await db.transaction('rw', db.worlds, db.seasons, db.characters, db.locations, async () => {
       if (patches.world) await db.worlds.update(fresh.world.id, { ...patches.world, updatedAt: now });
-      if (patches.season) await db.seasons.update(fresh.season.id, patches.season);
+      if (patches.season) await db.seasons.update(fresh.season.id, { ...patches.season, updatedAt: now });
       for (const p of patches.characters) await db.characters.update(p.id, { ...p.patch, updatedAt: now });
       for (const p of patches.locations) await db.locations.update(p.id, { ...p.patch, updatedAt: now });
     });

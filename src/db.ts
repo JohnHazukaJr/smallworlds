@@ -8,7 +8,7 @@ import {
   SEALED_IMPORT_MESSAGE, STORY_TABLES, installStorySeal, isSealedRecord, openRecord, sealRecord
 } from './security/storySeal';
 import { isQuotaError, markStoragePressure } from './storage/quota';
-import { DIAGNOSTICS_KEY } from './diagnostics';
+import { WORLD_CHILD_TABLES, rowsMissingFrom, tombstoneFor, worldTombstones, type WorldRows } from './worldRows';
 import type {
   World, Season, Episode, Turn, Character, Location, ContinuityFact, OpenThread, SeasonWrap,
   CalendarEvent, WorldEdit
@@ -269,11 +269,52 @@ interface PreparedImport {
 
 const importStores = () => [
   db.worlds, db.seasons, db.episodes, db.turns, db.characters, db.locations,
-  db.continuity, db.threads, db.wraps, db.calendarEvents, db.tombstones
+  db.continuity, db.threads, db.wraps, db.calendarEvents, db.tombstones, db.worldEdits
 ];
 
 function tombKeys(table: SyncTableName, rows: Array<{ id: string }>): string[] {
   return rows.map((row) => `${table}:${row.id}`);
+}
+
+/** Every row of one world on this device, table by table. */
+async function worldRowsById(worldId: string): Promise<WorldRows> {
+  const [world, seasons, episodes, turns, characters, locations, continuity, threads, wraps, calendarEvents] = await Promise.all([
+    db.worlds.get(worldId),
+    db.seasons.where('worldId').equals(worldId).toArray(),
+    db.episodes.where('worldId').equals(worldId).toArray(),
+    db.turns.where('worldId').equals(worldId).toArray(),
+    db.characters.where('worldId').equals(worldId).toArray(),
+    db.locations.where('worldId').equals(worldId).toArray(),
+    db.continuity.where('worldId').equals(worldId).toArray(),
+    db.threads.where('worldId').equals(worldId).toArray(),
+    db.wraps.where('worldId').equals(worldId).toArray(),
+    db.calendarEvents.where('worldId').equals(worldId).toArray()
+  ]);
+  return { world, seasons, episodes, turns, characters, locations, continuity, threads, wraps, calendarEvents };
+}
+
+/**
+ * Replacing a world that is already here: rows the file does not have are deleted (with
+ * tombstones, so sync deletes them elsewhere too), and the old copy's undo history goes,
+ * since it describes edits to rows that are no longer there.
+ */
+async function removeRowsReplacedBy(rows: PreparedImport): Promise<void> {
+  const worldId = rows.world.id;
+  const local = await worldRowsById(worldId);
+  if (!local.world) return;
+  const gone = rowsMissingFrom(local, rows);
+  const now = Date.now();
+  const tombs: Tombstone[] = [];
+  for (const table of WORLD_CHILD_TABLES) {
+    const ids = new Set(gone[table]);
+    if (!ids.size) continue;
+    for (const row of local[table] as Array<{ id: string }>) {
+      if (ids.has(row.id)) tombs.push(tombstoneFor(table, row, worldId, now));
+    }
+    await db.table(table).bulkDelete([...ids]);
+  }
+  if (tombs.length) await db.tombstones.bulkPut(tombs);
+  await db.worldEdits.where('worldId').equals(worldId).delete();
 }
 
 async function prepareImport(data: WorldExport): Promise<PreparedImport> {
@@ -297,6 +338,7 @@ async function prepareImport(data: WorldExport): Promise<PreparedImport> {
 
 async function commitImport(rows: PreparedImport): Promise<string> {
   const { world, seasons, episodes, turns, characters, locations, continuity, threads, wraps, calendarEvents } = rows;
+  await removeRowsReplacedBy(rows);
   await db.worlds.put(world);
   await db.seasons.bulkPut(seasons);
   await db.episodes.bulkPut(episodes);
@@ -408,13 +450,11 @@ export async function importAnyFile(data: unknown): Promise<string[]> {
 /** Deletes everything: stories, characters, settings, keys, vault. Irreversible. */
 export async function wipeAllData(): Promise<void> {
   await db.delete();
-  localStorage.removeItem('small-worlds-settings');
-  localStorage.removeItem('small-worlds-app');
-  localStorage.removeItem('small-worlds-vault');
-  localStorage.removeItem('small-worlds-sync-meta');
-  localStorage.removeItem('small-worlds-auth');
-  localStorage.removeItem('small-worlds-storage-pressure');
-  localStorage.removeItem(DIAGNOSTICS_KEY);
+  // Every key this app keeps starts with one of these (settings, vault, sync, portrait picks, reply size).
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith('small-worlds-') || key.startsWith('sw-')) localStorage.removeItem(key);
+  }
+  sessionStorage.clear();
   location.reload();
 }
 
@@ -432,47 +472,7 @@ export async function deleteWorld(
       [db.worlds, db.seasons, db.episodes, db.turns, db.characters, db.locations, db.continuity, db.threads, db.wraps, db.calendarEvents, db.tombstones, db.worldEdits],
       async () => {
         if (!opts?.fromRemote) {
-          const [world, seasons, episodes, turns, characters, locations, continuity, threads, wraps, calendarEvents] = await Promise.all([
-            db.worlds.get(worldId),
-            db.seasons.where('worldId').equals(worldId).toArray(),
-            db.episodes.where('worldId').equals(worldId).toArray(),
-            db.turns.where('worldId').equals(worldId).toArray(),
-            db.characters.where('worldId').equals(worldId).toArray(),
-            db.locations.where('worldId').equals(worldId).toArray(),
-            db.continuity.where('worldId').equals(worldId).toArray(),
-            db.threads.where('worldId').equals(worldId).toArray(),
-            db.wraps.where('worldId').equals(worldId).toArray(),
-            db.calendarEvents.where('worldId').equals(worldId).toArray()
-          ]);
-          const now = Date.now();
-          const tombs: Tombstone[] = [];
-          const add = (
-            table: SyncTableName,
-            id: string,
-            _payload: unknown,
-            extra?: { seasonId?: string; episodeId?: string }
-          ) => {
-            tombs.push({
-              key: `${table}:${id}`,
-              table,
-              id,
-              worldId,
-              seasonId: extra?.seasonId,
-              episodeId: extra?.episodeId,
-              deletedAt: now,
-              payload: { id }
-            });
-          };
-          if (world) add('worlds', world.id, world);
-          for (const s of seasons) add('seasons', s.id, s);
-          for (const e of episodes) add('episodes', e.id, e, { seasonId: e.seasonId });
-          for (const t of turns) add('turns', t.id, t, { episodeId: t.episodeId });
-          for (const c of characters) add('characters', c.id, c);
-          for (const l of locations) add('locations', l.id, l);
-          for (const c of continuity) add('continuity', c.id, c, { seasonId: c.seasonId });
-          for (const t of threads) add('threads', t.id, t, { seasonId: t.seasonId });
-          for (const w of wraps) add('wraps', w.id, w, { seasonId: w.seasonId });
-          for (const ev of calendarEvents) add('calendarEvents', ev.id, ev, { seasonId: ev.seasonId });
+          const tombs = worldTombstones(await worldRowsById(worldId), worldId, Date.now());
           if (tombs.length > 0) await db.tombstones.bulkPut(tombs);
         }
 

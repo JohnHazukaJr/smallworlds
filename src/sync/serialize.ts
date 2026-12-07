@@ -7,12 +7,13 @@ import {
   db,
   exportWorld,
   importWorlds,
+  unsealStoryTables,
   type BackupExport,
   type EncryptedExport,
   type WorldExport
 } from '../db';
 import { decryptString, deriveKey, encryptString, randomSalt } from '../security/crypto';
-import { setStorySealSuspended } from '../security/storyKey';
+import { getStoryKey, setStorySealSuspended } from '../security/storyKey';
 import { SEALED_IMPORT_MESSAGE, isSealedRecord } from '../security/storySeal';
 import type { VaultData } from '../security/vault';
 import { useVault } from '../security/vault';
@@ -73,26 +74,42 @@ export async function exportDevice(): Promise<DeviceExport> {
   };
 }
 
-export async function importDevice(data: DeviceExport, opts?: { mergeWorlds?: boolean }): Promise<string[]> {
+/** True when two vault blobs wrap the same story key (a backup of this same vault). */
+export function sameStoryKey(a: VaultData | null, b: VaultData): boolean {
+  return !!a?.story && a.salt === b.salt && JSON.stringify(a.story) === JSON.stringify(b.story);
+}
+
+export const UNLOCK_BEFORE_RESTORE = 'Unlock the app first, then restore the backup.';
+
+export async function importDevice(data: DeviceExport): Promise<string[]> {
   if (!isDeviceExport(data)) throw new Error('Not a Small Worlds device backup.');
   if (data.version !== DEVICE_VERSION) {
     throw new Error(`Unsupported device backup version (${data.version}).`);
   }
+  const vault = useVault.getState();
+  // While locked, this device's sealed rows cannot be opened, so swapping or dropping the
+  // vault would strand them.
+  if (vault.enabled && vault.locked && !vault.corrupt) throw new Error(UNLOCK_BEFORE_RESTORE);
+
+  const sealed = data.worlds.some((w) => isSealedRecord(w.world));
+  if (sealed && !data.vault && !getStoryKey()) throw new Error(SEALED_IMPORT_MESSAGE);
 
   const ids: string[] = [];
-  const sealed = data.worlds.some((w) => isSealedRecord(w.world));
-  if (sealed && !data.vault) {
-    const { getStoryKey } = await import('../security/storyKey');
-    if (!getStoryKey()) throw new Error(SEALED_IMPORT_MESSAGE);
-  }
-  // A backup that brings its own vault must land byte-for-byte. Sealing with the
-  // current in-memory key would make those rows unreadable after the vault is replaced.
-  const keepFileBytes = !!data.vault;
-  if (keepFileBytes) setStorySealSuspended(true);
-  try {
+  if (data.vault) {
+    // The backup's vault replaces this one. Rows sealed with this device's key would be
+    // unreadable under it, so open them first (not needed when both wrap the same key).
+    if (vault.enabled && !vault.corrupt && !sameStoryKey(vault.exportVaultBlob(), data.vault)) {
+      await unsealStoryTables();
+    }
+    // The file's rows land byte-for-byte, sealed with the backup's key.
+    setStorySealSuspended(true);
+    try {
+      ids.push(...await importWorlds(data.worlds));
+    } finally {
+      setStorySealSuspended(false);
+    }
+  } else {
     ids.push(...await importWorlds(data.worlds));
-  } finally {
-    if (keepFileBytes) setStorySealSuspended(false);
   }
 
   // Settings: restore provider shells + model picks. Keys come from vault or plaintext.
@@ -108,16 +125,13 @@ export async function importDevice(data: DeviceExport, opts?: { mergeWorlds?: bo
   });
 
   if (data.vault) {
+    // Leaves the app locked; unlocking with the backup's passphrase seals any plaintext rows.
     useVault.getState().importVaultBlob(data.vault);
-  } else {
-    // Plaintext keys restored via hydrate — strip any leftover vault.
-    if (useVault.getState().enabled && !data.vault) {
-      localStorage.removeItem('small-worlds-vault');
-      useVault.setState({ enabled: false, locked: false, sessionKey: null });
-    }
+  } else if (vault.enabled) {
+    // A backup without a vault: turn this one off the proper way, which opens every sealed
+    // row (the ones just imported included) before the key is dropped.
+    await useVault.getState().disable();
   }
-
-  void opts;
   return ids;
 }
 

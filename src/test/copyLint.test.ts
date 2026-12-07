@@ -26,7 +26,7 @@ const BANNED: Array<[RegExp, string]> = [
 function visibleLines(text: string): string[] {
   return text
     .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ''))
-    .split('\n')
+    .split(/\r?\n/)
     .map((line) => line.replace(/(^|[^:'"`])\/\/.*$/, '$1'));
 }
 
