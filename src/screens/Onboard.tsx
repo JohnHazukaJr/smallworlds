@@ -852,7 +852,10 @@ export function Onboard() {
       // Persist stance (and a Shape: tag when instructions are still generated/empty).
       const stance = stanceFromShapeIndex(shape);
       const nextAi = applyStanceToAi(world.ai, stance);
-      await db.worlds.update(world.id, { storyStance: stance, ai: nextAi, updatedAt: Date.now() });
+      // Only a real change is written: a write here would make the build's last check look stale.
+      if (world.storyStance !== stance || nextAi.customInstructions !== world.ai.customInstructions) {
+        await db.worlds.update(world.id, { storyStance: stance, ai: nextAi, updatedAt: Date.now() });
+      }
       setAi(nextAi);
       const liveWorld = { ...world, storyStance: stance, ai: nextAi };
       const targets = rosterTargets(shape);

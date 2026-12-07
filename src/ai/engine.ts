@@ -3777,9 +3777,10 @@ function missingDepth(c: Character): string[] {
  * Runs after the world is usable. Fills only what is still empty, so edits made
  * meanwhile are kept; a failure leaves the sheet as it was.
  */
-export async function fillCharacterDepth(world: World, characterIds: string[]): Promise<void> {
+export async function fillCharacterDepth(world: World, characterIds: string[]): Promise<number> {
   const rows = (await db.characters.bulkGet(characterIds))
     .filter((c): c is Character => !!c && missingDepth(c).length > 0);
+  let filledSheets = 0;
   await runLimited(rows, CREATE_PARALLEL, async (character) => {
     try {
       const adult = intimateAllowed(world, character);
@@ -3816,11 +3817,13 @@ export async function fillCharacterDepth(world: World, characterIds: string[]): 
       if (Object.keys(patch).length > 0) {
         patch.aiDraft = stampAiWrite(fresh.aiDraft, characterTexts(fresh), characterTexts({ ...fresh, ...patch }));
         await db.characters.update(fresh.id, { ...patch, updatedAt: Date.now() });
+        filledSheets += 1;
       }
     } catch {
       // Optional detail. The author can fill it from the Cast sheet.
     }
   });
+  return filledSheets;
 }
 
 export interface PlaceFillContext {
@@ -4755,8 +4758,8 @@ export function fleshSectionsToRun(input: {
 }): { lore: boolean; premise: boolean; rules: boolean; player: boolean } {
   const playerBlank = !input.playerSummary.trim() && !input.playerGoal.trim();
   return {
-    // A bible without its sections is the author's notes: it gets the rest written around it.
-    lore: !isSectionedBible(input.bible),
+    // Any section still empty is written; the author's notes and written sections are kept.
+    lore: missingSections(input.bible).length > 0,
     premise: !input.premise.trim(),
     rules: !input.narratorRules.some((rule) => rule.trim()),
     player: input.hasPlayer && playerBlank
@@ -4937,16 +4940,41 @@ export async function fleshOutWorldEverything(
   let live: World = world;
   let liveSeason: Season = season;
 
-  // 1. The bible comes first: every later step reads it.
+  // One pool for every call. A failed person, place, or link is noted and skipped.
+  const slot = createLimiter(CREATE_PARALLEL);
+  const missed: string[] = [];
+  const soft = async (label: string, job: () => Promise<void>) => {
+    try {
+      await slot(job);
+    } catch (e) {
+      if (opts.signal?.aborted || isAbortError(e)) throw e;
+      logAppError(e, `world build: ${label}`);
+      missed.push(label);
+    }
+  };
+  const settle = (...jobs: Promise<unknown>[]) => Promise.all(jobs.map((j) => j.catch(() => {})));
+  /** Something was written this press, so the final check has new text to read. */
+  let filled = false;
+
+  // 1. The bible comes first: every later step reads it. Too thin to build on, it must be
+  // written before anything else; usable but with sections still empty, those are filled and a
+  // failure only names them.
+  const writeLore = async () => {
+    const lore = await fleshOutWorldLore(live, call, { ...opts.hints, shape: opts.hints?.shape ?? opts.shape });
+    const fresh = (await db.worlds.get(world.id)) ?? live;
+    const patch = lorePatch(fresh, lore);
+    await db.worlds.update(world.id, { ...patch, updatedAt: Date.now() });
+    live = { ...live, ...patch };
+    filled = true;
+  };
+  const emptySections = missingSections(world.bible);
   if (!isSectionedBible(world.bible)) {
     progress('Writing the world bible…');
-    const lore = await onceMoreOnStall(
-      () => fleshOutWorldLore(world, call, { ...opts.hints, shape: opts.hints?.shape ?? opts.shape }),
-      opts.signal
-    );
-    const patch = lorePatch(world, lore);
-    await db.worlds.update(world.id, { ...patch, updatedAt: Date.now() });
-    live = { ...world, ...patch };
+    await onceMoreOnStall(writeLore, opts.signal);
+  } else if (emptySections.length > 0) {
+    progress('Writing the rest of the world bible…');
+    const titles = BIBLE_SECTIONS.filter((d) => emptySections.includes(d.key)).map((d) => d.title.toLowerCase());
+    await soft(`the world bible (${titles.join(', ')})`, writeLore);
   }
   stopIfCancelled();
 
@@ -4965,20 +4993,7 @@ export async function fleshOutWorldEverything(
     playerGoal: player?.state.goal ?? ''
   });
   const needRoster = charSlots > 0 || placeSlots > 0;
-
-  // One pool for every call. A failed person, place, or link is noted and skipped.
-  const slot = createLimiter(CREATE_PARALLEL);
-  const missed: string[] = [];
-  const soft = async (label: string, job: () => Promise<void>) => {
-    try {
-      await slot(job);
-    } catch (e) {
-      if (opts.signal?.aborted || isAbortError(e)) throw e;
-      logAppError(e, `world build: ${label}`);
-      missed.push(label);
-    }
-  };
-  const settle = (...jobs: Promise<unknown>[]) => Promise.all(jobs.map((j) => j.catch(() => {})));
+  if (needRoster || sections.premise || sections.rules || sections.player) filled = true;
 
   // 2. The premise: the plan builds the cast around it. Rules and your sheet run alongside.
   progress(sections.premise ? 'Writing the premise…' : needRoster ? 'Planning people and places…' : 'Finishing the opening…');
@@ -5030,6 +5045,8 @@ export async function fleshOutWorldEverything(
   const context = plan ? worldPlanContext(plan, liveSeason.premise) : '';
 
   const createdCharacterIds: string[] = [];
+  /** New people by their place in the plan; drafts finish in any order. */
+  const createdByPlan: string[] = [];
   let castDone = 0;
   let placesDone = 0;
   let linksDone = 0;
@@ -5072,7 +5089,7 @@ export async function fleshOutWorldEverything(
   }).finally(() => { placesDone += 1; report(); });
 
   report();
-  const castJob = Promise.all(people.map((p) => soft(`a character (${p.name || p.description.slice(0, 48)})`, async () => {
+  const castJob = Promise.all(people.map((p, planIndex) => soft(`a character (${p.name || p.description.slice(0, 48)})`, async () => {
     stopIfCancelled();
     const draft = await draftCharacter(live, plannedBrief(p), { ...call, context });
     const c = emptyCharacter(live.id, { ...draft, isPlayer: false, updatedAt: Date.now() });
@@ -5081,6 +5098,7 @@ export async function fleshOutWorldEverything(
     c.aiDraft = stampDrafted(undefined, characterTexts(c));
     await db.characters.add(c);
     createdCharacterIds.push(c.id);
+    createdByPlan[planIndex] = c.id;
   }).finally(() => { castDone += 1; report(); })));
   const firstPlaceJob = placePlans.length > 0 ? draftPlace(placePlans[0], 0) : Promise.resolve();
   try {
@@ -5135,8 +5153,9 @@ export async function fleshOutWorldEverything(
     }
   }
   // The player too: the cast's ties to them are not theirs to the cast.
-  const unlinked = allChars.filter((c) => c.relationships.length === 0 && (!c.isPlayer || npcs.length > 0));
+  const unlinked = allChars.filter((c) => c.relationships.length === 0);
   linksTotal = unlinked.length;
+  if (unlinked.length > 0) filled = true;
   const linksJob = Promise.all(unlinked.map((npc) => soft(`${npc.isPlayer ? 'your' : npc.name.trim() || 'a character'}: relationships`, async () => {
     stopIfCancelled();
     const relationships = await fleshOutRelationships(live, npc, allChars, { ...call, context });
@@ -5145,7 +5164,8 @@ export async function fleshOutWorldEverything(
   const rest = () => settle(placesJob, linksJob, openingJobs);
 
   if (createdCharacterIds.length > 0) {
-    const openingCast = createdCharacterIds.slice(0, 2);
+    // The plan lists people by how much the opening needs them.
+    const openingCast = createdByPlan.filter(Boolean).slice(0, 2);
     const castIds = [...new Set([...liveEpisode.castIds, ...openingCast])];
     await db.episodes.update(liveEpisode.id, { castIds, updatedAt: Date.now() });
     liveEpisode = { ...liveEpisode, castIds };
@@ -5192,6 +5212,7 @@ export async function fleshOutWorldEverything(
   report();
   const memoryJob = soft('the opening memory', async () => {
     memory = await seedOpeningMemory(live, liveSeason, liveEpisode, allChars, call);
+    if (memory.continuityIds.length + memory.threadIds.length > 0) filled = true;
   }).finally(() => {
     seeding = false;
     report();
@@ -5208,15 +5229,20 @@ export async function fleshOutWorldEverything(
     if (existingPlaces.length > 0) liveEpisode = await linkEpisodeOpening(liveEpisode, existingPlaces[0]);
   }
 
-  // 7. Whatever depth a sheet still lacks (a model that cut a draft short).
+  // 7. Whatever depth a sheet still lacks: new people, and older ones a cut-short draft left thin.
   stopIfCancelled();
-  await fillCharacterDepth(live, createdCharacterIds);
+  const thin = (await db.characters.where('worldId').equals(live.id).toArray()).filter((c) => !c.isPlayer).map((c) => c.id);
+  if ((await fillCharacterDepth(live, thin)) > 0) filled = true;
 
-  // 8. The whole world, checked before anyone plays it.
+  // 8. The whole world, checked before anyone plays it. Nothing written this press and nothing
+  // edited since the last check passed means there is nothing new to check.
   stopIfCancelled();
-  progress('Checking the world for contradictions…');
   const checked: FleshOutEverythingResult['checked'] = { repaired: 0, flagged: [] };
-  await soft('the final check', async () => {
+  const lastChecked = (await db.worlds.get(live.id))?.checkedAt ?? 0;
+  const unchanged = !filled && lastChecked > 0 && await worldUnchangedSince(live.id, season.id, lastChecked);
+  let checkPassed = unchanged;
+  if (!unchanged) progress('Checking the world for contradictions…');
+  if (!unchanged) await soft('the final check', async () => {
     const fresh = {
       world: (await db.worlds.get(live.id)) ?? live,
       season: (await db.seasons.get(season.id)) ?? liveSeason,
@@ -5252,21 +5278,26 @@ export async function fleshOutWorldEverything(
     });
     checked.repaired = review.repairs.length;
     checked.flagged = review.flagged;
+    checkPassed = true;
   });
 
-  // 9. Its look: palette, typefaces, texture, cover. Read from the finished world. A failure, or a
-  // look the person already chose, leaves it as it is; every world has a derived look meanwhile.
+  // 9. Its look: palette, typefaces, texture, cover. Read from the finished world, once: a world
+  // that has a look keeps it (Redraft makes a new one). Every world has a derived look meanwhile.
   stopIfCancelled();
-  progress('Choosing its look…');
-  await soft('the look', async () => {
-    const fresh = (await db.worlds.get(live.id)) ?? live;
-    if (fresh.look?.source === 'user') return;
-    const look = await suggestWorldLook(fresh, opts.signal);
-    await db.worlds.update(live.id, { look, updatedAt: Date.now() });
-  });
+  if (!(await db.worlds.get(live.id))?.look) {
+    progress('Choosing its look…');
+    await soft('the look', async () => {
+      const fresh = (await db.worlds.get(live.id)) ?? live;
+      if (fresh.look) return;
+      const look = await suggestWorldLook(fresh, opts.signal);
+      await db.worlds.update(live.id, { look, updatedAt: Date.now() });
+    });
+  }
 
-  await db.worlds.update(live.id, { updatedAt: Date.now() });
   await repairWriteReadyFields(live, liveEpisode);
+  // Stamped last, after every write of this press, so they all count as checked.
+  const finished = Date.now();
+  await db.worlds.update(live.id, { updatedAt: finished, ...(checkPassed ? { checkedAt: finished } : {}) });
 
   return {
     characterIds: createdCharacterIds,
@@ -5276,6 +5307,22 @@ export async function fleshOutWorldEverything(
     missed,
     checked
   };
+}
+
+/** No world row, season, person, or place changed after `since`. */
+async function worldUnchangedSince(worldId: string, seasonId: string, since: number): Promise<boolean> {
+  const [world, season, people, places] = await Promise.all([
+    db.worlds.get(worldId),
+    db.seasons.get(seasonId),
+    db.characters.where('worldId').equals(worldId).toArray(),
+    db.locations.where('worldId').equals(worldId).toArray()
+  ]);
+  return checkStillValid(since, [world, season, ...people, ...places]);
+}
+
+/** A check stamped at `checkedAt` still covers rows none of which changed after it. */
+export function checkStillValid(checkedAt: number, rows: Array<{ updatedAt?: number } | undefined>): boolean {
+  return checkedAt > 0 && rows.every((row) => !row || (row.updatedAt ?? 0) <= checkedAt);
 }
 
 /** Fill the three write-ready holes generation often leaves empty. */
@@ -5290,14 +5337,13 @@ async function repairWriteReadyFields(world: World, episode: Episode): Promise<v
     if (!title || title === 'Untitled world') {
       patch.title = line.slice(0, 72) || 'New world';
     }
-    let bible = row.bible.trim();
+    const bible = row.bible.trim();
     if (bible.length < BIBLE_MIN_CHARS) {
       // Real text only. A bible still short after this shows up on the checklist instead.
       const season = await db.seasons.get(liveEpisode.seasonId);
       const extra = [line, season?.premise?.trim() ?? ''].filter(Boolean);
       const next = [bible, ...extra].filter((s, i, arr) => s && arr.indexOf(s) === i).join('\n\n').trim();
       if (next !== bible) patch.bible = next;
-      bible = next;
     }
     if (patch.title || patch.bible) await db.worlds.update(row.id, patch);
   }
@@ -5313,6 +5359,8 @@ async function repairWriteReadyFields(world: World, episode: Episode): Promise<v
     const fromDesire = npc.desires.split(/[.;\n]/)[0]?.trim();
     const anchor = fromTrait || fromDesire
       || `${npc.name.trim() || 'They'} will not break on a first meeting.`;
-    await db.characters.update(npc.id, { anchors: [anchor], updatedAt: now });
+    // A stand-in: marked as the AI's, so the depth pass or a Redraft may replace it.
+    const aiDraft = stampAiWrite(npc.aiDraft, characterTexts(npc), characterTexts({ ...npc, anchors: [anchor] }));
+    await db.characters.update(npc.id, { anchors: [anchor], aiDraft, updatedAt: now });
   }
 }

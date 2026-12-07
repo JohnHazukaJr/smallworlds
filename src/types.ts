@@ -108,6 +108,8 @@ export interface World {
    * Not a character's appearance, which is Character.looks.
    */
   look?: WorldLook;
+  /** When the build's final check last passed. A press that finds nothing new and nothing edited since skips it. */
+  checkedAt?: number;
   /** Fingerprints of the fields the AI wrote. A field whose text no longer matches was edited by a person (see provenance.ts). */
   aiDraft?: Record<string, string>;
   createdAt: number;

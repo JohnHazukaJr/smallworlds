@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fleshSectionsToRun } from './engine';
+import { checkStillValid, fleshSectionsToRun } from './engine';
 import { BIBLE_SECTIONS } from './worldBible';
 
 /** A bible with every section written. */
@@ -63,7 +63,23 @@ describe('fleshSectionsToRun', () => {
     }).rules).toBe(true);
   });
 
+  it('writes the sections a mostly written bible still lacks', () => {
+    const fiveOfSeven = BIBLE_SECTIONS.slice(0, 5).map((d) => `## ${d.title}\nThe harbour keeps its own ${d.key}.`).join('\n\n');
+    expect(fleshSectionsToRun({ ...empty, bible: fiveOfSeven }).lore).toBe(true);
+  });
+
   it('fills out a long bible the author wrote without sections, around their text', () => {
     expect(fleshSectionsToRun({ ...empty, bible: 'A port where every debt is public record. '.repeat(10) }).lore).toBe(true);
+  });
+});
+
+describe('checkStillValid', () => {
+  it('holds while nothing changed after the check', () => {
+    expect(checkStillValid(100, [{ updatedAt: 90 }, { updatedAt: 100 }, undefined])).toBe(true);
+  });
+
+  it('lapses once any row changed after it, or when there was no check', () => {
+    expect(checkStillValid(100, [{ updatedAt: 90 }, { updatedAt: 101 }])).toBe(false);
+    expect(checkStillValid(0, [{ updatedAt: 0 }])).toBe(false);
   });
 });
