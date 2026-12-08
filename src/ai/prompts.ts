@@ -1285,6 +1285,8 @@ export interface SceneReplyInput {
   momentum?: string;
   /** What the turn planner decided happens this turn (see turnPlan.ts). */
   plan?: string;
+  /** Lines the people already chose on their own turns (see personTurn.ts). */
+  personLines?: string;
 }
 
 /** A character's look for the story, intimate details only for an adult in an adult world. */
@@ -1292,7 +1294,7 @@ export function characterLooksLine(world: World, c: Character): string {
   return looksText(c, { adult: intimateAllowed(world, c), wearing: true });
 }
 
-function sceneSpeakerCard(voice: SceneVoice, tag?: string): string {
+export function sceneSpeakerCard(voice: SceneVoice, tag?: string): string {
   const example = voice.example?.trim().replace(/^["“”]+|["“”]+$/g, '').trim();
   const lines = [
     tag && tag !== voice.name ? `### ${voice.name} (tag: @${tag})` : `### ${voice.name}`,
@@ -1376,6 +1378,7 @@ export function sceneTurnCue(opts: {
   /** Whether this turn should hold, follow, or move the story on (see momentum.ts). */
   momentum?: string;
   plan?: string;
+  personLines?: string;
 }): string {
   const names = (opts.answerers ?? opts.speakers).map((s) => s.name.trim()).filter(Boolean);
   const saidTo = opts.saidTo?.trim() ?? '';
@@ -1389,8 +1392,8 @@ export function sceneTurnCue(opts: {
     : opts.narrationOnly
       ? 'Nobody new speaks. Write narration only. No quoted dialogue.'
       : direction
-        ? DIRECTION_CAST
-        : answerLine(names, !(opts.mode === 'continue' && !opts.playerText.trim()));
+        ? [DIRECTION_CAST, opts.personLines?.trim() ?? ''].filter(Boolean).join('\n')
+        : opts.personLines?.trim() || answerLine(names, !(opts.mode === 'continue' && !opts.playerText.trim()));
   const said = !opts.narrationOnly && !direction && saidTo ? `This is said to ${saidTo}.` : '';
   const move = opts.rewrite
     ? ''

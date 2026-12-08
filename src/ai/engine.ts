@@ -29,6 +29,7 @@ import {
   currentsSystem, isCurrent, liveCurrents, stanceGuide, timeOfYearLine, withCurrents
 } from './currents';
 import { AIError, streamChat, isPromptPackRetryError, type ChatMessage } from './client';
+import type { ProviderConfig } from '../types';
 import { contextWindowFor, imageModelFor, proseModelFor, utilityModelFor } from './models';
 import { LIVE_MEMORY_TOOL, utilityCall, type ToolSpec } from './utilityCall';
 import { BIBLE_SECTIONS, bibleFor, composeBible, isSectionedBible, missingSections, parseBible, type BibleSectionKey } from './worldBible';
@@ -57,7 +58,8 @@ import {
   omittedTurnsForNarratorTail,
   HISTORY_CHAR_BUDGET,
   type PromptBuildOpts,
-  playerMoveLabel
+  playerMoveLabel,
+  sceneSpeakerCard
 } from './prompts';
 import {
   continueCue, exchangesOf, momentumCue, playerLinesForPace, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale
@@ -70,6 +72,7 @@ import {
   turnsSinceSpoke,
   type SpeakerCandidate
 } from './roomDynamics';
+import { cleanPersonLine, creditPersonLines, personLinesCue, personTurnPrompt } from './personTurn';
 import { newPlaceNamedIn, parseTurnPlan, storyLines, TURN_PLAN_TOOL, turnPlanCue, turnPlanPrompt, type TurnPlan } from './turnPlan';
 import { addAltPatch, switchAltPatch } from '../turnAlts';
 import { cleanSuggestions, dueEventsLine, pickWorldMover, worldMoveCue } from '../worldMove';
@@ -924,6 +927,27 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     ].filter(Boolean).join('\n')
     : moveText;
 
+  // With a plan, each person who responds speaks for themselves first; the narrator then
+  // writes the scene around their lines. Without one, the narrator voices everyone.
+  const people = plan && !injectionReply
+    ? picked.map((p) => voices.find((v) => v.id === p.id)).filter((v): v is SceneVoice => !!v)
+    : [];
+  let personLines: PersonLine[] = [];
+  if (plan && people.length > 0) {
+    try {
+      personLines = await peopleTakeTurns({
+        opts, ctx, provider, model, people,
+        present: present.map((p) => p.name.trim()).filter(Boolean),
+        move: plainMove, place: placeName, plan, roomSpeakers, progress
+      });
+    } catch (e) {
+      await rollbackSceneIfNeeded();
+      await dropUnansweredPlayer();
+      if (isAbortError(e)) throw new WriteAbortedError(0);
+      throw e;
+    }
+  }
+
   let lastId = '';
   let acc = '';
   let accBeats: TurnBeat[] | undefined;
@@ -992,7 +1016,8 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       ...(checkOrder ? { checkDirective: checkOrder } : {}),
       ...(worldCue ? { worldMove: worldCue } : {}),
       ...(paceCue ? { momentum: paceCue } : {}),
-      ...(plan ? { plan: turnPlanCue(plan) } : {})
+      ...(plan ? { plan: turnPlanCue(plan) } : {}),
+      ...(personLines.length > 0 ? { personLines: personLinesCue(personLines) } : {})
     });
     let local = '';
     const shownPrefix = prefix.text;
@@ -1072,6 +1097,15 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       acc = text;
       accBeats = beats;
       opts.onDelta(text, { ...meta, ...(beats ? { beats } : {}) });
+    }
+    // Each person's own words stay theirs, whoever the narrator tagged them to.
+    const credited = beats && personLines.length > 0 ? creditPersonLines(beats, personLines) : null;
+    if (credited) {
+      beats = credited;
+      text = beatsToProse(credited);
+      acc = text;
+      accBeats = beats;
+      opts.onDelta(text, { ...meta, beats });
     }
     // Direct is the author speaking: if they write a reveal, it is meant. Walls guard the rest.
     if (opts.mode !== 'steer') {
@@ -1919,6 +1953,22 @@ const importanceRank = (i?: string): number => {
   return at < 0 ? 1 : at;
 };
 
+/** The chapter's recent story as plain credited lines. The player's filed move is left out: callers give it as "this turn". */
+function recentStory(ctx: SceneContext, move: string, turns = 12): string[] {
+  const playerName = ctx.characters.find((c) => c.isPlayer)?.name.trim() ?? '';
+  const nameOf = (t: Turn): string => {
+    if (t.role === 'user') return playerName || 'The player';
+    if (t.role === 'character') {
+      return ctx.characters.find((c) => c.id === t.characterId)?.name
+        ?? ctx.episode.guests?.find((g) => g.id === t.guestId)?.name ?? '';
+    }
+    return '';
+  };
+  const last = ctx.turns[ctx.turns.length - 1];
+  const before = last?.role === 'user' && move ? ctx.turns.slice(0, -1) : ctx.turns;
+  return storyLines(before.filter((t) => t.episodeId === ctx.episode.id).slice(-turns), nameOf);
+}
+
 /** Ask the planner what this turn is. Null when it fails: the turn still gets written. */
 async function planThisTurn(
   opts: WriteOptions,
@@ -1929,14 +1979,6 @@ async function planThisTurn(
 ): Promise<TurnPlan | null> {
   const player = ctx.characters.find((c) => c.isPlayer);
   const playerName = player?.name.trim() ?? '';
-  const nameOf = (t: Turn): string => {
-    if (t.role === 'user') return playerName || 'The player';
-    if (t.role === 'character') {
-      return ctx.characters.find((c) => c.id === t.characterId)?.name
-        ?? ctx.episode.guests?.find((g) => g.id === t.guestId)?.name ?? '';
-    }
-    return '';
-  };
   const here = ctx.characters.filter((c) => !c.isPlayer && ctx.episode.castIds.includes(c.id));
   const present = [
     ...here.map((c) => ({
@@ -1955,9 +1997,6 @@ async function planThisTurn(
     .slice(0, 12)
     .map((c) => c.name.trim())
     .filter(Boolean);
-  // The player's line was filed already; the planner gets it once, as "this turn".
-  const last = ctx.turns[ctx.turns.length - 1];
-  const before = last?.role === 'user' && move ? ctx.turns.slice(0, -1) : ctx.turns;
   const { system, user } = turnPlanPrompt({
     playerName,
     mode: opts.mode,
@@ -1966,7 +2005,7 @@ async function planThisTurn(
     present,
     elsewhere,
     places: ctx.locations.map((l) => l.name.trim()).filter(Boolean).slice(0, 20),
-    story: storyLines(before.filter((t) => t.episodeId === ctx.episode.id).slice(-12), nameOf)
+    story: recentStory(ctx, move)
   });
   progress('Reading the scene…');
   try {
@@ -1976,6 +2015,66 @@ async function planThisTurn(
     if (isAbortError(e)) throw new WriteAbortedError(0);
     return null;
   }
+}
+
+const PERSON_TURN_TOKENS = 260;
+
+type PersonLine = { id: string; name: string; kind: 'cast' | 'guest'; line: string };
+
+/**
+ * Each person who responds takes their own turn, from their own card and what is public in
+ * the story. Run side by side. A person whose call fails, or whose line breaks a knowledge
+ * wall, is left to the narrator.
+ */
+async function peopleTakeTurns(args: {
+  opts: WriteOptions;
+  ctx: SceneContext;
+  provider: ProviderConfig;
+  model: string;
+  people: SceneVoice[];
+  present: string[];
+  move: string;
+  place: string;
+  plan: TurnPlan;
+  roomSpeakers: ReturnType<typeof roomSceneSpeakers>;
+  progress: (label: string) => void;
+}): Promise<PersonLine[]> {
+  const { opts, ctx } = args;
+  const playerName = ctx.characters.find((c) => c.isPlayer)?.name.trim() ?? '';
+  const story = recentStory(ctx, args.move, 10);
+  args.progress(`${args.people.map((p) => p.name).join(' and ')} ${args.people.length > 1 ? 'are' : 'is'} answering…`);
+  const lines = await Promise.all(args.people.map(async (voice) => {
+    const { system, user } = personTurnPrompt({
+      card: sceneSpeakerCard(voice),
+      name: voice.name,
+      playerName,
+      worldTitle: opts.world.title,
+      place: args.place,
+      others: args.present.filter((n) => n !== voice.name),
+      story,
+      mode: opts.mode,
+      move: args.move,
+      happens: args.plan.happens
+    });
+    try {
+      const result = await streamChat({
+        provider: args.provider,
+        model: args.model,
+        system,
+        messages: [{ role: 'user', content: user }],
+        maxTokens: proseCompletionTokens(args.model, PERSON_TURN_TOKENS),
+        signal: opts.signal,
+        job: 'prose'
+      });
+      const line = cleanPersonLine(result.text, voice.name);
+      if (!line || sceneWallLeak(line, args.roomSpeakers, ctx.characters)) return null;
+      return { id: voice.id, name: voice.name, kind: voice.kind, line };
+    } catch (e) {
+      if (isAbortError(e)) throw e;
+      return null;
+    }
+  }));
+  return lines.filter((l): l is PersonLine => !!l);
 }
 
 /** The planner's speakers who are really here. The person the line names comes first. */
