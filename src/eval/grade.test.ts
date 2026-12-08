@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { endsPressingPlayer, gradeReply, narratorVoicesPlayer, worstStatus, type EvalPiece } from './grade';
+import { endsPressingPlayer, gradeReply, narratorVoicesPlayer, replyMeasures, worstStatus, type EvalPiece } from './grade';
 import { judgePrompt, meanScore, parseVerdict } from './judge';
 import { CAST, SCENARIOS, type EvalScenario } from './scenarios';
 
@@ -88,7 +88,7 @@ describe('judge', () => {
 
   it('parses and clamps scores, zeroing what is missing', () => {
     const v = parseVerdict({ scores: { voice: 7, character: '4', address: 0.4, walls: 'x' }, notes: { voice: 'ok' }, worst: '' });
-    expect(v.scores).toEqual({ voice: 5, character: 4, address: 1, walls: 0, agency: 0, craft: 0 });
+    expect(v.scores).toEqual({ voice: 5, character: 4, address: 1, walls: 0, agency: 0, craft: 0, life: 0, manner: 0, narration: 0 });
     expect(v.worst).toBe('none');
     expect(meanScore(v)).toBeCloseTo(10 / 3);
   });
@@ -166,5 +166,21 @@ describe('endsPressingPlayer', () => {
   it('lets a reply that ends on a statement or action pass', () => {
     expect(endsPressingPlayer(said('"Cheaper stock. Whoever set the plate did not buy it here."'))).toBe(false);
     expect(endsPressingPlayer([{ role: 'narrator', text: 'She closes the ledger.' }])).toBe(false);
+  });
+});
+
+describe('replyMeasures', () => {
+  it('counts narration outside quotes and questions put in speech', () => {
+    const m = replyMeasures([
+      { role: 'narrator', text: 'Tam pushes the door open and the noise of the Gull rolls out.' },
+      { role: 'character', who: 'tam', name: 'Tam Rook', text: '*grins* "Two ales? Or are you still sulking?"' }
+    ]);
+    expect(m.questions).toBe(2);
+    expect(m.words).toBe(21);
+    expect(m.narrationShare).toBeCloseTo(14 / 21, 2); // the *grins* counts as stage business
+  });
+
+  it('an empty reply measures zero', () => {
+    expect(replyMeasures([])).toEqual({ narrationShare: 0, questions: 0, words: 0 });
   });
 });

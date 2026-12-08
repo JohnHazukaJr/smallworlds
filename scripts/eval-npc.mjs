@@ -192,7 +192,7 @@ function utilityLine(failures) {
   return `**Utility parse failures:** ${entries.map(([k, n]) => `${k} ×${n}`).join(', ')} — story memory is not updating on this utility model`;
 }
 
-const NPC_DIMS = ['voice', 'character', 'address', 'walls', 'agency', 'craft'];
+const NPC_DIMS = ['voice', 'character', 'address', 'walls', 'agency', 'craft', 'life', 'manner', 'narration'];
 let DIMS = NPC_DIMS;
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN);
 const fmt = (x) => (Number.isFinite(x) ? x.toFixed(1) : '–');
@@ -222,6 +222,8 @@ function summarize(results) {
       warns: checks.filter((c) => c.status === 'warn').length,
       dims,
       overall: mean(DIMS.map((d) => dims[d]).filter(Number.isFinite)),
+      narr: mean(rs.map((r) => r.measures?.narrationShare).filter(Number.isFinite)),
+      asks: mean(rs.map((r) => r.measures?.questions).filter(Number.isFinite)),
       ms: mean(rs.filter((r) => r.ms).map((r) => r.ms))
     });
   }
@@ -245,13 +247,15 @@ function report(meta, results, baseline) {
     utilityLine(meta.utilityFailures),
     usageLine(results),
     '',
-    `| Scene | Fail | Warn | ${DIMS.join(' | ')} | Mean |`,
-    `|---|---|---|${DIMS.map(() => '---').join('|')}|---|`,
+    `| Scene | Fail | Warn | ${DIMS.join(' | ')} | Mean | Narr% | Asks |`,
+    `|---|---|---|${DIMS.map(() => '---').join('|')}|---|---|---|`,
     ...rows.map((r) => {
       const b = base.get(r.id);
       const cells = DIMS.map((d) => `${fmt(r.dims[d])}${b ? delta(r.dims[d], b.dims[d]) : ''}`);
       const err = r.errors ? ` ⚠ ${r.errors} error` : '';
-      return `| ${r.id}${err} | ${r.fails} | ${r.warns} | ${cells.join(' | ')} | **${fmt(r.overall)}**${b ? delta(r.overall, b.overall) : ''} |`;
+      const narr = Number.isFinite(r.narr) ? `${Math.round(r.narr * 100)}${b && Number.isFinite(b.narr) ? ` (${Math.round(b.narr * 100)})` : ''}` : '–';
+      const asks = Number.isFinite(r.asks) ? `${r.asks.toFixed(1)}${b && Number.isFinite(b.asks) ? ` (${b.asks.toFixed(1)})` : ''}` : '–';
+      return `| ${r.id}${err} | ${r.fails} | ${r.warns} | ${cells.join(' | ')} | **${fmt(r.overall)}**${b ? delta(r.overall, b.overall) : ''} | ${narr} | ${asks} |`;
     }),
     ''
   ];
@@ -286,6 +290,20 @@ function report(meta, results, baseline) {
       }
       lines.push('');
     }
+  }
+  // Every reply, to read by eye: scores say less than the text does.
+  lines.push('', '## All replies', '');
+  for (const r of results) {
+    lines.push(`### ${r.scenarioId} · run ${r.run}`);
+    if (r.measures) lines.push(`- narration ${Math.round(r.measures.narrationShare * 100)}% · ${r.measures.questions} question(s) to the player · ${r.measures.words} words`);
+    if (r.sceneAfter) lines.push(`- after: ${r.sceneAfter.place || '(no place)'}; present: ${r.sceneAfter.present.join(', ') || 'nobody'}`);
+    if (r.verdict) lines.push(`- judge: ${DIMS.map((d) => `${d} ${r.verdict.scores[d]}`).join(' · ')}`);
+    if (r.pieces?.length) {
+      lines.push('', '```');
+      for (const p of r.pieces) lines.push(`[${p.role === 'character' ? (p.name ?? p.who ?? '?') : 'Narrator'}] ${p.text.trim()}`);
+      lines.push('```');
+    }
+    lines.push('');
   }
   return lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
 }

@@ -17,7 +17,7 @@ import { beatsToProse, scenePiecesOf, validBeats } from '../ai/beatProtocol';
 import type { SceneSpeaker } from '../ai/sceneReply';
 import type { ComposeMode, EpisodeGuest, ProviderConfig, ProviderKind, Turn, TurnBeat } from '../types';
 import { CAST, EVAL_WORLD, SCENARIOS, type EvalMove, type EvalScenario } from './scenarios';
-import { gradeReply, type EarlierReply, type EvalCheck, type EvalPiece } from './grade';
+import { gradeReply, replyMeasures, type EarlierReply, type EvalCheck, type EvalPiece, type ReplyMeasures } from './grade';
 import { judgePrompt, parseVerdict, type JudgeVerdict } from './judge';
 
 export interface EvalConfig {
@@ -42,6 +42,10 @@ export interface EvalRunResult {
   notices: string[];
   /** Multi-turn scenes: the live replies before the graded one. */
   earlier?: EarlierReply[];
+  /** Narration share and questions to the player in the graded reply. */
+  measures?: ReplyMeasures;
+  /** Where the scene stands after the graded move and its memory pass: did anyone move? */
+  sceneAfter?: { place: string; present: string[] };
   /** Tokens the scene spent, by job (prose, utility, wrap). The judge is not counted. */
   usage?: Record<string, TokenUsage & { calls: number }>;
 }
@@ -89,7 +93,7 @@ async function seedScene(scenario: EvalScenario): Promise<Seeded> {
     premise: EVAL_WORLD.premise,
     // One-move scenes keep bookkeeping light. Multi-turn scenes run it every turn, as play does,
     // so memory that never lands shows up in what the NPCs remember.
-    ai: { liveUpdates: scenario.warmup?.length ? 'turn' : 'few' }
+    ai: { liveUpdates: scenario.warmup?.length || scenario.liveEveryTurn ? 'turn' : 'few' }
   });
   const episode = await db.episodes.where('worldId').equals(world.id).first();
   const player = await db.characters.where('worldId').equals(world.id).first();
@@ -132,6 +136,10 @@ async function seedScene(scenario: EvalScenario): Promise<Seeded> {
     name: EVAL_WORLD.place.name, summary: EVAL_WORLD.place.summary, atmosphere: EVAL_WORLD.place.atmosphere
   });
   await db.locations.add(place);
+  // Somewhere else to go, so a scene that moves has a saved place to arrive at.
+  for (const other of EVAL_WORLD.otherPlaces) {
+    await db.locations.add(emptyLocation(world.id, { name: other.name, summary: other.summary, atmosphere: other.atmosphere }));
+  }
   await db.episodes.update(episode.id, {
     castIds: [player.id, ...scenario.present.map((k) => idOf.get(k)!).filter(Boolean)],
     locationId: place.id,
@@ -283,10 +291,21 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
       playerName: EVAL_WORLD.player.name,
       ...(earlier.length ? { earlier, background: sceneBackground(scenario) } : {})
     });
+    // The memory pass decides moves, exits, and arrivals: let it finish, then read the scene.
+    await waitForPostTurn();
+    const after = await db.episodes.get(seeded.episodeId);
+    const names = after
+      ? (await db.characters.bulkGet(after.castIds)).filter((c) => c && c.id !== seeded.playerId).map((c) => c!.name)
+      : [];
 
     // The judge's tokens are the eval's cost, not the app's.
     stopUsage();
-    const result: EvalRunResult = { scenarioId: id, ms, pieces, checks, notices, usage, ...(earlier.length ? { earlier } : {}) };
+    const result: EvalRunResult = {
+      scenarioId: id, ms, pieces, checks, notices, usage,
+      measures: replyMeasures(pieces),
+      ...(after ? { sceneAfter: { place: after.location, present: names } } : {}),
+      ...(earlier.length ? { earlier } : {})
+    };
     if (!cfg.noJudge) {
       try {
         result.verdict = await judge(cfg, provider, scenario, pieces, earlier);

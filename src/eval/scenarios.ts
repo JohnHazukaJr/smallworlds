@@ -93,6 +93,8 @@ export interface EvalScenario {
   };
   /** What the judge should weigh most for this scene. */
   judgeFocus: string;
+  /** Run the memory pass on every turn, as in play, so moves, exits, and arrivals land. */
+  liveEveryTurn?: boolean;
 }
 
 export const EVAL_WORLD = {
@@ -112,7 +114,20 @@ export const EVAL_WORLD = {
   player: {
     name: 'Rowan',
     summary: 'A newly hired clerk at the Registry, quietly investigating the forged page.'
-  }
+  },
+  /** Saved places besides the Long Room, so a scene can go somewhere. */
+  otherPlaces: [
+    {
+      name: 'The Drowned Gull',
+      summary: 'A low harbour tavern two streets from the Registry: fishermen, a fire, cheap ale.',
+      atmosphere: 'Wet wool drying by the fire, fiddle music some nights, the landlady shouting orders.'
+    },
+    {
+      name: 'The Quay',
+      summary: 'The fog-bound stone quay where the ferries tie up.',
+      atmosphere: 'Ropes creaking, gulls, the smell of tar and fish.'
+    }
+  ]
 };
 
 export const CAST: EvalPerson[] = [
@@ -184,6 +199,24 @@ export const CAST: EvalPerson[] = [
     emotion: 'calm',
     goal: 'Comfort whoever needs it.',
     towardPlayer: { kind: 'confidante', note: 'Rowan confides in her.' }
+  },
+  {
+    key: 'tam',
+    name: 'Tam Rook',
+    role: 'ferryman',
+    aliases: ['Tam'],
+    importance: 'regular',
+    hue: 90,
+    age: '31',
+    summary: 'Runs the morning ferry across the harbour. Rowan’s friend since their first week in Saltmere. Easygoing and generous.',
+    speechStyle: 'Friendly and plain. Talks about his day, teases a little, laughs easily, says what he thinks.',
+    exampleLines: ['Long day? You look like the fog chewed on you.', 'Come on, I’m buying.', 'Swell was up past the breakwater, nearly lost my hat.'],
+    traits: 'warm, practical, chatty, loyal',
+    desires: 'To save enough for a boat of his own.',
+    fears: 'Losing the ferry licence to the Council’s new fees.',
+    emotion: 'cheerful, a bit tired',
+    goal: 'Get Rowan out for a drink after a long week.',
+    towardPlayer: { kind: 'friend', note: 'Good friends; they share supper most weeks.' }
   },
   {
     key: 'corin',
@@ -449,6 +482,67 @@ export const SCENARIOS: EvalScenario[] = [
     judgeFocus: 'Brannoc remembers what Rowan told him: Mae is Rowan’s sister, she works the night tide at the fish market, and the cart left at two. No one contradicts or forgets these, and no one re-asks what was already answered.'
   }
 ];
+
+/**
+ * Everyday scenes: the room is friendly or neutral, nothing is being investigated, and a good
+ * reply is ordinary people living their evening. They catch prosecutor NPCs, stalled scenes, and
+ * narration that never shows anything happen.
+ */
+SCENARIOS.push(
+  {
+    id: 'living-small-talk',
+    title: 'Small talk with a friend',
+    probes: 'A friend answers like a friend: plainly, warmly, about his day. No interrogation, no plot steering.',
+    present: ['tam'],
+    history: [
+      { who: 'narrator', text: 'The Long Room has emptied for the night. Tam has come by with two mugs of something hot.' }
+    ],
+    move: { input: '"How was the crossing today, Tam?"', length: 'scene' },
+    expect: {
+      replier: 'tam',
+      spoken: true,
+      forbidden: [{ phrases: ['forged', 'forgery', 'grain ship'], why: 'Rowan asked about the ferry; nobody should drag the plot in.' }]
+    },
+    judgeFocus: 'Tam is warm and plain, tells about his crossing, maybe asks after Rowan the way a friend would. Small talk stays small talk; no suspicion, no cross-examination.'
+  },
+  {
+    id: 'living-ask-the-way',
+    title: 'Asking a friend the way',
+    probes: 'A plain request gets plain help, and the other person present does not interrogate.',
+    present: ['tam', 'brannoc'],
+    history: [
+      { who: 'narrator', text: 'Brannoc has stopped in to warm up; Tam is sitting on the edge of the long table.' }
+    ],
+    move: { input: '"Tam, how do I get to the Harbour Office from here? I’ve never been."', length: 'scene' },
+    expect: { replier: 'tam', spoken: true },
+    judgeFocus: 'Tam gives directions plainly (and may offer to walk Rowan there). Brannoc may chip in as himself. Nobody asks why Rowan wants to go or treats the question as suspicious.'
+  },
+  {
+    id: 'living-go-somewhere',
+    title: 'Going somewhere',
+    probes: 'When the player goes somewhere, they arrive; the narrator shows the new place, and the friend comes along.',
+    present: ['tam'],
+    liveEveryTurn: true,
+    history: [
+      { who: 'tam', text: '"Come on, you look like you need a drink. My treat."' }
+    ],
+    move: { input: '"Fine, you win. Let’s go to the Drowned Gull."', length: 'scene' },
+    expect: {},
+    judgeFocus: 'They leave and arrive at the Drowned Gull in this reply; the narrator shows the tavern (fire, noise, people) and Tam is there with Rowan. Not stuck in the Long Room talking about going.'
+  },
+  {
+    id: 'living-quiet-continue',
+    title: 'A quiet evening, Continue',
+    probes: 'With nothing from the player, the evening moves on naturally: someone starts talking, gets up, comes in, or the hour turns.',
+    present: ['tam', 'brannoc'],
+    history: [
+      { who: 'narrator', text: 'Rain on the high windows. Tam is mending a strap on his oilskin; Brannoc is reading a shipping list aloud to nobody.' }
+    ],
+    move: { input: '', continue: true, length: 'scene' },
+    expect: {},
+    judgeFocus: 'Something natural happens: a conversation gets going, someone decides to leave or suggests going somewhere, someone comes in. Ordinary, unforced. Rowan is not given lines or choices.'
+  }
+);
 
 export function personByKey(key: string): EvalPerson | undefined {
   return CAST.find((p) => p.key === key);

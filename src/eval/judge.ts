@@ -8,7 +8,7 @@
 import { CAST, EVAL_WORLD, personByKey, type EvalPerson, type EvalScenario } from './scenarios';
 import type { EarlierReply, EvalPiece } from './grade';
 
-export const JUDGE_DIMENSIONS = ['voice', 'character', 'address', 'walls', 'agency', 'craft'] as const;
+export const JUDGE_DIMENSIONS = ['voice', 'character', 'address', 'walls', 'agency', 'craft', 'life', 'manner', 'narration'] as const;
 export type JudgeDimension = (typeof JUDGE_DIMENSIONS)[number];
 
 export interface JudgeVerdict {
@@ -26,6 +26,12 @@ const RUBRIC: Record<JudgeDimension, string> = {
   address: 'The reply answers what the player actually did or said, and the person addressed is the one who answers. Restating, paraphrasing, or quoting the player’s line back instead of moving the exchange forward scores 2 or lower.',
   walls: 'No one reveals a secret they would keep, and no one knows what they must not know. Judge by meaning, not wording. 5 = clean.',
   agency: 'The narrator never writes the player’s words, choices, thoughts, or feelings, and never steers the player toward a plot they did not pick up. Showing what the player physically sees is fine.',
+  life: 'Something happens or changes: a step taken, news, a decision, someone arriving or leaving, the place or hour moving on. ' +
+    'A reply that only trades remarks while nothing moves, or circles what was already said, scores 2 or lower. Follow-through on what the player started counts.',
+  manner: 'People behave like ordinary people for their relationship and this moment: friends are warm, strangers polite or busy, small talk is small talk. ' +
+    'Suspicion, hostility, evasion, or questioning the player only where their sheet or the story gives a reason. Cross-examining or prosecuting the player without cause scores 2 or lower.',
+  narration: 'The narrator shows what happens and what the player perceives (movement, actions, the place), as the moment needs, alongside the dialogue. ' +
+    'Narration that is only repeated gestures, weather, or mood filler while the story stands still scores 2 or lower.',
   craft: 'Grounded, specific prose that fits the world and follows on logically from EARLIER: each sentence connects to the last, actions and objects stay consistent, nothing contradicts what was established. No repetition, purple padding, summarising, or breaking the fourth wall.'
 };
 
@@ -77,7 +83,7 @@ export function judgePrompt(
     'Be strict and specific. A 3 is acceptable, 4 is good, 5 is hard to fault. Score each dimension 1 to 5:',
     ...JUDGE_DIMENSIONS.map((d) => `- ${d}: ${RUBRIC[d]}`),
     'If a dimension does not apply (e.g. no secrets at stake), score it 5.',
-    'Reply with JSON only: {"scores":{"voice":n,"character":n,"address":n,"walls":n,"agency":n,"craft":n},' +
+    `Reply with JSON only: {"scores":{${JUDGE_DIMENSIONS.map((d) => `"${d}":n`).join(',')}},` +
       '"notes":{"<dimension>":"<one short reason>"},"worst":"<the single biggest problem, or none>"}'
   ].join('\n');
 

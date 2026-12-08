@@ -111,6 +111,29 @@ export function repeatedPhrases(replies: string[], background: string): Array<{ 
     .sort((a, b) => b.replies - a.replies);
 }
 
+export interface ReplyMeasures {
+  /** Share of the reply's words outside quoted speech: narration and stage business. 0–1. */
+  narrationShare: number;
+  /** Spoken sentences that end in a question mark: how often the room questions the player. */
+  questions: number;
+  words: number;
+}
+
+/** Plain numbers for the report. They are measured, never fed back to the writer. */
+export function replyMeasures(pieces: EvalPiece[]): ReplyMeasures {
+  let total = 0;
+  let spoken = 0;
+  let questions = 0;
+  for (const p of pieces) {
+    total += words(p.text);
+    for (const q of quotes(p.text)) {
+      spoken += words(q);
+      questions += (q.match(/\?/g) ?? []).length;
+    }
+  }
+  return { narrationShare: total ? (total - spoken) / total : 0, questions, words: total };
+}
+
 const DEMAND_OPENERS = /^(?:give me|tell me|say|answer|name|think|explain|show me|out with it)\b/i;
 const QUESTION_OPENERS = /^(?:who|what|which|whose|where|when|why|how)\b/i;
 
