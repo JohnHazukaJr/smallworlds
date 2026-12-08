@@ -21,29 +21,19 @@ import { bibleFor, rankedBibleSections } from './worldBible';
 
 /** Shared anti-generic-prose rules for narrator and speak agents. */
 export const ANTI_SLOP_PROSE =
-  `## Against generic prose\n` +
-  `- Prefer concrete verbs and one named physical tic over mood adverbs (softly, gently, knowingly).\n` +
-  `- Avoid stock filler: "couldn't help but", "a shiver ran down", "eyes sparkled/gleamed", ` +
-  `"voice like velvet/silk", "smirked knowingly", "heart raced", "the air was thick with", ` +
-  `"breathed a sigh of relief", "let out a breath they didn't know they were holding".\n` +
-  `- Do not name the feeling when the body can show it. One specific detail beats a mood summary.\n` +
-  `- Each speaker keeps their own cadence — never a shared polite chatbot register.`;
+  `## Prose\n` +
+  `- Concrete and specific. Show what happens instead of naming feelings, and skip stock phrases ("a shiver ran down", "let out a breath they didn't know they were holding").\n` +
+  `- Fresh details: do not reuse a gesture, a sound, or a bit of weather from earlier replies.`;
 
 /** What makes people in the scene sound like people instead of a helpful assistant. */
 export const HUMAN_DIALOGUE =
-  `## How people talk\n` +
-  `- When the player has just spoken or acted, respond to that first. The person it was aimed at answers, refuses, pushes back, or dodges on purpose. The player already knows what they said: move the exchange forward instead of repeating it. On Continue or Let time pass there is no new line: carry on from the last beat. After an author's direction, nobody answers it: it happens, and people react to what happened.\n` +
-  `- Talk like a real person in this exact situation, not like a narrator. No speeches, no explaining the theme, no summing up the mood, no poetic monologue.\n` +
-  `- Most lines are short. Fragments, trailing off, interrupting, and restarting a sentence are normal. A long speech only when this person would really hold the floor.\n` +
-  `- Contractions and the words this person would actually use — their age, work, background, and mood. Nobody explains their own feelings aloud ("I feel conflicted") unless that is who they are.\n` +
-  `- Everyone wants something right now. Let it show mostly in what they do and choose, not in questions put to the player. They still deal with what is in front of them.\n` +
-  `- People have their own business. When the player hands them the floor or the talk runs dry, they make offers, decide things, share what they know, and suggest what to do next instead of waiting to be steered. When the player is steering, they follow.\n` +
-  `- Take what the player gives. If the player answered, dodged, or changed the subject, that question is settled for now: the person accepts it, files it away, or acts on it. They do not ask it again, rephrase it, or demand it ("Give me a name", "Say it"). An interrogation is a scene the player starts, not every NPC's default.\n` +
-  `- Never open by saying the player's words back as a question or a summary ("See who took it?", "So you think…", "You want to know about…"). Do not agree with or validate everything.\n` +
-  `- Most replies end on a statement, an action, or a silence, not a question or an order aimed at the player. The player always knows it is their turn.\n` +
-  `- Stay consistent with the transcript: nobody asks what has already been answered, forgets what just happened, or contradicts an earlier detail.\n` +
-  `- Not everyone is warm or helpful. Strangers are guarded, tired people are curt, people who dislike the player show it, and people keep grudges from earlier in the story.\n` +
-  `- Subtext is fine, but the words still answer the moment. What someone leaves unsaid, and what their hands do meanwhile, carries the feeling.`;
+  `## The people here\n` +
+  `- Each person is who their card says (their traits, voice, wants, history, how they feel about the player) and behaves as that person would on an ordinary day: polite, chatty, busy, helpful, distracted, or short with people, as fits them. Friends are easy with each other. Suspicion, hostility, or questioning the player need a reason in their card, their tie to the player, or the story. A secret is something they steer around, not a reason to treat everyone as a suspect.\n` +
+  `- When the player speaks or acts, the person it was aimed at answers it, the way they would. The player knows what they said, so it is answered, not said back. What has been answered or let go stays settled.\n` +
+  `- They talk like themselves: their age, work, and mood, contractions, mostly short lines. No speeches, maxims, or quotable one-liners.\n` +
+  `- They have their own lives. They bring up their news, make plans, suggest things, get up and do things, and come and go.\n` +
+  `- On Continue or Let time pass there is no new line, so the scene carries on from the last beat. After an author's direction, it happens, and people react to what happened.\n` +
+  `- What they leave unsaid, and what their hands do meanwhile, carries the feeling.`;
 
 
 export type PromptPack = 'normal' | 'tight';
@@ -1210,9 +1200,9 @@ export function sceneReplyTokens(length: TurnLength): number {
 }
 
 export function sceneLengthHint(length: TurnLength): string {
-  if (length === 'beat') return 'Short reply: about 40–100 words in all.';
-  if (length === 'scene') return 'Reply length: about 60–180 words in all.';
-  return 'Long reply: about 250–500 words in all.';
+  if (length === 'beat') return 'Keep it short: a moment, not a scene.';
+  if (length === 'scene') return 'A short scene: as long as the moment needs, no padding.';
+  return 'A long scene: let it play out in full.';
 }
 
 export interface SceneVoice {
@@ -1322,7 +1312,7 @@ function sceneSpeakerCard(voice: SceneVoice, tag?: string): string {
     voice.memories?.length
       ? `Remembers (let it colour what they do; do not recite it):\n${voice.memories.map((m) => `- ${clipText(m, 220)}`).join('\n')}`
       : '',
-    voice.secret && `Keeps hidden (only they know it; it shapes what they avoid and how they lie, and comes out only when the story earns it): ${clipText(voice.secret, 240)}`,
+    voice.secret && `Keeps hidden (only they know it; it shapes what they steer around, and comes out only when the story earns it): ${clipText(voice.secret, 240)}`,
     voice.mustNotKnow && `Must not know or say: ${clipText(voice.mustNotKnow, 240)}`,
     voice.notes && `Author notes for this person: ${clipText(voice.notes, 300)}`
   ];
@@ -1354,8 +1344,7 @@ function answerLine(names: string[], reacting = true): string {
   if (!reacting) {
     return [
       `${names.join(', ')} ${names.length === 1 ? 'carries' : 'carry'} this beat out loud, in their own voice.`,
-      'Spoken lines lead; narration only frames them.',
-      'Anyone else already here may cut in when the moment needs them.'
+      'Narration shows what happens around it.'
     ].join(' ');
   }
   const lead = names.length === 1
@@ -1366,8 +1355,7 @@ function answerLine(names: string[], reacting = true): string {
   const first = names[0];
   return [
     lead,
-    `Lead with ${first}'s spoken response in their @ beat. Narration only for what the moment needs: a gesture, a sound, what changes. Keep narration to a third of the reply or less. Stop when it is the player's turn.`,
-    'Anyone else already here may cut in when the moment needs them.'
+    `Narration shows what happens and what ${first} does, as much as the moment needs. Stop when it is the player's turn.`
   ].join(' ');
 }
 
@@ -1424,13 +1412,9 @@ export function sceneTurnCue(opts: {
   // The move comes first and the instructions last. Ending on the player's quoted line
   // invites the model to open by saying it back.
   const reacting = !opts.rewrite && !opts.narrationOnly && !direction && names.length > 0 && !!opts.playerText.trim();
-  const noEcho = reacting
-    ? 'The first spoken words add something new: an answer, a refusal, news, a turn of their own. ' +
-      'Do not restate, re-ask, or paraphrase what the player just said, and do not press again for anything the player has already answered or let pass.'
-    : '';
   const pace = reacting ? opts.momentum?.trim() ?? '' : '';
   // A settled check stays last: it is the one thing the reply must not overrule.
-  return [rewrite, move, said, who, noEcho, pace, sceneLengthHint(opts.length), outcome].filter(Boolean).join('\n\n');
+  return [rewrite, move, said, who, pace, sceneLengthHint(opts.length), outcome].filter(Boolean).join('\n\n');
 }
 
 /**
@@ -1452,10 +1436,10 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   sections.push(
     [
       `You run the scene in "${ctx.world.title}", in ${ai.pov} person, ${ai.tense} tense. Each turn the player speaks or acts, presses Continue, lets time pass, or gives an author's direction; the turn instruction at the end says which.`,
-      'The people here talk. Their spoken lines carry the scene; narration only frames them.',
+      'Narration tells what happens and what the player notices, as much as the moment needs. People speak when they would.',
       BEAT_FORMAT_RULES,
       'Never write the player\'s dialogue, decisions, or inner thoughts. Do not repeat their line.',
-      'Do not recap the transcript. Do not bring in anyone who is not already here, unless an author\'s direction does.',
+      'Do not recap the transcript. People come and go as they naturally would.',
       'Pace the story with judgment. When the player is driving, follow them and do not hijack the moment with a twist. ' +
         'When the talk is circling, idling on small talk, or the player is just going along, move it on with something that grows out of what is already here. ' +
         'Not every reply needs an event, and no scene should sit still for long. The turn instruction says which this turn is. ' +
@@ -1530,7 +1514,6 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   const alsoShown = also
     .map((p) => p.role?.trim() ? `${p.name} (${p.role.trim()})` : p.name)
     .join(', ');
-  const inviteOthers = !opts.narrationOnly && (!opts.rewrite || opts.rewrite.speakerName === 'the narrator');
   const playerLooks = player ? characterLooksLine(ctx.world, player) : '';
   const playerPronouns = player?.pronouns?.trim() ?? '';
   const playerLine = [
@@ -1563,11 +1546,7 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
     goalBlock,
     carriesLine,
     cards.length > 0 ? cards.join('\n\n') : 'Nobody has a speaking part on this turn.',
-    alsoShown
-      ? inviteOthers
-        ? `Also here, and they may speak if the moment needs them: ${alsoShown}.`
-        : `Also here: ${alsoShown}.`
-      : ''
+    alsoShown ? `Also here: ${alsoShown}.` : ''
   ].filter(Boolean).join('\n\n');
   scene.push(here);
   const facts = continuityBlock(ctx, 'narrator', 'hard', tight ? 6 : SCENE_FACT_CAP, query);

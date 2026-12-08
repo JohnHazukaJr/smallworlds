@@ -12,8 +12,8 @@ describe('sceneTurnCue by kind of turn', () => {
   it('a player line is answered, without saying it back', () => {
     const cue = sceneTurnCue({ ...base, mode: 'speak', playerText: 'Where is the ledger?', momentum: 'Follow the player.' });
     expect(cue).toContain('Ada answers the player out loud');
-    expect(cue).toContain('Do not restate, re-ask, or paraphrase');
     expect(cue).toContain('Follow the player.');
+    expect(HUMAN_DIALOGUE).toContain('it is answered, not said back');
   });
 
   it('an author direction is the plot: nobody "answers the player", and it may bring people in', () => {
@@ -33,7 +33,7 @@ describe('sceneTurnCue by kind of turn', () => {
     expect(cue).toContain('go there and write the scene from there');
     expect(cue).toContain('Do not turn it into a conversation');
     expect(cue).not.toContain('Spoken lines lead');
-    expect(HUMAN_DIALOGUE).toContain('After an author\'s direction, nobody answers it');
+    expect(HUMAN_DIALOGUE).toContain('After an author\'s direction, it happens');
   });
 
   it('Continue carries the scene on from its own cue', () => {
@@ -43,8 +43,15 @@ describe('sceneTurnCue by kind of turn', () => {
   });
 
   it('the standing rules do not claim the player just spoke on every turn', () => {
-    expect(HUMAN_DIALOGUE).toContain('When the player has just spoken or acted');
+    expect(HUMAN_DIALOGUE).toContain('When the player speaks or acts');
     expect(HUMAN_DIALOGUE).toContain('On Continue or Let time pass there is no new line');
+  });
+});
+
+describe('the people here are ordinary', () => {
+  it('suspicion needs a reason; nobody is guarded or curt by default', () => {
+    expect(HUMAN_DIALOGUE).toContain('need a reason in their card');
+    expect(HUMAN_DIALOGUE).not.toMatch(/Strangers are guarded|pushes back, or dodges|validate everything/);
   });
 });
 

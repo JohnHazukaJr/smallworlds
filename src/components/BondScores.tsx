@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  activeMarks, clampScore, copyMarks, emptyPlayerGoal, FALLBACK_BOND_MARKS, FALLBACK_GOAL_MARKS,
+  activeMarks, bondScore, clampScore, copyMarks, emptyPlayerGoal, FALLBACK_BOND_MARKS, FALLBACK_GOAL_MARKS,
   meaningAt, PLAYER_GOAL_CAP, worldBondPace
 } from '../bonds';
 import { uid } from '../db';
@@ -149,7 +149,7 @@ export function BondTrackBlock({
   const relRef = useRef(rel);
   relRef.current = rel;
   const hasMarks = (rel.marks ?? []).some((mark) => mark.text.trim());
-  const score = clampScore(rel.score ?? 0);
+  const score = clampScore(bondScore(rel));
 
   const draft = async () => {
     if (!onDraft) return;
@@ -427,7 +427,7 @@ export function TrackedScoreSection({
         <ScorePeek
           key={`${person.id}:${rel.targetId}`}
           name={person.name || 'unnamed'}
-          score={rel.score ?? 0}
+          score={bondScore(rel)}
           marks={rel.marks}
           fallback={FALLBACK_BOND_MARKS}
           onScore={(score) => onPatch(person.id, {

@@ -124,14 +124,14 @@ describe('buildSceneReply', () => {
     expect(last?.role).toBe('user');
     const cue = last?.content ?? '';
     expect(cue).toContain('Ada answers the player out loud');
-    expect(cue).toContain('Anyone else already here may cut in');
+    expect(cue).not.toContain('cut in');
     expect(cue).toContain('Where is the ledger?');
     expect(cue.lastIndexOf('Where is the ledger?')).toBeLessThan(cue.indexOf('Ada answers'));
-    expect(cue).toContain('Do not restate, re-ask, or paraphrase');
+    expect(cue).not.toContain('third of the reply');
     expect(cue).not.toContain('Only Ada may speak');
     expect(promptText(built)).toContain('## Here');
     expect(promptText(built)).toContain('### Ada');
-    expect(promptText(built)).toContain('Also here, and they may speak if the moment needs them: Ben (clerk).');
+    expect(promptText(built)).toContain('Also here: Ben (clerk).');
     expect(promptText(built)).not.toContain('do not get a line');
     expect(promptText(built)).toContain('Narration has no quoted dialogue.');
     expect(promptText(built)).toContain('@narration');
@@ -250,7 +250,6 @@ describe('buildSceneReply', () => {
     });
     const cue = built.messages[built.messages.length - 1]?.content ?? '';
     expect(cue).toContain('Ada answers the player out loud');
-    expect(cue).toContain('Anyone else already here may cut in');
     expect(cue).not.toContain('Only Ada');
     expect(cue).not.toContain('do not get a line');
     expect(promptText(built)).toContain('### Ada');

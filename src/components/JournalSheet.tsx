@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useState, type ReactNode } from 'react';
-import { FALLBACK_BOND_MARKS, FALLBACK_GOAL_MARKS, meaningWords } from '../bonds';
+import { bondScore, FALLBACK_BOND_MARKS, FALLBACK_GOAL_MARKS, meaningWords } from '../bonds';
 import { db, safeWrite } from '../db';
 import type { Character, CurrentKind, Episode, OpenThread, PlotTarget, PlotTargetStatus, Season, World } from '../types';
 import { Mono, Sheet } from '../ui/bits';
@@ -98,7 +98,7 @@ export function JournalSheet({
   const bonds = player
     ? characters.flatMap((c) => c.isPlayer ? [] : c.relationships
       .filter((r) => r.track && r.targetId === player.id)
-      .map((r) => ({ name: c.name, words: meaningWords(r.score ?? 0, r.marks, FALLBACK_BOND_MARKS) })))
+      .map((r) => ({ name: c.name, words: meaningWords(bondScore(r), r.marks, FALLBACK_BOND_MARKS) })))
     : [];
 
   const patchThread = (thread: OpenThread, patch: Partial<OpenThread>) =>

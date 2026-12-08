@@ -15,7 +15,7 @@ import {
 } from '../types';
 import { normalizeRelationships } from '../relationships';
 import {
-  applyTrackedShifts, authoredMarks, bondCue, FALLBACK_BOND_MARKS, FALLBACK_GOAL_MARKS,
+  applyTrackedShifts, authoredMarks, bondCue, bondScore, FALLBACK_BOND_MARKS, FALLBACK_GOAL_MARKS,
   goalsToKeep, keptBond, marksToKeep, meaningWords, PLAYER_GOAL_CAP,
   shouldDraftBondMeanings, shouldDraftGoalMeanings, worldBondPace, BOND_RUBRIC
 } from '../bonds';
@@ -59,14 +59,12 @@ import {
   type PromptBuildOpts,
   playerMoveLabel
 } from './prompts';
-import { opensWithEcho, playerSpokenWords, reAskedQuestion } from './echo';
 import {
   continueCue, exchangesOf, momentumCue, playerLinesForPace, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale
 } from './momentum';
 import { normalizeLiveMemory } from './liveShape';
 import { rowList, textList } from './modelShape';
 import {
-  linesBeforeLastUser,
   selectAnswerers,
   speakerCandidates,
   turnsSinceSpoke
@@ -807,8 +805,6 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     ? inScene.filter((c) => c.id !== opts.asCharacterId)
     : inScene;
   const candidates = speakerCandidates(stage, sceneGuests());
-  // What the room already put to the player, read before this reply lands in the transcript.
-  const askedBefore = injectionReply ? [] : linesBeforeLastUser(ctx.turns, candidates);
   // How hard this reply should move the story: follow the player, carry on, or move on.
   // A player move, Continue, and Let time pass each read the chapter their own way.
   let paceCue = '';
@@ -1053,91 +1049,6 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
         opts.onNotice
       );
       if (rest.text.trim()) ({ text, beats } = joinContinuation({ text, beats }, rest));
-      acc = text;
-      accBeats = beats;
-      opts.onDelta(text, { ...meta, ...(beats ? { beats } : {}) });
-    }
-    // An NPC who opens by saying the player's line back gets one rewrite. Before the wall
-    // check, so a rewrite is held to the same walls.
-    const playerWords = injectionReply ? '' : playerSpokenWords(opts.mode, plainMove);
-    const echoed = playerWords ? opensWithEcho(playerWords, text, beats) : null;
-    if (echoed) {
-      progress('answering instead of repeating…');
-      const kept = { text, beats, safeText, safeBeats };
-      const restore = () => {
-        ({ text, beats, safeText, safeBeats } = kept);
-      };
-      const playerName = ctx.characters.find((c) => c.isPlayer)?.name.trim() || 'the other person';
-      try {
-        const redo = await withOverflowRetry(
-          (pack) => streamScene(pack, [
-            { role: 'assistant', content: asWritten() },
-            {
-              role: 'user',
-              content:
-                `That opens by saying ${playerName}'s words back ("${echoed}"). ${playerName} knows what they said. ` +
-                'Rewrite the scene so the first spoken words answer, refuse, or move things forward. Keep the same people and events.'
-            }
-          ]),
-          opts.onNotice
-        );
-        const fresh = redo.text.trim();
-        // A rewrite cut off by length is worse than the first reply.
-        if (fresh && !narrationNeedsContinue(fresh, redo) && !opensWithEcho(playerWords, fresh, redo.beats)) {
-          text = fresh;
-          beats = redo.beats;
-        } else {
-          restore();
-        }
-      } catch (e) {
-        // The first reply is still a reply. A failed or stopped rewrite must not cost the turn,
-        // and a stop must keep the first reply, not the half-written rewrite.
-        restore();
-        acc = text;
-        accBeats = beats;
-        if (isAbortError(e)) throw e;
-      }
-      acc = text;
-      accBeats = beats;
-      opts.onDelta(text, { ...meta, ...(beats ? { beats } : {}) });
-    }
-    // Pressing again for what the player already answered or let pass gets one rewrite too.
-    const reAsked = opts.mode === 'steer' ? null : reAskedQuestion(askedBefore, text, beats);
-    if (reAsked) {
-      progress('letting the question go…');
-      const kept = { text, beats, safeText, safeBeats };
-      const restore = () => {
-        ({ text, beats, safeText, safeBeats } = kept);
-      };
-      const playerName = ctx.characters.find((c) => c.isPlayer)?.name.trim() || 'the player';
-      try {
-        const redo = await withOverflowRetry(
-          (pack) => streamScene(pack, [
-            { role: 'assistant', content: asWritten() },
-            {
-              role: 'user',
-              content:
-                `That asks again for something already put to ${playerName} ("${reAsked}"). ` +
-                `${playerName} has answered it, dodged it, or let it pass, and that is settled. ` +
-                'Rewrite the scene so nobody asks it again in any wording. They take the answer they got and act on it: ' +
-                'decide something, reveal something, make their own move, or change the subject. Keep the same people.'
-            }
-          ]),
-          opts.onNotice
-        );
-        const fresh = redo.text.trim();
-        if (fresh && !narrationNeedsContinue(fresh, redo) && !reAskedQuestion(askedBefore, fresh, redo.beats)) {
-          text = fresh;
-          beats = redo.beats;
-        } else {
-          restore();
-        }
-      } catch (e) {
-        restore();
-        acc = text;
-        accBeats = beats;
-        if (isAbortError(e)) throw e;
-      }
       acc = text;
       accBeats = beats;
       opts.onDelta(text, { ...meta, ...(beats ? { beats } : {}) });
@@ -1679,7 +1590,7 @@ async function maybeRefreshLiveMemory(
   // fileCanon is false on a "just this moment" turn, which must not move a score.
   const askShifts = fileCanon && (trackedBonds.length > 0 || trackedGoals.length > 0);
   const bondList = trackedBonds.map((row, index) => {
-    const words = meaningWords(row.rel.score ?? 0, row.rel.marks, FALLBACK_BOND_MARKS);
+    const words = meaningWords(bondScore(row.rel), row.rel.marks, FALLBACK_BOND_MARKS);
     return `${index + 1}. ${row.name}. Now: ${words.current}.${words.next ? ` Next: ${words.next}.` : ''}`;
   }).join('\n');
   const goalList = trackedGoals.map((goal, index) => {
@@ -3703,10 +3614,10 @@ export async function draftCharacter(
     (call.lean ? '' : '"mannerisms": "<2-3 recurring physical habits or tics, concrete and observable>", ' +
     '"backstory": "<the history that shaped them, 2-3 sentences>", ') +
     '"summary": "<who they are, 2-4 sentences of prose>", ' +
-    '"speechStyle": "<how they sound when heard: sentence length, contractions, what they dodge, 1-2 sentences>", ' +
+    '"speechStyle": "<how they sound when heard: sentence length, contractions, the words they reach for, 1-2 sentences>", ' +
     '"exampleLines": [<2-3 lines they would actually say aloud, not narration>], ' +
     '"traits": string, "desires": string, ' +
-    (call.lean ? '' : '"fears": string, "flaws": string, "secrets": "<something they hide>", ' +
+    (call.lean ? '' : '"fears": string, "flaws": string, "secrets": "<something they keep to themselves, or empty: most people have nothing dramatic to hide>", ' +
     '"mustNotKnow": "<facts they must not know yet, or empty>", ' +
     '"anchors": [<3-4 hard behavioural rules they never break, e.g. "Never lies in writing">], ') +
     '"importance": "lead|regular|occasional|background", ' +
@@ -3806,7 +3717,7 @@ export async function fillCharacterDepth(world: World, characterIds: string[]): 
         '"clothing":"<their usual outfit>","details":"<scars, tattoos, jewellery, glasses, or empty>","senses":"<voice timbre and scent, or empty>"' +
         (adult ? ',"intimate":"<adult physical details, or empty>"' : '') + '}, ' +
         '"mannerisms":"<2-3 recurring physical habits, concrete and observable>","backstory":"<the history that shaped them, 2-3 sentences>",' +
-        '"fears":string,"flaws":string,"secrets":"<something they hide>",' +
+        '"fears":string,"flaws":string,"secrets":"<something they keep to themselves, or empty: most people have nothing dramatic to hide>",' +
         '"anchors":[<3-4 hard behavioural rules they never break>]}. ' +
         'Stay consistent with the sheet. Concrete and specific, never generic.',
         `World: ${world.title} — ${world.line}\n${bibleFor(world.bible, 'character', 1600)}\n\n` +
@@ -4716,7 +4627,7 @@ export async function planWorld(
     'Call return_json with this shape:\n' +
     '{"characters":[{"name":"<full name that fits this world>","role":"<role · what they are to the protagonist>",' +
     '"description":"<two sentences: who they are, and what they are doing as the story opens>",' +
-    '"faction":"<a group named in the bible, or empty>","want":"<what they are working toward>","secret":"<what they hide>",' +
+    '"faction":"<a group named in the bible, or empty>","want":"<what they are working toward>","secret":"<what they hide, or empty>",' +
     '"place":"<exact name of a place below or already in the world where they are usually found>"}],' +
     '"locations":[{"name":"<name>","description":"<two sentences: what it is, and why the story goes there>",' +
     '"inside":"<exact name of a place it sits within, or empty>","people":["<names who live or work here>"]}],' +
@@ -4725,7 +4636,7 @@ export async function planWorld(
     `Exactly ${nChars} new character(s) and ${nPlaces} new place(s); empty arrays when 0. No player or protagonist among them.\n` +
     'Rules:\n' +
     '- Use the bible by name: its factions, laws, customs, and tensions. Nothing generic.\n' +
-    `- Every new character has at least ${Math.max(1, minLinks)} links to other people (new or existing), and a want or secret drawn from the tensions.\n` +
+    `- Every new character has at least ${Math.max(1, minLinks)} links to other people (new or existing), and a want drawn from the tensions (a secret only when the story needs one).\n` +
     '- At least one new character has a reason to need, fear, or owe the protagonist.\n' +
     '- Every place has someone in it and a reason to go there.' +
     (nPlaces > 1 ? ' The first is the broad setting (a town, ship, school, district); the rest sit inside or near it.' : '') + '\n' +

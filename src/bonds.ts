@@ -80,6 +80,11 @@ export function seedScoreFromKind(kind: string): number {
   return 45;
 }
 
+/** A tie's score, or where its kind would start when it was never scored (not hostile). */
+export function bondScore(rel: Pick<Relationship, 'score' | 'kind'>): number {
+  return typeof rel.score === 'number' ? rel.score : seedScoreFromKind(rel.kind ?? '');
+}
+
 /** Keep empty rows so a meaning can be typed. Do not trim — this runs on each keystroke. */
 export function copyMarks(marks: ScoreMark[] | undefined): ScoreMark[] {
   if (!Array.isArray(marks)) return [];
@@ -153,7 +158,7 @@ export function meaningWords(
 /** Words for a tracked bond. No integer. Undefined when the tie is not tracked. */
 export function bondCue(rel: Relationship): string | undefined {
   if (!rel.track) return undefined;
-  return meaningSentence(rel.score ?? 0, rel.marks, FALLBACK_BOND_MARKS);
+  return meaningSentence(bondScore(rel), rel.marks, FALLBACK_BOND_MARKS);
 }
 
 /** Player goals the scene should respect. Empty when none were added. No integers. */
@@ -252,7 +257,7 @@ function moveBond(
   worldPace: BondPace,
   stance: StoryStance
 ): { rel: Relationship; moved: boolean } {
-  const prev = clampScore(rel.score ?? 0);
+  const prev = clampScore(bondScore(rel));
   const delta = scoreStep({ shift, pace: rel.pace, worldPace, stance, moment: false });
   const score = clampScore(prev + delta);
   if (score === prev) return { rel, moved: false };

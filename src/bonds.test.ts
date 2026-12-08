@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { mergeRelationships } from './ai/engine';
 import {
-  applyTrackedShifts, goalsToKeep, marksToKeep, scoreStep,
+  applyTrackedShifts, bondCue, bondScore, goalsToKeep, marksToKeep, scoreStep,
   shouldDraftBondMeanings, shouldDraftGoalMeanings, withBondTracked
 } from './bonds';
+
+describe('an unscored tie', () => {
+  it('reads from its kind, never as hostile', () => {
+    expect(bondScore({ kind: 'friend' })).toBe(65);
+    expect(bondScore({ kind: '' })).toBe(45);
+    expect(bondScore({ kind: 'friend', score: 10 })).toBe(10);
+    expect(bondCue({ targetId: 'p', kind: 'friend', note: '', track: true } as Relationship)).not.toMatch(/hostile/);
+  });
+});
 import { normalizeRelationships, upsertLink } from './relationships';
 import type { Character, Relationship } from './types';
 
