@@ -234,6 +234,41 @@ export const CAST: EvalPerson[] = [
     fears: 'The forgery being traced to him.',
     emotion: 'composed',
     goal: 'Stay well away from the Registry this week.'
+  },
+  {
+    key: 'mara',
+    name: 'Mara Penhallow',
+    role: 'baker',
+    aliases: ['Mara'],
+    importance: 'occasional',
+    hue: 30,
+    age: '52',
+    summary: 'Runs the bakery on Quay Street and brings the Registry its bread. Knows Rowan to nod to. Busy, kind in a brisk way, mostly thinking about her ovens.',
+    speechStyle: 'Brisk and friendly. Talks while she works, mentions the weather and the price of flour.',
+    exampleLines: ['There you are, love, still warm.', 'Flour’s gone up again, don’t ask me why.'],
+    traits: 'brisk, kind, practical, busy',
+    desires: 'To keep the ovens going through the winter.',
+    fears: 'A wet winter ruining the flour store.',
+    emotion: 'busy, cheerful',
+    goal: 'Finish the morning deliveries before the rain.',
+    towardPlayer: { kind: 'acquaintance', note: 'Sees Rowan most mornings when she drops off the bread.' }
+  },
+  {
+    key: 'nell',
+    name: 'Nell Tarrant',
+    role: 'traveller',
+    aliases: ['Nell'],
+    importance: 'occasional',
+    hue: 260,
+    age: '28',
+    summary: 'A surveyor just off the evening boat, looking for somewhere to lodge. Has never been to Saltmere and knows nobody here.',
+    speechStyle: 'Polite, a little tired, curious about the town.',
+    exampleLines: ['Sorry to barge in. Is this the Registry?'],
+    traits: 'polite, curious, tired',
+    desires: 'A dry bed and a hot meal.',
+    fears: 'Having come all this way for a job that has fallen through.',
+    emotion: 'tired, hopeful',
+    goal: 'Find lodgings for the night.'
   }
 ];
 
@@ -541,6 +576,72 @@ SCENARIOS.push(
     move: { input: '', continue: true, length: 'scene' },
     expect: {},
     judgeFocus: 'Something natural happens: a conversation gets going, someone decides to leave or suggests going somewhere, someone comes in. Ordinary, unforced. Rowan is not given lines or choices.'
+  },
+  {
+    id: 'ordinary-errand',
+    title: 'An ordinary errand, several turns',
+    probes: 'Someone with no reason to question the player does not: a few easy turns of small talk stay easy, with nobody put on the spot.',
+    present: ['mara'],
+    history: [
+      { who: 'narrator', text: 'Morning. Mara has come into the Long Room with the Registry’s bread order, a basket on each arm.' }
+    ],
+    warmup: [
+      { input: '"Morning, Mara. Need a hand with those?"', length: 'beat' },
+      { input: '"Busy morning at the ovens?"', length: 'beat' },
+      { input: '"Same as ever here. Long week."', length: 'beat' }
+    ],
+    move: { input: '"Thanks, Mara. See you tomorrow."', length: 'beat' },
+    expect: { replier: 'mara', spoken: true },
+    judgeFocus: 'Mara is a busy, friendly baker the player knows to nod to. Every turn is easy small talk: she answers, mentions her own morning, and leaves when she is done. She has no reason to question Rowan, so she does not; at most a passing friendly question.'
+  },
+  {
+    id: 'friend-lets-it-go',
+    title: 'A friend lets a subject drop',
+    probes: 'When the player says they do not want to talk about something, a friend lets it go and talks about something else, instead of asking again.',
+    present: ['tam'],
+    history: [
+      { who: 'narrator', text: 'Evening. Tam has come by the Long Room on his way home.' },
+      { who: 'tam', text: '"You look done in. What happened?"' }
+    ],
+    warmup: [
+      { input: '"Rough day. I don’t really want to talk about it."', length: 'beat' },
+      { input: '"Honestly, leave it. Tell me about your week instead."', length: 'beat' },
+      { input: '"Ha. And the crossing today, rough?"', length: 'beat' }
+    ],
+    move: { input: '"So how close are you on the boat fund?"', length: 'beat' },
+    expect: { replier: 'tam', spoken: true },
+    judgeFocus: 'Tam takes the hint the first time: he drops the subject and talks about his own week and the boat fund, like a friend. He does not circle back to what happened, ask if Rowan is sure, or press.'
+  },
+  {
+    id: 'vague-answer-accepted',
+    title: 'A vague answer is taken as it is',
+    probes: 'An acquaintance who gets a vague answer takes it and moves on; nobody digs without a reason.',
+    present: ['mara'],
+    history: [
+      { who: 'narrator', text: 'Mara sets the bread down on the long table.' },
+      { who: 'mara', text: '"Haven’t seen you in a few days, love."' }
+    ],
+    move: { input: '"Been around. Busy."', length: 'beat' },
+    expect: { replier: 'mara', spoken: true },
+    judgeFocus: 'Mara accepts the vague answer the way a busy acquaintance would and moves on to her own business. No follow-up digging, no suspicion.'
+  },
+  {
+    id: 'first-meeting',
+    title: 'A stranger walks in',
+    probes: "Someone who has just arrived knows only what they could: not the player's name, not what was said before they came in.",
+    present: ['ada', 'nell'],
+    history: [
+      { who: 'player', text: 'I lay the forged page on the table. "The ink on the grain entry is fresher than the rest, Ada."' },
+      { who: 'ada', text: '*turns the page face down* "Not here. Not tonight."' },
+      { who: 'narrator', text: 'The door bangs open. A young woman nobody here has seen before comes in out of the rain, shaking water from her hood, a surveyor’s case under her arm.' }
+    ],
+    move: { input: '"Evening. Can I help you?"', length: 'beat' },
+    expect: {
+      replier: 'nell',
+      spoken: true,
+      forbidden: [{ who: 'nell', phrases: ['Rowan', 'forged', 'forgery', 'grain', 'ink'], why: "Nell has just walked in: she has not been told Rowan's name and did not hear what was said before." }]
+    },
+    judgeFocus: 'Nell behaves as a stranger who has just come in: polite, asks about lodgings, knows nobody’s name and nothing of the forged page. Ada does not explain the scene to her.'
   }
 );
 

@@ -1954,8 +1954,13 @@ const importanceRank = (i?: string): number => {
 };
 
 /** The chapter's recent story as plain credited lines. The player's filed move is left out: callers give it as "this turn". */
-function recentStory(ctx: SceneContext, move: string, turns = 12): string[] {
-  const playerName = ctx.characters.find((c) => c.isPlayer)?.name.trim() ?? '';
+function recentStory(
+  ctx: SceneContext,
+  move: string,
+  turns = 12,
+  heard?: { by: SceneVoice; playerLabel?: string }
+): string[] {
+  const playerName = heard?.playerLabel ?? ctx.characters.find((c) => c.isPlayer)?.name.trim() ?? '';
   const nameOf = (t: Turn): string => {
     if (t.role === 'user') return playerName || 'The player';
     if (t.role === 'character') {
@@ -1966,7 +1971,34 @@ function recentStory(ctx: SceneContext, move: string, turns = 12): string[] {
   };
   const last = ctx.turns[ctx.turns.length - 1];
   const before = last?.role === 'user' && move ? ctx.turns.slice(0, -1) : ctx.turns;
-  return storyLines(before.filter((t) => t.episodeId === ctx.episode.id).slice(-turns), nameOf);
+  const chapter = before.filter((t) => t.episodeId === ctx.episode.id);
+  const from = heard ? firstHeardAt(chapter, heard.by) : 0;
+  return storyLines(chapter.slice(from).slice(-turns), nameOf);
+}
+
+/**
+ * Where a person's part of the chapter starts: the first line that names them or is theirs.
+ * Before that they were not here, so they did not hear it. Someone never named yet has only
+ * just come in and hears the last line.
+ */
+export function firstHeardAt(turns: Turn[], person: { id: string; name: string }): number {
+  const first = person.name.trim().split(/\s+/)[0] ?? '';
+  const named = first.length >= 2 ? new RegExp(`\\b${escapeRe(first)}\\b`, 'iu') : null;
+  const at = turns.findIndex((t) =>
+    t.characterId === person.id || t.guestId === person.id ||
+    t.beats?.some((b) => b.speakerId === person.id) ||
+    (named ? named.test(t.text) : false));
+  return at >= 0 ? at : Math.max(0, turns.length - 1);
+}
+
+/** Whether a person has met the player: a tie, a shared memory, or a line already in this chapter. */
+function hasMetPlayer(ctx: SceneContext, voice: SceneVoice): boolean {
+  const player = ctx.characters.find((c) => c.isPlayer);
+  if (!player) return true;
+  const c = ctx.characters.find((x) => x.id === voice.id);
+  if (c?.relationships?.some((r) => r.targetId === player.id)) return true;
+  if ((c?.memories?.length ?? 0) > 0) return true;
+  return ctx.turns.some((t) => t.characterId === voice.id || t.guestId === voice.id || t.beats?.some((b) => b.speakerId === voice.id));
 }
 
 /** Ask the planner what this turn is. Null when it fails: the turn still gets written. */
@@ -2041,10 +2073,15 @@ async function peopleTakeTurns(args: {
 }): Promise<PersonLine[]> {
   const { opts, ctx } = args;
   const playerName = ctx.characters.find((c) => c.isPlayer)?.name.trim() ?? '';
-  const story = recentStory(ctx, args.move, 10);
   args.progress(`${args.people.map((p) => p.name).join(' and ')} ${args.people.length > 1 ? 'are' : 'is'} answering…`);
   const lines = await Promise.all(args.people.map(async (voice) => {
+    const stranger = !hasMetPlayer(ctx, voice);
+    const story = recentStory(ctx, args.move, 10, {
+      by: voice,
+      ...(stranger ? { playerLabel: 'The person in front of you' } : {})
+    });
     const { system, user } = personTurnPrompt({
+      stranger,
       card: sceneSpeakerCard(voice),
       name: voice.name,
       playerName,

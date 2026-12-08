@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { cleanPersonLine, creditPersonLines, personLinesCue, personTurnPrompt } from './personTurn';
 import { sceneTurnCue } from './prompts';
+import { firstHeardAt } from './engine';
+import type { Turn } from '../types';
 
 const input = {
   card: '### Tam Rook\nRole: ferryman\nKeeps hidden: he lost the mail sack.',
@@ -28,9 +30,37 @@ describe('personTurnPrompt', () => {
     expect(user).toContain('Tam agrees and they head out.');
   });
 
+  it('a stranger is not given the player\'s name and is told they have never met', () => {
+    const { system, user } = personTurnPrompt({ ...input, stranger: true, story: ['The door bangs open.'] });
+    expect(system).toContain('You have never met the person in front of you');
+    expect(user).toContain('The person in front of you: "Fancy a drink at the Gull?"');
+    expect(`${system}\n${user}`).not.toContain('Rowan');
+  });
+
+  it('nobody needs anything from the player without a reason', () => {
+    expect(personTurnPrompt(input).system).toContain('do not need anything from Rowan unless your card gives you a reason');
+  });
+
   it('says what Continue and a direction are', () => {
     expect(personTurnPrompt({ ...input, mode: 'continue', move: '' }).user).toContain('the moment carries on');
     expect(personTurnPrompt({ ...input, mode: 'steer', move: 'A storm hits.' }).user).toContain('This just happened: A storm hits.');
+  });
+});
+
+describe('firstHeardAt', () => {
+  const t = (id: string, text: string, extra: Partial<Turn> = {}): Turn =>
+    ({ id, episodeId: 'e', worldId: 'w', role: 'narrator', mode: null, text, createdAt: 0, ...extra });
+  const before = [t('1', 'Rowan lays the forged page down.'), t('2', '"Not here," Ada says.')];
+
+  it('a newcomer hears from where they come into the story', () => {
+    const turns = [...before, t('3', 'The door bangs open. Nell Tarrant comes in from the rain.'), t('4', 'Ada turns.')];
+    expect(firstHeardAt(turns, { id: 'n', name: 'Nell Tarrant' })).toBe(2);
+  });
+  it('someone not named yet has only just come in', () => {
+    expect(firstHeardAt([...before, t('3', 'A stranger comes in.')], { id: 'n', name: 'Nell Tarrant' })).toBe(2);
+  });
+  it('their own line counts, whatever it says', () => {
+    expect(firstHeardAt([t('1', 'x'), t('2', '"Evening."', { role: 'character', characterId: 'n' })], { id: 'n', name: 'Nell' })).toBe(1);
   });
 });
 

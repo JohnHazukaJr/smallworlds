@@ -577,7 +577,7 @@ describe('the player in the story text', () => {
 
   it('names them by POV and forbids writing "the player"', () => {
     expect(system(withPlayer('third'))).toContain('In the story text, the player is "Rowan".');
-    expect(system(withPlayer('second'))).toContain('the player is "you" (people here may call them Rowan)');
+    expect(system(withPlayer('second'))).toContain('the player is "you" (people who know them may call them Rowan)');
     expect(system(withPlayer('first'))).toContain('the player is "I"');
     expect(system(withPlayer('third'))).toContain('never write it in narration or dialogue');
   });

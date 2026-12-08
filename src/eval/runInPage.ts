@@ -17,7 +17,7 @@ import { beatsToProse, scenePiecesOf, validBeats } from '../ai/beatProtocol';
 import type { SceneSpeaker } from '../ai/sceneReply';
 import type { ComposeMode, EpisodeGuest, ProviderConfig, ProviderKind, Turn, TurnBeat } from '../types';
 import { CAST, EVAL_WORLD, SCENARIOS, type EvalMove, type EvalScenario } from './scenarios';
-import { gradeReply, replyMeasures, type EarlierReply, type EvalCheck, type EvalPiece, type ReplyMeasures } from './grade';
+import { endsPressingPlayer, gradeReply, replyMeasures, type EarlierReply, type EvalCheck, type EvalPiece, type ReplyMeasures } from './grade';
 import { judgePrompt, parseVerdict, type JudgeVerdict } from './judge';
 
 export interface EvalConfig {
@@ -44,6 +44,8 @@ export interface EvalRunResult {
   earlier?: EarlierReply[];
   /** Narration share and questions to the player in the graded reply. */
   measures?: ReplyMeasures;
+  /** Share of this scene's replies, warm-up turns included, that end by putting the player on the spot. */
+  pressed?: number;
   /** Where the scene stands after the graded move and its memory pass: did anyone move? */
   sceneAfter?: { place: string; present: string[] };
   /** Tokens the scene spent, by job (prose, utility, wrap). The judge is not counted. */
@@ -303,6 +305,7 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
     const result: EvalRunResult = {
       scenarioId: id, ms, pieces, checks, notices, usage,
       measures: replyMeasures(pieces),
+      pressed: [...earlier.map((e) => e.pieces), pieces].filter(endsPressingPlayer).length / (earlier.length + 1),
       ...(after ? { sceneAfter: { place: after.location, present: names } } : {}),
       ...(earlier.length ? { earlier } : {})
     };

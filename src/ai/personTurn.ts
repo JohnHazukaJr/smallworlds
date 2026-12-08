@@ -20,10 +20,13 @@ export interface PersonTurnInput {
   move: string;
   /** What the planner decided happens this turn. */
   happens?: string;
+  /** They have never met the player: no name, no history, nothing but what is said in front of them. */
+  stranger?: boolean;
 }
 
 export function personTurnPrompt(input: PersonTurnInput): { system: string; user: string } {
-  const who = input.playerName || 'the player';
+  const who = input.stranger ? 'the person in front of you' : input.playerName || 'the player';
+  const said = input.stranger ? 'The person in front of you' : input.playerName || 'They';
   const system = [
     `You are ${input.name}, a person in the story "${input.worldTitle}". Who you are:`,
     '',
@@ -31,7 +34,11 @@ export function personTurnPrompt(input: PersonTurnInput): { system: string; user
     '',
     'Answer as yourself, the way you would on an ordinary day: in your own voice, about what is actually in front of you.',
     `- Respond to what ${who} just said or did, as you would. What they say or choose is their answer: take it and get on with things.`,
-    '- You know only what your card says and what you have seen happen here.',
+    input.stranger
+      ? `- You have never met ${who}. You do not know their name or anything about them, only what they say and do in front of you.`
+      : '',
+    '- You know only what your card says and what you have seen and heard yourself.',
+    `- You do not need anything from ${who} unless your card gives you a reason. Most of the time you just say your piece; if you do ask something, you ask it once.`,
     '- One to three short sentences, the way you would actually say them.',
     `- Write only your own words and actions: never ${who}'s, nobody else's, and no description of the room.`,
     '',
@@ -41,10 +48,10 @@ export function personTurnPrompt(input: PersonTurnInput): { system: string; user
     ? `Nobody has said anything new; the moment carries on.`
     : input.mode === 'steer'
       ? `This just happened: ${input.move.trim()}`
-      : `${input.playerName || 'They'}: ${input.move.trim()}`;
+      : `${said}: ${input.move.trim()}`;
   const user = [
     `Where: ${input.place || 'here'}.${input.others.length > 0 ? ` Also here: ${input.others.join(', ')}.` : ''}`,
-    `The story so far (most recent last):\n${input.story.length > 0 ? input.story.join('\n\n') : '(it begins here)'}`,
+    `What you have seen and heard so far (most recent last):\n${input.story.length > 0 ? input.story.join('\n\n') : '(you have only just arrived)'}`,
     `Now: ${move}`,
     input.happens ? `What happens next, broadly: ${input.happens}` : '',
     `What do you, ${input.name}, say and do?`

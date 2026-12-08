@@ -1329,11 +1329,12 @@ export function sceneSpeakerCard(voice: SceneVoice, tag?: string): string {
  */
 export function playerTextRule(pov: World['ai']['pov'], playerName: string): string {
   const called = pov === 'second'
-    ? `"you"${playerName ? ` (people here may call them ${playerName})` : ''}`
+    ? `"you"${playerName ? ` (people who know them may call them ${playerName})` : ''}`
     : pov === 'first'
-      ? `"I"${playerName ? ` (people here may call them ${playerName})` : ''}`
+      ? `"I"${playerName ? ` (people who know them may call them ${playerName})` : ''}`
       : playerName ? `"${playerName}"` : 'their name';
-  return `In the story text, the player is ${called}. "The player" is only how these instructions name them: never write it in narration or dialogue.`;
+  return `In the story text, the player is ${called}. "The player" is only how these instructions name them: never write it in narration or dialogue.` +
+    (playerName ? ` Someone meeting ${playerName} for the first time does not know their name or anything about them until it comes up.` : '');
 }
 
 /** An author's direction is the plot of the turn: nobody "answers the player", and it may bring people in. */

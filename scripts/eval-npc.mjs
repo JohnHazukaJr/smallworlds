@@ -224,6 +224,7 @@ function summarize(results) {
       overall: mean(DIMS.map((d) => dims[d]).filter(Number.isFinite)),
       narr: mean(rs.map((r) => r.measures?.narrationShare).filter(Number.isFinite)),
       asks: mean(rs.map((r) => r.measures?.questions).filter(Number.isFinite)),
+      pressed: mean(rs.map((r) => r.pressed).filter(Number.isFinite)),
       ms: mean(rs.filter((r) => r.ms).map((r) => r.ms))
     });
   }
@@ -243,19 +244,22 @@ function report(meta, results, baseline) {
     `Prose \`${meta.proseModel}\` · utility \`${meta.utilityModel}\` · judge \`${meta.judgeModel}\` · ${meta.runs} run(s) each · commit \`${meta.commit}\`${meta.dirty ? ' (uncommitted changes)' : ''}`,
     baseline ? `Compared with ${baseline.meta.date} (commit \`${baseline.meta.commit}\`, prose \`${baseline.meta.proseModel}\`).` : '',
     '',
+    `Replies that end by putting the player on the spot: **${Math.round(mean(rows.map((r) => r.pressed).filter(Number.isFinite)) * 100)}%** (scene average)`,
+    '',
     `**Judge mean ${fmt(overall)}/5${delta(overall, baseOverall)}** · rule checks: ${allChecks.filter((c) => c.status === 'fail').length} failed, ${allChecks.filter((c) => c.status === 'warn').length} warned, ${allChecks.filter((c) => c.status === 'pass').length} passed · ${results.filter((r) => r.error).length} errored`,
     utilityLine(meta.utilityFailures),
     usageLine(results),
     '',
-    `| Scene | Fail | Warn | ${DIMS.join(' | ')} | Mean | Narr% | Asks |`,
-    `|---|---|---|${DIMS.map(() => '---').join('|')}|---|---|---|`,
+    `| Scene | Fail | Warn | ${DIMS.join(' | ')} | Mean | Narr% | Asks | Press% |`,
+    `|---|---|---|${DIMS.map(() => '---').join('|')}|---|---|---|---|`,
     ...rows.map((r) => {
       const b = base.get(r.id);
       const cells = DIMS.map((d) => `${fmt(r.dims[d])}${b ? delta(r.dims[d], b.dims[d]) : ''}`);
       const err = r.errors ? ` ⚠ ${r.errors} error` : '';
       const narr = Number.isFinite(r.narr) ? `${Math.round(r.narr * 100)}${b && Number.isFinite(b.narr) ? ` (${Math.round(b.narr * 100)})` : ''}` : '–';
       const asks = Number.isFinite(r.asks) ? `${r.asks.toFixed(1)}${b && Number.isFinite(b.asks) ? ` (${b.asks.toFixed(1)})` : ''}` : '–';
-      return `| ${r.id}${err} | ${r.fails} | ${r.warns} | ${cells.join(' | ')} | **${fmt(r.overall)}**${b ? delta(r.overall, b.overall) : ''} | ${narr} | ${asks} |`;
+      const pressed = Number.isFinite(r.pressed) ? `${Math.round(r.pressed * 100)}${b && Number.isFinite(b.pressed) ? ` (${Math.round(b.pressed * 100)})` : ''}` : '–';
+      return `| ${r.id}${err} | ${r.fails} | ${r.warns} | ${cells.join(' | ')} | **${fmt(r.overall)}**${b ? delta(r.overall, b.overall) : ''} | ${narr} | ${asks} | ${pressed} |`;
     }),
     ''
   ];
