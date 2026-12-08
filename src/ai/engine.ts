@@ -67,8 +67,10 @@ import { rowList, textList } from './modelShape';
 import {
   selectAnswerers,
   speakerCandidates,
-  turnsSinceSpoke
+  turnsSinceSpoke,
+  type SpeakerCandidate
 } from './roomDynamics';
+import { newPlaceNamedIn, parseTurnPlan, storyLines, TURN_PLAN_TOOL, turnPlanCue, turnPlanPrompt, type TurnPlan } from './turnPlan';
 import { addAltPatch, switchAltPatch } from '../turnAlts';
 import { cleanSuggestions, dueEventsLine, pickWorldMover, worldMoveCue } from '../worldMove';
 import { parseCharacterImportance } from './characterWeight';
@@ -799,6 +801,22 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     inScene = ctx.characters.filter((c) => ctx.episode.castIds.includes(c.id) && !c.isPlayer);
   }
 
+  // The planner reads the story and the player's move and decides what this turn is: how the
+  // move lands, who responds, who comes and goes, and where the scene ends up. Without a plan
+  // (it failed, or a world turn) the older reads below decide.
+  const plan = injectionReply || opts.worldMove ? null : await planThisTurn(opts, ctx, plainMove, placeName, progress);
+  if (plan && opts.weight !== 'moment' && plan.arriving.length > 0) {
+    const elsewhere = ctx.characters.filter((c) => !c.isPlayer && !ctx.episode.castIds.includes(c.id));
+    const coming = plan.arriving.map((n) => findPerson(elsewhere, n)).filter((c): c is Character => !!c);
+    if (coming.length > 0) {
+      const castIds = [...ctx.episode.castIds, ...coming.map((c) => c.id)];
+      await guardStorage(() => db.episodes.update(ctx.episode.id, { castIds, updatedAt: Date.now() }));
+      ctx.episode = { ...ctx.episode, castIds };
+      sceneMutated = true;
+      inScene = ctx.characters.filter((c) => ctx.episode.castIds.includes(c.id) && !c.isPlayer);
+    }
+  }
+
   const sceneGuests = () => activeGuests(ctx.episode);
   const address = resolveLineAddress(opts, ctx.characters, inScene, sceneGuests());
   const stage = opts.asCharacterId
@@ -810,7 +828,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   let paceCue = '';
   let timeScale: 'short' | 'long' | undefined;
   const isContinue = opts.mode === 'continue' && !moveText.trim();
-  if (!injectionReply && (isContinue || opts.mode === 'speak' || opts.mode === 'play' || opts.mode === 'act')) {
+  if (!plan && !injectionReply && (isContinue || opts.mode === 'speak' || opts.mode === 'play' || opts.mode === 'act')) {
     const chapterTurns = ctx.turns.filter((t) => t.episodeId === ctx.episode.id);
     const { replies } = exchangesOf(chapterTurns);
     const playerLines = playerLinesForPace(chapterTurns, isContinue ? '' : plainMove, !!userTurnId || !!opts.keepExistingUserTurn);
@@ -863,9 +881,10 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     worldCue = worldMoveCue({ mover, due: dueEventsLine(ctx.calendarEvents ?? [], day), scale: timeScale });
     progress(mover ? `${mover.name} makes a move…` : 'time passes…');
   }
+  const planned = plan ? plannedSpeakers(plan.speakers, candidates, address.preferId) : null;
   const picked = injectionReply
     ? []
-    : selectAnswerers({
+    : planned ?? selectAnswerers({
       length: opts.length,
       playerText: plainMove,
       candidates,
@@ -972,7 +991,8 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       narrationOnly: injectionReply,
       ...(checkOrder ? { checkDirective: checkOrder } : {}),
       ...(worldCue ? { worldMove: worldCue } : {}),
-      ...(paceCue ? { momentum: paceCue } : {})
+      ...(paceCue ? { momentum: paceCue } : {}),
+      ...(plan ? { plan: turnPlanCue(plan) } : {})
     });
     let local = '';
     const shownPrefix = prefix.text;
@@ -1133,6 +1153,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     ctx.episode = { ...ctx.episode, castIds };
     opts.onNotice?.(`${arrived.map((c) => c.name).join(' and ')} ${arrived.length > 1 ? 'are' : 'is'} here now.`);
   }
+  if (plan && opts.weight !== 'moment') await applyPlannedMoves(opts.world, ctx, plan, plainMove, opts.onNotice);
 
   if (!opts.signal?.aborted) {
     const saved = beatsCompleted;
@@ -1886,6 +1907,124 @@ export function liveMemoryFailWarning(streak: number): string | null {
   if (streak < 3 || (streak - 3) % 5 !== 0) return null;
   return `Story memory has not updated for ${streak} turns: the utility model is not returning usable data. ` +
     'Characters will lose track of what happened. Pick a stronger utility model in Settings.';
+}
+
+type SceneContext = Awaited<ReturnType<typeof loadContext>>;
+
+const TURN_PLAN_TIMEOUT_MS = 30_000;
+
+const IMPORTANCE_ORDER = ['lead', 'regular', 'occasional', 'background'];
+const importanceRank = (i?: string): number => {
+  const at = IMPORTANCE_ORDER.indexOf(i ?? 'regular');
+  return at < 0 ? 1 : at;
+};
+
+/** Ask the planner what this turn is. Null when it fails: the turn still gets written. */
+async function planThisTurn(
+  opts: WriteOptions,
+  ctx: SceneContext,
+  move: string,
+  place: string,
+  progress: (label: string) => void
+): Promise<TurnPlan | null> {
+  const player = ctx.characters.find((c) => c.isPlayer);
+  const playerName = player?.name.trim() ?? '';
+  const nameOf = (t: Turn): string => {
+    if (t.role === 'user') return playerName || 'The player';
+    if (t.role === 'character') {
+      return ctx.characters.find((c) => c.id === t.characterId)?.name
+        ?? ctx.episode.guests?.find((g) => g.id === t.guestId)?.name ?? '';
+    }
+    return '';
+  };
+  const here = ctx.characters.filter((c) => !c.isPlayer && ctx.episode.castIds.includes(c.id));
+  const present = [
+    ...here.map((c) => ({
+      name: c.name.trim(),
+      role: c.role?.trim() || undefined,
+      tie: player
+        ? [c.relationships.find((r) => r.targetId === player.id)?.kind, liveCardNote(c.state?.emotion)]
+          .filter(Boolean).join('; ') || undefined
+        : undefined
+    })),
+    ...activeGuests(ctx.episode).map((g) => ({ name: g.name.trim(), role: g.brief?.trim() || undefined }))
+  ].filter((p) => p.name);
+  const elsewhere = ctx.characters
+    .filter((c) => !c.isPlayer && !ctx.episode.castIds.includes(c.id))
+    .sort((a, b) => importanceRank(a.importance) - importanceRank(b.importance))
+    .slice(0, 12)
+    .map((c) => c.name.trim())
+    .filter(Boolean);
+  // The player's line was filed already; the planner gets it once, as "this turn".
+  const last = ctx.turns[ctx.turns.length - 1];
+  const before = last?.role === 'user' && move ? ctx.turns.slice(0, -1) : ctx.turns;
+  const { system, user } = turnPlanPrompt({
+    playerName,
+    mode: opts.mode,
+    move,
+    place,
+    present,
+    elsewhere,
+    places: ctx.locations.map((l) => l.name.trim()).filter(Boolean).slice(0, 20),
+    story: storyLines(before.filter((t) => t.episodeId === ctx.episode.id).slice(-12), nameOf)
+  });
+  progress('Reading the scene…');
+  try {
+    const raw = await utilityJson<unknown>(opts.world, system, user, 700, opts.signal, TURN_PLAN_TIMEOUT_MS, 'utility', TURN_PLAN_TOOL);
+    return parseTurnPlan(raw);
+  } catch (e) {
+    if (isAbortError(e)) throw new WriteAbortedError(0);
+    return null;
+  }
+}
+
+/** The planner's speakers who are really here. The person the line names comes first. */
+function plannedSpeakers(
+  names: string[],
+  candidates: SpeakerCandidate[],
+  preferId?: string
+): SpeakerCandidate[] {
+  const out: SpeakerCandidate[] = [];
+  const preferred = preferId ? candidates.find((c) => c.id === preferId) : undefined;
+  if (preferred) out.push(preferred);
+  for (const n of names) {
+    const c = findPerson(candidates, n);
+    if (c && !out.includes(c)) out.push(c);
+  }
+  return out.slice(0, 3);
+}
+
+/** After the reply: who the planner sent off goes, and the scene follows the player where they went. */
+async function applyPlannedMoves(
+  world: World,
+  ctx: SceneContext,
+  plan: TurnPlan,
+  move: string,
+  onNotice?: (text: string) => void
+): Promise<void> {
+  const here = ctx.characters.filter((c) => !c.isPlayer && ctx.episode.castIds.includes(c.id));
+  const going = plan.leaving.map((n) => findPerson(here, n)).filter((c): c is Character => !!c);
+  if (going.length > 0) {
+    const castIds = ctx.episode.castIds.filter((id) => !going.some((c) => c.id === id));
+    await guardStorage(() => db.episodes.update(ctx.episode.id, { castIds, updatedAt: Date.now() }));
+    ctx.episode = { ...ctx.episode, castIds };
+    onNotice?.(`${going.map((c) => c.name).join(' and ')} ${going.length > 1 ? 'have' : 'has'} gone.`);
+  }
+  if (!plan.moveTo) return;
+  const saved = findPerson(ctx.locations, plan.moveTo);
+  const target = saved
+    ? { place: saved.name }
+    : newPlaceNamedIn(plan.moveTo, move) ? { newPlace: plan.moveTo } : null;
+  if (!target) return;
+  const withPlayer = plan.along.map((n) => findPerson(here, n)).filter((c): c is Character => !!c);
+  await applySceneMove(world, ctx, target);
+  // Whoever went along with the player is still with them at the new place.
+  const missing = withPlayer.filter((c) => !ctx.episode.castIds.includes(c.id));
+  if (missing.length > 0) {
+    const castIds = [...ctx.episode.castIds, ...missing.map((c) => c.id)];
+    await guardStorage(() => db.episodes.update(ctx.episode.id, { castIds, updatedAt: Date.now() }));
+    ctx.episode = { ...ctx.episode, castIds };
+  }
 }
 
 /** Follow the scene to where the live-state pass says it went. A new place is made, linked, and filled in later. */

@@ -1283,6 +1283,8 @@ export interface SceneReplyInput {
   worldMove?: string;
   /** Whether this turn should hold, follow, or move the story on (see momentum.ts). */
   momentum?: string;
+  /** What the turn planner decided happens this turn (see turnPlan.ts). */
+  plan?: string;
 }
 
 /** A character's look for the story, intimate details only for an adult in an adult world. */
@@ -1373,6 +1375,7 @@ export function sceneTurnCue(opts: {
   worldMove?: string;
   /** Whether this turn should hold, follow, or move the story on (see momentum.ts). */
   momentum?: string;
+  plan?: string;
 }): string {
   const names = (opts.answerers ?? opts.speakers).map((s) => s.name.trim()).filter(Boolean);
   const saidTo = opts.saidTo?.trim() ?? '';
@@ -1414,7 +1417,8 @@ export function sceneTurnCue(opts: {
   const reacting = !opts.rewrite && !opts.narrationOnly && !direction && names.length > 0 && !!opts.playerText.trim();
   const pace = reacting ? opts.momentum?.trim() ?? '' : '';
   // A settled check stays last: it is the one thing the reply must not overrule.
-  return [rewrite, move, said, who, pace, sceneLengthHint(opts.length), outcome].filter(Boolean).join('\n\n');
+  const plan = opts.rewrite ? '' : opts.plan?.trim() ?? '';
+  return [rewrite, move, said, who, plan, pace, sceneLengthHint(opts.length), outcome].filter(Boolean).join('\n\n');
 }
 
 /**
