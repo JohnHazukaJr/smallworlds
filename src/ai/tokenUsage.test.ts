@@ -26,6 +26,15 @@ describe('token usage', () => {
     expect(other.usage).toBeUndefined();
     expect(other.stream_options).toBeUndefined();
   });
+
+  it('caps Kimi K3.1 on OpenRouter at $10/M output, and nothing else', () => {
+    const kimi = (baseUrl: string, model: string) => buildOpenAIChatBody({ ...req(baseUrl), model });
+    expect(kimi('https://openrouter.ai/api/v1', 'moonshotai/kimi-k3.1-pro').provider).toEqual({ max_price: { completion: 10 } });
+    expect(kimi('https://openrouter.ai/api/v1', '~moonshotai/kimi-pro-latest').provider).toEqual({ max_price: { completion: 10 } });
+    expect(kimi('https://openrouter.ai/api/v1', 'z-ai/glm-5.3').provider).toBeUndefined();
+    expect(kimi('https://openrouter.ai/api/v1', 'anthropic/claude-opus-5.5').provider).toBeUndefined();
+    expect(kimi('https://api.moonshot.ai/v1', 'kimi-k3.1-pro').provider).toBeUndefined();
+  });
 });
 
 describe('prompt cache marks for Claude', () => {

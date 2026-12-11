@@ -210,6 +210,19 @@ export function forgetMandatoryReasoning(): void {
   mandatoryReasoning.clear();
 }
 
+/**
+ * OpenRouter price ceilings ($ per million tokens) for models whose list price is within
+ * budget but whose pricier hosts are not: Kimi K3.1 Pro lists at $8.10 output, yet some
+ * endpoints charge $11.50–$23. With a ceiling OpenRouter routes only to hosts under it.
+ */
+const OPENROUTER_PRICE_CAPS: Array<{ match: RegExp; maxPrice: { completion: number } }> = [
+  { match: /(?:^|\/)~?(?:kimi-k3\.1|kimi-pro-latest)/i, maxPrice: { completion: 10 } }
+];
+
+export function openRouterMaxPrice(model: string): { completion: number } | null {
+  return OPENROUTER_PRICE_CAPS.find((c) => c.match.test(model))?.maxPrice ?? null;
+}
+
 function isClaudeModel(model: string): boolean {
   const m = model.toLowerCase();
   return m.includes('claude') || m.includes('anthropic/');
@@ -395,6 +408,8 @@ export function buildOpenAIChatBody(req: StreamRequest): Record<string, unknown>
     // instead of ~8s, and often spent its whole budget thinking and returned nothing.
     if (!thinking) body.reasoning = openRouterReasoningOff(req.model);
     else if (profile.supportsThinkingToggle) body.reasoning = { effort: 'high' };
+    const maxPrice = openRouterMaxPrice(req.model);
+    if (maxPrice) body.provider = { max_price: maxPrice };
   } else if (profile.supportsThinkingToggle) {
     body.thinking = { type: thinking ? 'enabled' : 'disabled' };
     if (thinking) body.reasoning_effort = 'high';
