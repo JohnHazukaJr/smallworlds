@@ -1683,8 +1683,9 @@ async function maybeRefreshLiveMemory(
   const memoryRules = fileCanon && inScene.length > 0
     ? `memories: for in-scene cast only (exact names), 0–${NPC_MEMORY_PER_PASS} per person, ` +
       'only for something they would still think about later: what happened, from their side, third person, under 160 characters. ' +
-      'feeling: a word or two for how it left them. salience: 1 passing, 2 notable, 3 they will never forget. ' +
-      'Skip small talk and anything they did not witness. Omit if nothing is memorable.\n'
+      'feeling: a word or two for how it left them; doubt or suspicion only when the story showed them a reason. ' +
+      'salience: 1 passing, 2 notable, 3 they will never forget. ' +
+      'Skip small talk, what the player told them about themselves (that is knowledge), and anything they did not witness. Omit if nothing is memorable.\n'
     : '';
   const rulesOn = !!activeMechanics(world);
   const carried = inventoryLine(playerHere?.inventory);
@@ -1705,9 +1706,10 @@ async function maybeRefreshLiveMemory(
   const canonRules = fileCanonNow
     ? `facts: 0–${LIVE_CANON_FACT_CAP} durable facts (debts, promises, objects, injuries, who saw what). ` +
       'Not weather, not mood, not a plot recap. Do not repeat Known facts.\n' +
-      `threads: 0–${LIVE_CANON_THREAD_CAP} NEW open tensions not already listed.\n` +
+      `threads: 0–${LIVE_CANON_THREAD_CAP} NEW open tensions in the world or between people, not already listed. ` +
+      'Never whether the player is honest or why they are here, unless the story has shown a reason.\n' +
       'place: lasting room condition and optional weather/light; omit if unchanged.\n' +
-      'knowledge: only in-scene named cast who clearly learned something; omit if none.\n'
+      'knowledge: in-scene named cast who clearly learned something, including what the player told them, taken at their word ("Rowan came from Hollin for the Registry job"); omit if none.\n'
     : 'Omit facts, threads, place, and knowledge on this pass.\n';
 
   const inSceneNames = new Set(inScene.map((c) => c.name.trim().toLowerCase()).filter(Boolean));
@@ -1733,9 +1735,12 @@ async function maybeRefreshLiveMemory(
       world,
       'You update live room state and file hard canon WHILE the episode is still open. ' +
         'Call update_live_memory. Do not write story prose. ' +
+        'What the player says and does is true and taken at face value, unless the story has shown otherwise. ' +
         'updates: only characters whose state clearly shifted. Omit unchanged fields. ' +
+        'emotion: a few words for how they feel ("tired, fond"), never what they are doing or looking at. ' +
+        'A feeling toward the player changes only for something the player did; once its moment has passed, "none". ' +
         'goal: what this person is working toward themselves ("keep the ledger out of the Council\'s hands"), ' +
-        'never an answer to extract from the player ("get the player to name the source"). ' +
+        'never an answer to extract from the player ("get the player to name the source"), and only what the story set up. ' +
         'Once the player has answered, refused, or the talk has moved on, drop that aim ("none") or replace it. ' +
         'wearing: set only when someone clearly changes, removes, or ruins clothes (a gown for the ball, a soaked coat); "none" when back in their usual clothes. ' +
         'For the player, only wearing may be set. ' +
@@ -1809,7 +1814,12 @@ async function maybeRefreshLiveMemory(
     }
     const sceneLedger = capSceneLedger(result.scene);
 
-    const extract = rememberedExtract(normalizeLiveCanonExtract(result, {
+    // Knowledge names come back short ("Brannoc"); the filter wants the name on the sheet.
+    const knowledgeNamed = (result.knowledge ?? []).map((k) => ({
+      ...k,
+      name: findPerson(inScene, k.name)?.name ?? k.name
+    }));
+    const extract = rememberedExtract(normalizeLiveCanonExtract({ ...result, knowledge: knowledgeNamed }, {
       existingFacts: existingFactTexts,
       existingThreads: existingThreadTexts,
       inSceneNames,

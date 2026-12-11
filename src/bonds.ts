@@ -36,7 +36,7 @@ export const BOND_RUBRIC = [
   '0 — the default. Small talk, politeness, routine help, or the person was not directly involved.',
   '+1 — a real but modest step: kept a small promise, shared something personal, took their side once.',
   '+2 — a turning point: risked something for them, a confession that lands, saved them, a goal\'s key obstacle falls.',
-  '-1 — friction that will be remembered: a slight, a lie they notice, ignoring a plea, a setback.',
+  '-1 — friction that will be remembered: a slight, a lie the story has shown them, ignoring a plea, a setback.',
   '-2 — a rupture: betrayal, cruelty, a broken oath, the goal\'s path blown apart.',
   'Only what happened in these beats counts, and only between that person and the player. Never shift for mood alone.',
   'Examples: shares bread with a hungry guard → 0 or +1; lies to a friend and is caught → -1; takes a blade meant for them → +2.'
