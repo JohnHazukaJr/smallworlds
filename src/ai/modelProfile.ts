@@ -89,6 +89,7 @@ function inferWindow(model: string): number {
   // Both run 128k or more. Without these they fell to the 32k floor and kept half the transcript.
   if (m.includes('deepseek')) return 128_000;
   if (m.includes('kimi') || m.includes('moonshot')) return 128_000;
+  if (/\bgpt-6/.test(m) || m.includes('gpt6')) return 1_048_576;
   if (/\bgpt-5/.test(m) || m.includes('gpt5')) return 400_000;
   if (m.includes('gpt-4.1') || m.includes('gpt-4-1')) return 1_048_576;
   if (m.includes('gpt-4o')) return 128_000;
@@ -140,7 +141,8 @@ export function modelProfile(model: string): ModelProfile {
   const m = slug(model);
   const glm = isGlmFamily(model);
   const glm5 = isGlm5(model);
-  const gpt5 = /\bgpt-5/.test(m) || m.includes('gpt5');
+  // GPT-5 and later: max_completion_tokens, default sampling only.
+  const gpt5 = /\bgpt-[5-9]/.test(m) || /gpt[5-9]/.test(m);
   const oSeries = /(?:^|[-_/])o1(?:$|[-_/])/.test(m) || /(?:^|[-_/])o3(?:$|[-_/])/.test(m);
   return {
     windowTokens: inferWindow(model),

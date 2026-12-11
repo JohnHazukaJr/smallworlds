@@ -36,7 +36,8 @@ describe('modelProfile', () => {
   it('gives every bakeoff model a window of at least 128k, so none keeps half the transcript', () => {
     for (const slug of [
       'anthropic/claude-haiku-5.5', 'deepseek/deepseek-v4-pro', 'deepseek/deepseek-v4.1-flash', 'google/gemini-3-flash-preview',
-      'moonshotai/kimi-k2.6', 'qwen/qwen3.5-plus-20260420', 'z-ai/glm-5.2', 'z-ai/glm-5.3'
+      'moonshotai/kimi-k2.6', 'qwen/qwen3.5-plus-20260420', 'z-ai/glm-5.2', 'z-ai/glm-5.3',
+      'moonshotai/kimi-k3.1-pro', 'x-ai/grok-4.7', 'openai/gpt-6.2-sol'
     ]) {
       expect(inferContextWindowTokens(slug), slug).toBeGreaterThanOrEqual(128_000);
     }
@@ -55,6 +56,8 @@ describe('modelProfile', () => {
 
   it('uses max_completion_tokens only for GPT-5-class', () => {
     expect(modelProfile('gpt-5').usesMaxCompletionTokens).toBe(true);
+    expect(modelProfile('openai/gpt-6.2-sol').usesMaxCompletionTokens).toBe(true);
+    expect(modelProfile('openai/gpt-6.2-sol').omitsSampling).toBe(true);
     expect(modelProfile('glm-5.2').usesMaxCompletionTokens).toBe(false);
   });
 
