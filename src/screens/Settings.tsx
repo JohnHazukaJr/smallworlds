@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useId, useRef, useState } from 'react';
 import { testConnection } from '../ai/client';
 import {
-  BYOK_PRESETS, hostedBaseUrl, isHostedProvider, listModels, presetFor, suggestedModelsFor, VENICE_ADULT_EDIT_MODEL, VENICE_ADULT_GENERATE_MODEL,
+  BYOK_PRESETS, hostedBaseUrl, isHostedProvider, listModels, type ModelRole, presetFor, suggestedModelsFor, VENICE_ADULT_EDIT_MODEL, VENICE_ADULT_GENERATE_MODEL,
   type ModelCatalogKind, type ProviderPreset
 } from '../ai/providers';
 import { COST_BEAT, COST_IMAGE, COST_UTILITY, HOSTED_IMAGE_MODEL, HOSTED_PROSE_MODEL, HOSTED_UTILITY_MODEL } from '../billing/plans';
@@ -97,16 +97,16 @@ export function Settings() {
           <div className="craft-row" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>Writing model</div>
             <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
-              Writes the story. GLM 5.3 is a good start; Kimi K2.6 and GLM 5.2 write as well and cost more. Very small models tend to repeat you and lose the thread.
+              Writes the story. Kimi K3.1 Pro, GLM 5.3, Grok 4.7, and GPT-6.2 Sol are rated best for roleplay; GLM 5.3 costs least. Very small models tend to repeat you and lose the thread.
             </div>
             <ModelPicker value={s.proseModel} onChange={s.setProseModel} />
           </div>
           <div className="craft-row" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>Helper model</div>
             <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
-              Keeps the story's memory and drafts people, places, and changes. It needs to be reliable more than eloquent: GLM 5.3, or DeepSeek V4.1 Flash to save money. Without one, the writing model does this too.
+              Keeps the story's memory and drafts people, places, and changes. It needs to be reliable more than eloquent: Claude Haiku 5.5, or DeepSeek V4.1 Flash to save money. Without one, the writing model does this too.
             </div>
-            <ModelPicker value={s.utilityModel} onChange={s.setUtilityModel} />
+            <ModelPicker value={s.utilityModel} onChange={s.setUtilityModel} role="utility" />
           </div>
           <div className="craft-row" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>Picture model</div>
@@ -676,11 +676,13 @@ function ProviderCard({ config }: { config: ProviderConfig }) {
 // ---------- model picker ----------
 
 export function ModelPicker({
-  value, onChange, kind = 'text'
+  value, onChange, kind = 'text', role = 'prose'
 }: {
   value: ModelRef | null;
   onChange: (m: ModelRef | null) => void;
   kind?: ModelCatalogKind;
+  /** Which picks lead the list: writing models, or helper models. */
+  role?: ModelRole;
 }) {
   const providers = useSettings((st) => st.providers);
   const [catalog, setCatalog] = useState<string[]>([]);
@@ -690,7 +692,7 @@ export function ModelPicker({
 
   const provider = providers.find((p) => p.id === value?.providerId) ?? providers[0];
   const preset = provider ? presetFor(provider) : undefined;
-  const suggestions = [...new Set([...suggestedModelsFor(preset, kind), ...catalog])];
+  const suggestions = [...new Set([...suggestedModelsFor(preset, kind, role), ...catalog])];
 
   if (providers.length === 0) {
     return <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>Add a provider above first.</div>;
@@ -704,7 +706,7 @@ export function ModelPicker({
           const p = providers.find((x) => x.id === e.target.value);
           if (p) {
             const ps = presetFor(p);
-            const next = suggestedModelsFor(ps, kind)[0] ?? '';
+            const next = suggestedModelsFor(ps, kind, role)[0] ?? '';
             onChange({ providerId: p.id, model: value?.providerId === p.id ? value.model : next });
             setCatalog([]);
             setListError('');
@@ -881,6 +883,7 @@ function WorldSettings({ world }: { world: World }) {
             <ModelPicker
               value={world.utilityModel}
               onChange={(m) => patchWorld({ utilityModel: m })}
+              role="utility"
             />
             {world.utilityModel && (
               <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }}

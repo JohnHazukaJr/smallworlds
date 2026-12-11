@@ -90,9 +90,19 @@ describe('catalogModelIds', () => {
 describe('suggestedModelsFor', () => {
   it('uses image generators for the image picker', () => {
     const or = PROVIDER_PRESETS.find((p) => p.id === 'openrouter');
-    expect(suggestedModelsFor(or, 'text')[0]).toBe('z-ai/glm-5.3');
+    expect(suggestedModelsFor(or, 'text')[0]).toBe('moonshotai/kimi-k3.1-pro');
     expect(suggestedModelsFor(or, 'image')).toContain('google/gemini-2.5-flash-image');
     expect(suggestedModelsFor(or, 'image').some((m) => m.includes('glm-5'))).toBe(false);
+  });
+
+  it('leads the helper picker with helper models, then the writers, once each', () => {
+    const or = PROVIDER_PRESETS.find((p) => p.id === 'openrouter');
+    const helper = suggestedModelsFor(or, 'text', 'utility');
+    expect(helper.slice(0, 2)).toEqual(['anthropic/claude-haiku-5.5', 'deepseek/deepseek-v4.1-flash']);
+    expect(helper).toContain('moonshotai/kimi-k3.1-pro');
+    expect(new Set(helper).size).toBe(helper.length);
+    const zai = PROVIDER_PRESETS.find((p) => p.id === 'zai');
+    expect(suggestedModelsFor(zai, 'text', 'utility')).toEqual(suggestedModelsFor(zai, 'text'));
   });
 });
 

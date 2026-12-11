@@ -15,8 +15,10 @@ export interface ProviderPreset {
   kind: ProviderKind;
   baseUrl: string;
   keyUrl: string;
-  /** shown at the top of the writing/utility picker — suggestions, never a ceiling */
+  /** shown at the top of the writing picker (and under the helper picks) — suggestions, never a ceiling */
   suggestedModels: string[];
+  /** shown at the top of the helper (utility) picker; the writing picks follow */
+  suggestedUtilityModels?: string[];
   /** shown in the image picker — generators, not writing models */
   suggestedImageModels?: string[];
   note: string;
@@ -42,20 +44,24 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     kind: 'openai',
     baseUrl: 'https://openrouter.ai/api/v1',
     keyUrl: 'https://openrouter.ai/keys',
-    // The first five scored best in the NPC eval (2026-11), cheapest-at-par first.
+    // Writers: the best-rated for roleplay and creative writing (EQ-Bench, 2026-12) at
+    // or under $10/M output on OpenRouter, in the 2026-12 bake-off. Then older picks.
     suggestedModels: [
+      'moonshotai/kimi-k3.1-pro',
       'z-ai/glm-5.3',
+      'x-ai/grok-4.7',
+      'openai/gpt-6.2-sol',
+      'qwen/qwen3.8-27b',
       'z-ai/glm-5.2',
       'moonshotai/kimi-k2.6',
-      'deepseek/deepseek-v4-pro',
+      'deepseek/deepseek-v4-pro'
+    ],
+    // Helpers: planner, memory, checks, wraps. Fast, cheap, and reliable with tools and JSON.
+    suggestedUtilityModels: [
+      'anthropic/claude-haiku-5.5',
       'deepseek/deepseek-v4.1-flash',
-      'anthropic/claude-sonnet-4.5',
-      'anthropic/claude-opus-4.1',
-      'moonshotai/kimi-k2',
-      'deepseek/deepseek-chat-v3.1',
-      'x-ai/grok-4',
-      'meta-llama/llama-4-maverick',
-      'google/gemini-2.5-pro'
+      'z-ai/glm-5.3-flash',
+      'openai/gpt-6-luna'
     ],
     suggestedImageModels: [
       'google/gemini-2.5-flash-image',
@@ -63,7 +69,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
       'openai/gpt-5-image',
       'google/gemini-3-pro-image-preview'
     ],
-    note: 'One key, hundreds of models. Recommended: z-ai/glm-5.3 for prose and utility; deepseek/deepseek-v4.1-flash is a cheaper utility model. Image models are a separate OpenRouter catalog — fetch list on the image picker, not the writing one.'
+    note: 'One key, hundreds of models. Writing: moonshotai/kimi-k3.1-pro, or z-ai/glm-5.3 to save money. Helper: anthropic/claude-haiku-5.5, or deepseek/deepseek-v4.1-flash to save money. Image models are a separate OpenRouter catalog — fetch list on the image picker, not the writing one.'
   },
   {
     id: 'zai',
@@ -200,12 +206,17 @@ export function isOpenRouterHost(url: string): boolean {
   }
 }
 
+/** Which slot a picker fills: the writing model, or the helper that plans and keeps memory. */
+export type ModelRole = 'prose' | 'utility';
+
 export function suggestedModelsFor(
   preset: ProviderPreset | undefined,
-  kind: ModelCatalogKind = 'text'
+  kind: ModelCatalogKind = 'text',
+  role: ModelRole = 'prose'
 ): string[] {
   if (!preset) return [];
   if (kind === 'image') return preset.suggestedImageModels ?? [];
+  if (role === 'utility') return [...new Set([...(preset.suggestedUtilityModels ?? []), ...preset.suggestedModels])];
   return preset.suggestedModels;
 }
 

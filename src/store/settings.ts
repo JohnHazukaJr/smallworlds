@@ -57,16 +57,18 @@ export const useSettings = create<SettingsStore>()(
       addProvider: (p) => {
         const suggested = presetFor(p)?.suggestedModels.find((m) => m.trim()) ?? '';
         const ref: ModelRef | null = suggested ? { providerId: p.id, model: suggested } : null;
+        const helper = presetFor(p)?.suggestedUtilityModels?.find((m) => m.trim());
+        const helperRef: ModelRef | null = helper ? { providerId: p.id, model: helper } : ref;
         const newIsHosted = isHostedProvider(p);
         set((s) => {
           const byId = new Map(s.providers.map((x) => [x.id, x]));
           // A BYOK provider claims a slot that is empty or still pointing at
           // hosted. It never steals a slot from another BYOK pick, and hosted
           // never steals a slot from BYOK.
-          const claim = (slot: ModelRef | null): ModelRef | null => {
-            if (!ref || !slot) return slot ?? ref;
+          const claim = (slot: ModelRef | null, pick: ModelRef | null = ref): ModelRef | null => {
+            if (!pick || !slot) return slot ?? pick;
             const current = byId.get(slot.providerId);
-            if (!newIsHosted && current && isHostedProvider(current)) return ref;
+            if (!newIsHosted && current && isHostedProvider(current)) return pick;
             return slot;
           };
           const adult = presetFor(p)?.id === 'venice'
@@ -75,7 +77,7 @@ export const useSettings = create<SettingsStore>()(
           return {
             providers: [...s.providers, p],
             proseModel: claim(s.proseModel),
-            utilityModel: claim(s.utilityModel),
+            utilityModel: claim(s.utilityModel, helperRef),
             matureImageModel: s.matureImageModel ?? adult
           };
         });

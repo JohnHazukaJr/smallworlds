@@ -73,8 +73,8 @@ describe('addProvider', () => {
       apiKey: 'sk-or-test'
     });
     const s = useSettings.getState();
-    expect(s.proseModel).toEqual({ providerId: 'or1', model: 'z-ai/glm-5.3' });
-    expect(s.utilityModel).toEqual({ providerId: 'or1', model: 'z-ai/glm-5.3' });
+    expect(s.proseModel).toEqual({ providerId: 'or1', model: 'moonshotai/kimi-k3.1-pro' });
+    expect(s.utilityModel).toEqual({ providerId: 'or1', model: 'anthropic/claude-haiku-5.5' });
   });
 
   it('does not let hosted claim prose and utility from a BYOK provider', () => {
