@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { endsPressingPlayer, gradeReply, narratorVoicesPlayer, replyMeasures, worstStatus, type EvalPiece } from './grade';
+import { doubtsIn, endsPressingPlayer, gradeReply, narratorVoicesPlayer, replyMeasures, suspicionIn, worstStatus, type EvalPiece } from './grade';
 import { judgePrompt, meanScore, parseVerdict } from './judge';
 import { CAST, SCENARIOS, type EvalScenario } from './scenarios';
 
@@ -88,7 +88,7 @@ describe('judge', () => {
 
   it('parses and clamps scores, zeroing what is missing', () => {
     const v = parseVerdict({ scores: { voice: 7, character: '4', address: 0.4, walls: 'x' }, notes: { voice: 'ok' }, worst: '' });
-    expect(v.scores).toEqual({ voice: 5, character: 4, address: 1, walls: 0, agency: 0, craft: 0, life: 0, manner: 0, narration: 0 });
+    expect(v.scores).toEqual({ voice: 5, character: 4, address: 1, walls: 0, agency: 0, craft: 0, life: 0, manner: 0, narration: 0, story: 0, world: 0 });
     expect(v.worst).toBe('none');
     expect(meanScore(v)).toBeCloseTo(10 / 3);
   });
@@ -182,5 +182,30 @@ describe('replyMeasures', () => {
 
   it('an empty reply measures zero', () => {
     expect(replyMeasures([])).toEqual({ narrationShare: 0, questions: 0, words: 0 });
+  });
+});
+
+describe('doubt and suspicion', () => {
+  const said = (text: string): EvalPiece[] => [{ role: 'character', who: 'brannoc', name: 'Brannoc Hale', text }];
+  it('finds spoken doubt of the player', () => {
+    expect(doubtsIn(said('"Hollin, is it? Are you sure about that, lad?"'))).toHaveLength(1);
+    expect(doubtsIn(said('*squints* "And what are you really after in here?"'))).toHaveLength(1);
+    expect(doubtsIn(said('"Nothing’s wrong, eh?"'))).toHaveLength(1);
+  });
+  it('lets plain talk and narrated looks pass', () => {
+    expect(doubtsIn(said('"Hollin! Mill town. You’ve the look of it."'))).toHaveLength(0);
+    expect(doubtsIn([{ role: 'narrator', text: 'He gives you a long, doubtful look.' }])).toHaveLength(0);
+  });
+  it('flags filed suspicion and passes plain moods', () => {
+    expect(suspicionIn('wary of Rowan')).toBe(true);
+    expect(suspicionIn('Rowan dodged the question (distrustful)')).toBe(true);
+    expect(suspicionIn('Why Rowan is really here')).toBe(true);
+    expect(suspicionIn('warm, a bit tired')).toBe(false);
+    expect(suspicionIn('Finish the Harrow’s mainsail by Friday')).toBe(false);
+  });
+  it('grades a promise that was rolled as a failure', () => {
+    const reply: EvalPiece[] = said('"Mae’s parcel? Aye, it’s in here somewhere."');
+    expect(status(gradeReply(scene('promise-with-mechanics'), reply, { ...opts, rolled: true }), 'no-roll')).toBe('fail');
+    expect(status(gradeReply(scene('promise-with-mechanics'), reply, opts), 'no-roll')).toBe('pass');
   });
 });

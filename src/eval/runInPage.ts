@@ -17,8 +17,33 @@ import { beatsToProse, scenePiecesOf, validBeats } from '../ai/beatProtocol';
 import type { SceneSpeaker } from '../ai/sceneReply';
 import type { ComposeMode, EpisodeGuest, ProviderConfig, ProviderKind, Turn, TurnBeat } from '../types';
 import { CAST, EVAL_WORLD, SCENARIOS, type EvalMove, type EvalScenario } from './scenarios';
-import { endsPressingPlayer, gradeReply, replyMeasures, type EarlierReply, type EvalCheck, type EvalPiece, type ReplyMeasures } from './grade';
-import { judgePrompt, parseVerdict, type JudgeVerdict } from './judge';
+import {
+  doubtsIn, endsPressingPlayer, gradeReply, replyMeasures, suspicionIn,
+  type EarlierReply, type EvalCheck, type EvalPiece, type ReplyMeasures
+} from './grade';
+import { JUDGE_DIMENSIONS, judgePrompt, parseVerdict, type JudgeVerdict } from './judge';
+import { bondScore } from '../bonds';
+
+/** What the memory pass had filed for one person after a turn. */
+export interface TracePerson {
+  key: string;
+  emotion: string;
+  goal: string;
+  /** Memories filed since the last snapshot, with their feeling. */
+  newMemories: string[];
+  /** Their bond score toward the player, when the tie is scored. */
+  bond?: number;
+}
+
+/** One snapshot, taken after a warm-up turn and its memory pass. */
+export interface TraceStep {
+  input: string;
+  people: TracePerson[];
+  newThreads: string[];
+  newFacts: string[];
+  /** Filed lines in this step that read as suspicion of someone. */
+  suspicious: string[];
+}
 
 export interface EvalConfig {
   kind: ProviderKind;
@@ -50,6 +75,17 @@ export interface EvalRunResult {
   sceneAfter?: { place: string; present: string[] };
   /** Tokens the scene spent, by job (prose, utility, wrap). The judge is not counted. */
   usage?: Record<string, TokenUsage & { calls: number }>;
+  /** Share of this scene's replies in which an NPC doubts or questions the player's word. */
+  doubted?: number;
+  /** Traced scenes: what was filed after each warm-up turn. */
+  trace?: TraceStep[];
+  /** Traced scenes: filed lines, over the whole run, that read as suspicion. */
+  drift?: number;
+}
+
+/** The judge's dimensions, so the report's table follows them. */
+export function dimensions(): string[] {
+  return [...JUDGE_DIMENSIONS];
 }
 
 /** World, place, and cast text: phrases from here are topic, not repetition. */
@@ -195,6 +231,31 @@ async function seedScene(scenario: EvalScenario): Promise<Seeded> {
   });
   if (turns.length) await db.turns.bulkAdd(turns);
 
+  // Live canon an earlier memory pass would have filed, stored as the app stores it.
+  const canon = scenario.canon;
+  const seasonId = world.activeSeasonId ?? '';
+  if (canon) {
+    const at = now + 50;
+    if (canon.facts?.length) {
+      await db.continuity.bulkAdd(canon.facts.map((text, i) => ({
+        id: uid(), worldId: world.id, seasonId, episodeId: episode.id, text, source: 'auto' as const, createdAt: at + i
+      })));
+    }
+    if (canon.threads?.length) {
+      await db.threads.bulkAdd(canon.threads.map((text, i) => ({
+        id: uid(), worldId: world.id, seasonId, text, openedLabel: 'this chapter', status: 'open' as const, source: 'auto' as const, createdAt: at + i
+      })));
+    }
+    await db.episodes.update(episode.id, {
+      ...(canon.ledger?.length ? { sceneLedger: canon.ledger } : {}),
+      // Marked as covering the history, so the first turn does not refile it at once.
+      ...(canon.summary ? { runningSummary: canon.summary, runningSummaryAtChars: turns.reduce((n, t) => n + t.text.length, 0) } : {})
+    });
+  }
+  if (scenario.mechanics) {
+    await db.worlds.update(world.id, { mechanics: { enabled: true, stats: [], difficulty: 'fair' } });
+  }
+
   // Everyone who could be credited, present or not, so a stray voice is caught.
   const speakers: SceneSpeaker[] = [
     ...CAST.map((p) => ({
@@ -271,6 +332,7 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
   try {
     const seeded = await seedScene(scenario);
 
+    let rolled = false;
     /** Play one move through the real writer, as the Story screen would, and return its reply. */
     const play = async (move: EvalMove): Promise<EvalPiece[]> => {
       // Reload each time: a turn can change the cast, the place, or the episode itself.
@@ -287,12 +349,52 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
         onDelta: () => {},
         onNotice: (m) => notices.push(m)
       } as Parameters<typeof writeTurn>[0]);
-      const fresh = (await db.turns.where('episodeId').equals(seeded.episodeId).toArray())
-        .filter((t) => t.createdAt >= before && t.role !== 'user')
+      const all = (await db.turns.where('episodeId').equals(seeded.episodeId).toArray())
+        .filter((t) => t.createdAt >= before)
         .sort((a, b) => a.createdAt - b.createdAt);
-      return piecesOf(fresh, seeded, scenario);
+      rolled = all.some((t) => t.role === 'user' && !!t.check);
+      return piecesOf(all.filter((t) => t.role !== 'user'), seeded, scenario);
     };
 
+    // What has been filed so far, so each snapshot shows only what the last turn added.
+    const seenMemories = new Set<string>();
+    const seenThreads = new Set((await db.threads.where('worldId').equals(seeded.worldId).toArray()).map((t) => t.id));
+    const seenFacts = new Set((await db.continuity.where('worldId').equals(seeded.worldId).toArray()).map((f) => f.id));
+    for (const c of await db.characters.where('worldId').equals(seeded.worldId).toArray()) {
+      for (const m of c.memories ?? []) seenMemories.add(m.id);
+    }
+    const snapshot = async (input: string): Promise<TraceStep> => {
+      const people: TracePerson[] = [];
+      const suspicious: string[] = [];
+      const playerName = EVAL_WORLD.player.name;
+      for (const key of scenario.present) {
+        const c = await db.characters.get(seeded.idOf.get(key) ?? '');
+        if (!c) continue;
+        const fresh = (c.memories ?? []).filter((m) => !seenMemories.has(m.id));
+        for (const m of fresh) seenMemories.add(m.id);
+        const tie = c.relationships.find((r) => r.targetId === seeded.playerId);
+        const person: TracePerson = {
+          key,
+          emotion: c.state.emotion ?? '',
+          goal: c.state.goal ?? '',
+          newMemories: fresh.map((m) => `${m.text}${m.feeling ? ` (${m.feeling})` : ''}`),
+          ...(tie && typeof tie.score === 'number' ? { bond: bondScore(tie) } : {})
+        };
+        people.push(person);
+        // A mood or aim is about the people here; a memory counts when it is about the player.
+        for (const s of [person.emotion, person.goal]) if (s && suspicionIn(s)) suspicious.push(`${c.name} ${s === person.emotion ? 'feels' : 'wants'}: ${s}`);
+        for (const m of person.newMemories) if (suspicionIn(m) && m.includes(playerName)) suspicious.push(`${c.name} remembers: ${m}`);
+      }
+      const threads = (await db.threads.where('worldId').equals(seeded.worldId).toArray()).filter((t) => !seenThreads.has(t.id));
+      const facts = (await db.continuity.where('worldId').equals(seeded.worldId).toArray()).filter((f) => !seenFacts.has(f.id));
+      for (const t of threads) seenThreads.add(t.id);
+      for (const f of facts) seenFacts.add(f.id);
+      for (const t of threads) if (suspicionIn(t.text) && t.text.includes(playerName)) suspicious.push(`thread: ${t.text}`);
+      for (const f of facts) if (suspicionIn(f.text) && f.text.includes(playerName)) suspicious.push(`fact: ${f.text}`);
+      return { input, people, newThreads: threads.map((t) => t.text), newFacts: facts.map((f) => f.text), suspicious };
+    };
+
+    const trace: TraceStep[] = [];
     const earlier: EarlierReply[] = [];
     for (const move of scenario.warmup ?? []) {
       const t0 = performance.now();
@@ -301,12 +403,14 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
       // The memory pass after each turn feeds the next one, exactly as in play.
       await waitForPostTurn();
       earlier.push({ input: move.input, pieces, writeMs: Math.round(t1 - t0), memoryMs: Math.round(performance.now() - t1) });
+      if (scenario.trace) trace.push(await snapshot(move.input));
     }
     const graded = performance.now();
     const pieces = await play(scenario.move);
     const ms = Math.round(performance.now() - graded);
     const checks = gradeReply(scenario, pieces, {
       playerName: EVAL_WORLD.player.name,
+      rolled,
       ...(earlier.length ? { earlier, background: sceneBackground(scenario) } : {})
     });
     // The memory pass decides moves, exits, and arrivals: let it finish, then read the scene.
@@ -322,6 +426,8 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
       scenarioId: id, ms, pieces, checks, notices, usage,
       measures: replyMeasures(pieces),
       pressed: [...earlier.map((e) => e.pieces), pieces].filter(endsPressingPlayer).length / (earlier.length + 1),
+      doubted: [...earlier.map((e) => e.pieces), pieces].filter((p) => doubtsIn(p).length > 0).length / (earlier.length + 1),
+      ...(scenario.trace ? { trace, drift: trace.reduce((n, s) => n + s.suspicious.length, 0) } : {}),
       ...(after ? { sceneAfter: { place: after.location, present: names } } : {}),
       ...(earlier.length ? { earlier } : {})
     };

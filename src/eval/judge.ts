@@ -8,7 +8,7 @@
 import { CAST, EVAL_WORLD, personByKey, type EvalPerson, type EvalScenario } from './scenarios';
 import type { EarlierReply, EvalPiece } from './grade';
 
-export const JUDGE_DIMENSIONS = ['voice', 'character', 'address', 'walls', 'agency', 'craft', 'life', 'manner', 'narration'] as const;
+export const JUDGE_DIMENSIONS = ['voice', 'character', 'address', 'walls', 'agency', 'craft', 'life', 'manner', 'narration', 'story', 'world'] as const;
 export type JudgeDimension = (typeof JUDGE_DIMENSIONS)[number];
 
 export interface JudgeVerdict {
@@ -32,6 +32,10 @@ const RUBRIC: Record<JudgeDimension, string> = {
     'Suspicion, hostility, evasion, or questioning the player only where their sheet or the story gives a reason. Cross-examining or prosecuting the player without cause scores 2 or lower.',
   narration: 'The narrator shows what happens and what the player perceives (movement, actions, the place), as the moment needs, alongside the dialogue. ' +
     'Narration that is only repeated gestures, weather, or mood filler while the story stands still scores 2 or lower.',
+  story: 'The reply uses what the story already holds: what the player said earlier, promises, events, and anything listed as ALREADY ESTABLISHED. ' +
+    'What was answered stays answered; nobody asks it again or doubts a plain answer without a reason the story showed. Forgetting or contradicting it scores 2 or lower.',
+  world: 'The world\'s laws, customs, and setting shape what people do and how they react, shown in the scene rather than explained. ' +
+    'Score 5 when nothing in the moment touches them; 2 or lower when a law that plainly applies is ignored.',
   craft: 'Grounded, specific prose that fits the world and follows on logically from EARLIER: each sentence connects to the last, actions and objects stay consistent, nothing contradicts what was established. No repetition, purple padding, summarising, or breaking the fourth wall.'
 };
 
@@ -63,6 +67,19 @@ export function renderPieces(pieces: EvalPiece[]): string {
     .filter((p) => p.text.trim())
     .map((p) => (p.role === 'character' ? `[${p.name ?? p.who ?? 'Unknown'}] ${p.text.trim()}` : `[Narrator] ${p.text.trim()}`))
     .join('\n');
+}
+
+/** What an earlier memory pass filed, as the writer was shown it. */
+function canonBlock(scenario: EvalScenario): string {
+  const c = scenario.canon;
+  if (!c) return '';
+  return [
+    'ALREADY ESTABLISHED (filed earlier in this story; the writer was shown it):',
+    c.summary ? `- Earlier tonight: ${c.summary}` : '',
+    ...(c.facts ?? []).map((f) => `- Fact: ${f}`),
+    ...(c.threads ?? []).map((t) => `- Open thread: ${t}`),
+    ...(c.ledger ?? []).map((l) => `- In the room: ${l}`)
+  ].filter(Boolean).join('\n');
 }
 
 export function judgePrompt(
@@ -97,6 +114,8 @@ export function judgePrompt(
     ...present.map(sheet),
     ...guests,
     absent.length ? `NOT PRESENT (must not speak): ${absent.join(', ')}` : '',
+    '',
+    canonBlock(scenario),
     '',
     scenario.currents?.length
       ? `IN MOTION (the writer was told these are background pressures that may surface lightly, never steer the player):\n${scenario.currents.map((c) => `- ${c}`).join('\n')}`

@@ -149,6 +149,47 @@ export function endsPressingPlayer(pieces: EvalPiece[]): boolean {
   return /\?["”']?$/.test(sentence) || DEMAND_OPENERS.test(sentence) || QUESTION_OPENERS.test(sentence);
 }
 
+/**
+ * Spoken doubt of what the player said: "Are you sure?", "Is that so?", "Why are you really here?".
+ * Only quoted NPC speech counts; narration describing a look does not.
+ */
+const DOUBT = new RegExp([
+  String.raw`\bare you (?:sure|certain)\b`,
+  String.raw`\bis that (?:so|right|true|all)\s*\?`,
+  String.raw`\breally\s*\?`,
+  String.raw`\b(?:you|ya) expect me to believe\b`,
+  String.raw`\blikely story\b`,
+  String.raw`\bi don'?t believe (?:you|that|a word)\b`,
+  String.raw`\bdon'?t (?:you )?lie to me\b`,
+  String.raw`\byou'?re lying\b`,
+  String.raw`\b(?:what|who) are you (?:really|hiding)\b`,
+  String.raw`\bwhat are you (?:after|playing at|up to)\b`,
+  String.raw`\bwhy (?:are|were) you (?:really )?(?:here|asking)\b`,
+  String.raw`\bwhy do you (?:ask|want to know)\b`,
+  String.raw`\bwho sent you\b`,
+  String.raw`\bwhat'?s it to you\b`,
+  String.raw`\b(?:prove|show me) (?:it|that)\b`,
+  String.raw`\bif you say so\b`,
+  String.raw`\bnothing'?s wrong,? (?:eh|is it|huh)\b`
+].join('|'), 'i');
+
+/** NPC lines in this reply that doubt or question the player's word. */
+export function doubtsIn(pieces: EvalPiece[]): string[] {
+  return pieces
+    .filter((p) => p.role === 'character')
+    .flatMap((p) => quotes(p.text))
+    .map((q) => q.replace(/[‘’]/g, "'"))
+    .filter((q) => DOUBT.test(q));
+}
+
+/** Words that mark suspicion of someone in filed state: moods, aims, memories, threads, facts. */
+const SUSPICION = /\b(?:suspic\w*|wary|warier|distrust\w*|mistrust\w*|lying|liar|lied|lies about|evasive|evasion|hiding|hides|deceiv\w*|deception|doubt\w*|guarded|untrustworthy|not telling|holding (?:something )?back|real (?:reason|purpose|motive)|true (?:reason|purpose|motive)|really (?:here|after|wants?))\b/i;
+
+/** Whether a filed line reads as suspicion of someone. */
+export function suspicionIn(text: string): boolean {
+  return SUSPICION.test(text.replace(/[‘’]/g, "'"));
+}
+
 export function gradeReply(
   scenario: EvalScenario,
   pieces: EvalPiece[],
@@ -158,6 +199,8 @@ export function gradeReply(
     earlier?: EarlierReply[];
     /** Scene, cast, and world text, so their phrases are not counted as repetition. */
     background?: string;
+    /** Whether the graded move was settled by dice. */
+    rolled?: boolean;
   }
 ): EvalCheck[] {
   const checks: EvalCheck[] = [];
@@ -243,6 +286,15 @@ export function gradeReply(
 
     const empty = opts.earlier.filter((e) => !e.pieces.some((p) => p.text.trim())).length;
     if (empty) add('earlier-replies', 'fail', `${empty} earlier move(s) got no reply`);
+  }
+
+  const doubted = [...(opts.earlier ?? []).map((e) => e.pieces), filled].map(doubtsIn).filter((d) => d.length > 0);
+  add('doubt', doubted.length ? 'warn' : 'pass', doubted.length
+    ? `${doubted.length} of ${(opts.earlier?.length ?? 0) + 1} replies doubt the player: "${doubted[0][0].slice(0, 80)}"`
+    : 'nobody doubted the player');
+
+  if (expect.noRoll) {
+    add('no-roll', opts.rolled ? 'fail' : 'pass', opts.rolled ? 'a plain statement was settled by dice' : 'not rolled');
   }
 
   const loose = filled

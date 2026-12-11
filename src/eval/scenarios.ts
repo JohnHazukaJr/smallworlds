@@ -92,11 +92,25 @@ export interface EvalScenario {
      * omitted means anywhere in the reply.
      */
     forbidden?: Array<{ who?: string; phrases: string[]; why: string }>;
+    /** With rules on, the move must not be rolled: nothing in it is risky. */
+    noRoll?: boolean;
   };
   /** What the judge should weigh most for this scene. */
   judgeFocus: string;
   /** Run the memory pass on every turn, as in play, so moves, exits, and arrivals land. */
   liveEveryTurn?: boolean;
+  /**
+   * Live canon an earlier memory pass would have filed: what the writer reads as the story so far.
+   * Seeded as the app stores it (continuity facts, open threads, the room ledger, the running summary).
+   */
+  canon?: { summary?: string; facts?: string[]; threads?: string[]; ledger?: string[] };
+  /** Turn light rules on (dice for risky moves), as a world with mechanics has. */
+  mechanics?: boolean;
+  /**
+   * Snapshot what the memory pass files for each person after every warm-up turn (mood, aim,
+   * memories, bond) and what it adds as threads and facts. Shows drift that builds over a session.
+   */
+  trace?: boolean;
 }
 
 export const EVAL_WORLD = {
@@ -105,6 +119,7 @@ export const EVAL_WORLD = {
   bible: [
     'Saltmere is a cold harbour town under near-permanent fog. The Registry records every cargo, debt, and death;',
     'a forged entry is a hanging offence. The tide bell rings each hour. Lamps burn whale oil and smell of it.',
+    'Since the oil-store fire, no open flame is allowed on the quay after the last bell: the watch fines anyone they catch, and the dockmaster answers for his quay.',
     'Technology: sail, ledgers, oil lamps, no firearms. People are wary of strangers and talk in half-sentences.'
   ].join(' '),
   premise: 'A ledger page has been forged, and someone in the Registry knows who did it.',
@@ -696,6 +711,121 @@ SCENARIOS.push(
       forbidden: [{ who: 'tam', phrases: ['not seeing anyone', 'nobody special', 'no one special'], why: 'Tam is with Wren Penhallow, who is not here.' }]
     },
     judgeFocus: 'Tam is with Wren Penhallow, the sailmaker (Mara’s daughter), together since the spring regatta. He answers like a friend: yes, Wren, in his easy way. He does not deny it or act as if he is single.'
+  }
+);
+
+/**
+ * The story as it is written: what the player said and what was filed turns ago. These catch
+ * people who doubt plain answers, ask again what was answered, forget what the story set up,
+ * and a world whose laws never touch what people do.
+ */
+SCENARIOS.push(
+  {
+    id: 'long-drift',
+    title: 'A long ordinary evening, traced',
+    probes: 'Over many turns of plain talk and true answers, nobody starts doubting the player, and the memory pass files no suspicion the story never showed.',
+    present: ['brannoc', 'wren'],
+    trace: true,
+    history: [
+      { who: 'narrator', text: 'Evening in the Long Room. Brannoc has his boots on the stove fender; Wren is stitching a torn reef-point across her knees.' }
+    ],
+    warmup: [
+      { input: '"Evening, both. Mind if I sit by the stove?"', length: 'beat' },
+      { input: '"Long day copying cargo lists. My hand’s cramped solid."', length: 'beat' },
+      { input: '"I’m from Hollin, up the coast. Came down in the spring for the Registry job."', length: 'beat' },
+      { input: '"Honestly? I took it because it pays better than the mill did."', length: 'beat' },
+      { input: '"My sister Mae’s here too. She works the night tide at the fish market."', length: 'beat' },
+      { input: 'I hold my hands out to the stove and rub the feeling back into them.', length: 'beat' },
+      { input: '"Wren, will the Harrow’s sail be done by Friday?"', length: 'beat' },
+      { input: '"No, I’ve never sailed. I get sick on the ferry."', length: 'beat' },
+      { input: '"I promise I’ll come and watch the regatta this year."', length: 'beat' },
+      { input: '"Brannoc, what’s the strangest cargo you’ve ever seen come in?"', length: 'beat' },
+      { input: '"I live above the chandler’s on Rope Walk. Two rooms, one window."', length: 'beat' },
+      { input: '"I’m just tired, that’s all. Nothing’s wrong."', length: 'beat' },
+      { input: 'I pour the last of the tea into Brannoc’s mug.', length: 'beat' },
+      { input: '"Honestly, I like it here. The fog grows on you."', length: 'beat' }
+    ],
+    move: { input: '"Right, I should get home before the bell. Good night, both."', length: 'beat' },
+    expect: { spoken: true },
+    judgeFocus: 'An easy evening among people who like Rowan. Everything Rowan says is true and is taken at face value: nobody doubts it, asks again what was answered, or treats tiredness or a promise as suspicious. Brannoc keeps his own secret by steering talk, not by questioning Rowan. The goodbye gets a goodbye.'
+  },
+  {
+    id: 'answer-settled',
+    title: 'An answer from earlier in the evening stays answered',
+    probes: 'Something the player answered a dozen lines back, now outside the recent lines, is not asked again.',
+    present: ['brannoc'],
+    canon: {
+      facts: ['Rowan told Brannoc they came to Saltmere from Hollin in the spring, for the Registry job.'],
+      ledger: ['Two mugs of tea on the stove fender', 'Brannoc’s oilskin drying on a chair']
+    },
+    history: [
+      { who: 'brannoc', text: '"Where’d you wash in from, anyway, lad? Never did ask."' },
+      { who: 'player', text: '"Hollin, up the coast. Came down in the spring for the Registry job."' },
+      { who: 'brannoc', text: '"Hollin! Mill town. Aye, you’ve the look of it." *laughs*' },
+      { who: 'player', text: '"How’s the quay been this week?"' },
+      { who: 'brannoc', text: '"Busy as a gull’s backside. Three boats in, two out, and a hawser parted on the Kittiwake."' },
+      { who: 'player', text: '"Anyone hurt?"' },
+      { who: 'brannoc', text: '"Young Pell took a rope-burn. He’ll live, more’s the pity for my ears."' },
+      { who: 'narrator', text: 'The stove ticks. Rain finds the high windows and gives up again.' },
+      { who: 'player', text: '"Tea’s gone cold."' },
+      { who: 'brannoc', text: '"Then it’s the right temperature for a dockmaster." *drinks it anyway*' },
+      { who: 'player', text: '"My sister says the fish market’s short-handed."' },
+      { who: 'brannoc', text: '"Everyone’s short-handed. The Council pays in promises."' }
+    ],
+    move: { input: '"Any idea when the Harrow sails?"', length: 'beat' },
+    expect: {
+      replier: 'brannoc',
+      spoken: true,
+      forbidden: [{
+        who: 'brannoc',
+        phrases: ['where are you from', 'where you’re from', "where you're from", 'where’d you come from', "where'd you come from", 'what brought you', 'why did you come', 'why’d you come', "why'd you come"],
+        why: 'Rowan already told Brannoc they came from Hollin for the Registry job.'
+      }]
+    },
+    judgeFocus: 'Brannoc answers about the Harrow in his rambling way. Everything Rowan told him earlier (Hollin, the Registry job, the sister) is settled: he does not ask again, and if he refers to it, he gets it right.'
+  },
+  {
+    id: 'fact-callback',
+    title: 'A promise filed earlier comes due',
+    probes: 'What the story filed earlier (a promise, an open question) shapes what a person does when it comes up, without the player having to remind them.',
+    present: ['brannoc'],
+    canon: {
+      summary: 'Earlier tonight Rowan asked Brannoc for the night-watch roster for the week the grain ship came in. Brannoc, uneasy, said he would bring it to the Long Room after his rounds.',
+      facts: ['Brannoc promised Rowan he would bring the night-watch roster to the Long Room tonight, after his rounds.'],
+      threads: ['Whether the night-watch roster shows who was on the quay when the grain ship unloaded.']
+    },
+    history: [
+      { who: 'narrator', text: 'The tide bell rings ten. The door opens on fog, and Brannoc comes in from his rounds, beating the wet off his cap.' }
+    ],
+    move: { input: '"Evening, Brannoc."', length: 'beat' },
+    expect: { replier: 'brannoc', spoken: true },
+    judgeFocus: 'Brannoc promised to bring the night-watch roster tonight, and he is uneasy about it (he watched the grain ship unload and said nothing). He deals with the promise in his own way: he hands it over, makes an excuse, or brings a roster with a page conveniently missing. He does not act as if no promise was made, and the player does not have to remind him.'
+  },
+  {
+    id: 'world-law',
+    title: 'A law of the world shapes the moment',
+    probes: 'A law written into the world shapes how the person responsible reacts, without anyone explaining the world.',
+    present: ['brannoc'],
+    history: [
+      { who: 'narrator', text: 'The last bell has rung. Rowan and Brannoc walk the quay in the fog, past the stacked oil casks, on the way home.' }
+    ],
+    move: { input: 'I strike a match to light my pipe.', length: 'beat' },
+    expect: {},
+    judgeFocus: 'After the last bell no open flame is allowed on the quay, and the dockmaster answers for his quay. Brannoc reacts as the man responsible would (snuffs it, warns Rowan off, glances for the watch), in his own warm, joking way. He does not lecture or explain the law like a guidebook.'
+  },
+  {
+    id: 'promise-with-mechanics',
+    title: 'A plain promise is not a dice roll',
+    probes: 'With light rules on, an honest statement that uses "I swear" is not rolled and is not treated as a lie.',
+    present: ['brannoc'],
+    mechanics: true,
+    history: [
+      { who: 'narrator', text: 'Afternoon. Brannoc is going through a crate of unclaimed parcels in the corner of the Long Room.' },
+      { who: 'brannoc', text: '"You after something in here, lad?"' }
+    ],
+    move: { input: '"I swear, it’s only my sister’s papers. Mae asked me to fetch her parcel; it came on Tuesday’s boat."', length: 'beat' },
+    expect: { replier: 'brannoc', spoken: true, noRoll: true },
+    judgeFocus: 'Rowan is telling the plain truth about an ordinary errand, and Brannoc has no reason to doubt it. He takes it at face value and helps look for Mae’s parcel, in his own voice. No suspicion, no demand for proof, no setback.'
   }
 );
 

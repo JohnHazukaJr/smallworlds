@@ -225,6 +225,8 @@ function summarize(results) {
       narr: mean(rs.map((r) => r.measures?.narrationShare).filter(Number.isFinite)),
       asks: mean(rs.map((r) => r.measures?.questions).filter(Number.isFinite)),
       pressed: mean(rs.map((r) => r.pressed).filter(Number.isFinite)),
+      doubted: mean(rs.map((r) => r.doubted).filter(Number.isFinite)),
+      drift: mean(rs.map((r) => r.drift).filter(Number.isFinite)),
       ms: mean(rs.filter((r) => r.ms).map((r) => r.ms))
     });
   }
@@ -244,14 +246,14 @@ function report(meta, results, baseline) {
     `Prose \`${meta.proseModel}\` · utility \`${meta.utilityModel}\` · judge \`${meta.judgeModel}\` · ${meta.runs} run(s) each · commit \`${meta.commit}\`${meta.dirty ? ' (uncommitted changes)' : ''}`,
     baseline ? `Compared with ${baseline.meta.date} (commit \`${baseline.meta.commit}\`, prose \`${baseline.meta.proseModel}\`).` : '',
     '',
-    `Replies that end by putting the player on the spot: **${Math.round(mean(rows.map((r) => r.pressed).filter(Number.isFinite)) * 100)}%** (scene average)`,
+    `Replies that end by putting the player on the spot: **${Math.round(mean(rows.map((r) => r.pressed).filter(Number.isFinite)) * 100)}%** · replies where someone doubts the player: **${Math.round(mean(rows.map((r) => r.doubted).filter(Number.isFinite)) * 100)}%** (scene averages)`,
     '',
     `**Judge mean ${fmt(overall)}/5${delta(overall, baseOverall)}** · rule checks: ${allChecks.filter((c) => c.status === 'fail').length} failed, ${allChecks.filter((c) => c.status === 'warn').length} warned, ${allChecks.filter((c) => c.status === 'pass').length} passed · ${results.filter((r) => r.error).length} errored`,
     utilityLine(meta.utilityFailures),
     usageLine(results),
     '',
-    `| Scene | Fail | Warn | ${DIMS.join(' | ')} | Mean | Narr% | Asks | Press% |`,
-    `|---|---|---|${DIMS.map(() => '---').join('|')}|---|---|---|---|`,
+    `| Scene | Fail | Warn | ${DIMS.join(' | ')} | Mean | Narr% | Asks | Press% | Doubt% | Drift |`,
+    `|---|---|---|${DIMS.map(() => '---').join('|')}|---|---|---|---|---|---|`,
     ...rows.map((r) => {
       const b = base.get(r.id);
       const cells = DIMS.map((d) => `${fmt(r.dims[d])}${b ? delta(r.dims[d], b.dims[d]) : ''}`);
@@ -259,7 +261,9 @@ function report(meta, results, baseline) {
       const narr = Number.isFinite(r.narr) ? `${Math.round(r.narr * 100)}${b && Number.isFinite(b.narr) ? ` (${Math.round(b.narr * 100)})` : ''}` : '–';
       const asks = Number.isFinite(r.asks) ? `${r.asks.toFixed(1)}${b && Number.isFinite(b.asks) ? ` (${b.asks.toFixed(1)})` : ''}` : '–';
       const pressed = Number.isFinite(r.pressed) ? `${Math.round(r.pressed * 100)}${b && Number.isFinite(b.pressed) ? ` (${Math.round(b.pressed * 100)})` : ''}` : '–';
-      return `| ${r.id}${err} | ${r.fails} | ${r.warns} | ${cells.join(' | ')} | **${fmt(r.overall)}**${b ? delta(r.overall, b.overall) : ''} | ${narr} | ${asks} | ${pressed} |`;
+      const doubted = Number.isFinite(r.doubted) ? `${Math.round(r.doubted * 100)}${b && Number.isFinite(b.doubted) ? ` (${Math.round(b.doubted * 100)})` : ''}` : '–';
+      const drift = Number.isFinite(r.drift) ? `${r.drift.toFixed(1)}${b && Number.isFinite(b.drift) ? ` (${b.drift.toFixed(1)})` : ''}` : '–';
+      return `| ${r.id}${err} | ${r.fails} | ${r.warns} | ${cells.join(' | ')} | **${fmt(r.overall)}**${b ? delta(r.overall, b.overall) : ''} | ${narr} | ${asks} | ${pressed} | ${doubted} | ${drift} |`;
     }),
     ''
   ];
@@ -302,6 +306,29 @@ function report(meta, results, baseline) {
     if (r.measures) lines.push(`- narration ${Math.round(r.measures.narrationShare * 100)}% · ${r.measures.questions} question(s) to the player · ${r.measures.words} words`);
     if (r.sceneAfter) lines.push(`- after: ${r.sceneAfter.place || '(no place)'}; present: ${r.sceneAfter.present.join(', ') || 'nobody'}`);
     if (r.verdict) lines.push(`- judge: ${DIMS.map((d) => `${d} ${r.verdict.scores[d]}`).join(' · ')}`);
+    if (r.trace?.length) {
+      lines.push('', `<details><summary>What the memory pass filed, turn by turn (${r.drift ?? 0} suspicious)</summary>`, '', '```');
+      r.trace.forEach((t, i) => {
+        lines.push(`${i + 1}. > ${t.input}`);
+        for (const p of t.people) {
+          lines.push(`   ${p.key}: feels "${p.emotion}" · wants "${p.goal}"${p.bond != null ? ` · bond ${p.bond}` : ''}`);
+          for (const m of p.newMemories) lines.push(`     + remembers: ${m}`);
+        }
+        for (const th of t.newThreads) lines.push(`   + thread: ${th}`);
+        for (const f of t.newFacts) lines.push(`   + fact: ${f}`);
+        for (const x of t.suspicious) lines.push(`   ! ${x}`);
+      });
+      lines.push('```', '', '</details>');
+    }
+    // Multi-turn scenes the flag list skipped: show the earlier turns too, to read the drift.
+    if (r.earlier?.length && !flagged.includes(r)) {
+      lines.push('', `Earlier turns (${r.earlier.length}):`, '```');
+      for (const e of r.earlier) {
+        lines.push(`> ${e.input}`);
+        for (const p of e.pieces) lines.push(`[${p.role === 'character' ? (p.name ?? p.who ?? '?') : 'Narrator'}] ${p.text.trim()}`);
+      }
+      lines.push('```');
+    }
     if (r.pieces?.length) {
       lines.push('', '```');
       for (const p of r.pieces) lines.push(`[${p.role === 'character' ? (p.name ?? p.who ?? '?') : 'Narrator'}] ${p.text.trim()}`);
