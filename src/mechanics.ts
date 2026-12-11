@@ -98,7 +98,8 @@ const TIER_ORDERS: Record<CheckTier, string> = {
   crit: 'Clean success with a bonus: it goes better than they hoped, and they gain an edge or opening.',
   success: 'Success: the attempt works as intended.',
   partial: 'Partial success: it works, but with a real cost, complication, or hard choice that you make concrete.',
-  fail: 'Failure: it does not work, and the situation gets worse in a way that pushes the story forward. Not a dead end, and never a joke at the player\'s expense.'
+  fail: 'Failure: it does not work, and the situation gets worse in a way that pushes the story forward. Not a dead end, and never a joke at the player\'s expense. ' +
+    'A failed attempt to persuade or deceive leaves that person unpersuaded; it does not make them doubt everything else the player says.'
 };
 
 /** The order the scene writer must follow. Never mentions dice or numbers. */
@@ -202,8 +203,12 @@ export function statLine(stats: StatDef[], person: Pick<Character, 'stats'> | un
 
 // ---------- when to ask the referee ----------
 
-/** Words in a spoken line that put something at stake with the listener. */
-const SOCIAL_STAKES = /\b(lie|lying|bluff|swear|promise|trust me|convince|persuade|threat|or else|bribe|pay you|a deal|bargain|surrender|confess|give me|hand (it|them|that) over|let me (in|go|through|pass)|(stand|step) aside|back off|i order|i command|kill you|hurt you|you owe)\b/i;
+/**
+ * Words in a spoken line that push on the listener: threats, bribes, orders, bargains.
+ * Not honesty words ("I swear", "I promise", "trust me"): what the player says is true unless
+ * they play it as a lie, so a plain statement is never a roll.
+ */
+const SOCIAL_STAKES = /\b(bluff|convince|persuade|threat|or else|bribe|pay you|a deal|bargain|surrender|give me|hand (it|them|that) over|let me (in|go|through|pass)|(stand|step) aside|back off|i order|i command|kill you|hurt you|you owe)\b/i;
 
 /** Delivery tones that push on someone. */
 const PRESSING_TONES = new Set(['threatening', 'pleading', 'desperate', 'flirty', 'defiant', 'furious', 'evasive']);

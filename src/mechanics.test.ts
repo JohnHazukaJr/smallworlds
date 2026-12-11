@@ -155,8 +155,18 @@ describe('needsReferee', () => {
     expect(needsReferee('play', '"Hold this," I say, and vault the railing.')).toBe(true);
   });
 
+  it('takes plain statements at face value, however they are sworn', () => {
+    expect(needsReferee('play', '"Trust me, the captain sent me."')).toBe(false);
+    expect(needsReferee('play', '"I swear, it’s only my sister’s papers."')).toBe(false);
+    expect(needsReferee('play', '"I promise I’ll be back by the bell."')).toBe(false);
+  });
+
+  it('asks when the player plays a line as a lie', () => {
+    expect(needsReferee('play', '*lies smoothly* "The captain sent me."')).toBe(true);
+  });
+
   it('asks when speech presses on someone', () => {
-    expect(needsReferee('play', '"Trust me, the captain sent me."')).toBe(true);
+    expect(needsReferee('play', '"Pay you double if you look the other way."')).toBe(true);
     expect(needsReferee('play', '"Step aside or else."')).toBe(true);
     expect(needsReferee('play', '[threatening] "Last chance."')).toBe(true);
     expect(needsReferee('play', '[warm] "Last chance."')).toBe(false);

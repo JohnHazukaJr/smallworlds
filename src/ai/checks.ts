@@ -88,8 +88,9 @@ export async function ruleMove(input: {
       system:
         'You referee a story game. Call rule_move. Do not write story prose.\n' +
         'risky: true only when the outcome is genuinely uncertain AND failure would matter: ' +
-        'fighting, sneaking, climbing, chasing, lying to someone wary, persuading someone unwilling, picking a lock, enduring harm. ' +
-        'false for talking, asking, looking, walking, ordinary tasks, feelings, or anything that simply happens.\n' +
+        'fighting, sneaking, climbing, chasing, deceiving someone when the player plays the move as a lie, persuading someone unwilling, picking a lock, enduring harm. ' +
+        'false for talking, asking, looking, walking, ordinary tasks, feelings, or anything that simply happens. ' +
+        'What the player says is true unless they play it as a lie: a plain statement, a promise, or "I swear" is never risky.\n' +
         'intent: what they attempt, under 10 words, starting with a verb.\n' +
         'stat: the one listed stat that fits best, by its exact name.\n' +
         'difficulty: easy, normal, hard, or dire, from the fiction (odds, opposition, preparation).\n' +
