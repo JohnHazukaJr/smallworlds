@@ -1899,7 +1899,9 @@ async function maybeRefreshLiveMemory(
 
     const epPatch: Partial<Episode> = {
       liveStateAtChars: chars,
-      ...(fileCanon ? { liveCanonAtChars: chars } : {}),
+      // Only a pass that filed canon moves the canon mark. Moving it on every per-turn pass
+      // meant canon came due only when one turn alone grew past the threshold: almost never.
+      ...(fileCanonNow ? { liveCanonAtChars: chars } : {}),
       updatedAt: now
     };
     if (moving) {
