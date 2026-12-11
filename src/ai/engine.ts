@@ -59,7 +59,8 @@ import {
   HISTORY_CHAR_BUDGET,
   type PromptBuildOpts,
   playerMoveLabel,
-  sceneSpeakerCard
+  sceneSpeakerCard,
+  storyBrief
 } from './prompts';
 import {
   continueCue, exchangesOf, momentumCue, playerLinesForPace, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale
@@ -1991,7 +1992,8 @@ function recentStory(
   ctx: SceneContext,
   move: string,
   turns = 12,
-  heard?: { by: SceneVoice; playerLabel?: string }
+  heard?: { by: SceneVoice; playerLabel?: string },
+  maxChars?: number
 ): string[] {
   const playerName = heard?.playerLabel ?? ctx.characters.find((c) => c.isPlayer)?.name.trim() ?? '';
   const nameOf = (t: Turn): string => {
@@ -2006,7 +2008,7 @@ function recentStory(
   const before = last?.role === 'user' && move ? ctx.turns.slice(0, -1) : ctx.turns;
   const chapter = before.filter((t) => t.episodeId === ctx.episode.id);
   const from = heard ? firstHeardAt(chapter, heard.by) : 0;
-  return storyLines(chapter.slice(from).slice(-turns), nameOf);
+  return storyLines(chapter.slice(from).slice(-turns), nameOf, maxChars);
 }
 
 /**
@@ -2097,7 +2099,8 @@ async function planThisTurn(
     present,
     elsewhere,
     places: ctx.locations.map((l) => l.name.trim()).filter(Boolean).slice(0, 20),
-    story: recentStory(ctx, move)
+    story: recentStory(ctx, move, 16, undefined, 6000),
+    brief: storyBrief(ctx, [move, place].join(' '), { who: 'planner' })
   });
   progress('Reading the scene…');
   try {
@@ -2109,7 +2112,7 @@ async function planThisTurn(
   }
 }
 
-const PERSON_TURN_TOKENS = 260;
+const PERSON_TURN_TOKENS = 400;
 
 type PersonLine = { id: string; name: string; kind: 'cast' | 'guest'; line: string };
 
@@ -2140,6 +2143,12 @@ async function peopleTakeTurns(args: {
       by: voice,
       ...(stranger ? { playerLabel: 'The person in front of you' } : {})
     });
+    const chapter = ctx.turns.filter((t) => t.episodeId === ctx.episode.id);
+    const brief = storyBrief(ctx, [args.move, args.place].join(' '), {
+      who: 'person',
+      name: voice.name,
+      sawWholeChapter: chapter.length > 0 && firstHeardAt(chapter, voice) === 0
+    });
     const { system, user } = personTurnPrompt({
       stranger,
       card: sceneSpeakerCard(voice),
@@ -2151,7 +2160,9 @@ async function peopleTakeTurns(args: {
       story,
       mode: opts.mode,
       move: args.move,
-      happens: args.plan.happens
+      happens: args.plan.happens,
+      does: args.plan.people.find((p) => findPerson([voice], p.name))?.does,
+      brief
     });
     try {
       const result = await streamChat({

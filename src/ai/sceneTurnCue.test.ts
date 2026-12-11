@@ -49,8 +49,8 @@ describe('sceneTurnCue by kind of turn', () => {
 });
 
 describe('the people here are ordinary', () => {
-  it('suspicion needs a reason; nobody is guarded or curt by default', () => {
-    expect(HUMAN_DIALOGUE).toContain('need a reason in their card');
+  it('the player is taken at their word; nobody is guarded or curt by default', () => {
+    expect(HUMAN_DIALOGUE).toContain('taken at face value unless the story has shown otherwise');
     expect(HUMAN_DIALOGUE).not.toMatch(/Strangers are guarded|pushes back, or dodges|validate everything/);
   });
 });

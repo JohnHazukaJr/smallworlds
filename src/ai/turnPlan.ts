@@ -14,6 +14,8 @@ export interface TurnPlan {
   happens: string;
   /** Who here responds, in order. Empty when the moment is better without words. */
   speakers: string[];
+  /** What each of them does or gets at this turn, in a few words, in the same order. */
+  people: TurnPlanAct[];
   /** People from elsewhere who walk in this turn. */
   arriving: string[];
   /** People here who go off this turn. */
@@ -22,6 +24,12 @@ export interface TurnPlan {
   moveTo: string;
   /** Who goes along with the player when the scene moves. */
   along: string[];
+}
+
+/** One person's part in the turn: what they do or get at, never their words. */
+export interface TurnPlanAct {
+  name: string;
+  does: string;
 }
 
 export interface TurnPlanPerson {
@@ -43,6 +51,8 @@ export interface TurnPlanInput {
   places: string[];
   /** The recent story, oldest first, as it reads. */
   story: string[];
+  /** What the story holds so far: the world, the place, what was filed, what is in motion (see storyBrief). */
+  brief?: string;
 }
 
 export const TURN_PLAN_TOOL: ToolSpec = {
@@ -54,13 +64,21 @@ export const TURN_PLAN_TOOL: ToolSpec = {
     properties: {
       kind: { type: 'string', enum: ['moment', 'follow', 'happen'] },
       happens: { type: 'string' },
-      speakers: { type: 'array', items: { type: 'string' } },
+      people: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { name: { type: 'string' }, does: { type: 'string' } },
+          required: ['name', 'does']
+        }
+      },
       arriving: { type: 'array', items: { type: 'string' } },
       leaving: { type: 'array', items: { type: 'string' } },
       moveTo: { type: 'string' },
       along: { type: 'array', items: { type: 'string' } }
     },
-    required: ['kind', 'happens', 'speakers']
+    required: ['kind', 'happens', 'people']
   }
 };
 
@@ -77,13 +95,13 @@ export function turnPlanPrompt(input: TurnPlanInput): { system: string; user: st
   const system = [
     'You plan the next turn of a roleplay story, the way a good game master would. You do not write the prose; a writer does, from your plan.',
     `${who} is the player. What they say and choose counts: their answer or refusal is taken as given, and when they decide to go somewhere or do something, it happens.`,
-    'The people here act like the ordinary people their descriptions say: they answer what is said to them, get on with their own lives, and are suspicious or hostile only for a reason.',
+    `What ${who} says and does is true and taken at face value unless the story has shown otherwise; what they answered stays answered. The people here have their own lives, wants, and moods, and act on them.`,
     'Read each turn on its own. Most turns follow the player\'s lead, and a small exchange can just be answered. The story is never forced forward, but it never sits still for long: when the talk circles or stalls, or a scene has played out, something changes in a way that grows out of what is already here.',
     '',
     'Call plan_turn with:',
     '- kind: "moment" for a small exchange that just needs a natural reply; "follow" when the player is steering (asking, deciding, going somewhere) and their choice plays out; "happen" when the scene has stalled or played out and something should change (news, someone arrives or leaves, someone acts on what they want, or a cut to where things pick up).',
     `- happens: one or two plain sentences on how ${who}'s move lands (the answer they get, a refusal accepted) and what happens this turn. Never decide ${who}'s words, thoughts, or next choice.`,
-    '- speakers: who here responds, in the order they would (usually one; none if the moment is better without words).',
+    `- people: who here responds, in the order they would (usually one; none if the moment is better without words), each with does: what they do or get at this turn in a few words, from what they want, what they know, and what just happened ("hands over the roster, a page missing"; "teases Rowan about the ferry, then gets back to her sail"). Not their words.`,
     '- arriving / leaving: names of people who walk in or go off this turn, only when it fits the story.',
     '- moveTo: where the scene is by the end of this turn if that changes (one of the known places, or a short name for a new one); otherwise empty.',
     `- along: who goes with ${who} when the scene moves.`
@@ -97,6 +115,7 @@ export function turnPlanPrompt(input: TurnPlanInput): { system: string; user: st
       ? `${MOVE_LABEL.steer}: ${input.move.trim()}`
       : `${who} ${MOVE_LABEL[input.mode] ?? 'does'}: ${input.move.trim()}`;
   const user = [
+    input.brief?.trim() ? `What the story holds so far:\n${input.brief.trim()}` : '',
     `Place: ${input.place || '(unnamed)'}`,
     `Here with ${who}:\n${present}`,
     input.elsewhere.length > 0 ? `People elsewhere who could turn up: ${input.elsewhere.join(', ')}` : '',
@@ -111,6 +130,20 @@ const str = (v: unknown, cap: number): string => (typeof v === 'string' ? v.trim
 const names = (v: unknown): string[] =>
   Array.isArray(v) ? v.map((x) => str(x, 80)).filter(Boolean).slice(0, 6) : [];
 
+/** Who responds and what each does. A plain list of names (the older shape) still reads. */
+function acts(v: unknown): TurnPlanAct[] {
+  if (!Array.isArray(v)) return [];
+  const out: TurnPlanAct[] = [];
+  for (const x of v) {
+    const row = x && typeof x === 'object' ? (x as Record<string, unknown>) : null;
+    const name = row ? str(row.name, 80) : str(x, 80);
+    if (!name) continue;
+    out.push({ name, does: row ? str(row.does, 240) : '' });
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
 /** A usable plan, or null. */
 export function parseTurnPlan(raw: unknown): TurnPlan | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -118,10 +151,12 @@ export function parseTurnPlan(raw: unknown): TurnPlan | null {
   const happens = str(r.happens, 400);
   if (!happens) return null;
   const kind: TurnKind = r.kind === 'moment' || r.kind === 'follow' || r.kind === 'happen' ? r.kind : 'moment';
+  const people = acts(r.people ?? r.speakers);
   return {
     kind,
     happens,
-    speakers: names(r.speakers),
+    speakers: people.map((p) => p.name),
+    people,
     arriving: names(r.arriving),
     leaving: names(r.leaving),
     moveTo: str(r.moveTo, 80),

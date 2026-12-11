@@ -8,7 +8,7 @@ describe('parseTurnPlan', () => {
     const plan = parseTurnPlan({
       kind: 'follow',
       happens: 'They walk to the Drowned Gull and Tam buys the first round.',
-      speakers: ['Tam Rook', '', 7],
+      people: [{ name: 'Tam Rook', does: 'buys the first round' }, { name: '', does: 'x' }, 7],
       moveTo: 'The Drowned Gull',
       along: ['Tam Rook']
     });
@@ -16,11 +16,16 @@ describe('parseTurnPlan', () => {
       kind: 'follow',
       happens: 'They walk to the Drowned Gull and Tam buys the first round.',
       speakers: ['Tam Rook'],
+      people: [{ name: 'Tam Rook', does: 'buys the first round' }],
       arriving: [],
       leaving: [],
       moveTo: 'The Drowned Gull',
       along: ['Tam Rook']
     });
+  });
+
+  it('still reads a plain list of speakers', () => {
+    expect(parseTurnPlan({ kind: 'moment', happens: 'Ada nods.', speakers: ['Ada Vey'] })?.people).toEqual([{ name: 'Ada Vey', does: '' }]);
   });
 
   it('refuses a plan that says nothing happens', () => {
@@ -49,7 +54,7 @@ describe('turnPlanPrompt', () => {
     const { system, user } = turnPlanPrompt(input);
     expect(system).toContain('What they say and choose counts');
     expect(system).toContain('never forced forward');
-    expect(system).toContain('only for a reason');
+    expect(system).toContain('taken at face value');
     expect(user).toContain('- Tam Rook (ferryman); to Rowan: friend');
     expect(user).toContain('People elsewhere who could turn up: Ada Vey');
     expect(user.trim().endsWith('This turn: Rowan says: "Fancy a drink at the Gull?"')).toBe(true);
@@ -72,7 +77,7 @@ describe('turnPlanPrompt', () => {
 describe('turnPlanCue', () => {
   it('tells the writer what happens and where the scene ends, and leaves the words to them', () => {
     const cue = turnPlanCue({
-      kind: 'follow', happens: 'They head to the Gull.', speakers: ['Tam'],
+      kind: 'follow', happens: 'They head to the Gull.', speakers: ['Tam'], people: [{ name: 'Tam', does: 'leads the way' }],
       arriving: [], leaving: ['Ada'], moveTo: 'The Drowned Gull', along: ['Tam']
     });
     expect(cue).toContain('What happens this turn: They head to the Gull.');

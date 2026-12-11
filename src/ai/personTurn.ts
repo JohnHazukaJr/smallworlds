@@ -20,8 +20,12 @@ export interface PersonTurnInput {
   move: string;
   /** What the planner decided happens this turn. */
   happens?: string;
+  /** What the planner has this person do or get at this turn, in a few words. */
+  does?: string;
   /** They have never met the player: no name, no history, nothing but what is said in front of them. */
   stranger?: boolean;
+  /** What they could know of the story so far: the world, the place, what they were told (see storyBrief). */
+  brief?: string;
 }
 
 export function personTurnPrompt(input: PersonTurnInput): { system: string; user: string } {
@@ -32,17 +36,16 @@ export function personTurnPrompt(input: PersonTurnInput): { system: string; user
     '',
     input.card,
     '',
-    'Answer as yourself, the way you would on an ordinary day: in your own voice, about what is actually in front of you.',
-    `- Respond to what ${who} just said or did, as you would. What they say or choose is their answer: take it and get on with things.`,
+    'Be yourself in this moment: your own voice, wants, and mood, and what is in front of you.',
+    `- What ${who} says and does is true and taken at face value, unless the story has shown you otherwise. Answer what they actually said or did; what they choose is their answer, so take it and get on with things.`,
     input.stranger
       ? `- You have never met ${who}. You do not know their name or anything about them, only what they say and do in front of you.`
       : '',
-    '- You know only what your card says and what you have seen and heard yourself.',
-    `- You do not need anything from ${who} unless your card gives you a reason. Most of the time you just say your piece; if you do ask something, you ask it once.`,
-    '- One to three short sentences, the way you would actually say them.',
+    '- You know only what your card and the story so far say, and what you have seen and heard yourself.',
+    `- You have your own life here: you act on what you want, bring up your own news, get on with things. Ask ${who} something only when you truly want to know, and never ask again what they already answered.`,
     `- Write only your own words and actions: never ${who}'s, nobody else's, and no description of the room.`,
     '',
-    'Reply in this form and nothing else: what you say in double quotes, and at most one short action in *asterisks*, written without "I" or your name (*sets the mug down*). If you would say nothing, give only the action.'
+    'Reply in this form and nothing else: what you say, as you would actually say it (usually a sentence or a few), in double quotes, and up to two short actions in *asterisks*, written without "I" or your name (*sets the mug down*). If you would say nothing, give only the action.'
   ].join('\n');
   const move = input.mode === 'continue' && !input.move.trim()
     ? `Nobody has said anything new; the moment carries on.`
@@ -50,10 +53,13 @@ export function personTurnPrompt(input: PersonTurnInput): { system: string; user
       ? `This just happened: ${input.move.trim()}`
       : `${said}: ${input.move.trim()}`;
   const user = [
+    input.brief?.trim() ? `What you know of the story so far:\n${input.brief.trim()}` : '',
     `Where: ${input.place || 'here'}.${input.others.length > 0 ? ` Also here: ${input.others.join(', ')}.` : ''}`,
     `What you have seen and heard so far (most recent last):\n${input.story.length > 0 ? input.story.join('\n\n') : '(you have only just arrived)'}`,
     `Now: ${move}`,
-    input.happens ? `What happens next, broadly: ${input.happens}` : '',
+    input.does?.trim()
+      ? `What you mean to do now: ${input.does.trim()}`
+      : input.happens ? `What happens next, broadly: ${input.happens}` : '',
     `What do you, ${input.name}, say and do?`
   ].filter(Boolean).join('\n\n');
   return { system, user };
@@ -97,17 +103,28 @@ export function creditPersonLines(
   lines: Array<{ id: string; name: string; kind: 'cast' | 'guest'; line: string }>
 ): TurnBeat[] | null {
   let changed = false;
-  const out = beats.map((b) => ({ ...b }));
+  let out = beats.map((b) => ({ ...b }));
   for (const person of lines) {
     const spoken = [...person.line.matchAll(/["“]([^"”]+)["”]/g)].map((m) => norm(m[1])).find((s) => s.length >= 12);
     if (!spoken) continue;
     const key = spoken.slice(0, 40);
-    const beat = out.find((b) => b.role === 'character' && norm(b.text).includes(key));
-    if (!beat || beat.speakerId === person.id) continue;
-    beat.speakerId = person.id;
-    beat.kind = person.kind;
-    beat.name = person.name;
-    changed = true;
+    const carrying = out.filter((b) => b.role === 'character' && norm(b.text).includes(key));
+    const beat = carrying.find((b) => b.speakerId === person.id) ?? carrying[0];
+    if (!beat) continue;
+    if (beat.speakerId !== person.id) {
+      beat.speakerId = person.id;
+      beat.kind = person.kind;
+      beat.name = person.name;
+      changed = true;
+    }
+    // The same words in someone else's beat are a copy: they lose the speech, keep their actions.
+    for (const copy of carrying) {
+      if (copy === beat) continue;
+      const kept = copy.text.replace(/["“][^"”]+["”]/g, (q) => (norm(q).includes(key) ? '' : q)).replace(/\s{2,}/g, ' ').trim();
+      copy.text = kept;
+      changed = true;
+    }
+    out = out.filter((b) => b.role !== 'character' || b.text.trim());
   }
   return changed ? out : null;
 }
@@ -120,6 +137,6 @@ export function personLinesCue(lines: Array<{ name: string; line: string }>): st
     'These people have already chosen what they say and do this turn:',
     said,
     'Put each line in that person\'s @ beat, word for word (their *actions* may move into narration). ' +
-      'Write the narration around them: what happens, what the player notices, how the scene moves. Nobody else here speaks unless a word is truly needed.'
+      'Write the narration around them: what people do, what happens, how the scene moves. Nobody else here speaks unless a word is truly needed.'
   ].join('\n');
 }

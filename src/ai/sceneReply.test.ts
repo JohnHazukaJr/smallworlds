@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_AI } from '../worldOps';
 import type { Character, Episode, Location, Season, Turn, World } from '../types';
 import { tiesAmong, tiesFor } from './engine';
-import { buildSceneReply, sceneSpeakerCard, type PromptContext } from './prompts';
+import { buildSceneReply, sceneSpeakerCard, storyBrief, type PromptContext } from './prompts';
 import { splitSceneReply, type SceneSpeaker } from './sceneReply';
 
 /** Everything the writer reads: the system prompt, the transcript, and the scene block with the cue. */
@@ -733,5 +733,52 @@ describe('sceneSpeakerCard', () => {
     expect(card).toContain('Age: 24');
     expect(card).toContain('History: Grew up over the bakery.');
     expect(sceneSpeakerCard({ id: 'c', name: 'Lana', kind: 'cast' })).not.toMatch(/Age:|History:/);
+  });
+});
+
+describe('storyBrief', () => {
+  const filed = (): PromptContext => {
+    const c = ctx();
+    c.episode = {
+      ...c.episode,
+      runningSummary: 'Ada caught Ben in the sealed archive.',
+      sceneLedger: ['The archive door is barred'],
+      plotTargets: [{ id: 't', text: 'Ada confesses the forgery', status: 'pending', source: 'outline' }]
+    };
+    c.locations = [{ ...loc(), rules: ['No lamps past the bell'], hidden: 'A tunnel under the floor' } as Location];
+    c.continuity = [
+      { id: 'f1', worldId: 'w', seasonId: 's', text: 'Ada now knows: Rowan came from Hollin for the Registry job.', source: 'auto', createdAt: 1 },
+      { id: 'f2', worldId: 'w', seasonId: 's', text: 'Ben now knows: the ledger page is forged.', source: 'auto', createdAt: 2 },
+      { id: 'f3', worldId: 'w', seasonId: 's', text: 'Ada promised to bring the roster tonight.', source: 'auto', createdAt: 3 },
+      { id: 'f4', worldId: 'w', seasonId: 's', text: 'Ben watched the grain ship unload at night.', source: 'auto', createdAt: 4 }
+    ];
+    c.threads = [{ id: 't1', worldId: 'w', seasonId: 's', text: 'Who signed the forged page', openedLabel: 'E2', status: 'open', createdAt: 1 }];
+    return c;
+  };
+
+  it('gives the planner the world, the place rules, what was filed, and what is in motion', () => {
+    const text = storyBrief(filed(), 'roster', { who: 'planner' });
+    for (const part of ['A coastal city of ledgers', 'No lamps past the bell', 'Ada caught Ben', 'The archive door is barred',
+      'Ada promised to bring the roster', 'Who signed the forged page', 'Ada confesses the forgery', 'The forged ledger']) {
+      expect(text).toContain(part);
+    }
+    expect(text).not.toContain('A tunnel under the floor');
+  });
+
+  it('gives a person only what they could know', () => {
+    const text = storyBrief(filed(), 'roster', { who: 'person', name: 'Ada', sawWholeChapter: false });
+    expect(text).toContain('A coastal city of ledgers');
+    expect(text).toContain('No lamps past the bell');
+    expect(text).toContain('The archive door is barred');
+    expect(text).toContain('Rowan came from Hollin for the Registry job');
+    expect(text).toContain('Ada promised to bring the roster');
+    // Someone else's knowledge, facts not about them, the plot, threads, hidden notes, and a chapter they missed.
+    for (const part of ['the ledger page is forged', 'grain ship', 'Ada confesses', 'Who signed', 'A tunnel', 'Ada caught Ben']) {
+      expect(text).not.toContain(part);
+    }
+  });
+
+  it('gives the chapter so far to someone who was there for it', () => {
+    expect(storyBrief(filed(), '', { who: 'person', name: 'Ada', sawWholeChapter: true })).toContain('Ada caught Ben');
   });
 });

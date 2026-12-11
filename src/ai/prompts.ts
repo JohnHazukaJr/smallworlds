@@ -23,12 +23,12 @@ import { bibleFor, rankedBibleSections } from './worldBible';
 export const ANTI_SLOP_PROSE =
   `## Prose\n` +
   `- Concrete and specific. Show what happens instead of naming feelings, and skip stock phrases ("a shiver ran down", "let out a breath they didn't know they were holding").\n` +
-  `- Fresh details: do not reuse a gesture, a sound, or a bit of weather from earlier replies.`;
+  `- Narration is mostly what people do and what changes. Describe the setting when a scene opens or something in it changes; do not reuse a gesture, a sound, or a bit of weather from earlier replies.`;
 
 /** What makes people in the scene sound like people instead of a helpful assistant. */
 export const HUMAN_DIALOGUE =
   `## The people here\n` +
-  `- Each person is who their card says (their traits, voice, wants, history, how they feel about the player) and behaves as that person would on an ordinary day: polite, chatty, busy, helpful, distracted, or short with people, as fits them. Friends are easy with each other. Suspicion, hostility, or questioning the player need a reason in their card, their tie to the player, or the story. A secret is something they steer around, not a reason to treat everyone as a suspect.\n` +
+  `- Each person is who their card says (their traits, voice, wants, history, how they feel about the player) and behaves as that person would on an ordinary day: polite, chatty, busy, helpful, distracted, or short with people, as fits them. Friends are easy with each other. What the player says and does is true and taken at face value unless the story has shown otherwise. A secret is something they steer around, not a reason to treat everyone as a suspect.\n` +
   `- When the player speaks or acts, the person it was aimed at answers it, the way they would. The player knows what they said, so it is answered, not said back. What has been answered or let go stays settled.\n` +
   `- They talk like themselves: their age, work, and mood, contractions, mostly short lines. No speeches, maxims, or quotable one-liners.\n` +
   `- They have their own lives. They bring up their news, make plans, suggest things, get up and do things, and come and go.\n` +
@@ -86,7 +86,7 @@ export function whereYouAreBlock(
     `## Where you are\n### ${place.name.trim() || 'Unnamed place'}${where ? ` (in ${where})` : ''}`,
     opts.placeNote?.trim() && `Exactly where: ${clipText(opts.placeNote.trim(), 160)}`,
     place.summary.trim() && `What it is: ${clipText(place.summary.trim(), 420)}`,
-    place.atmosphere.trim() && `Feel (sensory detail to lean on): ${clipText(place.atmosphere.trim(), 320)}`,
+    place.atmosphere.trim() && `Feel: ${clipText(place.atmosphere.trim(), 320)}`,
     now && `Right now: ${clipText(now, 220)}`,
     place.inhabitants.trim() && `Who's usually here: ${clipText(place.inhabitants.trim(), 220)}`,
     placeResidentsLine(place, opts.characters),
@@ -708,6 +708,73 @@ export function worldSection(world: World, cap: number): string | null {
 function worldNowSection(world: World, query: string, tight: boolean): string | null {
   const body = rankedBibleSections(world.bible, query, tight ? 1 : 2, tight ? 700 : 1400);
   return body ? `## The world, where it touches this moment\n${body}` : null;
+}
+
+/** The place, short: what it is and its rules. Hidden notes stay with the narrator. */
+function placeBrief(ctx: PromptContext): string {
+  const place = resolveScenePlace(ctx.episode, ctx.locations);
+  if (!place) return ctx.episode.location.trim() ? `Where: ${clipText(ctx.episode.location.trim(), 160)}` : '';
+  const rules = place.rules.map((r) => r.trim()).filter(Boolean).slice(0, 4);
+  return [
+    `Where: ${place.name.trim() || 'here'}${place.summary.trim() ? `. ${clipText(place.summary.trim(), 220)}` : ''}`,
+    rules.length > 0 ? `Rules here: ${rules.map((r) => clipText(r, 140)).join(' ')}` : ''
+  ].filter(Boolean).join('\n');
+}
+
+export type StoryBriefFor =
+  | { who: 'planner' }
+  | {
+    who: 'person';
+    /** The person's name as on their sheet. */
+    name: string;
+    /** Whether they have been here since the chapter began, so the chapter summary is theirs to know. */
+    sawWholeChapter: boolean;
+  };
+
+/**
+ * The story as it has been written so far, for the calls that decide a turn: the planner, and
+ * each person on their own turn. Facts only, no instructions. A person's brief holds only what
+ * they could know: the world, the place, what is visible in the room, what they were told or
+ * learned, and the chapter so far only if they were here for it.
+ */
+export function storyBrief(ctx: PromptContext, query: string, opts: StoryBriefFor): string {
+  const person = opts.who === 'person';
+  const sections: string[] = [];
+  const world = bibleFor(ctx.world.bible, 'scene', person ? 700 : 1000) || ctx.world.line.trim();
+  if (world) sections.push(`The world:\n${world}`);
+  const touching = rankedBibleSections(ctx.world.bible, query, 1, person ? 500 : 800);
+  if (touching) sections.push(touching);
+  if (!person) sections.push(situationPremise(ctx).replace(/^## Opening\n/, ''));
+  const place = placeBrief(ctx);
+  if (place) sections.push(place);
+  const summary = ctx.episode.runningSummary?.trim();
+  if (summary && (!person || opts.sawWholeChapter)) {
+    sections.push(`Earlier in this chapter:\n${clipText(summary, person ? 700 : 1200)}`);
+  }
+  const ledger = (ctx.episode.sceneLedger ?? []).map((d) => d.trim()).filter(Boolean).slice(0, 6);
+  if (ledger.length > 0) sections.push(`In the room now:\n${ledger.map((d) => `- ${d}`).join('\n')}`);
+  if (person) {
+    const first = opts.name.trim().split(/\s+/)[0] ?? '';
+    const full = opts.name.trim().toLowerCase();
+    const mine = (f: ContinuityFact) => f.text.toLowerCase().startsWith(`${full} now knows:`);
+    const others = (f: ContinuityFact) => / now knows:/i.test(f.text) && !mine(f);
+    const named = first.length >= 2 ? new RegExp(`\\b${first.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i') : null;
+    const known = ctx.continuity.filter(mine).slice(-6).map((f) => `- ${f.text.replace(/^.*?now knows:\s*/i, '')}`);
+    if (known.length > 0) sections.push(`What you know (you were told it or saw it):\n${known.join('\n')}`);
+    const aboutThem = ctx.continuity
+      .filter((f) => !mine(f) && !others(f) && !!named?.test(f.text))
+      .slice(-4)
+      .map((f) => `- ${f.text}`);
+    if (aboutThem.length > 0) sections.push(`Already true, involving you:\n${aboutThem.join('\n')}`);
+  } else {
+    const facts = cappedContinuityLines(ctx.continuity, preferEpisodeBuckets(ctx), 8, query);
+    if (facts.length > 0) sections.push(`Established:\n${facts.join('\n')}`);
+    const threads = cappedThreadLines(ctx.threads, preferEpisodeBuckets(ctx), 5, query);
+    if (threads.length > 0) sections.push(`Open threads:\n${threads.join('\n')}`);
+    const targets = plotTargetsSection(ctx.episode, ctx.season);
+    if (targets) sections.push(targets.replace(/^## /, ''));
+  }
+  return sections.filter(Boolean).join('\n\n');
 }
 
 const SEASON_RECAP_CAP = 1600;

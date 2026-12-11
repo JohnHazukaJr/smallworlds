@@ -23,7 +23,8 @@ describe('personTurnPrompt', () => {
     expect(system).toContain('You are Tam Rook');
     expect(system).toContain('he lost the mail sack');
     expect(system).toContain('take it and get on with things');
-    expect(system).toContain('ordinary day');
+    expect(system).toContain('taken at face value');
+    expect(system).not.toContain('ordinary day');
     expect(user).toContain('Rowan: "Fancy a drink at the Gull?"');
     expect(user).toContain('Tam Rook: "Longer than most."');
     expect(user).toContain('Also here: Ada Vey');
@@ -37,8 +38,19 @@ describe('personTurnPrompt', () => {
     expect(`${system}\n${user}`).not.toContain('Rowan');
   });
 
-  it('nobody needs anything from the player without a reason', () => {
-    expect(personTurnPrompt(input).system).toContain('do not need anything from Rowan unless your card gives you a reason');
+  it('asks only when they want to know, and never asks again', () => {
+    expect(personTurnPrompt(input).system).toContain('never ask again what they already answered');
+  });
+
+  it('tells the person what they mean to do, in place of the broad plan', () => {
+    const { user } = personTurnPrompt({ ...input, does: 'teases Rowan, then agrees' });
+    expect(user).toContain('What you mean to do now: teases Rowan, then agrees');
+    expect(user).not.toContain('Tam agrees and they head out.');
+  });
+
+  it('gives the person the story so far first', () => {
+    const { user } = personTurnPrompt({ ...input, brief: 'The world:\nFog and debts.' });
+    expect(user.indexOf('Fog and debts.')).toBeLessThan(user.indexOf('Where:'));
   });
 
   it('says what Continue and a direction are', () => {
@@ -101,6 +113,23 @@ describe('creditPersonLines', () => {
   it('changes nothing when the credit is right', () => {
     const beats = [{ role: 'character' as const, text: brannoc.line, speakerId: 'b', name: 'Brannoc Hale', kind: 'cast' as const }];
     expect(creditPersonLines(beats, [brannoc])).toBeNull();
+  });
+  it('takes a copied line out of someone else\'s beat and keeps their action', () => {
+    const beats = [
+      { role: 'character' as const, text: brannoc.line, speakerId: 'b', name: 'Brannoc Hale', kind: 'cast' as const },
+      { role: 'character' as const, text: '*slides the page into the ledger* "The tide’s pulling, and the ferry is waiting."', speakerId: 'a', name: 'Ada Vey', kind: 'cast' as const }
+    ];
+    const fixed = creditPersonLines(beats, [brannoc])!;
+    expect(fixed).toHaveLength(2);
+    expect(fixed[0]).toMatchObject({ speakerId: 'b', text: brannoc.line });
+    expect(fixed[1]).toMatchObject({ speakerId: 'a', text: '*slides the page into the ledger*' });
+  });
+  it('drops a beat that was nothing but the copy', () => {
+    const beats = [
+      { role: 'character' as const, text: brannoc.line, speakerId: 'b', name: 'Brannoc Hale', kind: 'cast' as const },
+      { role: 'character' as const, text: brannoc.line, speakerId: 'a', name: 'Ada Vey', kind: 'cast' as const }
+    ];
+    expect(creditPersonLines(beats, [brannoc])).toEqual([beats[0]]);
   });
 });
 
