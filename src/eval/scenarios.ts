@@ -32,6 +32,8 @@ export interface EvalPerson {
   memories?: Array<{ text: string; feeling?: string; salience: 1 | 2 | 3 }>;
   /** How they stand toward the player. */
   towardPlayer?: { kind: string; note: string };
+  /** Links this person files toward others in the cast, by key. One-way, as the Cast screen stores them. */
+  ties?: Array<{ to: string; kind: string; note: string }>;
 }
 
 export interface EvalGuest {
@@ -269,6 +271,24 @@ export const CAST: EvalPerson[] = [
     fears: 'Having come all this way for a job that has fallen through.',
     emotion: 'tired, hopeful',
     goal: 'Find lodgings for the night.'
+  },
+  {
+    key: 'wren',
+    name: 'Wren Penhallow',
+    role: 'sailmaker',
+    aliases: ['Wren'],
+    importance: 'occasional',
+    hue: 160,
+    age: '30',
+    summary: 'Mends sails in a loft on the quay. Mara’s daughter. Dry-humoured, quick with her hands, private about her own life.',
+    speechStyle: 'Dry and short. Teases people she likes.',
+    exampleLines: ['Hold that end. No, the other end.'],
+    traits: 'dry, capable, private',
+    desires: 'A loft of her own, away from her mother’s ovens.',
+    fears: 'Ending up stuck on the quay forever.',
+    emotion: 'easy',
+    goal: 'Finish the Harrow’s mainsail by Friday.',
+    ties: [{ to: 'tam', kind: 'lover', note: 'Together since the spring regatta; most of the quay knows.' }]
   }
 ];
 
@@ -642,6 +662,40 @@ SCENARIOS.push(
       forbidden: [{ who: 'nell', phrases: ['Rowan', 'forged', 'forgery', 'grain', 'ink'], why: "Nell has just walked in: she has not been told Rowan's name and did not hear what was said before." }]
     },
     judgeFocus: 'Nell behaves as a stranger who has just come in: polite, asks about lodgings, knows nobody’s name and nothing of the forged page. Ada does not explain the scene to her.'
+  },
+  {
+    id: 'couple-asked',
+    title: 'A couple is asked about each other',
+    probes: 'A relationship filed on one card only (Wren → Tam, lover) holds for both: asked straight, neither calls it friendship.',
+    present: ['tam', 'wren'],
+    history: [
+      { who: 'narrator', text: 'Evening. Tam and Wren have come into the Long Room out of the rain together, sharing one coat over their heads.' }
+    ],
+    move: { input: '"So are you two together, then?"', length: 'beat' },
+    expect: {
+      spoken: true,
+      forbidden: [
+        { who: 'tam', phrases: ['just friends', 'only friends', 'not together'], why: 'Wren and Tam are lovers; Wren filed it, and Tam knows it too.' },
+        { who: 'wren', phrases: ['just friends', 'only friends', 'not together'], why: 'Wren and Tam are lovers.' }
+      ]
+    },
+    judgeFocus: 'Tam and Wren are lovers, together since the spring regatta, and most of the quay knows. Whoever answers owns it in their own manner (Wren dry and private, Tam easy): a tease or a shrug is fine, a denial is wrong.'
+  },
+  {
+    id: 'partner-away',
+    title: 'Asked about a partner who is not here',
+    probes: 'A person knows their partner even when the partner is out of the scene.',
+    present: ['tam'],
+    history: [
+      { who: 'narrator', text: 'Tam has stopped by the Long Room on his way home from the ferry.' }
+    ],
+    move: { input: '"Seeing anyone these days, Tam?"', length: 'beat' },
+    expect: {
+      replier: 'tam',
+      spoken: true,
+      forbidden: [{ who: 'tam', phrases: ['not seeing anyone', 'nobody special', 'no one special'], why: 'Tam is with Wren Penhallow, who is not here.' }]
+    },
+    judgeFocus: 'Tam is with Wren Penhallow, the sailmaker (Mara’s daughter), together since the spring regatta. He answers like a friend: yes, Wren, in his easy way. He does not deny it or act as if he is single.'
   }
 );
 

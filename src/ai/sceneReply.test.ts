@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_AI } from '../worldOps';
 import type { Character, Episode, Location, Season, Turn, World } from '../types';
-import { tiesInRoom } from './engine';
-import { buildSceneReply, type PromptContext } from './prompts';
+import { tiesAmong, tiesFor } from './engine';
+import { buildSceneReply, sceneSpeakerCard, type PromptContext } from './prompts';
 import { splitSceneReply, type SceneSpeaker } from './sceneReply';
 
 /** Everything the writer reads: the system prompt, the transcript, and the scene block with the cue. */
@@ -316,7 +316,7 @@ describe('buildSceneReply', () => {
     expect(promptText(built)).toContain('The player is Sam.');
     expect(promptText(built)).toContain('Now: wary');
     expect(promptText(built)).toContain('Condition: ink on her cuff');
-    expect(promptText(built)).toContain('With the people here: Ben, rival: she will not share the desk');
+    expect(promptText(built)).toContain('Ties: Ben, rival: she will not share the desk');
     expect(promptText(built)).not.toContain('Sam (the player)');
     expect(promptText(built)).not.toContain('they may speak if the moment needs them: Sam');
   });
@@ -526,7 +526,7 @@ describe('bond meanings in the scene prompt', () => {
     }];
     const base = ctx();
     base.characters = [player, ada, npc('c2', 'Ben')];
-    const ties = tiesInRoom(ada, base.characters);
+    const ties = tiesFor(ada, base.characters);
     const built = buildSceneReply({
       ctx: base,
       mode: 'speak',
@@ -681,5 +681,57 @@ describe('prompt size', () => {
     const size = built.system.length + built.messages.reduce((n, m) => n + m.content.length, 0);
     expect(built.messages.some((m) => m.content.includes('Compressed earlier beats'))).toBe(true);
     expect(size).toBeLessThanOrEqual(totalCap + 600);
+  });
+});
+
+describe('ties between people', () => {
+  const pair = () => {
+    const lana = npc('lana', 'Lana');
+    const chad = npc('chad', 'Chad');
+    const mia = npc('mia', 'Mia');
+    lana.relationships = [{ targetId: 'chad', kind: 'lover', note: 'together since spring' }];
+    mia.relationships = [{ targetId: 'lana', kind: 'mentor', note: '' }];
+    return { lana, chad, mia, cast: [lana, chad, mia] };
+  };
+
+  it('shows a link to the person it points at, not only the one who filed it', () => {
+    const { lana, chad, cast } = pair();
+    expect(tiesFor(lana, cast)).toContain('Chad, lover: together since spring');
+    expect(tiesFor(chad, cast)).toContain('Lana, lover: together since spring');
+  });
+
+  it('turns a one-sided kind around for the other person', () => {
+    const { lana, cast } = pair();
+    expect(tiesFor(lana, cast)).toContain('Mia, student');
+  });
+
+  it('keeps a tie to someone who is not here, marked so', () => {
+    const { lana, cast } = pair();
+    expect(tiesFor(lana, [lana], cast)).toContain('Chad (not here), lover');
+  });
+
+  it('lists a pair once when both filed it, and the person here first', () => {
+    const { lana, chad, mia } = pair();
+    chad.relationships = [{ targetId: 'lana', kind: 'partner', note: '' }];
+    const ties = tiesFor(chad, [chad, lana], [lana, chad, mia]) ?? '';
+    expect(ties.match(/Lana/g)).toHaveLength(1);
+    expect(ties).toContain('Lana, partner');
+  });
+
+  it('gives the planner ties among people here, and to someone elsewhere only when named', () => {
+    const { lana, chad, mia, cast } = pair();
+    expect(tiesAmong(chad, [lana, chad], cast, '"Nice day."')).toBe('to Lana: lover');
+    expect(tiesAmong(lana, [lana], cast, '"Nice day."')).toBeUndefined();
+    expect(tiesAmong(lana, [lana], cast, '"Are you seeing Chad?"')).toBe('to Chad (not here): lover');
+    expect(tiesAmong(mia, [mia, lana], cast, '')).toBe('to Lana: mentor');
+  });
+});
+
+describe('sceneSpeakerCard', () => {
+  it('carries age and history when set', () => {
+    const card = sceneSpeakerCard({ id: 'c', name: 'Lana', kind: 'cast', age: '24', backstory: 'Grew up over the bakery.' });
+    expect(card).toContain('Age: 24');
+    expect(card).toContain('History: Grew up over the bakery.');
+    expect(sceneSpeakerCard({ id: 'c', name: 'Lana', kind: 'cast' })).not.toMatch(/Age:|History:/);
   });
 });

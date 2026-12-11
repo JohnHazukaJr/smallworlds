@@ -55,6 +55,14 @@ describe('turnPlanPrompt', () => {
     expect(user.trim().endsWith('This turn: Rowan says: "Fancy a drink at the Gull?"')).toBe(true);
   });
 
+  it("prints a person's ties to others after their tie to the player", () => {
+    const { user } = turnPlanPrompt({
+      ...input,
+      present: [{ name: 'Lana', role: 'barista', tie: 'friend', ties: 'to Chad: lover' }]
+    });
+    expect(user).toContain('- Lana (barista); to Rowan: friend; to Chad: lover');
+  });
+
   it('names Continue and Direct for what they are', () => {
     expect(turnPlanPrompt({ ...input, mode: 'continue', move: '' }).user).toContain('presses Continue');
     expect(turnPlanPrompt({ ...input, mode: 'steer', move: 'A storm rolls in.' }).user).toContain('The author directs');

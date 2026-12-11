@@ -1211,13 +1211,16 @@ export interface SceneVoice {
   kind: 'cast' | 'guest';
   role?: string;
   pronouns?: string;
+  age?: string;
+  /** The history that shaped them. */
+  backstory?: string;
   voice?: string;
   want?: string;
   /** Live feeling. Empty and clear-words are omitted. */
   emotion?: string;
   /** Live physical or social condition. */
   condition?: string;
-  /** Ties to other people in this room, already resolved to names. */
+  /** Ties to the player, people here, and people elsewhere, already resolved to names. */
   ties?: string;
   example?: string;
   mustNotKnow?: string;
@@ -1300,14 +1303,16 @@ export function sceneSpeakerCard(voice: SceneVoice, tag?: string): string {
     tag && tag !== voice.name ? `### ${voice.name} (tag: @${tag})` : `### ${voice.name}`,
     voice.role && `Role: ${voice.role}`,
     voice.pronouns && `Pronouns: ${clipText(voice.pronouns, 40)}`,
+    voice.age && `Age: ${clipText(voice.age, 40)}`,
     voice.brief && `Who they are here: ${clipText(voice.brief, voice.kind === 'cast' ? 320 : 180)}`,
+    voice.backstory && `History: ${clipText(voice.backstory, 300)}`,
     voice.personality && `Personality: ${clipText(voice.personality, 300)}`,
     voice.looks && `Looks (keep consistent; mention only what the moment notices): ${clipText(voice.looks, 420)}`,
     voice.voice && `Voice: ${clipText(voice.voice, 240)}`,
     voice.want && `Wants (they work toward it themselves; it is not a question to keep putting to the player): ${clipText(voice.want, 160)}`,
     voice.emotion && `Now: ${clipText(voice.emotion, 120)}`,
     voice.condition && `Condition: ${clipText(voice.condition, 120)}`,
-    voice.ties && `With the people here: ${clipText(voice.ties, 720)}`,
+    voice.ties && `Ties: ${clipText(voice.ties, 720)}`,
     example && `Example line (rhythm only, do not reuse it): "${clipText(example, 160)}"`,
     voice.desires && `Deeper want: ${clipText(voice.desires, 200)}`,
     voice.anchors?.length

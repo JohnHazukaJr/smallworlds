@@ -13,7 +13,7 @@ import type {
 import {
   CALENDAR_EVENT_CAP, defaultVisibilityForKind, isPlayerAgencyMode, worldCalendarEventPrefs
 } from '../types';
-import { normalizeRelationships } from '../relationships';
+import { normalizeRelationships, suggestInverseKind } from '../relationships';
 import {
   applyTrackedShifts, authoredMarks, bondCue, bondScore, FALLBACK_BOND_MARKS, FALLBACK_GOAL_MARKS,
   goalsToKeep, keptBond, marksToKeep, meaningWords, PLAYER_GOAL_CAP,
@@ -428,28 +428,43 @@ function liveCardNote(value: string | undefined): string | undefined {
   return text;
 }
 
-/** Ties this person has with others who are in the room, named for the prompt. */
-export function tiesInRoom(c: Character, room: Character[]): string | undefined {
-  const names = new Map(
-    room.filter((p) => p.id !== c.id && p.name.trim()).map((p) => [p.id, p.name.trim()])
-  );
-  const player = room.find((p) => p.isPlayer);
-  const bits: string[] = [];
+/**
+ * Everyone this person is tied to, named for the prompt. A link either of them filed counts:
+ * Lana → Chad "lover" is something Chad knows too. The player and people here come first;
+ * people elsewhere are marked so, since you know your partner even when they are out.
+ */
+export function tiesFor(c: Character, room: Character[], cast: Character[] = room): string | undefined {
+  const here = new Set(room.map((p) => p.id));
+  const people = new Map<string, Character>();
+  for (const p of [...cast, ...room]) if (p.id !== c.id && p.name.trim()) people.set(p.id, p);
+  const ties: { to: Character; kind: string; note: string; cue?: string }[] = [];
   for (const rel of c.relationships ?? []) {
-    const name = names.get(rel.targetId);
-    if (!name) continue;
-    const kind = rel.kind?.trim();
-    const note = rel.note?.trim();
-    const cue = player && rel.targetId === player.id ? bondCue(rel) : undefined;
+    const to = people.get(rel.targetId);
+    if (!to) continue;
+    ties.push({ to, kind: rel.kind?.trim() ?? '', note: rel.note?.trim() ?? '', cue: to.isPlayer ? bondCue(rel) : undefined });
+  }
+  const linked = new Set(ties.map((t) => t.to.id));
+  for (const from of people.values()) {
+    if (linked.has(from.id)) continue;
+    const rel = from.relationships?.find((r) => r.targetId === c.id);
+    if (!rel) continue;
+    const kind = rel.kind?.trim() ? suggestInverseKind(rel.kind) : '';
+    ties.push({ to: from, kind, note: rel.note?.trim() ?? '' });
+  }
+  const rank = (to: Character) => (to.isPlayer ? 0 : here.has(to.id) ? 1 : 2);
+  const bits: string[] = [];
+  for (const { to, kind, note, cue } of ties.sort((a, b) => rank(a.to) - rank(b.to))) {
     if (!kind && !note && !cue) continue;
+    const name = to.name.trim();
+    const label = here.has(to.id) ? name : `${name} (not here)`;
     const shownNote = note ? (cue ? note.slice(0, 80) : note) : '';
     const base = shownNote
-      ? `${name}, ${kind || 'linked'}: ${shownNote}`
+      ? `${label}, ${kind || 'linked'}: ${shownNote}`
       : kind
-        ? `${name}, ${kind}`
+        ? `${label}, ${kind}`
         : '';
     bits.push(cue ? `${base ? `${base}. ` : ''}Toward ${name}: ${cue}` : base);
-    if (bits.length >= 4) break;
+    if (bits.length >= 6) break;
   }
   return bits.length > 0 ? bits.join('; ') : undefined;
 }
@@ -463,10 +478,12 @@ function withPlayer(speakers: Character[], everyone: Character[]): Character[] {
   return room;
 }
 
-function sceneVoiceFromCharacter(c: Character, room: Character[], recallQuery = ''): SceneVoice {
+function sceneVoiceFromCharacter(c: Character, room: Character[], recallQuery = '', cast: Character[] = room): SceneVoice {
   const emotion = liveCardNote(c.state?.emotion);
   const condition = liveCardNote(c.state?.condition);
-  const ties = tiesInRoom(c, room);
+  const ties = tiesFor(c, room, cast);
+  const age = c.age?.trim();
+  const backstory = c.backstory?.trim();
   const memories = recallMemories(c.memories, recallQuery).map(memoryCardLine);
   const personality = [
     c.traits?.trim(),
@@ -483,7 +500,9 @@ function sceneVoiceFromCharacter(c: Character, room: Character[], recallQuery = 
     kind: 'cast',
     role: c.role,
     ...(c.pronouns?.trim() ? { pronouns: c.pronouns.trim() } : {}),
+    ...(age ? { age } : {}),
     ...(brief ? { brief } : {}),
+    ...(backstory ? { backstory } : {}),
     ...(personality ? { personality } : {}),
     ...(notes ? { notes } : {}),
     voice: c.speechStyle,
@@ -529,10 +548,11 @@ function orderedRoomVoices(
   guests: EpisodeGuest[],
   firstIds: string[],
   tieWith: Character[] = characters,
-  recallQuery = ''
+  recallQuery = '',
+  cast: Character[] = tieWith
 ): SceneVoice[] {
   const voices: SceneVoice[] = [
-    ...characters.flatMap((c) => (c.name.trim() && !c.isPlayer ? [sceneVoiceFromCharacter(c, tieWith, recallQuery)] : [])),
+    ...characters.flatMap((c) => (c.name.trim() && !c.isPlayer ? [sceneVoiceFromCharacter(c, tieWith, recallQuery, cast)] : [])),
     ...guests.flatMap((g) => {
       const name = g.name.trim();
       if (!name) return [];
@@ -903,7 +923,8 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       picked.map((speaker) => speaker.id),
       withPlayer(inScene, ctx.characters),
       // Memories are recalled by what is happening now: this move and the last beat.
-      [plainMove, ctx.turns.filter((t) => t.role === 'narrator').at(-1)?.text.slice(-600) ?? '', placeName].join(' ')
+      [plainMove, ctx.turns.filter((t) => t.role === 'narrator').at(-1)?.text.slice(-600) ?? '', placeName].join(' '),
+      ctx.characters
     );
   const roomSpeakers = injectionReply
     ? (hands && !hands.isPlayer ? roomSceneSpeakers([hands], []) : [])
@@ -1285,8 +1306,8 @@ async function regenerateBeatInner(opts: {
   const voices: SceneVoice[] = characterReroll
     ? guest
       ? [{ id: guest.id, name: guest.name, kind: 'guest', brief: guest.brief, voice: guest.voice }]
-      : [sceneVoiceFromCharacter(speaking!, tieRoom, opts.turn.text)]
-    : orderedRoomVoices(inScene, guestsHere, [], tieRoom, opts.turn.text);
+      : [sceneVoiceFromCharacter(speaking!, tieRoom, opts.turn.text, ctx.characters)]
+    : orderedRoomVoices(inScene, guestsHere, [], tieRoom, opts.turn.text, ctx.characters);
   const sceneSpeakers: SceneSpeaker[] = characterReroll
     ? voices.map((voice) => ({
       id: voice.id,
@@ -1991,6 +2012,32 @@ export function firstHeardAt(turns: Turn[], person: { id: string; name: string }
   return at >= 0 ? at : Math.max(0, turns.length - 1);
 }
 
+/**
+ * A person's ties to others here, for the planner, in either direction: "to Chad: lover".
+ * Someone elsewhere is included only when the move names them, so "Is Lana seeing Chad?"
+ * reads right with Chad out, and plans don't fill with the whole cast.
+ */
+export function tiesAmong(c: Character, here: Character[], cast: Character[], move: string): string | undefined {
+  const named = (p: Character): boolean =>
+    [p.name.trim().split(/\s+/)[0] ?? '', ...(p.aliases ?? [])].some((n) => {
+      const w = n.trim();
+      return w.length >= 2 && new RegExp(`\\b${escapeRe(w)}\\b`, 'iu').test(move);
+    });
+  const bits: string[] = [];
+  for (const o of cast) {
+    if (o.id === c.id || o.isPlayer || !o.name.trim()) continue;
+    const isHere = here.some((h) => h.id === o.id);
+    if (!isHere && !named(o)) continue;
+    const out = c.relationships?.find((r) => r.targetId === o.id)?.kind?.trim();
+    const back = o.relationships?.find((r) => r.targetId === c.id)?.kind?.trim();
+    const kind = out || (back ? suggestInverseKind(back) : '');
+    if (!kind) continue;
+    bits.push(`to ${o.name.trim()}${isHere ? '' : ' (not here)'}: ${kind}`);
+    if (bits.length >= 4) break;
+  }
+  return bits.length > 0 ? bits.join('; ') : undefined;
+}
+
 /** Whether a person has met the player: a tie, a shared memory, or a line already in this chapter. */
 function hasMetPlayer(ctx: SceneContext, voice: SceneVoice): boolean {
   const player = ctx.characters.find((c) => c.isPlayer);
@@ -2019,7 +2066,8 @@ async function planThisTurn(
       tie: player
         ? [c.relationships.find((r) => r.targetId === player.id)?.kind, liveCardNote(c.state?.emotion)]
           .filter(Boolean).join('; ') || undefined
-        : undefined
+        : undefined,
+      ties: tiesAmong(c, here, ctx.characters, move)
     })),
     ...activeGuests(ctx.episode).map((g) => ({ name: g.name.trim(), role: g.brief?.trim() || undefined }))
   ].filter((p) => p.name);

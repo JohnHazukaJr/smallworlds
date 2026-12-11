@@ -29,6 +29,8 @@ export interface TurnPlanPerson {
   role?: string;
   /** How they stand with the player, in a few words. */
   tie?: string;
+  /** Their ties to others here, or to someone the move names: "to Chad: lover". */
+  ties?: string;
 }
 
 export interface TurnPlanInput {
@@ -87,7 +89,7 @@ export function turnPlanPrompt(input: TurnPlanInput): { system: string; user: st
     `- along: who goes with ${who} when the scene moves.`
   ].join('\n');
   const present = input.present.length > 0
-    ? input.present.map((p) => `- ${p.name}${p.role ? ` (${p.role})` : ''}${p.tie ? `; to ${who}: ${p.tie}` : ''}`).join('\n')
+    ? input.present.map((p) => `- ${p.name}${p.role ? ` (${p.role})` : ''}${p.tie ? `; to ${who}: ${p.tie}` : ''}${p.ties ? `; ${p.ties}` : ''}`).join('\n')
     : '(nobody else)';
   const move = input.mode === 'continue' && !input.move.trim()
     ? `${who} ${MOVE_LABEL.continue}.`

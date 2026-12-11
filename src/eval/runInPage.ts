@@ -87,6 +87,21 @@ interface Seeded {
   speakers: SceneSpeaker[];
 }
 
+/** File each cast member's links to others, one-way on the holder, after everyone has an id. */
+async function seedTies(idOf: Map<string, string>): Promise<void> {
+  for (const p of CAST) {
+    const from = idOf.get(p.key);
+    if (!from || !p.ties?.length) continue;
+    const row = await db.characters.get(from);
+    if (!row) continue;
+    const added = p.ties.flatMap((t) => {
+      const targetId = idOf.get(t.to);
+      return targetId ? [{ targetId, kind: t.kind, note: t.note }] : [];
+    });
+    await db.characters.update(from, { relationships: [...row.relationships, ...added] });
+  }
+}
+
 async function seedScene(scenario: EvalScenario): Promise<Seeded> {
   const world = await createWorld({
     title: EVAL_WORLD.title,
@@ -126,6 +141,7 @@ async function seedScene(scenario: EvalScenario): Promise<Seeded> {
     keyOf.set(c.id, p.key);
     idOf.set(p.key, c.id);
   }
+  await seedTies(idOf);
 
   const guests: EpisodeGuest[] = (scenario.guests ?? []).map((g) => {
     const id = uid();

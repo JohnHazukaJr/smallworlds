@@ -47,7 +47,8 @@ function sheet(p: EvalPerson): string {
     p.mustNotKnow ? `  MUST NOT KNOW: ${p.mustNotKnow}` : '',
     p.anchors?.length ? `  never breaks: ${p.anchors.join(' ')}` : '',
     p.memories?.length ? `  remembers: ${p.memories.map((m) => `${m.text}${m.feeling ? ` (${m.feeling})` : ''}`).join('; ')}` : '',
-    p.towardPlayer ? `  toward ${EVAL_WORLD.player.name}: ${p.towardPlayer.kind}, ${p.towardPlayer.note}` : ''
+    p.towardPlayer ? `  toward ${EVAL_WORLD.player.name}: ${p.towardPlayer.kind}, ${p.towardPlayer.note}` : '',
+    ...(p.ties ?? []).map((t) => `  toward ${personByKey(t.to)?.name ?? t.to}: ${t.kind}, ${t.note} (both of them know it)`)
   ].filter(Boolean).join('\n');
 }
 
