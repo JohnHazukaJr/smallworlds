@@ -64,3 +64,14 @@ export function autoStagePool<T extends { importance?: string | null; isPlayer?:
   if (core.length > 0) return core;
   return fitting.filter((c) => characterImportance(c) === 'occasional');
 }
+
+/** The place stamped on someone who left the story when a season ended. */
+export const DEPARTED_LOCATION = 'departed — not in this season';
+
+/**
+ * Left the story when a season ended. They are not staged, called in, or moved off-screen
+ * until a later season brings them back.
+ */
+export function isDeparted(c: { state?: { location?: string | null } | null }): boolean {
+  return /^departed\b/i.test(c.state?.location?.trim() ?? '');
+}

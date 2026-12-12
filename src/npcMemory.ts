@@ -131,3 +131,16 @@ export function forgetFiledSince(
   const kept = memories.filter((m) => m.episodeId !== episodeId || m.createdAt < since);
   return kept.length === memories.length ? null : kept;
 }
+
+/**
+ * Memories a person carries into a new season. Time has passed: passing ones are gone,
+ * notable ones become passing, and the ones they will never forget stay as they were.
+ * Null when nothing changes, so callers skip the write.
+ */
+export function fadeForNewSeason(memories: NpcMemory[] | undefined): NpcMemory[] | null {
+  if (!memories?.length) return null;
+  if (memories.every((m) => m.salience === 3)) return null;
+  return memories
+    .filter((m) => m.salience > 1)
+    .map((m) => (m.salience === 2 ? { ...m, salience: 1 as const } : m));
+}

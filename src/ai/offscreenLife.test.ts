@@ -136,3 +136,13 @@ describe('arrivedSpeakers', () => {
     expect(arrivedSpeakers(undefined, [], everyone)).toEqual([]);
   });
 });
+
+describe('pickOffscreenCast and people who left the story', () => {
+  it('never moves someone who departed at a season end', () => {
+    const gone = person('g', 'Gale', {
+      importance: 'lead',
+      state: { goal: 'Sail north', emotion: '', location: 'departed — not in this season', condition: '' }
+    });
+    expect(pickOffscreenCast([gone, ada], [], 'Gale').map((c) => c.id)).toEqual(['a']);
+  });
+});

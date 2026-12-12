@@ -79,7 +79,7 @@ import { endedAsking, settledAsks, trimAsking } from './askedAlready';
 import { newPlaceNamedIn, parseTurnPlan, storyLines, TURN_PLAN_TOOL, turnPlanCue, turnPlanPrompt, type TurnPlan } from './turnPlan';
 import { addAltPatch, switchAltPatch } from '../turnAlts';
 import { cleanSuggestions, dueEventsLine, pickWorldMover, worldMoveCue } from '../worldMove';
-import { parseCharacterImportance } from './characterWeight';
+import { DEPARTED_LOCATION, isDeparted, parseCharacterImportance } from './characterWeight';
 import { escapeRe } from './escapeRe';
 import { arrivedSpeakers, characterFitsPlace, namedNewcomer, openingFittingIds, rosterChangeNotice, stageSceneCast } from './sceneFit';
 import {
@@ -104,7 +104,7 @@ import {
 } from '../places';
 import { intimateAllowed } from './portrait';
 import {
-  NPC_MEMORY_PER_PASS, addMemories, forgetFiledSince, recallMemories, memoryCardLine, type MemoryDraft
+  NPC_MEMORY_PER_PASS, addMemories, fadeForNewSeason, forgetFiledSince, recallMemories, memoryCardLine, type MemoryDraft
 } from '../npcMemory';
 import {
   OFFSCREEN_SYSTEM, cleanOffscreen, offscreenLifeOn, offscreenLines, offscreenPrompt, pickOffscreenCast
@@ -841,7 +841,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   const plan = injectionReply || opts.worldMove ? null : await planThisTurn(opts, ctx, plainMove, placeName, progress);
   if (plan) opts.onPlan?.(plan);
   if (plan && opts.weight !== 'moment' && plan.arriving.length > 0) {
-    const elsewhere = ctx.characters.filter((c) => !c.isPlayer && !ctx.episode.castIds.includes(c.id));
+    const elsewhere = ctx.characters.filter((c) => !c.isPlayer && !isDeparted(c) && !ctx.episode.castIds.includes(c.id));
     const coming = plan.arriving.map((n) => findPerson(elsewhere, n)).filter((c): c is Character => !!c);
     if (coming.length > 0) {
       const castIds = [...ctx.episode.castIds, ...coming.map((c) => c.id)];
@@ -2097,7 +2097,7 @@ async function planThisTurn(
     ...activeGuests(ctx.episode).map((g) => ({ name: g.name.trim(), role: g.brief?.trim() || undefined }))
   ].filter((p) => p.name);
   const elsewhere = ctx.characters
-    .filter((c) => !c.isPlayer && !ctx.episode.castIds.includes(c.id))
+    .filter((c) => !c.isPlayer && !isDeparted(c) && !ctx.episode.castIds.includes(c.id))
     .sort((a, b) => importanceRank(a.importance) - importanceRank(b.importance))
     .slice(0, 12)
     .map((c) => c.name.trim())
@@ -3318,6 +3318,7 @@ export async function evolveCharacters(world: World, wrap: SeasonWrap, gapLabel:
       c.flaws && `Flaws: ${c.flaws.slice(0, 120)}`,
       c.mustNotKnow && `Must not know: ${c.mustNotKnow.slice(0, 200)}`,
       rels && `Relationships: ${rels}`,
+      c.memories?.length && `Remembers: ${recallMemories(c.memories, '').map(memoryCardLine).join('; ').slice(0, 400)}`,
       (c.state.goal || c.state.emotion || c.state.location || c.state.condition) &&
         `Live state: goal=${c.state.goal || '—'}; emotion=${c.state.emotion || '—'}; location=${c.state.location || '—'}; condition=${c.state.condition || '—'}`
     ].filter(Boolean).join('\n');
@@ -3629,6 +3630,12 @@ export async function beginNextSeason(world: World, season: Season, wrap: Season
 
   const allCharacters = await db.characters.where('worldId').equals(world.id).toArray();
   const playerId = allCharacters.find((c) => c.isPlayer)?.id;
+  // Who is gone for this season: those not returning, and anyone gone before whom it does not bring back.
+  const returningIds = new Set(wrap.characters.filter((o) => o.returning).map((o) => o.characterId));
+  const goneIds = new Set(allCharacters
+    .filter((c) => !c.isPlayer && !returningIds.has(c.id) &&
+      (isDeparted(c) || wrap.characters.some((o) => o.characterId === c.id && !o.returning)))
+    .map((c) => c.id));
 
   // Carry place into season-open E1 when the last episode still had a valid location.
   const priorEps = await db.episodes.where('seasonId').equals(season.id).toArray();
@@ -3642,7 +3649,7 @@ export async function beginNextSeason(world: World, season: Season, wrap: Season
   const openPlace = openLocationId
     ? worldPlaces.find((l) => l.id === openLocationId)
     : worldPlaces.find((l) => l.name.trim() && l.name.trim().toLowerCase() === openLocation.trim().toLowerCase());
-    const fittingIds = openingFittingIds(allCharacters.filter((c) => !c.isPlayer && characterFitsPlace(c, {
+    const fittingIds = openingFittingIds(allCharacters.filter((c) => !c.isPlayer && !goneIds.has(c.id) && characterFitsPlace(c, {
     name: openPlace?.name || openLocation,
     inhabitants: openPlace?.inhabitants ?? '',
     residentIds: openPlace?.residentIds
@@ -3688,13 +3695,16 @@ export async function beginNextSeason(world: World, season: Season, wrap: Season
         const returning = c.isPlayer ? true : outcome.returning;
         if (!returning) {
           await db.characters.update(c.id, {
-            state: { ...c.state, location: 'departed — not in this season' },
+            state: { ...c.state, location: DEPARTED_LOCATION },
             updatedAt: now
           });
           continue;
         }
 
-        const state = mergeSeasonOpenState(c.state, outcome);
+        const merged = mergeSeasonOpenState(c.state, outcome);
+        // Someone gone before who comes back this season is no longer stamped as gone.
+        const state = isDeparted({ state: merged }) ? { ...merged, location: '' } : merged;
+        const memories = fadeForNewSeason(c.memories);
         const sheet = mergeSeasonSheetPatch(c, outcome);
         let mustNotKnow = c.mustNotKnow;
         if (outcome.keepKnowledge !== false && outcome.knowledge) {
@@ -3715,7 +3725,8 @@ export async function beginNextSeason(world: World, season: Season, wrap: Season
           state,
           updatedAt: now,
           ...(sheet ?? {}),
-          ...(mustNotKnow !== c.mustNotKnow ? { mustNotKnow } : {})
+          ...(mustNotKnow !== c.mustNotKnow ? { mustNotKnow } : {}),
+          ...(memories ? { memories } : {})
         };
         await db.characters.update(c.id, patch);
         // Keep in-memory list fresh for relationship apply.

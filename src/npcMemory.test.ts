@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { NpcMemory } from './types';
 import {
-  NPC_MEMORY_CAP, NPC_MEMORY_PER_PASS, addMemories, clampSalience, forgetFiledSince, memoryCardLine, recallMemories
+  NPC_MEMORY_CAP, NPC_MEMORY_PER_PASS, addMemories, clampSalience, fadeForNewSeason, forgetFiledSince, memoryCardLine, recallMemories
 } from './npcMemory';
 import { answeredMove, groupMemoryDrafts, turnsToGrade } from './ai/engine';
 import { BOND_RUBRIC } from './bonds';
@@ -11,6 +11,19 @@ const makeId = () => `m${++seq}`;
 
 const mem = (text: string, salience: 1 | 2 | 3, createdAt: number, episodeId = 'e1'): NpcMemory => ({
   id: makeId(), text, salience, createdAt, episodeId
+});
+
+describe('fadeForNewSeason', () => {
+  const mem = (id: string, salience: 1 | 2 | 3): NpcMemory => ({ id, text: `memory ${id}`, salience, episodeId: 'e', createdAt: 1 });
+  it('drops passing memories, softens notable ones, keeps the unforgettable', () => {
+    const faded = fadeForNewSeason([mem('a', 1), mem('b', 2), mem('c', 3)]);
+    expect(faded?.map((m) => [m.id, m.salience])).toEqual([['b', 1], ['c', 3]]);
+  });
+  it('changes nothing when there is nothing to fade', () => {
+    expect(fadeForNewSeason([mem('c', 3)])).toBeNull();
+    expect(fadeForNewSeason([])).toBeNull();
+    expect(fadeForNewSeason(undefined)).toBeNull();
+  });
 });
 
 describe('addMemories', () => {

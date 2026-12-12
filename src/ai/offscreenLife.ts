@@ -10,7 +10,7 @@
 
 import { bibleFor } from './worldBible';
 import type { Character, OffscreenBeat, World } from '../types';
-import { characterImportance } from './characterWeight';
+import { characterImportance, isDeparted } from './characterWeight';
 import { speakLeaksMustNotKnow } from './knowledgeWall';
 import { recallMemories } from '../npcMemory';
 import type { MemoryDraft } from '../npcMemory';
@@ -43,7 +43,7 @@ export function pickOffscreenCast(
   const present = new Set(presentIds);
   const text = chapterText.toLowerCase();
   return characters
-    .filter((c) => !c.isPlayer && !present.has(c.id) && c.name.trim())
+    .filter((c) => !c.isPlayer && !present.has(c.id) && !isDeparted(c) && c.name.trim())
     .map((c) => {
       const importance = characterImportance(c);
       const goal = !!c.state?.goal?.trim();

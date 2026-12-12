@@ -406,6 +406,20 @@ describe('stageSceneCast', () => {
   const player = npc('p', 'you');
   player.isPlayer = true;
 
+  it('does not stage someone who left the story, even when their role fits', () => {
+    const gone = person('g', 'Hale', { role: 'history teacher', age: 'fifties', location: 'departed — not in this season' });
+    const scene = stageSceneCast({
+      castIds: ['p'],
+      characters: [player, gone, student],
+      placeName: 'Room 12',
+      inhabitants: 'the teacher and the students',
+      playerText: 'I sit down.',
+      placeChanged: true
+    });
+    expect(scene.castIds).not.toContain('g');
+    expect(scene.alsoFits.map((c) => c.id)).not.toContain('g');
+  });
+
   it('stages the teacher in a class and leaves the adult merchant out', () => {
     const scene = stageSceneCast({
       castIds: ['p'],

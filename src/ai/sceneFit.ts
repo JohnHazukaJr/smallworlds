@@ -6,7 +6,7 @@
  */
 
 import type { Character, Turn, TurnBeat } from '../types';
-import { autoStagePool, characterImportance, importanceRank } from './characterWeight';
+import { autoStagePool, characterImportance, importanceRank, isDeparted } from './characterWeight';
 import {
   addressStrength,
   distinctiveTokens,
@@ -184,7 +184,7 @@ export function stageSceneCast(opts: {
   const brought = new Set(npcs.filter((c) => lineBringsCharacter(opts.playerText, c, npcs)).map((c) => c.id));
   const residents = new Set(opts.residentIds ?? []);
   const holdsPlace = (c: Character) => roleMatchesRoom(c, opts.inhabitants) || residents.has(c.id);
-  const matching = npcs.filter((c) => holdsPlace(c));
+  const matching = npcs.filter((c) => !isDeparted(c) && holdsPlace(c));
   const changes: RosterMove[] = [];
 
   const ids: string[] = [];
