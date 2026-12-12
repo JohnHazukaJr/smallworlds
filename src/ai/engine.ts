@@ -63,7 +63,8 @@ import {
   storyBrief
 } from './prompts';
 import {
-  continueCue, exchangesOf, momentumCue, playerLinesForPace, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale
+  continueCue, exchangesOf, momentumCue, playerLinesForPace, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale,
+  type MomentumRead
 } from './momentum';
 import { normalizeLiveMemory } from './liveShape';
 import { rowList, textList } from './modelShape';
@@ -77,7 +78,7 @@ import { asHeardBy, cleanPersonLine, creditPersonLines, personLinesCue, personTu
 import { scrubBeats, scrubMeta } from './metaLeak';
 import { asksIn } from './echo';
 import { endedAsking, pressesPlayer, settledAsks, trimAsking } from './askedAlready';
-import { newPlaceNamedIn, parseTurnPlan, storyLines, TURN_PLAN_TOOL, turnPlanCue, turnPlanPrompt, type TurnPlan } from './turnPlan';
+import { kindForPace, newPlaceNamedIn, parseTurnPlan, storyLines, TURN_PLAN_TOOL, turnPlanCue, turnPlanPrompt, type TurnPlan } from './turnPlan';
 import { addAltPatch, switchAltPatch } from '../turnAlts';
 import { cleanSuggestions, dueEventsLine, pickWorldMover, worldMoveCue } from '../worldMove';
 import { DEPARTED_LOCATION, isDeparted, parseCharacterImportance } from './characterWeight';
@@ -837,35 +838,14 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     inScene = ctx.characters.filter((c) => ctx.episode.castIds.includes(c.id) && !c.isPlayer);
   }
 
-  // The planner reads the story and the player's move and decides what this turn is: how the
-  // move lands, who responds, who comes and goes, and where the scene ends up. Without a plan
-  // (it failed, or a world turn) the older reads below decide.
-  const plan = injectionReply || opts.worldMove ? null : await planThisTurn(opts, ctx, plainMove, placeName, progress);
-  if (plan) opts.onPlan?.(plan);
-  if (plan && opts.weight !== 'moment' && plan.arriving.length > 0) {
-    const elsewhere = ctx.characters.filter((c) => !c.isPlayer && !isDeparted(c) && !ctx.episode.castIds.includes(c.id));
-    const coming = plan.arriving.map((n) => findPerson(elsewhere, n)).filter((c): c is Character => !!c);
-    if (coming.length > 0) {
-      const castIds = [...ctx.episode.castIds, ...coming.map((c) => c.id)];
-      await guardStorage(() => db.episodes.update(ctx.episode.id, { castIds, updatedAt: Date.now() }));
-      ctx.episode = { ...ctx.episode, castIds };
-      sceneMutated = true;
-      inScene = ctx.characters.filter((c) => ctx.episode.castIds.includes(c.id) && !c.isPlayer);
-    }
-  }
-
-  const sceneGuests = () => activeGuests(ctx.episode);
-  const address = resolveLineAddress(opts, ctx.characters, inScene, sceneGuests());
-  const stage = opts.asCharacterId
-    ? inScene.filter((c) => c.id !== opts.asCharacterId)
-    : inScene;
-  const candidates = speakerCandidates(stage, sceneGuests());
-  // How hard this reply should move the story: follow the player, carry on, or move on.
-  // A player move, Continue, and Let time pass each read the chapter their own way.
+  // How hard this turn should move the story: hold, follow the player, or move on. A player
+  // move, Continue, and Let time pass each read the chapter their own way. The planner gets this
+  // read; without a plan, the writer does.
   let paceCue = '';
+  let paceRead: MomentumRead | null = null;
   let timeScale: 'short' | 'long' | undefined;
   const isContinue = opts.mode === 'continue' && !moveText.trim();
-  if (!plan && !injectionReply && (isContinue || opts.mode === 'speak' || opts.mode === 'play' || opts.mode === 'act')) {
+  if (!injectionReply && (isContinue || opts.mode === 'speak' || opts.mode === 'play' || opts.mode === 'act')) {
     const chapterTurns = ctx.turns.filter((t) => t.episodeId === ctx.episode.id);
     const { replies } = exchangesOf(chapterTurns);
     const playerLines = playerLinesForPace(chapterTurns, isContinue ? '' : plainMove, !!userTurnId || !!opts.keepExistingUserTurn);
@@ -885,7 +865,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       stance: storyStanceOf(opts.world)
     };
     if (!isContinue) {
-      paceCue = momentumCue(readMomentum({ ...scene, replies, weight: opts.weight }));
+      paceRead = readMomentum({ ...scene, replies, weight: opts.weight });
     } else {
       const everyReply = chapterTurns.filter((t) => t.role === 'narrator' || t.role === 'character').map((t) => t.text);
       const pressedInRow = repliesSinceMove(chapterTurns);
@@ -898,10 +878,35 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
           dueSoon: !!dueEventsLine(ctx.calendarEvents ?? [], day)
         });
       } else {
-        paceCue = continueCue(readContinue({ ...scene, replies: everyReply, pressedInRow, weight: opts.weight }));
+        paceRead = readContinue({ ...scene, replies: everyReply, pressedInRow, weight: opts.weight });
       }
     }
   }
+  // The planner reads the story and the player's move and decides what this turn is: how the
+  // move lands, who responds, who comes and goes, and where the scene ends up. Without a plan
+  // (it failed, or a world turn) the older reads below decide.
+  const plan = injectionReply || opts.worldMove ? null : await planThisTurn(opts, ctx, plainMove, placeName, progress, paceRead);
+  if (plan) opts.onPlan?.(plan);
+  if (plan && opts.weight !== 'moment' && plan.arriving.length > 0) {
+    const elsewhere = ctx.characters.filter((c) => !c.isPlayer && !isDeparted(c) && !ctx.episode.castIds.includes(c.id));
+    const coming = plan.arriving.map((n) => findPerson(elsewhere, n)).filter((c): c is Character => !!c);
+    if (coming.length > 0) {
+      const castIds = [...ctx.episode.castIds, ...coming.map((c) => c.id)];
+      await guardStorage(() => db.episodes.update(ctx.episode.id, { castIds, updatedAt: Date.now() }));
+      ctx.episode = { ...ctx.episode, castIds };
+      sceneMutated = true;
+      inScene = ctx.characters.filter((c) => ctx.episode.castIds.includes(c.id) && !c.isPlayer);
+    }
+  }
+
+  const sceneGuests = () => activeGuests(ctx.episode);
+  const address = resolveLineAddress(opts, ctx.characters, inScene, sceneGuests());
+  const stage = opts.asCharacterId
+    ? inScene.filter((c) => c.id !== opts.asCharacterId)
+    : inScene;
+  const candidates = speakerCandidates(stage, sceneGuests());
+  // Without a plan (it failed, or a world turn) the writer is told the pace itself.
+  if (!plan && paceRead) paceCue = isContinue ? continueCue(paceRead) : momentumCue(paceRead);
   let worldCue = '';
   let moverId: string | undefined;
   if (opts.worldMove && !injectionReply) {
@@ -2091,7 +2096,8 @@ async function planThisTurn(
   ctx: SceneContext,
   move: string,
   place: string,
-  progress: (label: string) => void
+  progress: (label: string) => void,
+  pace: MomentumRead | null
 ): Promise<TurnPlan | null> {
   const player = ctx.characters.find((c) => c.isPlayer);
   const playerName = player?.name.trim() ?? '';
@@ -2123,12 +2129,14 @@ async function planThisTurn(
     elsewhere,
     places: ctx.locations.map((l) => l.name.trim()).filter(Boolean).slice(0, 20),
     story: recentStory(ctx, move, 16, undefined, 6000),
-    brief: storyBrief(ctx, [move, place].join(' '), { who: 'planner' })
+    brief: storyBrief(ctx, [move, place].join(' '), { who: 'planner' }),
+    pace
   });
   progress('Reading the scene…');
   try {
     const raw = await utilityJson<unknown>(opts.world, system, user, 700, opts.signal, TURN_PLAN_TIMEOUT_MS, 'utility', TURN_PLAN_TOOL);
-    return parseTurnPlan(raw);
+    const plan = parseTurnPlan(raw);
+    return plan ? { ...plan, kind: kindForPace(plan.kind, pace), ...(pace ? { pace: pace.level } : {}) } : null;
   } catch (e) {
     if (isAbortError(e)) throw new WriteAbortedError(0);
     return null;

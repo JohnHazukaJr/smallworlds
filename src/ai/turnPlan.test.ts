@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { newPlaceNamedIn, parseTurnPlan, storyLines, turnPlanCue, turnPlanPrompt } from './turnPlan';
+import { kindForPace, newPlaceNamedIn, parseTurnPlan, storyLines, turnPlanCue, turnPlanPrompt } from './turnPlan';
 import { sceneTurnCue } from './prompts';
 import type { Turn } from '../types';
 
@@ -72,6 +72,22 @@ describe('turnPlanPrompt', () => {
   it('names Continue and Direct for what they are', () => {
     expect(turnPlanPrompt({ ...input, mode: 'continue', move: '' }).user).toContain('presses Continue');
     expect(turnPlanPrompt({ ...input, mode: 'steer', move: 'A storm rolls in.' }).user).toContain('The author directs');
+  });
+
+  it('tells the planner when the scene has idled, and says nothing about pace on an ordinary turn', () => {
+    expect(turnPlanPrompt({ ...input, pace: { level: 'push', why: 'nothing new has happened in 5 exchanges' } }).user)
+      .toContain('Pace: the scene is idling (nothing new has happened in 5 exchanges). This turn is "happen"');
+    expect(turnPlanPrompt({ ...input, pace: { level: 'follow', why: 'ordinary turn' } }).user).not.toContain('Pace:');
+  });
+});
+
+describe('kindForPace', () => {
+  it('moves a stalled scene, keeps a marked moment, and otherwise leaves the planner\'s kind', () => {
+    expect(kindForPace('moment', { level: 'push', why: '' })).toBe('happen');
+    expect(kindForPace('follow', { level: 'push', why: '' })).toBe('follow');
+    expect(kindForPace('happen', { level: 'hold', why: '' })).toBe('moment');
+    expect(kindForPace('moment', { level: 'follow', why: '' })).toBe('moment');
+    expect(kindForPace('follow', null)).toBe('follow');
   });
 });
 

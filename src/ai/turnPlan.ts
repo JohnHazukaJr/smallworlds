@@ -1,5 +1,6 @@
 import type { ComposeMode, Turn } from '../types';
 import type { ToolSpec } from './client';
+import type { MomentumRead } from './momentum';
 
 /**
  * The turn planner: one short utility call before the prose call. It reads the story so far
@@ -10,6 +11,8 @@ export type TurnKind = 'moment' | 'follow' | 'happen';
 
 export interface TurnPlan {
   kind: TurnKind;
+  /** The pace read the planner was given, for the record (eval). */
+  pace?: MomentumRead['level'];
   /** How the player's move lands and what happens this turn, in plain words. */
   happens: string;
   /** Who here responds, in order. Empty when the moment is better without words. */
@@ -53,6 +56,22 @@ export interface TurnPlanInput {
   story: string[];
   /** What the story holds so far: the world, the place, what was filed, what is in motion (see storyBrief). */
   brief?: string;
+  /** How long the scene has gone quiet, read in code (momentum.ts). Hold and push settle the kind; follow leaves it to the planner. */
+  pace?: MomentumRead | null;
+}
+
+/** The planner's line on pace, when the read settles the kind. */
+export function paceLine(pace: MomentumRead | null | undefined): string {
+  if (pace?.level === 'push') return `Pace: the scene is idling (${pace.why}). This turn is "happen": after the move lands, something changes that grows out of what is already here.`;
+  if (pace?.level === 'hold') return `Pace: ${pace.why}. This turn is "moment".`;
+  return '';
+}
+
+/** The kind the pace read requires: a stalled scene moves, a marked moment stays one. */
+export function kindForPace(kind: TurnKind, pace: MomentumRead | null | undefined): TurnKind {
+  if (pace?.level === 'push' && kind === 'moment') return 'happen';
+  if (pace?.level === 'hold') return 'moment';
+  return kind;
 }
 
 export const TURN_PLAN_TOOL: ToolSpec = {
@@ -121,7 +140,8 @@ export function turnPlanPrompt(input: TurnPlanInput): { system: string; user: st
     input.elsewhere.length > 0 ? `People elsewhere who could turn up: ${input.elsewhere.join(', ')}` : '',
     input.places.length > 0 ? `Known places: ${input.places.join(', ')}` : '',
     `The story so far (most recent last):\n${input.story.length > 0 ? input.story.join('\n\n') : '(it begins here)'}`,
-    `This turn: ${move}`
+    `This turn: ${move}`,
+    paceLine(input.pace)
   ].filter(Boolean).join('\n\n');
   return { system, user };
 }
