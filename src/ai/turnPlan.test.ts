@@ -55,6 +55,7 @@ describe('turnPlanPrompt', () => {
     expect(system).toContain('What they say and choose counts');
     expect(system).toContain('never forced forward');
     expect(system).toContain('taken at face value');
+    expect(system).toContain('not a question to put to Rowan');
     expect(user).toContain('- Tam Rook (ferryman); to Rowan: friend');
     expect(user).toContain('People elsewhere who could turn up: Ada Vey');
     expect(user.trim().endsWith('This turn: Rowan says: "Fancy a drink at the Gull?"')).toBe(true);
