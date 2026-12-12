@@ -64,6 +64,16 @@ export function leads(line: string): boolean {
   return /\?/.test(line) || lineWords(line).length >= 10;
 }
 
+/**
+ * Words said and nothing done: chat ("Long day in the orchard."), not steering. A scene of it
+ * moves on after the story's usual quiet spell, where a player doing things gets twice as long.
+ */
+export function onlyTalk(line: string): boolean {
+  const { body } = parseDeliveryTone(line.trim());
+  if (!/["“”]/.test(body)) return false;
+  return !/[\p{L}\p{N}]/u.test(body.replace(/["“][^"”“]*["”]/g, ' '));
+}
+
 /** A reply that ends by putting a question or a demand to the player. */
 function endsOnAsk(reply: string): boolean {
   const quotes = [...reply.matchAll(/["“]([^"”“]{2,})["”]/g)].map((m) => m[1]);
@@ -95,7 +105,8 @@ export function readMomentum(input: {
   if (input.weight === 'moment') return { level: 'hold', why: 'the player marked this as just a moment' };
   if (asksForDirection(now)) return { level: 'push', why: 'the player is asking what happens next' };
   const limit = quietLimit(input.pacing, input.stance);
-  if (leads(now)) {
+  // A question is answered first; talk without one is not steering.
+  if (leads(now) && (/\?/.test(now) || !onlyTalk(now))) {
     // A scene stuck for twice as long as this story tolerates moves on even while the player
     // steers, unless they just asked something: a question is answered first.
     const stuck = input.quietExchanges !== undefined && input.quietExchanges >= limit * 2 && !/\?\s*$/.test(now.trim());
