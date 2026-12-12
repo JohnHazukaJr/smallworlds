@@ -75,7 +75,7 @@ import {
 } from './roomDynamics';
 import { asHeardBy, cleanPersonLine, creditPersonLines, personLinesCue, personTurnPrompt } from './personTurn';
 import { asksIn } from './echo';
-import { endedAsking, settledAsks, trimAsking } from './askedAlready';
+import { endedAsking, pressesPlayer, settledAsks, trimAsking } from './askedAlready';
 import { newPlaceNamedIn, parseTurnPlan, storyLines, TURN_PLAN_TOOL, turnPlanCue, turnPlanPrompt, type TurnPlan } from './turnPlan';
 import { addAltPatch, switchAltPatch } from '../turnAlts';
 import { cleanSuggestions, dueEventsLine, pickWorldMover, worldMoveCue } from '../worldMove';
@@ -2188,7 +2188,11 @@ async function peopleTakeTurns(args: {
       // A question asked once is settled, and nobody ends every line asking: the line loses
       // its looping questions in code, since models ask regardless of what they are told.
       const said = cleanPersonLine(result.text, voice.name);
-      const line = said && trimAsking(said, { settled: settledAsks(chapter, voice.id), askedLastTime: endedAsking(chapter, voice.id) });
+      const line = said && trimAsking(said, {
+        settled: settledAsks(chapter, voice.id),
+        askedLastTime: endedAsking(chapter, voice.id),
+        playerSaid: args.move
+      });
       if (!line || sceneWallLeak(line, args.roomSpeakers, ctx.characters)) return null;
       return { id: voice.id, name: voice.name, kind: voice.kind, line };
     } catch (e) {
@@ -2403,6 +2407,10 @@ export async function applyLiveCharacterStateUpdates(
 ): Promise<number> {
   let applied = 0;
   const now = Date.now();
+  const player = cast.find((c) => c.isPlayer);
+  const playerNames = player ? [player.name, player.name.trim().split(/\s+/)[0] ?? '', ...(player.aliases ?? [])] : [];
+  // An answer to get out of the player is not a person's own aim, so it is never kept as one.
+  const ownAim = (goal: string | undefined) => (goal && pressesPlayer(goal, playerNames) ? undefined : goal);
   for (const u of updates) {
     const c = findPerson(cast, u.name);
     if (!c) continue;
@@ -2411,7 +2419,7 @@ export async function applyLiveCharacterStateUpdates(
     const state: CharacterState = c.isPlayer
       ? { ...c.state }
       : {
-        goal: mergeStateField(u.goal, c.state.goal),
+        goal: mergeStateField(ownAim(u.goal), ownAim(c.state.goal) ?? ''),
         emotion: mergeStateField(u.emotion, c.state.emotion),
         location: mergeStateField(u.location, c.state.location),
         condition: mergeStateField(u.condition, c.state.condition)

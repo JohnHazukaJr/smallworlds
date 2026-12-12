@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { echoesPlayer, endedAsking, sameAsk, settledAsks, trimAsking } from './askedAlready';
+import { echoesPlayer, endedAsking, pressesPlayer, sameAsk, settledAsks, trimAsking } from './askedAlready';
 import type { Turn } from '../types';
 
 describe('sameAsk', () => {
@@ -75,5 +75,49 @@ describe('trimAsking', () => {
 
   it('keeps a title and its name together', () => {
     expect(trimAsking('"Mr. Albers said so. Did he tell you?"', { settled: [], askedLastTime: true })).toBe('"Mr. Albers said so."');
+  });
+});
+
+describe('trimAsking with the player\'s words', () => {
+  const none = { settled: [], askedLastTime: false };
+
+  it('drops a question that only hands the player\'s words back, and keeps the reaction', () => {
+    const said = '"Dev, I finally fixed the truck. Three YouTube videos and a prayer."';
+    expect(trimAsking('"Three videos and a prayer, hon? I\'m calling that a miracle." *wipes the counter*', { ...none, playerSaid: said }))
+      .toBe('"I\'m calling that a miracle." *wipes the counter*');
+  });
+
+  it('drops every echo in the line, not only the first', () => {
+    const said = '"I\'m going to the fair Friday. Thinking about braving the Ferris wheel."';
+    expect(trimAsking('"Wait, Friday? Hon, you are going to the fair on a Friday? That is a death wish, but I respect the spirit."', { ...none, playerSaid: said }))
+      .toBe('"That is a death wish, but I respect the spirit."');
+  });
+
+  it('keeps a question of their own, and a line that is only the echo', () => {
+    const said = '"I\'m going to the fair Friday."';
+    expect(trimAsking('"The one that stops at the top? I would never."', { ...none, playerSaid: said }))
+      .toBe('"The one that stops at the top? I would never."');
+    expect(trimAsking('"The fair, Friday?"', { ...none, playerSaid: said })).toBe('"The fair, Friday?"');
+  });
+});
+
+describe('pressesPlayer', () => {
+  const eli = ['Eli Navarro', 'Eli'];
+
+  it('catches an answer to get out of the player', () => {
+    expect(pressesPlayer('Get Eli to admit how he moved so fast across the orchard.', eli)).toBe(true);
+    expect(pressesPlayer('Get Eli to talk about the fence line before it goes in the podcast notes.', eli)).toBe(true);
+    expect(pressesPlayer("Get Eli to admit what he's hiding and to guest on the podcast.", eli)).toBe(true);
+    expect(pressesPlayer('Figure out what Eli saw at the barn', eli)).toBe(true);
+    expect(pressesPlayer('Find out whether Eli is hiding something', eli)).toBe(true);
+  });
+
+  it('leaves a person\'s own aims alone, even when they involve the player', () => {
+    expect(pressesPlayer('Get Eli to guest on the podcast.', eli)).toBe(false);
+    expect(pressesPlayer('Convince Eli to come to the fair Friday', eli)).toBe(false);
+    expect(pressesPlayer('Tell Eli the truth about his father', eli)).toBe(false);
+    expect(pressesPlayer("Keep Eli's birthday party a secret", eli)).toBe(false);
+    expect(pressesPlayer('Get her to talk to the bank before Friday', eli)).toBe(false);
+    expect(pressesPlayer('Finish the episode edit', eli)).toBe(false);
   });
 });

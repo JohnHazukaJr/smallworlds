@@ -28,7 +28,7 @@ export function sameAsk(a: string, b: string): boolean {
 
 /** Whether a question is mostly the player's own words handed back ("Hollin, are we?"). */
 export function echoesPlayer(ask: string, playerLine: string): boolean {
-  const q = contentWords(ask);
+  const q = topic(ask);
   if (q.length === 0 || !playerLine.trim()) return false;
   const said = new Set(contentWords(playerLine));
   return q.filter((w) => said.has(w)).length / q.length >= 0.6;
@@ -69,14 +69,17 @@ const QUOTE = /(["“])([^"”“]*)(["”])/g;
 
 /**
  * The line with its looping questions taken out: any question this person already asked
- * and the player has had their say on, and, when their last line also ended on a question,
+ * and the player has had their say on, any question that only hands the player's words
+ * back ("Three videos and a prayer?"), and, when their last line also ended on a question,
  * a closing question after something they actually said. What else they say and do stays.
  * A line that is only a fresh question is left alone.
  */
-export function trimAsking(line: string, opts: { settled: string[]; askedLastTime: boolean }): string {
+export function trimAsking(line: string, opts: { settled: string[]; askedLastTime: boolean; playerSaid?: string }): string {
   const segments = [...line.matchAll(QUOTE)];
   if (segments.length === 0) return line;
-  const kept = segments.map((m) => sentencesOf(m[2]).filter((s: string) => !(isAsk(s) && opts.settled.some((a) => sameAsk(a, s)))));
+  const looping = (s: string) =>
+    isAsk(s) && (opts.settled.some((a) => sameAsk(a, s)) || (!!opts.playerSaid && echoesPlayer(s, opts.playerSaid)));
+  const kept = segments.map((m) => sentencesOf(m[2]).filter((s: string) => !looping(s)));
   if (opts.askedLastTime && kept.flat().some((s) => !isAsk(s))) {
     for (let i = kept.length - 1; i >= 0; i--) {
       while (kept[i].length > 0 && isAsk(kept[i][kept[i].length - 1])) kept[i].pop();
@@ -93,4 +96,21 @@ export function trimAsking(line: string, opts: { settled: string[]; askedLastTim
     .trim();
   // Nothing left to say or do: keep the line as written rather than leave them mute.
   return out.replace(/\*/g, '').trim() ? out : line;
+}
+
+/**
+ * Whether a goal is only an answer to get out of the player ("Get Eli to admit how he moved
+ * so fast", "Find out what Eli is hiding"). Those are not a person's own aims: once the player
+ * has had their say, keeping one alive makes the person circle the same thing every turn.
+ */
+export function pressesPlayer(goal: string, playerNames: string[]): boolean {
+  const names = [...new Set(playerNames.map((n) => n.trim()).filter((n) => n.length >= 2))]
+    .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const who = `(?:${[...names, 'the player'].join('|')})`;
+  const press = new RegExp(
+    `\\b(?:get|make|push|press|convince|pressure|force|coax|nudge)\\s+${who}(?:'s)?\\s+(?:to\\s+)?` +
+    `(?:admit|confess|explain|tell|talk|say|open up|come clean|own up|spill|answer|fess)`, 'i');
+  const learn = new RegExp(`\\b(?:find out|figure out|work out|uncover|get to the bottom of)\\b.*\\b${who}\\b`, 'i');
+  const hiding = new RegExp(`\\b${who}\\b.*\\b(?:hiding|hides|lied|lying)\\b|\\b(?:hiding|hides|lied|lying)\\b.*\\b${who}\\b`, 'i');
+  return press.test(goal) || learn.test(goal) || hiding.test(goal);
 }
