@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanPersonLine, creditPersonLines, personLinesCue, personTurnPrompt } from './personTurn';
+import { asHeardBy, cleanPersonLine, creditPersonLines, personLinesCue, personTurnPrompt } from './personTurn';
 import { sceneTurnCue } from './prompts';
 import { firstHeardAt } from './engine';
 import type { Turn } from '../types';
@@ -22,7 +22,8 @@ describe('personTurnPrompt', () => {
     const { system, user } = personTurnPrompt(input);
     expect(system).toContain('You are Tam Rook');
     expect(system).toContain('he lost the mail sack');
-    expect(system).toContain('take it and get on with things');
+    expect(system).toContain('respond the way a person would');
+    expect(system).toContain('answered, not said back');
     expect(system).toContain('taken at face value');
     expect(system).not.toContain('ordinary day');
     expect(user).toContain('Rowan: "Fancy a drink at the Gull?"');
@@ -38,8 +39,19 @@ describe('personTurnPrompt', () => {
     expect(`${system}\n${user}`).not.toContain('Rowan');
   });
 
-  it('asks only when they want to know, and never asks again', () => {
-    expect(personTurnPrompt(input).system).toContain('never ask again what they already answered');
+  it('asks once: a dodge or a lie settles it too', () => {
+    const { system } = personTurnPrompt(input);
+    expect(system).toContain('You ask something once');
+    expect(system).toContain('a lie settles it');
+  });
+
+  it('a stranger is not told to find out about the player', () => {
+    expect(personTurnPrompt({ ...input, stranger: true }).system).not.toContain('anything about them');
+  });
+
+  it('marks the person\'s own lines as theirs', () => {
+    expect(asHeardBy(['Rowan: "Hi."', 'The door opens.\n\nTam Rook: "Longer than most."'], 'Tam Rook'))
+      .toEqual(['Rowan: "Hi."', 'The door opens.\n\nYou (Tam Rook): "Longer than most."']);
   });
 
   it('tells the person what they mean to do, in place of the broad plan', () => {

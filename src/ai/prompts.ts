@@ -29,7 +29,7 @@ export const ANTI_SLOP_PROSE =
 export const HUMAN_DIALOGUE =
   `## The people here\n` +
   `- Each person is who their card says (their traits, voice, wants, history, how they feel about the player) and behaves as that person would on an ordinary day: polite, chatty, busy, helpful, distracted, or short with people, as fits them. Friends are easy with each other. What the player says and does is true and taken at face value unless the story has shown otherwise. A secret is something they steer around, not a reason to treat everyone as a suspect.\n` +
-  `- When the player speaks or acts, the person it was aimed at answers it, the way they would. The player knows what they said, so it is answered, not said back. What has been answered or let go stays settled.\n` +
+  `- When the player speaks or acts, the person it was aimed at answers it, the way they would. The player knows what they said, so it is answered, not said back. A question gets asked once: an answer, a dodge, a refusal, a change of subject, or a lie settles it.\n` +
   `- They talk like themselves: their age, work, and mood, contractions, mostly short lines. No speeches, maxims, or quotable one-liners.\n` +
   `- They have their own lives. They bring up their news, make plans, suggest things, get up and do things, and come and go.\n` +
   `- On Continue or Let time pass there is no new line, so the scene carries on from the last beat. After an author's direction, it happens, and people react to what happened.\n` +

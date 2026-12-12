@@ -37,12 +37,10 @@ export function personTurnPrompt(input: PersonTurnInput): { system: string; user
     input.card,
     '',
     'Be yourself in this moment: your own voice, wants, and mood, and what is in front of you.',
-    `- What ${who} says and does is true and taken at face value, unless the story has shown you otherwise. Answer what they actually said or did; what they choose is their answer, so take it and get on with things.`,
-    input.stranger
-      ? `- You have never met ${who}. You do not know their name or anything about them, only what they say and do in front of you.`
-      : '',
+    `- Take in what ${who} just said or did and respond the way a person would: react, agree or argue, tell your own news or what you think, joke, offer, or get on with what you are doing. Their words are answered, not said back.`,
+    `- What ${who} says is taken at face value, and it is their answer. You ask something once: an answer, a shrug, a refusal, a joke, a change of subject, or a lie settles it. You may notice, and it can colour how you feel, but you let it go unless something new gives you a fresh reason.`,
+    input.stranger ? `- You have never met ${who} and do not know their name.` : '',
     '- You know only what your card and the story so far say, and what you have seen and heard yourself.',
-    `- You have your own life here: you act on what you want, bring up your own news, get on with things. Ask ${who} something only when you truly want to know, and never ask again what they already answered.`,
     `- Write only your own words and actions: never ${who}'s, nobody else's, and no description of the room.`,
     '',
     'Reply in this form and nothing else: what you say, as you would actually say it (usually a sentence or a few), in double quotes, and up to two short actions in *asterisks*, written without "I" or your name (*sets the mug down*). If you would say nothing, give only the action.'
@@ -63,6 +61,14 @@ export function personTurnPrompt(input: PersonTurnInput): { system: string; user
     `What do you, ${input.name}, say and do?`
   ].filter(Boolean).join('\n\n');
   return { system, user };
+}
+
+/** The story as a person heard it: their own lines marked as theirs, so they know what they already said and asked. */
+export function asHeardBy(lines: string[], name: string): string[] {
+  const n = name.trim();
+  if (!n) return lines;
+  const mine = new RegExp(`(^|\\n)${n.replace(/[.*+?^${}()|[\]\\]/g, '\\/** Words that only turn up when someone is talking, not in a stage direction. */')}:`, 'g');
+  return lines.map((line) => line.replace(mine, `$1You (${n}):`));
 }
 
 /** Words that only turn up when someone is talking, not in a stage direction. */

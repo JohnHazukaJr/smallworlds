@@ -73,7 +73,7 @@ import {
   turnsSinceSpoke,
   type SpeakerCandidate
 } from './roomDynamics';
-import { cleanPersonLine, creditPersonLines, personLinesCue, personTurnPrompt } from './personTurn';
+import { asHeardBy, cleanPersonLine, creditPersonLines, personLinesCue, personTurnPrompt } from './personTurn';
 import { newPlaceNamedIn, parseTurnPlan, storyLines, TURN_PLAN_TOOL, turnPlanCue, turnPlanPrompt, type TurnPlan } from './turnPlan';
 import { addAltPatch, switchAltPatch } from '../turnAlts';
 import { cleanSuggestions, dueEventsLine, pickWorldMover, worldMoveCue } from '../worldMove';
@@ -2139,10 +2139,10 @@ async function peopleTakeTurns(args: {
   args.progress(`${args.people.map((p) => p.name).join(' and ')} ${args.people.length > 1 ? 'are' : 'is'} answering…`);
   const lines = await Promise.all(args.people.map(async (voice) => {
     const stranger = !hasMetPlayer(ctx, voice);
-    const story = recentStory(ctx, args.move, 10, {
+    const story = asHeardBy(recentStory(ctx, args.move, 10, {
       by: voice,
       ...(stranger ? { playerLabel: 'The person in front of you' } : {})
-    });
+    }), voice.name);
     const chapter = ctx.turns.filter((t) => t.episodeId === ctx.episode.id);
     const brief = storyBrief(ctx, [args.move, args.place].join(' '), {
       who: 'person',

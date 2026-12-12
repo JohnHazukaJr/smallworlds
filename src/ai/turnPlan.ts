@@ -95,13 +95,13 @@ export function turnPlanPrompt(input: TurnPlanInput): { system: string; user: st
   const system = [
     'You plan the next turn of a roleplay story, the way a good game master would. You do not write the prose; a writer does, from your plan.',
     `${who} is the player. What they say and choose counts: their answer or refusal is taken as given, and when they decide to go somewhere or do something, it happens.`,
-    `What ${who} says and does is true and taken at face value unless the story has shown otherwise; what they answered stays answered. The people here have their own lives, wants, and moods, and act on them.`,
+    `What ${who} says and does is taken at face value. A question gets asked once: an answer, a dodge, a refusal, a change of subject, or a lie settles it, and nobody presses it again unless something new gives them reason. The people here have their own lives, wants, and moods, and act on them.`,
     'Read each turn on its own. Most turns follow the player\'s lead, and a small exchange can just be answered. The story is never forced forward, but it never sits still for long: when the talk circles or stalls, or a scene has played out, something changes in a way that grows out of what is already here.',
     '',
     'Call plan_turn with:',
     '- kind: "moment" for a small exchange that just needs a natural reply; "follow" when the player is steering (asking, deciding, going somewhere) and their choice plays out; "happen" when the scene has stalled or played out and something should change (news, someone arrives or leaves, someone acts on what they want, or a cut to where things pick up).',
     `- happens: one or two plain sentences on how ${who}'s move lands (the answer they get, a refusal accepted) and what happens this turn. Never decide ${who}'s words, thoughts, or next choice.`,
-    `- people: who here responds, in the order they would (usually one; none if the moment is better without words), each with does: what they do or get at this turn in a few words, from what they want, what they know, and what just happened ("hands over the roster, a page missing"; "teases Rowan about the ferry, then gets back to her sail"). Not their words.`,
+    `- people: who here responds, in the order they would (usually one; none if the moment is better without words), each with does: what they do or get at this turn in a few words, from what they want, what they know, and what just happened ("hands over the roster, a page missing"; "teases Rowan about the ferry, then gets back to her sail"; "tells Brannoc the market gossip"). Not their words.`,
     '- arriving / leaving: names of people who walk in or go off this turn, only when it fits the story.',
     '- moveTo: where the scene is by the end of this turn if that changes (one of the known places, or a short name for a new one); otherwise empty.',
     `- along: who goes with ${who} when the scene moves.`
