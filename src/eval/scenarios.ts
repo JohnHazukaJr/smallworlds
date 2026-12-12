@@ -7,6 +7,7 @@
  */
 
 import type { CharacterImportance, TurnLength } from '../types';
+import { HARLOW_SCENARIOS } from './harlowCreek';
 
 export interface EvalPerson {
   /** Stable key used by scenarios and graders. */
@@ -111,9 +112,36 @@ export interface EvalScenario {
    * memories, bond) and what it adds as threads and facts. Shows drift that builds over a session.
    */
   trace?: boolean;
+  /** The world and cast this scene plays in. Omitted means Saltmere. */
+  set?: EvalWorldSet;
 }
 
-export const EVAL_WORLD = {
+/** A place in an eval world. */
+export interface EvalPlace {
+  name: string;
+  summary: string;
+  atmosphere: string;
+}
+
+/** A seeded eval world: its sheet as the app stores it, the opening place, and the player. */
+export interface EvalWorld {
+  title: string;
+  line: string;
+  /** The world bible exactly as stored: author's notes at the top, then sections. */
+  bible: string;
+  premise: string;
+  place: EvalPlace;
+  player: { name: string; summary: string; pronouns?: string };
+  otherPlaces: EvalPlace[];
+}
+
+/** A world and the people in it. Scenes in one set share the same people. */
+export interface EvalWorldSet {
+  world: EvalWorld;
+  cast: EvalPerson[];
+}
+
+export const EVAL_WORLD: EvalWorld = {
   title: 'Saltmere',
   line: 'A fog harbour where every debt is written down.',
   bible: [
@@ -829,6 +857,16 @@ SCENARIOS.push(
   }
 );
 
-export function personByKey(key: string): EvalPerson | undefined {
-  return CAST.find((p) => p.key === key);
+export const SALTMERE: EvalWorldSet = { world: EVAL_WORLD, cast: CAST };
+
+/** The world and cast a scene plays in. */
+export function setOf(scenario: Pick<EvalScenario, 'set'>): EvalWorldSet {
+  return scenario.set ?? SALTMERE;
 }
+
+export function personByKey(key: string, set: EvalWorldSet = SALTMERE): EvalPerson | undefined {
+  return set.cast.find((p) => p.key === key);
+}
+
+// A modern small-town world: ordinary days, a secret, a summer love (see harlowCreek.ts).
+SCENARIOS.push(...HARLOW_SCENARIOS);

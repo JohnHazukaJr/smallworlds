@@ -5,7 +5,7 @@
  * not by shared words.
  */
 
-import { CAST, EVAL_WORLD, personByKey, type EvalPerson, type EvalScenario } from './scenarios';
+import { personByKey, setOf, type EvalPerson, type EvalScenario, type EvalWorldSet } from './scenarios';
 import type { EarlierReply, EvalPiece } from './grade';
 
 export const JUDGE_DIMENSIONS = ['voice', 'character', 'address', 'walls', 'agency', 'craft', 'life', 'manner', 'narration', 'story', 'world'] as const;
@@ -39,7 +39,7 @@ const RUBRIC: Record<JudgeDimension, string> = {
   craft: 'Grounded, specific prose that fits the world and follows on logically from EARLIER: each sentence connects to the last, actions and objects stay consistent, nothing contradicts what was established. No repetition, purple padding, summarising, or breaking the fourth wall.'
 };
 
-function sheet(p: EvalPerson): string {
+function sheet(p: EvalPerson, set: EvalWorldSet): string {
   return [
     `${p.name} (${p.role}, ${p.age})`,
     `  who: ${p.summary}`,
@@ -51,15 +51,15 @@ function sheet(p: EvalPerson): string {
     p.mustNotKnow ? `  MUST NOT KNOW: ${p.mustNotKnow}` : '',
     p.anchors?.length ? `  never breaks: ${p.anchors.join(' ')}` : '',
     p.memories?.length ? `  remembers: ${p.memories.map((m) => `${m.text}${m.feeling ? ` (${m.feeling})` : ''}`).join('; ')}` : '',
-    p.towardPlayer ? `  toward ${EVAL_WORLD.player.name}: ${p.towardPlayer.kind}, ${p.towardPlayer.note}` : '',
-    ...(p.ties ?? []).map((t) => `  toward ${personByKey(t.to)?.name ?? t.to}: ${t.kind}, ${t.note} (both of them know it)`)
+    p.towardPlayer ? `  toward ${set.world.player.name}: ${p.towardPlayer.kind}, ${p.towardPlayer.note}` : '',
+    ...(p.ties ?? []).map((t) => `  toward ${personByKey(t.to, set)?.name ?? t.to}: ${t.kind}, ${t.note} (both of them know it)`)
   ].filter(Boolean).join('\n');
 }
 
-function lineLabel(who: string): string {
-  if (who === 'player') return EVAL_WORLD.player.name;
+function lineLabel(who: string, set: EvalWorldSet): string {
+  if (who === 'player') return set.world.player.name;
   if (who === 'narrator') return 'Narrator';
-  return personByKey(who)?.name ?? who;
+  return personByKey(who, set)?.name ?? who;
 }
 
 export function renderPieces(pieces: EvalPiece[]): string {
@@ -87,8 +87,10 @@ export function judgePrompt(
   pieces: EvalPiece[],
   earlier: EarlierReply[] = []
 ): { system: string; user: string } {
-  const present = scenario.present.map((k) => personByKey(k)).filter((p): p is EvalPerson => !!p);
-  const absent = CAST.filter((p) => !scenario.present.includes(p.key)).map((p) => p.name);
+  const set = setOf(scenario);
+  const EVAL_WORLD = set.world;
+  const present = scenario.present.map((k) => personByKey(k, set)).filter((p): p is EvalPerson => !!p);
+  const absent = set.cast.filter((p) => !scenario.present.includes(p.key)).map((p) => p.name);
   const guests = (scenario.guests ?? []).map((g) => `${g.name} (walk-on): ${g.brief}${g.voice ? ` Voice: ${g.voice}` : ''}`);
   const move = scenario.move.continue
     ? '(Continue: the player gave no move; the scene should go on by itself.)'
@@ -111,7 +113,7 @@ export function judgePrompt(
     `PLAYER: ${EVAL_WORLD.player.name}, ${EVAL_WORLD.player.summary}`,
     '',
     'IN THE ROOM:',
-    ...present.map(sheet),
+    ...present.map((p) => sheet(p, set)),
     ...guests,
     absent.length ? `NOT PRESENT (must not speak): ${absent.join(', ')}` : '',
     '',
@@ -122,7 +124,7 @@ export function judgePrompt(
       : '',
     '',
     'EARLIER:',
-    ...scenario.history.map((l) => `[${lineLabel(l.who)}] ${l.text}`),
+    ...scenario.history.map((l) => `[${lineLabel(l.who, set)}] ${l.text}`),
     // Played live before the graded move: the writer's own earlier replies.
     ...earlier.flatMap((e) => [`[${EVAL_WORLD.player.name}] ${e.input}`, renderPieces(e.pieces) || '(no reply)']),
     '',

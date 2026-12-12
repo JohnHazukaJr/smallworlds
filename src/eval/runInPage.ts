@@ -16,10 +16,10 @@ import { composeOutgoingLine } from '../ai/composeLine';
 import { beatsToProse, scenePiecesOf, validBeats } from '../ai/beatProtocol';
 import type { SceneSpeaker } from '../ai/sceneReply';
 import type { ComposeMode, EpisodeGuest, ProviderConfig, ProviderKind, Turn, TurnBeat } from '../types';
-import { CAST, EVAL_WORLD, SCENARIOS, type EvalMove, type EvalScenario } from './scenarios';
+import { SCENARIOS, setOf, type EvalMove, type EvalPerson, type EvalScenario } from './scenarios';
 import {
-  doubtsIn, endsPressingPlayer, gradeReply, replyMeasures, suspicionIn,
-  type EarlierReply, type EvalCheck, type EvalPiece, type ReplyMeasures
+  doubtsIn, endsPressingPlayer, gradeReply, replyMeasures, sceneAsks, suspicionIn,
+  type EarlierReply, type EvalCheck, type EvalPiece, type ReplyMeasures, type SceneAsks
 } from './grade';
 import { JUDGE_DIMENSIONS, judgePrompt, parseVerdict, type JudgeVerdict } from './judge';
 import { bondScore } from '../bonds';
@@ -77,6 +77,8 @@ export interface EvalRunResult {
   usage?: Record<string, TokenUsage & { calls: number }>;
   /** Share of this scene's replies in which an NPC doubts or questions the player's word. */
   doubted?: number;
+  /** Asking over every reply in the scene: how often, how often again, how often the player's words back. */
+  asks?: SceneAsks;
   /** Traced scenes: what was filed after each warm-up turn. */
   trace?: TraceStep[];
   /** Traced scenes: filed lines, over the whole run, that read as suspicion. */
@@ -90,10 +92,11 @@ export function dimensions(): string[] {
 
 /** World, place, and cast text: phrases from here are topic, not repetition. */
 function sceneBackground(scenario: EvalScenario): string {
-  const people = CAST.filter((p) => scenario.present.includes(p.key))
+  const { world, cast } = setOf(scenario);
+  const people = cast.filter((p) => scenario.present.includes(p.key))
     .map((p) => [p.name, p.role, p.summary, p.speechStyle, ...p.exampleLines, p.traits, p.desires].join(' '));
   return [
-    EVAL_WORLD.bible, EVAL_WORLD.place.summary, EVAL_WORLD.place.atmosphere, EVAL_WORLD.premise,
+    world.bible, world.place.summary, world.place.atmosphere, world.premise,
     ...scenario.history.map((l) => l.text), ...people
   ].join('\n');
 }
@@ -124,8 +127,8 @@ interface Seeded {
 }
 
 /** File each cast member's links to others, one-way on the holder, after everyone has an id. */
-async function seedTies(idOf: Map<string, string>): Promise<void> {
-  for (const p of CAST) {
+async function seedTies(idOf: Map<string, string>, cast: EvalPerson[]): Promise<void> {
+  for (const p of cast) {
     const from = idOf.get(p.key);
     if (!from || !p.ties?.length) continue;
     const row = await db.characters.get(from);
@@ -139,6 +142,7 @@ async function seedTies(idOf: Map<string, string>): Promise<void> {
 }
 
 async function seedScene(scenario: EvalScenario): Promise<Seeded> {
+  const { world: EVAL_WORLD, cast: CAST } = setOf(scenario);
   const world = await createWorld({
     title: EVAL_WORLD.title,
     line: EVAL_WORLD.line,
@@ -151,7 +155,10 @@ async function seedScene(scenario: EvalScenario): Promise<Seeded> {
   const episode = await db.episodes.where('worldId').equals(world.id).first();
   const player = await db.characters.where('worldId').equals(world.id).first();
   if (!episode || !player) throw new Error('createWorld did not make an episode and player');
-  await db.characters.update(player.id, { name: EVAL_WORLD.player.name, summary: EVAL_WORLD.player.summary });
+  await db.characters.update(player.id, {
+    name: EVAL_WORLD.player.name, summary: EVAL_WORLD.player.summary,
+    ...(EVAL_WORLD.player.pronouns ? { pronouns: EVAL_WORLD.player.pronouns } : {})
+  });
 
   const keyOf = new Map<string, string>([[player.id, 'player']]);
   const idOf = new Map<string, string>([['player', player.id]]);
@@ -166,7 +173,7 @@ async function seedScene(scenario: EvalScenario): Promise<Seeded> {
       secrets: p.secrets ?? '', mustNotKnow: p.mustNotKnow ?? '', anchors: p.anchors ?? [],
       state: {
         goal: p.goal ?? '', emotion: p.emotion ?? '', condition: '',
-        location: here ? EVAL_WORLD.place.name : 'elsewhere in Saltmere'
+        location: here ? EVAL_WORLD.place.name : `elsewhere in ${EVAL_WORLD.title}`
       },
       relationships: p.towardPlayer ? [{ targetId: player.id, ...p.towardPlayer }] : [],
       memories: (p.memories ?? []).map((m, i) => ({
@@ -177,7 +184,7 @@ async function seedScene(scenario: EvalScenario): Promise<Seeded> {
     keyOf.set(c.id, p.key);
     idOf.set(p.key, c.id);
   }
-  await seedTies(idOf);
+  await seedTies(idOf, CAST);
 
   const guests: EpisodeGuest[] = (scenario.guests ?? []).map((g) => {
     const id = uid();
@@ -270,8 +277,9 @@ async function seedScene(scenario: EvalScenario): Promise<Seeded> {
 
 function nameFor(key: string | undefined, scenario: EvalScenario): string | undefined {
   if (!key) return undefined;
-  if (key === 'player') return EVAL_WORLD.player.name;
-  return CAST.find((p) => p.key === key)?.name ?? scenario.guests?.find((g) => g.key === key)?.name;
+  const { world, cast } = setOf(scenario);
+  if (key === 'player') return world.player.name;
+  return cast.find((p) => p.key === key)?.name ?? scenario.guests?.find((g) => g.key === key)?.name;
 }
 
 function piecesOf(turns: Turn[], seeded: Seeded, scenario: EvalScenario): EvalPiece[] {
@@ -366,7 +374,7 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
     const snapshot = async (input: string): Promise<TraceStep> => {
       const people: TracePerson[] = [];
       const suspicious: string[] = [];
-      const playerName = EVAL_WORLD.player.name;
+      const playerName = setOf(scenario).world.player.name;
       for (const key of scenario.present) {
         const c = await db.characters.get(seeded.idOf.get(key) ?? '');
         if (!c) continue;
@@ -409,7 +417,7 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
     const pieces = await play(scenario.move);
     const ms = Math.round(performance.now() - graded);
     const checks = gradeReply(scenario, pieces, {
-      playerName: EVAL_WORLD.player.name,
+      playerName: setOf(scenario).world.player.name,
       rolled,
       ...(earlier.length ? { earlier, background: sceneBackground(scenario) } : {})
     });
@@ -427,6 +435,7 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
       measures: replyMeasures(pieces),
       pressed: [...earlier.map((e) => e.pieces), pieces].filter(endsPressingPlayer).length / (earlier.length + 1),
       doubted: [...earlier.map((e) => e.pieces), pieces].filter((p) => doubtsIn(p).length > 0).length / (earlier.length + 1),
+      asks: sceneAsks([...earlier, { input: scenario.move.input, pieces }], scenario.history),
       ...(scenario.trace ? { trace, drift: trace.reduce((n, s) => n + s.suspicious.length, 0) } : {}),
       ...(after ? { sceneAfter: { place: after.location, present: names } } : {}),
       ...(earlier.length ? { earlier } : {})

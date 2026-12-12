@@ -30,6 +30,11 @@ function isContent(word: string): boolean {
   return word.length > 2 && !STOP.has(word);
 }
 
+/** The words of a line that carry its topic, lower case, in order. */
+export function contentWords(text: string): string[] {
+  return words(text).map((w) => w.replace(/'s$/, '')).filter(isContent);
+}
+
 /**
  * How much of the player's line a reply says back: the longest run of the player's
  * words in a row (and whether that run holds a real word, not just "do you think"),

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { doubtsIn, endsPressingPlayer, gradeReply, narratorVoicesPlayer, replyMeasures, suspicionIn, worstStatus, type EvalPiece } from './grade';
+import { doubtsIn, endsPressingPlayer, gradeReply, narratorVoicesPlayer, replyMeasures, sceneAsks, suspicionIn, worstStatus, type EvalPiece } from './grade';
 import { judgePrompt, meanScore, parseVerdict } from './judge';
-import { CAST, SCENARIOS, type EvalScenario } from './scenarios';
+import { SCENARIOS, setOf, type EvalScenario } from './scenarios';
 
 const scene = (id: string): EvalScenario => SCENARIOS.find((s) => s.id === id)!;
 const status = (checks: ReturnType<typeof gradeReply>, id: string) => checks.find((c) => c.id === id)?.status;
@@ -96,8 +96,8 @@ describe('judge', () => {
 
 describe('scenarios', () => {
   it('only name people and guests that exist', () => {
-    const cast = new Set(CAST.map((p) => p.key));
     for (const s of SCENARIOS) {
+      const cast = new Set(setOf(s).cast.map((p) => p.key));
       const guests = new Set((s.guests ?? []).map((g) => g.key));
       const known = (k: string) => cast.has(k) || guests.has(k);
       for (const k of s.present) expect(cast.has(k), `${s.id}: present ${k}`).toBe(true);
@@ -110,6 +110,35 @@ describe('scenarios', () => {
 
   it('have unique ids', () => {
     expect(new Set(SCENARIOS.map((s) => s.id)).size).toBe(SCENARIOS.length);
+  });
+});
+
+describe('sceneAsks', () => {
+  const dev = (text: string): EvalPiece[] => [{ role: 'character', who: 'dev', name: 'Dev', text }];
+  const history = [{ who: 'dev', text: '"Dude. You were at the fence and then the barn. How did you get to the barn so fast?"' }];
+
+  it('counts a question asked again after the player had their say', () => {
+    const asks = sceneAsks([
+      { input: '"I was by the barn the whole time."', pieces: dev('*squints* "Okay, sure."') },
+      { input: '"Did you finish the episode?"', pieces: dev('"Almost. But seriously, how did you get to the barn so fast?"') }
+    ], history);
+    expect(asks.reAsks).toBe(1);
+    expect(asks.lines).toBe(2);
+    expect(asks.askRate).toBe(0.5);
+  });
+
+  it('does not count a different question, or talk, as a re-ask', () => {
+    const asks = sceneAsks([
+      { input: '"Want to hit the lake after?"', pieces: dev('"Yes. Can we stop for gas on the way?"') },
+      { input: '"Sure."', pieces: dev('"Episode twelve is going to be huge."') }
+    ], history);
+    expect(asks.reAsks).toBe(0);
+    expect(asks.askRate).toBe(0.5);
+  });
+
+  it('counts a question that only hands the player\'s words back', () => {
+    const asks = sceneAsks([{ input: '"My sister Mae works the night tide."', pieces: dev('"Mae? Night tide, huh?"') }]);
+    expect(asks.echoAsks).toBeGreaterThanOrEqual(1);
   });
 });
 

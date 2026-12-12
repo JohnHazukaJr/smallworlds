@@ -194,6 +194,8 @@ function utilityLine(failures) {
 
 const NPC_DIMS = ['voice', 'character', 'address', 'walls', 'agency', 'craft', 'life', 'manner', 'narration'];
 let DIMS = NPC_DIMS;
+const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+const pct = (x) => (Number.isFinite(x) ? Math.round(x * 100) : '–');
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN);
 const fmt = (x) => (Number.isFinite(x) ? x.toFixed(1) : '–');
 const delta = (now, then) => {
@@ -227,6 +229,9 @@ function summarize(results) {
       pressed: mean(rs.map((r) => r.pressed).filter(Number.isFinite)),
       doubted: mean(rs.map((r) => r.doubted).filter(Number.isFinite)),
       drift: mean(rs.map((r) => r.drift).filter(Number.isFinite)),
+      askRate: mean(rs.map((r) => r.asks?.askRate).filter(Number.isFinite)),
+      reAsks: mean(rs.map((r) => r.asks?.reAsks).filter(Number.isFinite)),
+      echoAsks: mean(rs.map((r) => r.asks?.echoAsks).filter(Number.isFinite)),
       ms: mean(rs.filter((r) => r.ms).map((r) => r.ms))
     });
   }
@@ -247,13 +252,14 @@ function report(meta, results, baseline) {
     baseline ? `Compared with ${baseline.meta.date} (commit \`${baseline.meta.commit}\`, prose \`${baseline.meta.proseModel}\`).` : '',
     '',
     `Replies that end by putting the player on the spot: **${Math.round(mean(rows.map((r) => r.pressed).filter(Number.isFinite)) * 100)}%** · replies where someone doubts the player: **${Math.round(mean(rows.map((r) => r.doubted).filter(Number.isFinite)) * 100)}%** (scene averages)`,
+    `NPC lines that ask something: **${pct(mean(rows.map((r) => r.askRate).filter(Number.isFinite)))}%** · questions asked again after the player had their say: **${sum(rows.map((r) => r.reAsks).filter(Number.isFinite)).toFixed(1)}** · questions that say the player's words back: **${sum(rows.map((r) => r.echoAsks).filter(Number.isFinite)).toFixed(1)}** (every reply in every scene)`,
     '',
     `**Judge mean ${fmt(overall)}/5${delta(overall, baseOverall)}** · rule checks: ${allChecks.filter((c) => c.status === 'fail').length} failed, ${allChecks.filter((c) => c.status === 'warn').length} warned, ${allChecks.filter((c) => c.status === 'pass').length} passed · ${results.filter((r) => r.error).length} errored`,
     utilityLine(meta.utilityFailures),
     usageLine(results),
     '',
-    `| Scene | Fail | Warn | ${DIMS.join(' | ')} | Mean | Narr% | Asks | Press% | Doubt% | Drift |`,
-    `|---|---|---|${DIMS.map(() => '---').join('|')}|---|---|---|---|---|---|`,
+    `| Scene | Fail | Warn | ${DIMS.join(' | ')} | Mean | Narr% | Asks | Ask% | ReAsk | EchoAsk | Press% | Doubt% | Drift |`,
+    `|---|---|---|${DIMS.map(() => '---').join('|')}|---|---|---|---|---|---|---|---|---|`,
     ...rows.map((r) => {
       const b = base.get(r.id);
       const cells = DIMS.map((d) => `${fmt(r.dims[d])}${b ? delta(r.dims[d], b.dims[d]) : ''}`);
@@ -262,8 +268,11 @@ function report(meta, results, baseline) {
       const asks = Number.isFinite(r.asks) ? `${r.asks.toFixed(1)}${b && Number.isFinite(b.asks) ? ` (${b.asks.toFixed(1)})` : ''}` : '–';
       const pressed = Number.isFinite(r.pressed) ? `${Math.round(r.pressed * 100)}${b && Number.isFinite(b.pressed) ? ` (${Math.round(b.pressed * 100)})` : ''}` : '–';
       const doubted = Number.isFinite(r.doubted) ? `${Math.round(r.doubted * 100)}${b && Number.isFinite(b.doubted) ? ` (${Math.round(b.doubted * 100)})` : ''}` : '–';
+      const askRate = Number.isFinite(r.askRate) ? `${pct(r.askRate)}${b && Number.isFinite(b.askRate) ? ` (${pct(b.askRate)})` : ''}` : '–';
+      const reAsks = Number.isFinite(r.reAsks) ? `${r.reAsks.toFixed(1)}${b && Number.isFinite(b.reAsks) ? ` (${b.reAsks.toFixed(1)})` : ''}` : '–';
+      const echoAsks = Number.isFinite(r.echoAsks) ? `${r.echoAsks.toFixed(1)}${b && Number.isFinite(b.echoAsks) ? ` (${b.echoAsks.toFixed(1)})` : ''}` : '–';
       const drift = Number.isFinite(r.drift) ? `${r.drift.toFixed(1)}${b && Number.isFinite(b.drift) ? ` (${b.drift.toFixed(1)})` : ''}` : '–';
-      return `| ${r.id}${err} | ${r.fails} | ${r.warns} | ${cells.join(' | ')} | **${fmt(r.overall)}**${b ? delta(r.overall, b.overall) : ''} | ${narr} | ${asks} | ${pressed} | ${doubted} | ${drift} |`;
+      return `| ${r.id}${err} | ${r.fails} | ${r.warns} | ${cells.join(' | ')} | **${fmt(r.overall)}**${b ? delta(r.overall, b.overall) : ''} | ${narr} | ${asks} | ${askRate} | ${reAsks} | ${echoAsks} | ${pressed} | ${doubted} | ${drift} |`;
     }),
     ''
   ];

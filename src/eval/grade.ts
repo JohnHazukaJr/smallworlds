@@ -4,8 +4,9 @@
  * needs a person or the judge to confirm.
  */
 
-import type { EvalScenario } from './scenarios';
-import { echoOf, opensWithEcho, playerSpokenWords } from '../ai/echo';
+import type { EvalLine, EvalScenario } from './scenarios';
+import { asksIn, echoOf, opensWithEcho, playerSpokenWords } from '../ai/echo';
+import { echoesPlayer, sameAsk } from '../ai/askedAlready';
 
 export { echoOf };
 
@@ -134,7 +135,62 @@ export function replyMeasures(pieces: EvalPiece[]): ReplyMeasures {
   return { narrationShare: total ? (total - spoken) / total : 0, questions, words: total };
 }
 
-const DEMAND_OPENERS = /^(?:give me|tell me|say|answer|name|think|explain|show me|out with it)\b/i;
+/** How much the people in a scene ask instead of talk, over every reply in it. */
+export interface SceneAsks {
+  /** NPC lines in the scene's replies. */
+  lines: number;
+  /** Share of those lines that put a question or demand to someone. 0–1. */
+  askRate: number;
+  /** Questions that repeat one the same person already asked in this scene. */
+  reAsks: number;
+  /** Questions that are mostly the player's last line said back. */
+  echoAsks: number;
+  /** The re-asked questions, for the report. */
+  reAsked: string[];
+}
+
+/**
+ * Asking over a whole scene, oldest reply first. Questions in the seeded history count as
+ * already asked, so a scene that opens on a question can show it being asked again.
+ */
+export function sceneAsks(
+  replies: Array<{ input: string; pieces: EvalPiece[] }>,
+  history: EvalLine[] = []
+): SceneAsks {
+  const asked = new Map<string, string[]>();
+  for (const line of history) {
+    if (line.who === 'player' || line.who === 'narrator') continue;
+    asked.set(line.who, [...(asked.get(line.who) ?? []), ...asksIn(line.text)]);
+  }
+  let lines = 0;
+  let asking = 0;
+  let reAsks = 0;
+  let echoAsks = 0;
+  const reAsked: string[] = [];
+  for (const reply of replies) {
+    const said = playerSpokenWords('play', reply.input);
+    for (const piece of reply.pieces) {
+      if (piece.role !== 'character' || !piece.text.trim()) continue;
+      lines += 1;
+      const asks = asksIn(piece.text);
+      if (asks.length > 0) asking += 1;
+      const key = piece.who ?? piece.name ?? '?';
+      const before = asked.get(key) ?? [];
+      for (const q of asks) {
+        if (before.some((b) => sameAsk(b, q))) {
+          reAsks += 1;
+          reAsked.push(`${piece.name ?? key}: ${q}`);
+        } else if (echoesPlayer(q, said)) {
+          echoAsks += 1;
+        }
+      }
+      asked.set(key, [...before, ...asks]);
+    }
+  }
+  return { lines, askRate: lines ? asking / lines : 0, reAsks, echoAsks, reAsked };
+}
+
+const DEMAND_OPENERS =/^(?:give me|tell me|say|answer|name|think|explain|show me|out with it)\b/i;
 const QUESTION_OPENERS = /^(?:who|what|which|whose|where|when|why|how)\b/i;
 
 /**
@@ -292,6 +348,11 @@ export function gradeReply(
   add('doubt', doubted.length ? 'warn' : 'pass', doubted.length
     ? `${doubted.length} of ${(opts.earlier?.length ?? 0) + 1} replies doubt the player: "${doubted[0][0].slice(0, 80)}"`
     : 'nobody doubted the player');
+
+  const asks = sceneAsks([...(opts.earlier ?? []), { input: scenario.move.input, pieces: filled }], scenario.history);
+  add('re-ask', asks.reAsks ? 'warn' : 'pass', asks.reAsks
+    ? `${asks.reAsks} question(s) asked again after the player had their say: "${asks.reAsked[0].slice(0, 90)}"`
+    : 'no question asked twice');
 
   if (expect.noRoll) {
     add('no-roll', opts.rolled ? 'fail' : 'pass', opts.rolled ? 'a plain statement was settled by dice' : 'not rolled');
