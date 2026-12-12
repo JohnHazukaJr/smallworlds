@@ -193,7 +193,7 @@ function utilityLine(failures) {
   return `**Utility parse failures:** ${entries.map(([k, n]) => `${k} ×${n}`).join(', ')} — story memory is not updating on this utility model`;
 }
 
-const NPC_DIMS = ['voice', 'character', 'address', 'walls', 'agency', 'craft', 'life', 'manner', 'narration'];
+const NPC_DIMS = ['voice', 'character', 'address', 'walls', 'agency', 'craft', 'life', 'arc', 'manner', 'narration'];
 let DIMS = NPC_DIMS;
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
 const pct = (x) => (Number.isFinite(x) ? Math.round(x * 100) : '–');

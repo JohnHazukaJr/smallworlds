@@ -88,7 +88,7 @@ describe('judge', () => {
 
   it('parses and clamps scores, zeroing what is missing', () => {
     const v = parseVerdict({ scores: { voice: 7, character: '4', address: 0.4, walls: 'x' }, notes: { voice: 'ok' }, worst: '' });
-    expect(v.scores).toEqual({ voice: 5, character: 4, address: 1, walls: 0, agency: 0, craft: 0, life: 0, manner: 0, narration: 0, story: 0, world: 0 });
+    expect(v.scores).toEqual({ voice: 5, character: 4, address: 1, walls: 0, agency: 0, craft: 0, life: 0, arc: 0, manner: 0, narration: 0, story: 0, world: 0 });
     expect(v.worst).toBe('none');
     expect(meanScore(v)).toBeCloseTo(10 / 3);
   });

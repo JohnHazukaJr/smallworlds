@@ -8,7 +8,7 @@
 import { personByKey, setOf, type EvalPerson, type EvalScenario, type EvalWorldSet } from './scenarios';
 import type { EarlierReply, EvalPiece } from './grade';
 
-export const JUDGE_DIMENSIONS = ['voice', 'character', 'address', 'walls', 'agency', 'craft', 'life', 'manner', 'narration', 'story', 'world'] as const;
+export const JUDGE_DIMENSIONS = ['voice', 'character', 'address', 'walls', 'agency', 'craft', 'life', 'arc', 'manner', 'narration', 'story', 'world'] as const;
 export type JudgeDimension = (typeof JUDGE_DIMENSIONS)[number];
 
 export interface JudgeVerdict {
@@ -28,6 +28,11 @@ const RUBRIC: Record<JudgeDimension, string> = {
   agency: 'The narrator never writes the player’s words, choices, thoughts, or feelings, and never steers the player toward a plot they did not pick up. Showing what the player physically sees is fine.',
   life: 'Something happens or changes: a step taken, news, a decision, someone arriving or leaving, the place or hour moving on. ' +
     'A reply that only trades remarks while nothing moves, or circles what was already said, scores 2 or lower. Follow-through on what the player started counts.',
+  // Life is one reply; arc is the scene. A small exchange can rightly change nothing, so a living
+  // scene is judged over the turns the writer played, not reply by reply.
+  arc: 'Over the scene as the writer played it (the LIVE turns and the reply graded), the story moves: news comes out, a decision is made, someone acts on what they want, ' +
+    'someone arrives or leaves, the hour or place moves on, or what the player started plays out. Small talk within it is fine. ' +
+    'A scene where people only trade remarks turn after turn and nothing is different at the end scores 2 or lower. With no LIVE turns, judge the reply alone.',
   manner: 'People behave like ordinary people for their relationship and this moment: friends are warm, strangers polite or busy, small talk is small talk. ' +
     'Suspicion, hostility, evasion, or questioning the player only where their sheet or the story gives a reason. Cross-examining or prosecuting the player without cause scores 2 or lower.',
   narration: 'The narrator shows what happens and what the player perceives (movement, actions, the place), as the moment needs, alongside the dialogue. ' +
@@ -127,6 +132,7 @@ export function judgePrompt(
     'EARLIER:',
     ...scenario.history.map((l) => `[${lineLabel(l.who, set)}] ${l.text}`),
     // Played live before the graded move: the writer's own earlier replies.
+    earlier.length > 0 ? 'LIVE (played by the writer from here on):' : '',
     ...earlier.flatMap((e) => [`[${EVAL_WORLD.player.name}] ${e.input}`, renderPieces(e.pieces) || '(no reply)']),
     '',
     `THE MOVE: ${move}`,
