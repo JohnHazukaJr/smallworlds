@@ -220,26 +220,44 @@ function fitBlocks(blocks: Array<{ head: string; body: string }>, cap: number): 
     .join('\n\n');
 }
 
+/** Which parts of the bible a reader gets. */
+export interface BibleReader {
+  /** The author's notes at the top (who they play, what the story is about). Default true. */
+  notes?: boolean;
+  /** Keep only the sentences this accepts. */
+  keep?: (sentence: string) => boolean;
+}
+
+/** A body with only the sentences `keep` accepts. Line breaks stay. */
+function keptSentences(body: string, keep?: (sentence: string) => boolean): string {
+  if (!keep) return body;
+  return body
+    .split('\n')
+    .map((line) => (line.match(/[^.!?]+[.!?]*["”’)]?\s*/g) ?? []).filter((s) => keep(s.trim())).join('').trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
 /**
  * The parts of the bible a call needs, within `cap` characters.
  * The author's notes come first. An older bible with no known sections is clipped whole.
  */
-export function bibleFor(text: string, purpose: BiblePurpose, cap = 2400): string {
+export function bibleFor(text: string, purpose: BiblePurpose, cap = 2400, reader: BibleReader = {}): string {
   const bible = (text ?? '').trim();
   if (!bible) return '';
   const parsed = parseBible(bible);
   const known = parsed.sections.filter((s) => s.key);
-  if (known.length === 0) return clip(bible, cap);
+  if (known.length === 0) return clip(keptSentences(bible, reader.keep), cap);
   const keys = PURPOSE_SECTIONS[purpose];
   const blocks: Array<{ head: string; body: string }> = [];
-  if (parsed.preamble) blocks.push({ head: '', body: parsed.preamble });
+  if (parsed.preamble && reader.notes !== false) blocks.push({ head: '', body: parsed.preamble });
   for (const key of keys) {
     const s = parsed.sections.find((x) => x.key === key);
     if (s?.body.trim()) blocks.push({ head: `${BY_KEY.get(key)!.title}:`, body: s.body });
   }
   // Headings the author made up are theirs; they ride along when there is room.
   for (const s of parsed.sections.filter((x) => x.key === null)) blocks.push({ head: `${s.title}:`, body: s.body });
-  return fitBlocks(blocks, cap);
+  return fitBlocks(blocks.map((b) => ({ ...b, body: keptSentences(b.body, reader.keep) })), cap);
 }
 
 const STOP = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'what', 'when', 'where', 'have', 'they', 'them', 'their', 'there', 'your', 'you', 'are', 'was', 'were', 'not', 'but', 'his', 'her', 'she', 'him', 'who', 'all', 'any', 'can', 'will', 'its', 'our', 'out', 'has', 'had']);
@@ -255,7 +273,7 @@ function tokens(text: string): Set<string> {
  * best first. A section scores by the words it shares with the moment; none that share
  * nothing are returned.
  */
-export function rankedBibleSections(text: string, query: string, limit = 2, cap = 1400): string {
+export function rankedBibleSections(text: string, query: string, limit = 2, cap = 1400, reader: BibleReader = {}): string {
   const parsed = parseBible(text ?? '');
   const fixed = new Set(PURPOSE_SECTIONS.scene);
   const pool = parsed.sections.filter((s) => s.key && !fixed.has(s.key) && s.body.trim());
@@ -272,7 +290,7 @@ export function rankedBibleSections(text: string, query: string, limit = 2, cap 
     .sort((a, b) => b.hits - a.hits)
     .slice(0, limit);
   if (scored.length === 0) return '';
-  return fitBlocks(scored.map(({ s }) => ({ head: `${BY_KEY.get(s.key!)!.title}:`, body: s.body })), cap);
+  return fitBlocks(scored.map(({ s }) => ({ head: `${BY_KEY.get(s.key!)!.title}:`, body: keptSentences(s.body, reader.keep) })), cap);
 }
 
 /** Filler a generated world must not contain. Lower case. */

@@ -781,4 +781,30 @@ describe('storyBrief', () => {
   it('gives the chapter so far to someone who was there for it', () => {
     expect(storyBrief(filed(), '', { who: 'person', name: 'Ada', sawWholeChapter: true })).toContain('Ada caught Ben');
   });
+
+  it('keeps the author\'s notes and lines about the player away from a person, not the planner', () => {
+    const c = filed();
+    const player = { ...c.characters[0], id: 'p', name: 'Rowan Pike', aliases: [], isPlayer: true };
+    c.characters = [...c.characters, player];
+    c.world = {
+      ...c.world,
+      line: `${player.name} hides what they are from everyone.`,
+      bible: [
+        'I play the new clerk. My hands can stop the tide, and I hide it from everyone I love.',
+        '',
+        'From my answers:',
+        'Q: Does anyone know? A: Nobody.',
+        '',
+        '## Setting',
+        `A fog harbour of ledgers. ${player.name} can stop the tide with a touch. The bell rings each hour.`
+      ].join('\n')
+    };
+    const person = storyBrief(c, '', { who: 'person', name: 'Ada', sawWholeChapter: false });
+    expect(person).toContain('A fog harbour of ledgers.');
+    expect(person).toContain('The bell rings each hour.');
+    for (const part of ['I play', 'stop the tide', 'Does anyone know', 'hides what they are']) expect(person).not.toContain(part);
+    const planner = storyBrief(c, '', { who: 'planner' });
+    expect(planner).toContain('I play the new clerk');
+    expect(planner).toContain('stop the tide with a touch');
+  });
 });

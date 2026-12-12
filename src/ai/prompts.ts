@@ -721,6 +721,21 @@ function placeBrief(ctx: PromptContext): string {
   ].filter(Boolean).join('\n');
 }
 
+/**
+ * A test for world sentences a person may read: not ones that name the player, and not the
+ * author speaking as the player ("I play…", "my powers").
+ */
+export function notAboutPlayer(ctx: Pick<PromptContext, 'characters'>): (sentence: string) => boolean {
+  const player = ctx.characters.find((c) => c.isPlayer);
+  const names = player
+    ? [player.name, player.name.trim().split(/\s+/)[0] ?? '', ...(player.aliases ?? [])].map((n) => n.trim()).filter((n) => n.length >= 2)
+    : [];
+  const named = names.length > 0
+    ? new RegExp(`\\b(?:${[...new Set(names)].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`, 'i')
+    : null;
+  return (sentence) => !(named?.test(sentence)) && !/\b(?:I|I'm|I've|I'd|my|me)\b/.test(sentence);
+}
+
 export type StoryBriefFor =
   | { who: 'planner' }
   | {
@@ -740,9 +755,13 @@ export type StoryBriefFor =
 export function storyBrief(ctx: PromptContext, query: string, opts: StoryBriefFor): string {
   const person = opts.who === 'person';
   const sections: string[] = [];
-  const world = bibleFor(ctx.world.bible, 'scene', person ? 700 : 1000) || ctx.world.line.trim();
+  // A person lives in the world; they have not read the author's notes. Those notes, the logline,
+  // and lines about the player say who the player is and what they hide, and a person told that
+  // spends every turn probing for it.
+  const reader = person ? { notes: false, keep: notAboutPlayer(ctx) } : {};
+  const world = bibleFor(ctx.world.bible, 'scene', person ? 700 : 1000, reader) || (person ? '' : ctx.world.line.trim());
   if (world) sections.push(`The world:\n${world}`);
-  const touching = rankedBibleSections(ctx.world.bible, query, 1, person ? 500 : 800);
+  const touching = rankedBibleSections(ctx.world.bible, query, 1, person ? 500 : 800, reader);
   if (touching) sections.push(touching);
   if (!person) sections.push(situationPremise(ctx).replace(/^## Opening\n/, ''));
   const place = placeBrief(ctx);

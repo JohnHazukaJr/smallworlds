@@ -110,8 +110,10 @@ function spokenParts(text: string): string[] {
 
 /** The questions and demands a spoken line puts to someone. */
 export function asksIn(line: string): string[] {
+  // "Mr. Albers" is one sentence: hold the title's dot while splitting.
   return spokenParts(line)
+    .map((part) => part.replace(/\b(Mr|Mrs|Ms|Dr|St|Jr|Sr|Mt)\./g, '$1․'))
     .flatMap((part) => part.match(/[^.!?…]+[.!?…]*/g) ?? [])
-    .map((s) => s.trim())
+    .map((s) => s.replace(/․/g, '.').trim())
     .filter((s) => /\?\s*$/.test(s) || DEMAND.test(s));
 }
