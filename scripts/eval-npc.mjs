@@ -25,6 +25,7 @@
  *   EVAL_BASELINE       a previous results.json to compare against
  *   EVAL_STRICT=1       exit 1 when any rule check fails or a scene errors
  *   EVAL_SCENE_TIMEOUT_MIN  give up on one scene after this many minutes (default 15)
+ *   EVAL_PORT           port for the dev server (default 5198), so runs can go side by side
  *
  * Writes results.json (everything, minus the key) and report.md.
  */
@@ -85,7 +86,7 @@ function fail(message) {
 
 // ---------- server ----------
 
-const PORT = 5198;
+const PORT = Number(env.EVAL_PORT || 5198);
 /** Per scene. A multi-turn scene on a slow model takes a few minutes; an hour means something hung. */
 const SCENE_TIMEOUT_MS = Math.max(60_000, Number(env.EVAL_SCENE_TIMEOUT_MIN || 15) * 60_000);
 const BASE = `http://localhost:${PORT}/`;
