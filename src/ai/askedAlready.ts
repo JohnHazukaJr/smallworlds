@@ -9,7 +9,7 @@ import { contentWords, isAsk, sentencesOf } from './echo';
  */
 
 /** Words that start or pad a question without saying what it is about. */
-const FILLER = new Set(['wait', 'actually', 'really', 'okay', 'hold', 'seriously', 'well', 'right', 'gonna', 'yeah', 'honestly', 'literally', 'mean']);
+const FILLER = new Set(['wait', 'actually', 'really', 'okay', 'hold', 'seriously', 'well', 'right', 'gonna', 'yeah', 'honestly', 'literally', 'mean', 'hon', 'honey', 'dude', 'bro', 'mijo', 'sweetie', 'buddy', 'babe']);
 
 const topic = (s: string) => contentWords(s).filter((w) => !FILLER.has(w));
 
@@ -65,6 +65,15 @@ export function endedAsking(turns: Turn[], personId: string): boolean {
   return said.length > 0 && isAsk(said[said.length - 1]);
 }
 
+/** Whether a sentence is the player's own line copied out, nearly word for word. */
+export function parrots(sentence: string, playerLine: string): boolean {
+  const words = (s: string) => s.toLowerCase().match(/[a-z0-9']+/g) ?? [];
+  const said = words(sentence);
+  if (said.length < 5) return false;
+  const theirs = new Set(words(playerLine));
+  return said.filter((w) => theirs.has(w)).length / said.length >= 0.9;
+}
+
 const QUOTE = /(["“])([^"”“]*)(["”])/g;
 
 /**
@@ -79,7 +88,7 @@ export function trimAsking(line: string, opts: { settled: string[]; askedLastTim
   if (segments.length === 0) return line;
   const looping = (s: string) =>
     isAsk(s) && (opts.settled.some((a) => sameAsk(a, s)) || (!!opts.playerSaid && echoesPlayer(s, opts.playerSaid)));
-  const kept = segments.map((m) => sentencesOf(m[2]).filter((s: string) => !looping(s)));
+  const kept = segments.map((m) => sentencesOf(m[2]).filter((s: string) => !looping(s) && !(opts.playerSaid && parrots(s, opts.playerSaid))));
   if (opts.askedLastTime && kept.flat().some((s) => !isAsk(s))) {
     for (let i = kept.length - 1; i >= 0; i--) {
       while (kept[i].length > 0 && isAsk(kept[i][kept[i].length - 1])) kept[i].pop();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { echoesPlayer, endedAsking, pressesPlayer, sameAsk, settledAsks, trimAsking } from './askedAlready';
+import { echoesPlayer, endedAsking, parrots, pressesPlayer, sameAsk, settledAsks, trimAsking } from './askedAlready';
 import type { Turn } from '../types';
 
 describe('sameAsk', () => {
@@ -119,5 +119,25 @@ describe('pressesPlayer', () => {
     expect(pressesPlayer("Keep Eli's birthday party a secret", eli)).toBe(false);
     expect(pressesPlayer('Get her to talk to the bank before Friday', eli)).toBe(false);
     expect(pressesPlayer('Finish the episode edit', eli)).toBe(false);
+  });
+});
+
+describe('parrots', () => {
+  const said = '"Dev, I finally fixed the truck. Three YouTube videos and a prayer."';
+
+  it('catches the player\'s line copied out, and trimAsking takes it out of the line', () => {
+    expect(parrots('Dev, I finally fixed the truck.', said)).toBe(true);
+    expect(trimAsking('*sets the bottles down* "Dev, I finally fixed the truck. Three YouTube videos and a prayer. Until it gets you home."', {
+      settled: [], askedLastTime: false, playerSaid: said
+    })).toBe('*sets the bottles down* "Until it gets you home."');
+  });
+
+  it('leaves a reaction that only reuses a word or two', () => {
+    expect(parrots('So you finally fixed the truck.', said)).toBe(false);
+    expect(parrots('A prayer, sure.', said)).toBe(false);
+  });
+
+  it('hears an echo through a term of address', () => {
+    expect(echoesPlayer('Friday, hon?', '"I\'m going to the fair Friday."')).toBe(true);
   });
 });

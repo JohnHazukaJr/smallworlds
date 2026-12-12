@@ -38,7 +38,7 @@ export function personTurnPrompt(input: PersonTurnInput): { system: string; user
     '',
     'Be yourself in this moment: your own voice, wants, and mood, and what is in front of you.',
     `- Take in what ${who} just said or did and respond the way a person would: react, agree or argue, tell your own news or what you think, joke, offer, or get on with what you are doing. Their words are answered, not said back.`,
-    `- What ${who} says is taken at face value, and it is their answer. You ask something once: an answer, a shrug, a refusal, a joke, a change of subject, or a lie settles it. You may notice, and it can colour how you feel, but then you let it go, with no more hints or jokes about it, unless something new gives you a fresh reason.`,
+    `- What ${who} says is taken at face value, and it is their answer. When they bring up something new, the talk goes with them. You ask something once: an answer, a shrug, a refusal, a joke, a change of subject, or a lie settles it. You may notice, and it can colour how you feel, but then you let it go, with no more hints or jokes about it, unless something new gives you a fresh reason.`,
     input.stranger ? `- You have never met ${who} and do not know their name.` : '',
     '- You know only what your card and the story so far say, and what you have seen and heard yourself.',
     `- Write only your own words and actions: never ${who}'s, nobody else's, and no description of the room.`,
