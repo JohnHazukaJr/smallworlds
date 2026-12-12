@@ -734,6 +734,12 @@ describe('sceneSpeakerCard', () => {
     expect(card).toContain('History: Grew up over the bakery.');
     expect(sceneSpeakerCard({ id: 'c', name: 'Lana', kind: 'cast' })).not.toMatch(/Age:|History:/);
   });
+
+  it('tells the narrator what a person must not know, and not the person', () => {
+    const voice = { id: 'c', name: 'June', kind: 'cast' as const, mustNotKnow: 'The sheriff falsified the report' };
+    expect(sceneSpeakerCard(voice)).toContain('Must not know or say: The sheriff falsified the report');
+    expect(sceneSpeakerCard(voice, undefined, { forPerson: true })).not.toContain('falsified');
+  });
 });
 
 describe('storyBrief', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BIBLE_SECTIONS, bibleFor, composeBible, fillerIn, isSectionedBible, missingSections, parseBible, rankedBibleSections, sectionBody, withSection, NOTES_CAP, NOTES_HEAD, notesWithin } from './worldBible';
+import { BIBLE_SECTIONS, bibleFor, composeBible, fillerIn, hiddenTruth, isSectionedBible, missingSections, parseBible, rankedBibleSections, sectionBody, withSection, NOTES_CAP, NOTES_HEAD, notesWithin } from './worldBible';
 
 const bible = [
   'A port where every debt is public record.',
@@ -117,6 +117,42 @@ describe('rankedBibleSections', () => {
 
   it('sends nothing when nothing matches', () => {
     expect(rankedBibleSections(bible, 'zzz qqq', 2)).toBe('');
+  });
+});
+
+describe('hidden truths', () => {
+  const town = [
+    'Eli is seventeen.',
+    '',
+    '## Setting',
+    'Harlow Creek, Nebraska, now. Pickups and a grain elevator.',
+    '',
+    '## Tensions now',
+    'The co-op merger vote is next month.',
+    'What nobody in town knows: old Sheriff Dunn falsified the barn fire report.',
+    'Hidden: the mayor owes the bank.',
+    '',
+    '## Tone and texture',
+    'Warm, slow, sun on gravel.'
+  ].join('\n');
+
+  it('knows a hidden truth when it sees one', () => {
+    expect(hiddenTruth('What nobody in town knows: old Sheriff Dunn falsified the barn fire report.')).toBe(true);
+    expect(hiddenTruth('Hidden: the mayor owes the bank.')).toBe(true);
+    expect(hiddenTruth('June secretly pays his tab.')).toBe(true);
+    expect(hiddenTruth('Only Rosa knows where the key is.')).toBe(true);
+    expect(hiddenTruth('The co-op merger vote is next month.')).toBe(false);
+  });
+
+  it('gives a person the world without its tone or its hidden truths; the narrator keeps both', () => {
+    const person = bibleFor(town, 'person', 700, { notes: false, secrets: false });
+    expect(person).toContain('Harlow Creek');
+    expect(person).not.toMatch(/Warm, slow|Eli is seventeen/);
+    const ranked = rankedBibleSections(town, 'merger vote barn fire', 1, 500, { secrets: false });
+    expect(ranked).toContain('merger vote');
+    expect(ranked).not.toMatch(/falsified|owes the bank/);
+    expect(bibleFor(town, 'scene', 1000)).toContain('Warm, slow');
+    expect(rankedBibleSections(town, 'merger vote barn fire', 1, 500)).toContain('falsified');
   });
 });
 

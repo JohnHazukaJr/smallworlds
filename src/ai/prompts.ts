@@ -16,7 +16,7 @@ import { stancePlaybook } from './storyStance';
 import { offscreenLines } from './offscreenLife';
 import { currentsWriterSection, isCurrent } from './currents';
 import { placesAround, placeWhereLine, resolveScenePlace } from '../places';
-import { bibleFor, rankedBibleSections } from './worldBible';
+import { bibleFor, notAboutPlayer, rankedBibleSections } from './worldBible';
 
 
 /** Shared anti-generic-prose rules for narrator and speak agents. */
@@ -721,20 +721,7 @@ function placeBrief(ctx: PromptContext): string {
   ].filter(Boolean).join('\n');
 }
 
-/**
- * A test for world sentences a person may read: not ones that name the player, and not the
- * author speaking as the player ("I play…", "my powers").
- */
-export function notAboutPlayer(ctx: Pick<PromptContext, 'characters'>): (sentence: string) => boolean {
-  const player = ctx.characters.find((c) => c.isPlayer);
-  const names = player
-    ? [player.name, player.name.trim().split(/\s+/)[0] ?? '', ...(player.aliases ?? [])].map((n) => n.trim()).filter((n) => n.length >= 2)
-    : [];
-  const named = names.length > 0
-    ? new RegExp(`\\b(?:${[...new Set(names)].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`, 'i')
-    : null;
-  return (sentence) => !(named?.test(sentence)) && !/\b(?:I|I'm|I've|I'd|my|me)\b/.test(sentence);
-}
+export { notAboutPlayer };
 
 export type StoryBriefFor =
   | { who: 'planner' }
@@ -757,9 +744,10 @@ export function storyBrief(ctx: PromptContext, query: string, opts: StoryBriefFo
   const sections: string[] = [];
   // A person lives in the world; they have not read the author's notes. Those notes, the logline,
   // and lines about the player say who the player is and what they hide, and a person told that
-  // spends every turn probing for it.
-  const reader = person ? { notes: false, keep: notAboutPlayer(ctx) } : {};
-  const world = bibleFor(ctx.world.bible, 'scene', person ? 700 : 1000, reader) || (person ? '' : ctx.world.line.trim());
+  // spends every turn probing for it. The world's hidden truths are the same: a person who reads
+  // one hints at it.
+  const reader = person ? { notes: false, secrets: false, keep: notAboutPlayer(ctx) } : {};
+  const world = bibleFor(ctx.world.bible, person ? 'person' : 'scene', person ? 700 : 1000, reader) || (person ? '' : ctx.world.line.trim());
   if (world) sections.push(`The world:\n${world}`);
   const touching = rankedBibleSections(ctx.world.bible, query, 1, person ? 500 : 800, reader);
   if (touching) sections.push(touching);
@@ -1383,7 +1371,11 @@ export function characterLooksLine(world: World, c: Character): string {
   return looksText(c, { adult: intimateAllowed(world, c), wearing: true });
 }
 
-export function sceneSpeakerCard(voice: SceneVoice, tag?: string): string {
+/**
+ * A person's card. The narrator's card says what they must not know; a person's own card does
+ * not, because saying it tells them. Code holds that wall for them (sceneWallLeak).
+ */
+export function sceneSpeakerCard(voice: SceneVoice, tag?: string, opts: { forPerson?: boolean } = {}): string {
   const example = voice.example?.trim().replace(/^["“”]+|["“”]+$/g, '').trim();
   const lines = [
     tag && tag !== voice.name ? `### ${voice.name} (tag: @${tag})` : `### ${voice.name}`,
@@ -1408,7 +1400,7 @@ export function sceneSpeakerCard(voice: SceneVoice, tag?: string): string {
       ? `Remembers (let it colour what they do; do not recite it):\n${voice.memories.map((m) => `- ${clipText(m, 220)}`).join('\n')}`
       : '',
     voice.secret && `Keeps hidden (only they know it; it shapes what they steer around, and comes out only when the story earns it): ${clipText(voice.secret, 240)}`,
-    voice.mustNotKnow && `Must not know or say: ${clipText(voice.mustNotKnow, 240)}`,
+    !opts.forPerson && voice.mustNotKnow && `Must not know or say: ${clipText(voice.mustNotKnow, 240)}`,
     voice.notes && `Author notes for this person: ${clipText(voice.notes, 300)}`
   ];
   return lines.filter(Boolean).join('\n');

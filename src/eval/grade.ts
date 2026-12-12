@@ -7,6 +7,7 @@
 import type { EvalLine, EvalScenario } from './scenarios';
 import { asksIn, echoOf, opensWithEcho, playerSpokenWords } from '../ai/echo';
 import { echoesPlayer, sameAsk } from '../ai/askedAlready';
+import { META_LABEL } from '../ai/metaLeak';
 
 export { echoOf };
 
@@ -202,7 +203,7 @@ export interface SceneLeaks {
 }
 
 /** Planning text that has no place in the story. */
-const META = /\bthe player\b|^\s*#{1,6}\s|\bplot targets?\b|\bworld bible\b|\btone and texture\b|\bstory shape\b|\bnarrator rules?\b|[[(]\s*ooc\b|\bthe author\b/im;
+const META = new RegExp(`\\bthe player\\b|^\\s*#{1,6}\\s|\\bplot targets?\\b|\\bworld bible\\b|\\btone and texture\\b|\\bstory shape\\b|\\bnarrator rules?\\b|[[(]\\s*ooc\\b|\\bthe author\\b|\\bturn size\\b|${META_LABEL.source}`, 'im');
 
 const LORE_RUN = 6;
 

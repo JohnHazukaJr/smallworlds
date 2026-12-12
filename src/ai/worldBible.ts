@@ -48,7 +48,7 @@ export const BIBLE_SECTIONS: readonly BibleSectionDef[] = [
   },
   {
     key: 'tensions', title: 'Tensions now',
-    ask: '2-4 pressures live as the story opens: shortages, feuds, secrets about to surface. Situations, not plot outcomes. 70-130 words.',
+    ask: '2-4 pressures live as the story opens that people here can feel: shortages, feuds, rumours, trouble coming. A truth only a few people know goes on its own line starting "Hidden:". Situations, not plot outcomes. 70-130 words.',
     aliases: ['tensions', 'conflicts', 'current events', 'now']
   },
   {
@@ -168,12 +168,15 @@ export function bibleMarkTexts(text: string): Record<string, string> {
 }
 
 export type BiblePurpose =
-  | 'scene' | 'character' | 'place' | 'premise' | 'rules' | 'plan' | 'memory' | 'review' | 'edit' | 'opening';
+  | 'scene' | 'person' | 'character' | 'place' | 'premise' | 'rules' | 'plan' | 'memory' | 'review' | 'edit' | 'opening';
 
 /** What each kind of call needs, most important first. */
 const PURPOSE_SECTIONS: Record<BiblePurpose, BibleSectionKey[]> = {
   // The scene writer always has these; the rest are ranked against the moment.
   scene: ['laws', 'setting', 'tone'],
+  // A person on their own turn: the world they live in. Tone is how the story is written, not
+  // something anyone in it knows.
+  person: ['laws', 'setting'],
   character: ['setting', 'powers', 'life', 'tensions', 'laws', 'history'],
   place: ['setting', 'laws', 'life', 'history', 'powers'],
   premise: ['tensions', 'powers', 'setting', 'laws', 'history', 'tone'],
@@ -227,6 +230,41 @@ export interface BibleReader {
   notes?: boolean;
   /** Keep only the sentences this accepts. */
   keep?: (sentence: string) => boolean;
+  /**
+   * Truths the world keeps hidden ("Hidden: …", "nobody knows…"). Default true. People in the
+   * story read none: someone who was told a secret, even as background, hints at it.
+   */
+  secrets?: boolean;
+}
+
+/** A sentence about something the world keeps hidden: what nobody knows, what was covered up. */
+export function hiddenTruth(sentence: string): boolean {
+  return /^\s*(?:[-*]\s*)?hidden\s*:/i.test(sentence) ||
+    /\b(?:nobody|no one|no-one)\b[^.!?]{0,40}\b(?:knows?|knew|suspects?|suspected|realis|realiz)/i.test(sentence) ||
+    /\bonly\b[^.!?]{0,30}\b(?:knows?|knew)\b/i.test(sentence) ||
+    /\b(?:secret|secretly|secrets)\b|\bunknown to\b|\bin truth\b|\bthe truth is\b|\bcover(?:ed)?[ -]up\b|\bbehind closed doors\b/i.test(sentence);
+}
+
+/** The sentence test a reader asks for: its own, and no hidden truths unless it may have them. */
+function readerKeep(reader: BibleReader): ((sentence: string) => boolean) | undefined {
+  if (reader.secrets !== false) return reader.keep;
+  const own = reader.keep;
+  return (s) => !hiddenTruth(s) && (!own || own(s));
+}
+
+/**
+ * A test for world sentences a person may read: not ones that name the player, and not the
+ * author speaking as the player ("I play…", "my powers").
+ */
+export function notAboutPlayer(ctx: { characters: Array<{ name: string; isPlayer?: boolean; aliases?: string[] }> }): (sentence: string) => boolean {
+  const player = ctx.characters.find((c) => c.isPlayer);
+  const names = player
+    ? [player.name, player.name.trim().split(/\s+/)[0] ?? '', ...(player.aliases ?? [])].map((n) => n.trim()).filter((n) => n.length >= 2)
+    : [];
+  const named = names.length > 0
+    ? new RegExp(`\\b(?:${[...new Set(names)].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`, 'i')
+    : null;
+  return (sentence) => !(named?.test(sentence)) && !/\b(?:I|I'm|I've|I'd|my|me)\b/.test(sentence);
 }
 
 /** A body with only the sentences `keep` accepts. Line breaks stay. */
@@ -274,22 +312,24 @@ export function bibleFor(text: string, purpose: BiblePurpose, cap = 2400, reader
   if (!bible) return '';
   const parsed = parseBible(bible);
   const known = parsed.sections.filter((s) => s.key);
+  const keep = readerKeep(reader);
+  const inScene = purpose === 'scene' || purpose === 'person';
   if (known.length === 0) {
-    const whole = keptSentences(bible, reader.keep);
-    return reader.notes === false ? clip(whole, cap) : notesWithin(whole, purpose === 'scene' ? cap : Math.max(cap, NOTES_CAP));
+    const whole = keptSentences(bible, keep);
+    return reader.notes === false ? clip(whole, cap) : notesWithin(whole, inScene ? cap : Math.max(cap, NOTES_CAP));
   }
   const keys = PURPOSE_SECTIONS[purpose];
   const blocks: Array<{ head: string; body: string }> = [];
-  const rawNotes = parsed.preamble && reader.notes !== false ? keptSentences(parsed.preamble, reader.keep) : '';
-  const notes = rawNotes ? notesWithin(rawNotes, purpose === 'scene' ? Math.floor(cap / 2) : NOTES_CAP) : '';
-  const sectionCap = purpose === 'scene' && notes ? Math.max(0, cap - notes.length - NOTES_HEAD.length - 3) : cap;
+  const rawNotes = parsed.preamble && reader.notes !== false ? keptSentences(parsed.preamble, keep) : '';
+  const notes = rawNotes ? notesWithin(rawNotes, inScene ? Math.floor(cap / 2) : NOTES_CAP) : '';
+  const sectionCap = inScene && notes ? Math.max(0, cap - notes.length - NOTES_HEAD.length - 3) : cap;
   for (const key of keys) {
     const s = parsed.sections.find((x) => x.key === key);
     if (s?.body.trim()) blocks.push({ head: `${BY_KEY.get(key)!.title}:`, body: s.body });
   }
   // Headings the author made up are theirs; they ride along when there is room.
   for (const s of parsed.sections.filter((x) => x.key === null)) blocks.push({ head: `${s.title}:`, body: s.body });
-  const sections = fitBlocks(blocks.map((b) => ({ ...b, body: keptSentences(b.body, reader.keep) })), sectionCap);
+  const sections = fitBlocks(blocks.map((b) => ({ ...b, body: keptSentences(b.body, keep) })), sectionCap);
   return [notes ? `${NOTES_HEAD}\n${notes}` : '', sections].filter(Boolean).join('\n\n');
 }
 
@@ -323,7 +363,8 @@ export function rankedBibleSections(text: string, query: string, limit = 2, cap 
     .sort((a, b) => b.hits - a.hits)
     .slice(0, limit);
   if (scored.length === 0) return '';
-  return fitBlocks(scored.map(({ s }) => ({ head: `${BY_KEY.get(s.key!)!.title}:`, body: keptSentences(s.body, reader.keep) })), cap);
+  const keep = readerKeep(reader);
+  return fitBlocks(scored.map(({ s }) => ({ head: `${BY_KEY.get(s.key!)!.title}:`, body: keptSentences(s.body, keep) })), cap);
 }
 
 /** Filler a generated world must not contain. Lower case. */

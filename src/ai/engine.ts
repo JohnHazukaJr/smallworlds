@@ -74,6 +74,7 @@ import {
   type SpeakerCandidate
 } from './roomDynamics';
 import { asHeardBy, cleanPersonLine, creditPersonLines, personLinesCue, personTurnPrompt } from './personTurn';
+import { scrubBeats, scrubMeta } from './metaLeak';
 import { asksIn } from './echo';
 import { endedAsking, pressesPlayer, settledAsks, trimAsking } from './askedAlready';
 import { newPlaceNamedIn, parseTurnPlan, storyLines, TURN_PLAN_TOOL, turnPlanCue, turnPlanPrompt, type TurnPlan } from './turnPlan';
@@ -1140,6 +1141,16 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       accBeats = beats;
       opts.onDelta(text, { ...meta, beats });
     }
+    // Planning text the model wrote into the story ("**Turn size:** …") never reaches it.
+    const scrubbedBeats = beats ? scrubBeats(beats) : null;
+    const scrubbed = scrubbedBeats ? beatsToProse(scrubbedBeats) : beats ? text : scrubMeta(text);
+    if (scrubbed !== text) {
+      if (scrubbedBeats) beats = scrubbedBeats;
+      text = scrubbed;
+      acc = text;
+      accBeats = beats;
+      opts.onDelta(text, { ...meta, ...(beats ? { beats } : {}) });
+    }
     // Direct is the author speaking: if they write a reveal, it is meant. Walls guard the rest.
     if (opts.mode !== 'steer') {
       const leak = sceneWallLeak(text, roomSpeakers, ctx.characters, beats);
@@ -2162,7 +2173,7 @@ async function peopleTakeTurns(args: {
     });
     const { system, user } = personTurnPrompt({
       stranger,
-      card: sceneSpeakerCard(voice),
+      card: sceneSpeakerCard(voice, undefined, { forPerson: true }),
       name: voice.name,
       playerName,
       worldTitle: opts.world.title,

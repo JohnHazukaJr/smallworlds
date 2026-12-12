@@ -1,4 +1,5 @@
 import type { ComposeMode, TurnBeat } from '../types';
+import { withoutMeta } from './metaLeak';
 
 /**
  * One person's own turn: a short call that sees only their card, what is public in the
@@ -80,7 +81,7 @@ export function cleanPersonLine(raw: string, name: string): string {
   const first = name.trim().split(/\s+/)[0] ?? '';
   const labels = [name.trim(), first].filter(Boolean).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   if (labels.length > 0) text = text.replace(new RegExp(`^(?:@|\\*\\*)?(?:${labels.join('|')})(?:\\*\\*)?\\s*:\\s*(?:\\*\\*)?\\s*`, 'i'), '');
-  text = text.replace(/^@\S+\s*/, '').trim();
+  text = withoutMeta(text.replace(/^@\S+\s*/, '')).trim();
   if (/^\(?\s*(nothing|silence|says nothing)\s*\)?\.?$/i.test(text)) return '';
   // Speech left out of quotes: text outside *actions*, and "actions" that talk ("*Aye, I was…*"),
   // are what they say.

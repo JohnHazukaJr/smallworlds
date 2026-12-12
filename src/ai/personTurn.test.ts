@@ -95,6 +95,10 @@ describe('cleanPersonLine', () => {
     expect(cleanPersonLine('**Tam:** "Aye."', 'Tam Rook')).toBe('"Aye."');
   });
 
+  it('drops planning text the model wrote after the line', () => {
+    expect(cleanPersonLine('"Go to bed, mijo." **Turn size:** short moment, no new event.', 'Rosa Navarro')).toBe('"Go to bed, mijo."');
+  });
+
   it('puts unquoted speech in quotes and keeps one action', () => {
     expect(cleanPersonLine('*slides a mug over* Bit rough, that one. *grunts*', 'Tam Rook')).toBe('*slides a mug over* "Bit rough, that one."');
     expect(cleanPersonLine('*nods*', 'Tam Rook')).toBe('*nods*');

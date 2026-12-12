@@ -8,7 +8,7 @@
  * Pure helpers. engine.ts makes the call and writes the results.
  */
 
-import { bibleFor } from './worldBible';
+import { bibleFor, notAboutPlayer } from './worldBible';
 import type { Character, OffscreenBeat, World } from '../types';
 import { characterImportance, isDeparted } from './characterWeight';
 import { speakLeaksMustNotKnow } from './knowledgeWall';
@@ -118,7 +118,9 @@ export function offscreenPrompt(opts: {
 }): string {
   const query = opts.recap;
   return [
-    `World: ${opts.world.title}. ${bibleFor(opts.world.bible, 'memory', 1800)}`,
+    // What they did is filed as their memories, so they read the world as a person does: not the
+    // author's notes about the player, not its hidden truths.
+    `World: ${opts.world.title}. ${bibleFor(opts.world.bible, 'memory', 1800, { notes: false, secrets: false, keep: notAboutPlayer({ characters: opts.everyone }) })}`,
     opts.placeNames.length ? `Places: ${opts.placeNames.slice(0, 30).join(', ')}` : '',
     `Time before the next chapter: ${gapPhrase(opts.gapDays)}.`,
     '',
