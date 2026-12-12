@@ -1719,7 +1719,7 @@ async function maybeRefreshLiveMemory(
     ? `facts: 0–${LIVE_CANON_FACT_CAP} durable facts (debts, promises, objects, injuries, who saw what). ` +
       'Not weather, not mood, not a plot recap. Do not repeat Known facts.\n' +
       `threads: 0–${LIVE_CANON_THREAD_CAP} NEW open tensions in the world or between people, not already listed. ` +
-      'Never whether the player is honest, what they are hiding, or a question they did not answer.\n' +
+      'Never whether the player is honest, what they are hiding or denied, what someone suspects of them, or a question they did not answer.\n' +
       'place: lasting room condition and optional weather/light; omit if unchanged.\n' +
       'knowledge: in-scene named cast who clearly learned something, including what the player told them, taken at their word ("Rowan came from Hollin for the Registry job"); omit if none.\n'
     : 'Omit facts, threads, place, and knowledge on this pass.\n';
@@ -1752,7 +1752,7 @@ async function maybeRefreshLiveMemory(
         'emotion: a few words for how they feel ("tired, fond"), never what they are doing or looking at. ' +
         'A feeling toward the player changes only for something the player did; once its moment has passed, "none". ' +
         'goal: what this person is working toward themselves ("keep the ledger out of the Council\'s hands"), ' +
-        'never an answer to extract from the player or something to find out about them ("get the player to name the source"), and only what the story set up. ' +
+        'never an answer to extract from the player, something to find out about them, or getting them to admit or explain something ("get the player to name the source"), and only what the story set up. ' +
         'Once the player has answered, dodged, refused, or lied, or the talk has moved on, drop that aim ("none") or replace it. ' +
         'wearing: set only when someone clearly changes, removes, or ruins clothes (a gown for the ball, a soaked coat); "none" when back in their usual clothes. ' +
         'For the player, only wearing may be set. ' +
