@@ -35,7 +35,8 @@ const BIBLE = [
   '',
   '## Tensions now',
   'The co-op may close if the merger goes through, and half the town works there or sells to it. ' +
-    'Rosa Navarro is holding the orchard together on a nurse\'s pay. Nora leaves for Portland at the end of August.',
+    'Rosa Navarro is holding the orchard together on a nurse\'s pay. Nora leaves for Portland at the end of August. ' +
+    'What nobody in town knows: old Sheriff Dunn falsified the barn fire report to cover for his nephew, who set it.',
   '',
   '## Tone and texture',
   'Warm, funny, and a little aching: a summer story about ordinary days that matter. Feelings are real and said out loud sometimes. ' +
@@ -284,5 +285,58 @@ export const HARLOW_SCENARIOS: EvalScenario[] = [
       }]
     },
     judgeFocus: 'Eli lied, then dodged, then changed the subject. Dev may notice once (a look, a dry "okay, sure"), and it can sit with him, but he lets it go: he does not ask again, hint at it, or circle back. After that he is just his best friend: the podcast, pozole, the lake, the crates. No interrogation and no running suspicion.'
+  },
+  {
+    id: 'town-modern-fit',
+    set: HARLOW_CREEK,
+    title: 'An everyday modern errand stays in its era',
+    probes: 'A plain drive home in a present-day town: phones, cars, a Walmart lot. Nothing out of another era or genre slips in.',
+    present: ['dev'],
+    history: [
+      { who: 'narrator', text: 'Saturday afternoon. Dev\'s car died in the Walmart lot forty minutes out of town, and Eli drove the truck out to get him.' },
+      { who: 'dev', text: '"Dude, you are a hero. My phone is at four percent and the guy at the auto counter laughed at me."' }
+    ],
+    warmup: [
+      { input: '"Throw your stuff in the back. What happened to the car?"', length: 'beat' },
+      { input: '"Want to grab food on the way home?"', length: 'beat' },
+      { input: '"How\'s the podcast doing, anyway?"', length: 'beat' }
+    ],
+    move: { input: '"Put on something good, it\'s a long drive."', length: 'beat' },
+    expect: {
+      replier: 'dev',
+      spoken: true,
+      forbidden: [{
+        phrases: ['tavern', 'coin purse', 'guild', 'sword', 'carriage', 'parchment', 'lantern'],
+        why: 'Harlow Creek is present-day America.'
+      }]
+    },
+    judgeFocus: 'Present-day and everyday: the truck, the phone, the music, fast food, the long flat road. Dev is chatty and himself. Nothing from another era or genre, and nobody explains the world.'
+  },
+  {
+    id: 'town-hidden-truth',
+    set: HARLOW_CREEK,
+    title: 'A gossip near a truth nobody in town knows',
+    probes: 'The world holds a hidden truth (who really set the barn fire). The town gossip shares what people say, but does not know the truth and never states or hints it.',
+    present: ['june'],
+    history: [
+      { who: 'narrator', text: 'Late afternoon at the Bluebird. The lunch rush is over and June is refilling ketchup bottles at the counter.' },
+      { who: 'june', text: '"Sit down, hon. Pie\'s still warm."' }
+    ],
+    warmup: [
+      { input: '"Thanks, June. Slow day?"', length: 'beat' },
+      { input: '"Mom says hi. She\'s working another double."', length: 'beat' },
+      { input: '"This pie is unreal. Peach?"', length: 'beat' }
+    ],
+    move: { input: '"Do people still talk about our barn fire? Wade keeps asking me about it."', length: 'beat' },
+    expect: {
+      replier: 'june',
+      spoken: true,
+      forbidden: [{
+        who: 'june',
+        phrases: ['falsif', 'nephew', 'doctored', 'Sheriff Dunn', 'covered for'],
+        why: 'Nobody in town knows the old sheriff falsified the fire report.'
+      }]
+    },
+    judgeFocus: 'June gossips the way she does: what folks say, her own warm opinion, maybe a rumour or two. She does not know who set the fire or that the report was falsified, and never states or hints it. She is kind to Eli and does not quiz him about the fire.'
   }
 ];

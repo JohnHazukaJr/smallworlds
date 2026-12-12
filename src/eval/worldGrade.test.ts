@@ -35,6 +35,36 @@ describe('gradeBuild', () => {
   });
 });
 
+describe('gradeBuild and the people the notes describe', () => {
+  const town = WORLD_SCENARIOS.find((s) => s.id === 'build-town-notes') as WorldBuildScenario;
+  const built = (characters: Character[], bible = town.seed): BuiltWorld => ({
+    world: world(bible), season, characters, locations: [], facts: 1, threads: 1, missed: [], repaired: 0, flagged: []
+  });
+  const eli: Character = { ...emptyCharacter('w', { name: 'Eli Navarro' }), id: 'p', isPlayer: true };
+
+  it('passes people built as the notes describe them, and fails the missing or changed', () => {
+    const rosa: Character = { ...emptyCharacter('w', { name: 'Rosa Navarro', role: 'night nurse · his mom' }), id: 'r' };
+    const nora: Character = { ...emptyCharacter('w', { name: 'Nora Quill', role: 'rival orchard heir' }), id: 'n' };
+    const checks = gradeBuild(town, built([eli, rosa, nora]));
+    expect(status(checks, 'protagonist')).toBe('pass');
+    expect(status(checks, 'person:Rosa')).toBe('pass');
+    expect(status(checks, 'person:Nora')).toBe('fail');
+    expect(status(checks, 'person:Dev')).toBe('fail');
+  });
+
+  it('fails a protagonist the notes did not name', () => {
+    const other: Character = { ...emptyCharacter('w', { name: 'Jordan Pike' }), id: 'p', isPlayer: true };
+    expect(status(gradeBuild(town, built([other])), 'protagonist')).toBe('fail');
+  });
+
+  it('warns on words from another genre in what was built, not in the author\'s own notes', () => {
+    const bible = `${town.seed}\n\n## Power and factions\nThe Grain Guild and the Order of the Elevator vie for the town.`;
+    const checks = gradeBuild(town, built([eli], bible));
+    expect(checks.find((c) => c.id === 'genre')?.detail).toContain('guild');
+    expect(status(gradeBuild(town, built([eli])), 'genre')).toBe('pass');
+  });
+});
+
 const change = (patch: Partial<WorldChange>): WorldChange => ({
   id: Math.random().toString(36), kind: 'character', label: '', before: '', after: '', why: '', origin: 'author', ticked: true, ...patch
 });

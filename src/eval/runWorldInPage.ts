@@ -20,14 +20,15 @@ import type { EvalCheck } from './grade';
 import { gradeBuild, gradeEdit, type BuiltWorld } from './worldGrade';
 import { WORLD_SCENARIOS, worldScenarioIds, type WorldBuildScenario, type WorldEditScenario } from './worldScenarios';
 
-export const BUILD_DIMENSIONS = ['specific', 'coherent', 'connected', 'faithful', 'playable'] as const;
+export const BUILD_DIMENSIONS = ['specific', 'coherent', 'connected', 'faithful', 'fits', 'playable'] as const;
 export const EDIT_DIMENSIONS = ['asked', 'carry', 'restraint', 'craft'] as const;
 
 const BUILD_RUBRIC: Record<typeof BUILD_DIMENSIONS[number], string> = {
   specific: 'Named, concrete detail a writer can put in a scene: places, groups, customs, prices, laws with costs. Generic or interchangeable text scores 2 or lower.',
   coherent: 'No contradictions between the bible, the premise, the people, and the places. Sections agree and explain each other.',
   connected: 'People are tied to each other, to factions, and to places; tensions involve named people; nobody and nothing floats free.',
-  faithful: 'The author\'s seed and answers are kept and built on, never contradicted or replaced.',
+  faithful: 'The author\'s seed and answers are kept and built on, never contradicted or replaced. Every person, place, and relationship the author described is in the world as described (name, role, tie to the protagonist).',
+  fits: 'Everything fits the world\'s genre, era, and tone as the author set it: technology, names, institutions, how dark or dramatic it is. A cosy or everyday world is not turned into factions, conspiracies, or epic stakes.',
   playable: 'A player could start tonight: there are people who want things, places to go, and pressures that make scenes, without a forced plot.'
 };
 

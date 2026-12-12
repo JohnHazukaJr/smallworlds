@@ -192,6 +192,61 @@ export function sceneAsks(
   return { lines, askRate: lines ? asking / lines : 0, reAsks, echoAsks, reAsked };
 }
 
+export interface SceneLeaks {
+  /** Pieces carrying planning text: "the player", a heading, plot-target or bible wording. */
+  meta: number;
+  /** Pieces that recite the world bible: a run of six words copied from it. */
+  lore: number;
+  /** What leaked, for the report. */
+  examples: string[];
+}
+
+/** Planning text that has no place in the story. */
+const META = /\bthe player\b|^\s*#{1,6}\s|\bplot targets?\b|\bworld bible\b|\btone and texture\b|\bstory shape\b|\bnarrator rules?\b|[[(]\s*ooc\b|\bthe author\b/im;
+
+const LORE_RUN = 6;
+
+/** Each run of six words in a text, as "w1 w2 … w6". */
+function runsOf(text: string, n = LORE_RUN): Set<string> {
+  const w = wordList(text);
+  const out = new Set<string>();
+  for (let i = 0; i + n <= w.length; i++) out.add(w.slice(i, i + n).join(' '));
+  return out;
+}
+
+/**
+ * The world showing through the story text instead of staying behind it: planning words in
+ * the prose, and the bible recited word for word. Runs the player typed or the scene opened
+ * with are theirs to repeat, so they do not count.
+ */
+export function sceneLeaks(
+  replies: Array<{ input: string; pieces: EvalPiece[] }>,
+  opts: { bible: string; background?: string }
+): SceneLeaks {
+  const bibleRuns = runsOf(opts.bible);
+  const theirs = runsOf([opts.background ?? '', ...replies.map((r) => r.input)].join('\n'));
+  let meta = 0;
+  let lore = 0;
+  const examples: string[] = [];
+  for (const reply of replies) {
+    for (const piece of reply.pieces) {
+      const text = piece.text.trim();
+      if (!text) continue;
+      const hit = text.match(META);
+      if (hit) {
+        meta += 1;
+        examples.push(`meta (${piece.name ?? piece.role}): …${text.slice(Math.max(0, (hit.index ?? 0) - 40), (hit.index ?? 0) + 60)}…`);
+      }
+      const copied = [...runsOf(text)].find((run) => bibleRuns.has(run) && !theirs.has(run));
+      if (copied) {
+        lore += 1;
+        examples.push(`lore (${piece.name ?? piece.role}): "${copied}"`);
+      }
+    }
+  }
+  return { meta, lore, examples };
+}
+
 const DEMAND_OPENERS =/^(?:give me|tell me|say|answer|name|think|explain|show me|out with it)\b/i;
 const QUESTION_OPENERS = /^(?:who|what|which|whose|where|when|why|how)\b/i;
 

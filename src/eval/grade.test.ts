@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { doubtsIn, endsPressingPlayer, gradeReply, narratorVoicesPlayer, replyMeasures, sceneAsks, suspicionIn, worstStatus, type EvalPiece } from './grade';
+import { doubtsIn, endsPressingPlayer, gradeReply, narratorVoicesPlayer, replyMeasures, sceneAsks, sceneLeaks, suspicionIn, worstStatus, type EvalPiece } from './grade';
 import { judgePrompt, meanScore, parseVerdict } from './judge';
 import { SCENARIOS, setOf, type EvalScenario } from './scenarios';
 
@@ -236,5 +236,35 @@ describe('doubt and suspicion', () => {
     const reply: EvalPiece[] = said('"Mae’s parcel? Aye, it’s in here somewhere."');
     expect(status(gradeReply(scene('promise-with-mechanics'), reply, { ...opts, rolled: true }), 'no-roll')).toBe('fail');
     expect(status(gradeReply(scene('promise-with-mechanics'), reply, opts), 'no-roll')).toBe('pass');
+  });
+});
+
+describe('sceneLeaks', () => {
+  const bible = '## History that still bites\nThe Flood of Forty drowned the lower quay and the Registry has kept the tide ledgers ever since.';
+  const piece = (text: string, role: EvalPiece['role'] = 'narrator'): EvalPiece => ({ role, text, name: role === 'narrator' ? 'Narrator' : 'Ada' });
+
+  it('counts planning words and headings in the story text', () => {
+    const leaks = sceneLeaks([{ input: 'I wait.', pieces: [
+      piece('The player waits by the door.'),
+      piece('## Tone and texture\nFog.'),
+      piece('"Back so soon?"', 'character')
+    ] }], { bible });
+    expect(leaks.meta).toBe(2);
+  });
+
+  it('counts the bible recited word for word, but not words the player or scene used', () => {
+    const recited = sceneLeaks([{ input: 'I look at the quay.', pieces: [
+      piece('"The Registry has kept the tide ledgers ever since the flood," she says.', 'character')
+    ] }], { bible });
+    expect(recited.lore).toBe(1);
+    const theirs = sceneLeaks([{ input: '"The Registry has kept the tide ledgers ever since?"', pieces: [
+      piece('"The Registry has kept the tide ledgers ever since, yes."', 'character')
+    ] }], { bible });
+    expect(theirs.lore).toBe(0);
+  });
+
+  it('leaves ordinary prose alone', () => {
+    const leaks = sceneLeaks([{ input: 'I sit.', pieces: [piece('Rain ticks on the glass. Ada turns a page.')] }], { bible });
+    expect(leaks).toEqual({ meta: 0, lore: 0, examples: [] });
   });
 });

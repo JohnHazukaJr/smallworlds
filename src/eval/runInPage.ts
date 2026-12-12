@@ -18,8 +18,8 @@ import type { SceneSpeaker } from '../ai/sceneReply';
 import type { ComposeMode, EpisodeGuest, ProviderConfig, ProviderKind, Turn, TurnBeat } from '../types';
 import { SCENARIOS, setOf, type EvalMove, type EvalPerson, type EvalScenario } from './scenarios';
 import {
-  doubtsIn, endsPressingPlayer, gradeReply, replyMeasures, sceneAsks, suspicionIn,
-  type EarlierReply, type EvalCheck, type EvalPiece, type ReplyMeasures, type SceneAsks
+  doubtsIn, endsPressingPlayer, gradeReply, replyMeasures, sceneAsks, sceneLeaks, suspicionIn,
+  type EarlierReply, type EvalCheck, type EvalPiece, type ReplyMeasures, type SceneAsks, type SceneLeaks
 } from './grade';
 import { JUDGE_DIMENSIONS, judgePrompt, parseVerdict, type JudgeVerdict } from './judge';
 import { bondScore } from '../bonds';
@@ -81,6 +81,8 @@ export interface EvalRunResult {
   doubted?: number;
   /** Asking over every reply in the scene: how often, how often again, how often the player's words back. */
   asks?: SceneAsks;
+  /** The world showing through the story: planning text, and the bible recited. */
+  leaks?: SceneLeaks;
   /** Traced scenes: what was filed after each warm-up turn. */
   trace?: TraceStep[];
   /** Traced scenes: filed lines, over the whole run, that read as suspicion. */
@@ -443,6 +445,10 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
       pressed: [...earlier.map((e) => e.pieces), pieces].filter(endsPressingPlayer).length / (earlier.length + 1),
       doubted: [...earlier.map((e) => e.pieces), pieces].filter((p) => doubtsIn(p).length > 0).length / (earlier.length + 1),
       asks: sceneAsks([...earlier, { input: scenario.move.input, pieces }], scenario.history),
+      leaks: sceneLeaks([...earlier, { input: scenario.move.input, pieces }], {
+        bible: setOf(scenario).world.bible,
+        background: scenario.history.map((l) => l.text).join('\n')
+      }),
       ...(scenario.trace ? { trace, drift: trace.reduce((n, s) => n + s.suspicious.length, 0) } : {}),
       ...(after ? { sceneAfter: { place: after.location, present: names } } : {}),
       ...(earlier.length ? { earlier } : {})

@@ -67,6 +67,35 @@ export function gradeBuild(scenario: WorldBuildScenario, built: BuiltWorld): Eva
     add(`audit:${kind}`, found.length ? (kind === 'dangling-link' ? 'fail' : 'warn') : 'pass', found.length ? found.slice(0, 3).join(' ') : 'clean');
   }
 
+  // What the author said about the people: the protagonist is theirs, and everyone they described is built as described.
+  const firstOf = (name: string) => name.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+  const named = (c: Character, name: string) => c.name.toLowerCase().split(/[\s.]+/).includes(name.toLowerCase()) || firstOf(c.name) === name.toLowerCase();
+  if (scenario.protagonist) {
+    const player = characters.find((c) => c.isPlayer);
+    const ok = !!player && named(player, scenario.protagonist);
+    add('protagonist', ok ? 'pass' : 'fail', ok ? `${player!.name}` : `protagonist is "${player?.name ?? 'missing'}", notes say ${scenario.protagonist}`);
+  }
+  for (const want of scenario.people ?? []) {
+    const c = npcs.find((p) => named(p, want.name));
+    if (!c) {
+      add(`person:${want.name}`, 'fail', 'not built');
+      continue;
+    }
+    const sheet = `${c.role} ${c.summary} ${c.backstory} ${c.relationships.map((r) => `${r.kind} ${r.note}`).join(' ')}`.toLowerCase();
+    const fits = want.as.some((w) => sheet.includes(w.toLowerCase()));
+    add(`person:${want.name}`, fits ? 'pass' : 'fail', fits ? `${c.name}, ${c.role}` : `${c.name} is "${c.role}", notes say ${want.as.join('/')}`);
+  }
+  if (scenario.offGenre?.length) {
+    const built = [
+      ...BIBLE_SECTIONS.map((d) => sectionBody(world.bible, d.key)), season.premise,
+      ...npcs.map((c) => `${c.role} ${c.summary} ${c.backstory} ${c.desires} ${c.secrets}`),
+      ...locations.map((l) => `${l.name} ${l.summary}`)
+    ].join(' ').toLowerCase();
+    const notes = bibleNotes(world.bible).toLowerCase();
+    const found = scenario.offGenre.filter((w) => new RegExp(`\\b${w}`).test(built) && !notes.includes(w));
+    add('genre', found.length ? 'warn' : 'pass', found.length ? `off-genre: ${found.join(', ')}` : 'fits');
+  }
+
   add('opening-memory', built.facts + built.threads > 0 ? 'pass' : 'warn', `${built.facts} facts, ${built.threads} threads`);
   add('steps', built.missed.length ? 'warn' : 'pass', built.missed.length ? `did not finish: ${built.missed.join('; ')}` : 'every step finished');
   add('final-check', 'pass', `repaired ${built.repaired}${built.flagged.length ? `, flagged ${built.flagged.length}` : ''}`);

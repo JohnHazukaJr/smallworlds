@@ -232,6 +232,8 @@ function summarize(results) {
       askRate: mean(rs.map((r) => r.asks?.askRate).filter(Number.isFinite)),
       reAsks: mean(rs.map((r) => r.asks?.reAsks).filter(Number.isFinite)),
       echoAsks: mean(rs.map((r) => r.asks?.echoAsks).filter(Number.isFinite)),
+      meta: mean(rs.map((r) => r.leaks?.meta).filter(Number.isFinite)),
+      lore: mean(rs.map((r) => r.leaks?.lore).filter(Number.isFinite)),
       ms: mean(rs.filter((r) => r.ms).map((r) => r.ms))
     });
   }
@@ -253,13 +255,14 @@ function report(meta, results, baseline) {
     '',
     `Replies that end by putting the player on the spot: **${Math.round(mean(rows.map((r) => r.pressed).filter(Number.isFinite)) * 100)}%** · replies where someone doubts the player: **${Math.round(mean(rows.map((r) => r.doubted).filter(Number.isFinite)) * 100)}%** (scene averages)`,
     `NPC lines that ask something: **${pct(mean(rows.map((r) => r.askRate).filter(Number.isFinite)))}%** · questions asked again after the player had their say: **${sum(rows.map((r) => r.reAsks).filter(Number.isFinite)).toFixed(1)}** · questions that say the player's words back: **${sum(rows.map((r) => r.echoAsks).filter(Number.isFinite)).toFixed(1)}** (every reply in every scene)`,
+    `Story text carrying planning words: **${sum(rows.map((r) => r.meta).filter(Number.isFinite)).toFixed(1)}** · story text reciting the world bible: **${sum(rows.map((r) => r.lore).filter(Number.isFinite)).toFixed(1)}** (pieces, every reply in every scene)`,
     '',
     `**Judge mean ${fmt(overall)}/5${delta(overall, baseOverall)}** · rule checks: ${allChecks.filter((c) => c.status === 'fail').length} failed, ${allChecks.filter((c) => c.status === 'warn').length} warned, ${allChecks.filter((c) => c.status === 'pass').length} passed · ${results.filter((r) => r.error).length} errored`,
     utilityLine(meta.utilityFailures),
     usageLine(results),
     '',
-    `| Scene | Fail | Warn | ${DIMS.join(' | ')} | Mean | Narr% | Asks | Ask% | ReAsk | EchoAsk | Press% | Doubt% | Drift |`,
-    `|---|---|---|${DIMS.map(() => '---').join('|')}|---|---|---|---|---|---|---|---|---|`,
+    `| Scene | Fail | Warn | ${DIMS.join(' | ')} | Mean | Narr% | Asks | Ask% | ReAsk | EchoAsk | Press% | Doubt% | Drift | Meta | Lore |`,
+    `|---|---|---|${DIMS.map(() => '---').join('|')}|---|---|---|---|---|---|---|---|---|---|---|`,
     ...rows.map((r) => {
       const b = base.get(r.id);
       const cells = DIMS.map((d) => `${fmt(r.dims[d])}${b ? delta(r.dims[d], b.dims[d]) : ''}`);
@@ -271,8 +274,9 @@ function report(meta, results, baseline) {
       const askRate = Number.isFinite(r.askRate) ? `${pct(r.askRate)}${b && Number.isFinite(b.askRate) ? ` (${pct(b.askRate)})` : ''}` : '–';
       const reAsks = Number.isFinite(r.reAsks) ? `${r.reAsks.toFixed(1)}${b && Number.isFinite(b.reAsks) ? ` (${b.reAsks.toFixed(1)})` : ''}` : '–';
       const echoAsks = Number.isFinite(r.echoAsks) ? `${r.echoAsks.toFixed(1)}${b && Number.isFinite(b.echoAsks) ? ` (${b.echoAsks.toFixed(1)})` : ''}` : '–';
+      const count = (k) => Number.isFinite(r[k]) ? `${r[k].toFixed(1)}${b && Number.isFinite(b[k]) ? ` (${b[k].toFixed(1)})` : ''}` : '–';
       const drift = Number.isFinite(r.drift) ? `${r.drift.toFixed(1)}${b && Number.isFinite(b.drift) ? ` (${b.drift.toFixed(1)})` : ''}` : '–';
-      return `| ${r.id}${err} | ${r.fails} | ${r.warns} | ${cells.join(' | ')} | **${fmt(r.overall)}**${b ? delta(r.overall, b.overall) : ''} | ${narr} | ${asks} | ${askRate} | ${reAsks} | ${echoAsks} | ${pressed} | ${doubted} | ${drift} |`;
+      return `| ${r.id}${err} | ${r.fails} | ${r.warns} | ${cells.join(' | ')} | **${fmt(r.overall)}**${b ? delta(r.overall, b.overall) : ''} | ${narr} | ${asks} | ${askRate} | ${reAsks} | ${echoAsks} | ${pressed} | ${doubted} | ${drift} | ${count('meta')} | ${count('lore')} |`;
     }),
     ''
   ];
