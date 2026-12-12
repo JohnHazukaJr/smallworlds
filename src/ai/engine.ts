@@ -5008,7 +5008,7 @@ export async function planWorld(
     '{"fromNotes":["<every person the author\'s notes or answers name or describe, other than the protagonist>"],' +
     '"characters":[{"name":"<full name that fits this world>","role":"<role · what they are to the protagonist>",' +
     '"description":"<two sentences: who they are, and what they are doing as the story opens>",' +
-    '"faction":"<a group named in the bible, or empty>","want":"<what they are working toward>","secret":"<what they hide, or empty>",' +
+    '"faction":"<a group from the bible they belong to, or empty: most people belong to none>","want":"<what they are working toward in their own life>","secret":"<what they hide, or empty>",' +
     '"place":"<exact name of a place below or already in the world where they are usually found>"}],' +
     '"locations":[{"name":"<name>","description":"<two sentences: what it is, and why the story goes there>",' +
     '"inside":"<exact name of a place it sits within, or empty>","people":["<names who live or work here>"]}],' +
@@ -5017,9 +5017,10 @@ export async function planWorld(
     `Exactly ${nChars} new character(s) and ${nPlaces} new place(s); empty arrays when 0. No player or protagonist among them.\n` +
     'Rules:\n' +
     '- The author\'s notes are canon. Each person in fromNotes who is not already in the world is one of the new characters, as the notes describe them: their name, role, and what they are to the protagonist. Invent only the rest.\n' +
-    '- Use the bible by name: its factions, laws, customs, and tensions. Nothing generic.\n' +
-    `- Every new character has at least ${Math.max(1, minLinks)} links to other people (new or existing), and a want drawn from the tensions (a secret only when the story needs one).\n` +
-    '- At least one new character has a reason to need, fear, or owe the protagonist.\n' +
+    '- Fit the world the notes describe: its era, its tone, how light or dark it is. An everyday world gets everyday people with ordinary lives.\n' +
+    '- Use the bible by name: its places, customs, groups, and tensions. Nothing generic.\n' +
+    `- Every new character has at least ${Math.max(1, minLinks)} links to other people (new or existing), and a want of their own (a secret only when the notes call for one).\n` +
+    '- At least one new character is close to the protagonist.\n' +
     '- Every place has someone in it and a reason to go there.' +
     (nPlaces > 1 ? ' The first is the broad setting (a town, ship, school, district); the rest sit inside or near it.' : '') + '\n' +
     '- No two people share a first name or a surname, and none reuses a name already taken.\n' +

@@ -23,7 +23,7 @@ export interface BibleSectionDef {
 export const BIBLE_SECTIONS: readonly BibleSectionDef[] = [
   {
     key: 'setting', title: 'Setting',
-    ask: 'where and when: the land, the town or ship or city, climate, era, technology level, what a stranger notices first. 90-160 words.',
+    ask: 'where and when: the land, the town or ship or city, climate, era, technology level, how people\'s names sound here, what a stranger notices first. 90-160 words.',
     aliases: ['the world', 'world', 'place', 'geography', 'overview']
   },
   {

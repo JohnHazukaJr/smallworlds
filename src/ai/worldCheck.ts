@@ -211,7 +211,7 @@ export async function reviewWorld(opts: {
       'You review a newly built story world before anyone plays it, and repair it. Call return_json with this shape: ' +
       '{"problems":[{"target":"bible:<section key>|premise|character:<exact name>|place:<exact name>","field":"<field to rewrite; empty for bible and premise>",' +
       '"problem":"<what is wrong, one line>","text":"<the complete replacement text for that field>"}]}\n' +
-      'Look for: contradictions between parts; generic or interchangeable text; a want, secret, or tension that touches nobody else; ' +
+      'Look for, first: anything that drops, renames, or changes a person, place, or detail the author\'s notes or answers give, or that does not fit their era and tone. Then: contradictions between parts; generic or interchangeable text; a want, secret, or tension that touches nobody else; ' +
       'people or places disconnected from the bible\'s factions, laws, and places; and the listed audit issues.\n' +
       'Rules: at most 8 problems, worst first. Only targets and fields listed as rewritable. A replacement keeps every concrete fact that is not the problem, ' +
       'fits everything else, and is about as long as the original. Report nothing when the world is sound.',
