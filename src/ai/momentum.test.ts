@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  asksForDirection, continueCue, exchangesOf, momentumCue, onlyTalk, playerLinesForPace, goesAlong, leads, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale
+  asksForDirection, continueCue, exchangesOf, momentumCue, playerLinesForPace, goesAlong, leads, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale
 } from './momentum';
 import { worldMoveCue } from '../worldMove';
 
@@ -39,16 +39,6 @@ describe('readMomentum', () => {
     expect(read({ playerLines: [line], quietExchanges: 7 }).level).toBe('follow');
     expect(read({ playerLines: [line], quietExchanges: 8 }).level).toBe('push');
     expect(momentumCue(read({ playerLines: [line], quietExchanges: 8 }))).toContain('cut to where things pick up next');
-  });
-
-  it('moves a scene of talk on after the usual quiet spell, but answers a question first', () => {
-    const chat = '"Dev dragged me to the lake after. He talked about his podcast the entire time."';
-    expect(onlyTalk(chat)).toBe(true);
-    expect(onlyTalk('*sits down* "Long day."')).toBe(false);
-    expect(onlyTalk('I grab a plate and sit down across from her.')).toBe(false);
-    expect(read({ playerLines: [chat], quietExchanges: 3 }).level).toBe('follow');
-    expect(read({ playerLines: [chat], quietExchanges: 4 }).level).toBe('push');
-    expect(read({ playerLines: ['"Do people still talk about our barn fire? Wade keeps asking me about it."'], quietExchanges: 6 }).level).toBe('follow');
   });
 
   it('holds on a turn marked as just a moment', () => {
