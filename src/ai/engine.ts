@@ -75,6 +75,7 @@ import {
 } from './roomDynamics';
 import { asHeardBy, cleanPersonLine, creditPersonLines, personLinesCue, personTurnPrompt } from './personTurn';
 import { asksIn } from './echo';
+import { endedAsking, settledAsks, trimAsking } from './askedAlready';
 import { newPlaceNamedIn, parseTurnPlan, storyLines, TURN_PLAN_TOOL, turnPlanCue, turnPlanPrompt, type TurnPlan } from './turnPlan';
 import { addAltPatch, switchAltPatch } from '../turnAlts';
 import { cleanSuggestions, dueEventsLine, pickWorldMover, worldMoveCue } from '../worldMove';
@@ -2184,7 +2185,10 @@ async function peopleTakeTurns(args: {
         signal: opts.signal,
         job: 'prose'
       });
-      const line = cleanPersonLine(result.text, voice.name);
+      // A question asked once is settled, and nobody ends every line asking: the line loses
+      // its looping questions in code, since models ask regardless of what they are told.
+      const said = cleanPersonLine(result.text, voice.name);
+      const line = said && trimAsking(said, { settled: settledAsks(chapter, voice.id), askedLastTime: endedAsking(chapter, voice.id) });
       if (!line || sceneWallLeak(line, args.roomSpeakers, ctx.characters)) return null;
       return { id: voice.id, name: voice.name, kind: voice.kind, line };
     } catch (e) {

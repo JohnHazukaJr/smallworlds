@@ -1,9 +1,11 @@
-import { contentWords } from './echo';
+import type { Turn } from '../types';
+import { contentWords, isAsk, sentencesOf } from './echo';
 
 /**
  * Questions a person has already put to someone. A question is asked once: whatever comes
  * back (an answer, a dodge, a joke, a lie) settles it. These helpers tell when a new
- * question is that same one again, or only the player's own words said back.
+ * question is that same one again, or only the player's own words said back, and take a
+ * person's looping questions out of their line before it reaches the page.
  */
 
 /** Words that start or pad a question without saying what it is about. */
@@ -30,4 +32,65 @@ export function echoesPlayer(ask: string, playerLine: string): boolean {
   if (q.length === 0 || !playerLine.trim()) return false;
   const said = new Set(contentWords(playerLine));
   return q.filter((w) => said.has(w)).length / q.length >= 0.6;
+}
+
+/** Each line this person spoke in these turns, oldest first, with the turn it is in. */
+export function linesBy(turns: Turn[], personId: string): Array<{ at: number; text: string }> {
+  const out: Array<{ at: number; text: string }> = [];
+  turns.forEach((t, at) => {
+    if (t.beats?.length) {
+      for (const b of t.beats) if (b.role === 'character' && b.speakerId === personId && b.text.trim()) out.push({ at, text: b.text });
+    } else if (t.role === 'character' && (t.characterId === personId || t.guestId === personId) && t.text.trim()) {
+      out.push({ at, text: t.text });
+    }
+  });
+  return out;
+}
+
+/** What this person has asked that the player has since had a turn to answer, dodge, or let go. */
+export function settledAsks(turns: Turn[], personId: string): string[] {
+  const lastMove = turns.map((t) => t.role).lastIndexOf('user');
+  if (lastMove < 0) return [];
+  return linesBy(turns, personId)
+    .filter((l) => l.at < lastMove)
+    .flatMap((l) => sentencesOf(l.text).filter(isAsk));
+}
+
+/** Whether this person's last line ended by asking something. */
+export function endedAsking(turns: Turn[], personId: string): boolean {
+  const lines = linesBy(turns, personId);
+  const last = lines[lines.length - 1];
+  if (!last) return false;
+  const said = sentencesOf(last.text);
+  return said.length > 0 && isAsk(said[said.length - 1]);
+}
+
+const QUOTE = /(["“])([^"”“]*)(["”])/g;
+
+/**
+ * The line with its looping questions taken out: any question this person already asked
+ * and the player has had their say on, and, when their last line also ended on a question,
+ * a closing question after something they actually said. What else they say and do stays.
+ * A line that is only a fresh question is left alone.
+ */
+export function trimAsking(line: string, opts: { settled: string[]; askedLastTime: boolean }): string {
+  const segments = [...line.matchAll(QUOTE)];
+  if (segments.length === 0) return line;
+  const kept = segments.map((m) => sentencesOf(m[2]).filter((s: string) => !(isAsk(s) && opts.settled.some((a) => sameAsk(a, s)))));
+  if (opts.askedLastTime && kept.flat().some((s) => !isAsk(s))) {
+    for (let i = kept.length - 1; i >= 0; i--) {
+      while (kept[i].length > 0 && isAsk(kept[i][kept[i].length - 1])) kept[i].pop();
+      if (kept[i].length > 0) break;
+    }
+  }
+  let i = 0;
+  const out = line
+    .replace(QUOTE, (_whole: string, open: string, _body: string, close: string) => {
+      const said = kept[i++];
+      return said.length > 0 ? `${open}${said.join(' ')}${close}` : '';
+    })
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+  // Nothing left to say or do: keep the line as written rather than leave them mute.
+  return out.replace(/\*/g, '').trim() ? out : line;
 }

@@ -108,12 +108,21 @@ function spokenParts(text: string): string[] {
   return [text.replace(/\*[^*]*\*/g, ' ').trim()].filter(Boolean);
 }
 
-/** The questions and demands a spoken line puts to someone. */
-export function asksIn(line: string): string[] {
-  // "Mr. Albers" is one sentence: hold the title's dot while splitting.
+/** The sentences a line says aloud, in order. "Mr. Albers" stays one sentence. */
+export function sentencesOf(line: string): string[] {
   return spokenParts(line)
     .map((part) => part.replace(/\b(Mr|Mrs|Ms|Dr|St|Jr|Sr|Mt)\./g, '$1․'))
     .flatMap((part) => part.match(/[^.!?…]+[.!?…]*/g) ?? [])
     .map((s) => s.replace(/․/g, '.').trim())
-    .filter((s) => /\?\s*$/.test(s) || DEMAND.test(s));
+    .filter(Boolean);
+}
+
+/** Whether a spoken sentence asks something, or orders an answer ("Tell me who sent you."). */
+export function isAsk(sentence: string): boolean {
+  return /\?\s*$/.test(sentence) || DEMAND.test(sentence);
+}
+
+/** The questions and demands a spoken line puts to someone. */
+export function asksIn(line: string): string[] {
+  return sentencesOf(line).filter(isAsk);
 }
