@@ -11,6 +11,7 @@ import { draftBondMeanings, draftCharacter, draftGoalMeanings, draftPlayerGoals,
 import { BondTrackBlock, PlayerGoalsEditor } from '../components/BondScores';
 import { StoryWeightPicker } from '../components/StoryWeightPicker';
 import { MemoriesEditor } from '../components/MemoriesEditor';
+import { CharacterProfile } from '../components/CharacterProfile';
 import { AppearanceFields } from '../components/AppearanceFields';
 import { CharacterPortraitTools } from '../components/CharacterPortraitTools';
 import { RelationshipMap, type RelationshipMapMode } from '../components/RelationshipMap';
@@ -30,9 +31,9 @@ import { ACCENT, ACCENT_RGBA } from '../ui/theme';
 import { characterPortraits, emptyCharacter, nextSceneCastIds, deleteCharacter } from '../worldOps';
 import { shouldFlushAutosave } from '../ui/autosave';
 
-type Tab = 'persona' | 'voice' | 'psyche' | 'secrets' | 'relations' | 'anchors' | 'memory' | 'ai';
+type Tab = 'profile' | 'persona' | 'voice' | 'psyche' | 'secrets' | 'relations' | 'anchors' | 'memory' | 'ai';
 const TABS: Array<[Tab, string]> = [
-  ['persona', 'Persona'], ['voice', 'Voice'], ['psyche', 'Psyche'], ['secrets', 'Secrets'],
+  ['profile', 'At a glance'], ['persona', 'Persona'], ['voice', 'Voice'], ['psyche', 'Psyche'], ['secrets', 'Secrets'],
   ['relations', 'Relations'], ['anchors', 'Anchors'], ['memory', 'Remembers'], ['ai', 'AI notes']
 ];
 
@@ -111,7 +112,7 @@ export function Cast() {
   const narrow = stacked;
   const { currentWorldId, go, pendingCharacterId, clearPendingCharacter } = useApp();
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('persona');
+  const [tab, setTab] = useState<Tab>('profile');
   const [aiDesc, setAiDesc] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -304,7 +305,7 @@ export function Cast() {
           return (
             <div
               key={c.id}
-              onClick={() => { setSelectedId(c.id); setTab('persona'); }}
+              onClick={() => { setSelectedId(c.id); setTab('profile'); }}
               style={{
               display: 'flex', gap: stacked ? 7 : 10, alignItems: 'center', padding: stacked ? '6px 7px' : 9, borderRadius: 12, cursor: 'pointer',
               flexShrink: stacked ? 0 : 1,
@@ -323,6 +324,11 @@ export function Cast() {
                   <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {c.role || (c.isPlayer ? 'protagonist' : 'no role yet')}
                     {episode && !c.isPlayer ? (inScene ? ' · in this chapter' : ' · not here') : ''}
+                  </div>
+                )}
+                {!narrow && !c.isPlayer && (c.state.emotion.trim() || c.state.location.trim()) && (
+                  <div className="text-xs text-fg-muted truncate">
+                    {[c.state.emotion.trim(), c.state.location.trim()].filter(Boolean).join(' · ')}
                   </div>
                 )}
               </div>
@@ -567,6 +573,7 @@ export function Cast() {
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+              {tab === 'profile' && <CharacterProfile c={d} cast={cast} onEdit={setTab} />}
               {tab === 'persona' && (
                 <>
                   <Field label="Who they are" note="prose, not bullet points — this is the core of the sheet">
@@ -642,6 +649,9 @@ export function Cast() {
                   <Field label="Traits"><textarea rows={2} value={d.traits} onChange={(e) => patch({ traits: e.target.value })} placeholder="Precise, unhurried, quietly territorial." /></Field>
                   <Field label="Desires" note="what they pursue — this is what makes them proactive">
                     <textarea rows={2} value={d.desires} onChange={(e) => patch({ desires: e.target.value })} />
+                  </Field>
+                  <Field label="Life lately" note="what's going on with them: work, a worry, news they heard, a hobby. The small things they bring up">
+                    <textarea rows={2} value={d.lifeNow ?? ''} onChange={(e) => patch({ lifeNow: e.target.value })} placeholder="Pulling doubles at the hospital; the dog's limp is back; heard the co-op might sell." />
                   </Field>
                   <Field label="Fears"><textarea rows={2} value={d.fears} onChange={(e) => patch({ fears: e.target.value })} /></Field>
                   <Field label="Flaws" note="believable contradiction beats likability">
