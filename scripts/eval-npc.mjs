@@ -20,7 +20,7 @@
  *   EVAL_RUNS           times to run each scene (default 1; 3 smooths out luck)
  *   EVAL_ONLY           comma list of scenario ids
  *   EVAL_NO_JUDGE=1     rule checks only (cheaper)
- *   EVAL_CONCURRENCY    scenes in flight at once (default 2)
+ *   EVAL_CONCURRENCY    scenes in flight at once (default 8). The longest scene sets the wall time.
  *   EVAL_OUT            output folder (default eval-results/<timestamp>)
  *   EVAL_BASELINE       a previous results.json to compare against
  *   EVAL_STRICT=1       exit 1 when any rule check fails or a scene errors
@@ -74,7 +74,7 @@ const SUITE = WORLD
   ? { module: '/src/eval/runWorldInPage.ts', run: 'runWorldScenario', title: 'World eval', unit: 'scenario' }
   : { module: '/src/eval/runInPage.ts', run: 'runScenario', title: 'NPC eval', unit: 'scene' };
 const RUNS = Math.max(1, Number(env.EVAL_RUNS || 1));
-const CONCURRENCY = Math.max(1, Number(env.EVAL_CONCURRENCY || 2));
+const CONCURRENCY = Math.max(1, Number(env.EVAL_CONCURRENCY || 8));
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const OUT = env.EVAL_OUT || join('eval-results', `${process.argv.includes('--world') ? 'world-' : ''}${stamp}`);
 

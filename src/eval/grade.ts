@@ -75,6 +75,8 @@ function wordList(text: string): string[] {
 export interface EarlierReply {
   input: string;
   pieces: EvalPiece[];
+  /** What the planner decided for the turn: what happens, and each person's part. */
+  plan?: string;
   /** Milliseconds writing the reply, then waiting on the memory pass after it. */
   writeMs?: number;
   memoryMs?: number;

@@ -67,6 +67,8 @@ export interface EvalRunResult {
   notices: string[];
   /** Multi-turn scenes: the live replies before the graded one. */
   earlier?: EarlierReply[];
+  /** What the planner decided for the graded turn. */
+  plan?: string;
   /** Narration share and questions to the player in the graded reply. */
   measures?: ReplyMeasures;
   /** Share of this scene's replies, warm-up turns included, that end by putting the player on the spot. */
@@ -341,8 +343,10 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
     const seeded = await seedScene(scenario);
 
     let rolled = false;
+    let lastPlan = '';
     /** Play one move through the real writer, as the Story screen would, and return its reply. */
     const play = async (move: EvalMove): Promise<EvalPiece[]> => {
+      lastPlan = '';
       // Reload each time: a turn can change the cast, the place, or the episode itself.
       const world = await db.worlds.get(seeded.worldId);
       const episode = await db.episodes.get(seeded.episodeId);
@@ -355,7 +359,10 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
         weight: 'matters',
         ...moveFor(move, scenario, seeded),
         onDelta: () => {},
-        onNotice: (m) => notices.push(m)
+        onNotice: (m) => notices.push(m),
+        onPlan: (p: { kind: string; happens: string; people: Array<{ name: string; does: string }> }) => {
+          lastPlan = [`[${p.kind}] ${p.happens}`, ...p.people.map((x) => `${x.name}: ${x.does}`)].join(' | ');
+        }
       } as Parameters<typeof writeTurn>[0]);
       const all = (await db.turns.where('episodeId').equals(seeded.episodeId).toArray())
         .filter((t) => t.createdAt >= before)
@@ -410,7 +417,7 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
       const t1 = performance.now();
       // The memory pass after each turn feeds the next one, exactly as in play.
       await waitForPostTurn();
-      earlier.push({ input: move.input, pieces, writeMs: Math.round(t1 - t0), memoryMs: Math.round(performance.now() - t1) });
+      earlier.push({ input: move.input, pieces, plan: lastPlan, writeMs: Math.round(t1 - t0), memoryMs: Math.round(performance.now() - t1) });
       if (scenario.trace) trace.push(await snapshot(move.input));
     }
     const graded = performance.now();
@@ -431,7 +438,7 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
     // The judge's tokens are the eval's cost, not the app's.
     stopUsage();
     const result: EvalRunResult = {
-      scenarioId: id, ms, pieces, checks, notices, usage,
+      scenarioId: id, ms, pieces, checks, notices, usage, plan: lastPlan,
       measures: replyMeasures(pieces),
       pressed: [...earlier.map((e) => e.pieces), pieces].filter(endsPressingPlayer).length / (earlier.length + 1),
       doubted: [...earlier.map((e) => e.pieces), pieces].filter((p) => doubtsIn(p).length > 0).length / (earlier.length + 1),

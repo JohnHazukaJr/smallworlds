@@ -10,6 +10,7 @@ describe('sameAsk', () => {
   it('keeps different questions apart', () => {
     expect(sameAsk('How did you get to the barn so fast?', 'Can we stop for gas on the way to the lake?')).toBe(false);
     expect(sameAsk('How are you?', 'Are you hungry?')).toBe(false);
+    expect(sameAsk('Wait, you\'re actually going?', 'Wait, the co-op? Like, actually close?')).toBe(false);
   });
 });
 
