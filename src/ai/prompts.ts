@@ -745,8 +745,9 @@ export function storyBrief(ctx: PromptContext, query: string, opts: StoryBriefFo
   // A person lives in the world; they have not read the author's notes. Those notes, the logline,
   // and lines about the player say who the player is and what they hide, and a person told that
   // spends every turn probing for it. The world's hidden truths are the same: a person who reads
-  // one hints at it.
-  const reader = person ? { notes: false, secrets: false, keep: notAboutPlayer(ctx) } : {};
+  // one hints at it, and so does anyone the planner gives a part after reading one. The narrator
+  // keeps them (worldNowSection).
+  const reader = person ? { notes: false, secrets: false, keep: notAboutPlayer(ctx) } : { secrets: false };
   const world = bibleFor(ctx.world.bible, person ? 'person' : 'scene', person ? 700 : 1000, reader) || (person ? '' : ctx.world.line.trim());
   if (world) sections.push(`The world:\n${world}`);
   const touching = rankedBibleSections(ctx.world.bible, query, 1, person ? 500 : 800, reader);
@@ -1302,6 +1303,8 @@ export interface SceneVoice {
   anchors?: string[];
   /** What they want underneath the goal of the moment. */
   desires?: string;
+  /** What is going on in their life lately: the small things they bring up. */
+  lifeNow?: string;
   /** What they hide. It shapes what they avoid; nobody else here knows it. */
   secret?: string;
   brief?: string;
@@ -1389,6 +1392,7 @@ export function sceneSpeakerCard(voice: SceneVoice, tag?: string, opts: { forPer
     voice.voice && `Voice: ${clipText(voice.voice, 240)}`,
     voice.want && `Wants (they work toward it themselves; it is not a question to keep putting to the player): ${clipText(voice.want, 160)}`,
     voice.emotion && `Now: ${clipText(voice.emotion, 120)}`,
+    voice.lifeNow && `Lately (their own news, there to bring up when it fits): ${clipText(voice.lifeNow, 260)}`,
     voice.condition && `Condition: ${clipText(voice.condition, 120)}`,
     voice.ties && `Ties: ${clipText(voice.ties, 720)}`,
     example && `Example line (rhythm only, do not reuse it): "${clipText(example, 160)}"`,

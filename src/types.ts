@@ -558,6 +558,11 @@ export interface Character {
   // psychology
   traits: string;
   desires: string;
+  /**
+   * What is going on in their life lately: a shift, a worry, something they heard, a hobby.
+   * The small things they bring up. Missing on older cards means none yet.
+   */
+  lifeNow?: string;
   fears: string;
   flaws: string;
   // secrets & knowledge

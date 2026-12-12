@@ -735,6 +735,11 @@ describe('sceneSpeakerCard', () => {
     expect(sceneSpeakerCard({ id: 'c', name: 'Lana', kind: 'cast' })).not.toMatch(/Age:|History:/);
   });
 
+  it('carries what is going on in their life lately', () => {
+    expect(sceneSpeakerCard({ id: 'c', name: 'Rosa', kind: 'cast', lifeNow: 'Pulling doubles; the dog is limping again.' }))
+      .toContain('Lately (their own news, there to bring up when it fits): Pulling doubles; the dog is limping again.');
+  });
+
   it('tells the narrator what a person must not know, and not the person', () => {
     const voice = { id: 'c', name: 'June', kind: 'cast' as const, mustNotKnow: 'The sheriff falsified the report' };
     expect(sceneSpeakerCard(voice)).toContain('Must not know or say: The sheriff falsified the report');
@@ -781,6 +786,15 @@ describe('storyBrief', () => {
     // Someone else's knowledge, facts not about them, the plot, threads, hidden notes, and a chapter they missed.
     for (const part of ['the ledger page is forged', 'grain ship', 'Ada confesses', 'Who signed', 'A tunnel', 'Ada caught Ben']) {
       expect(text).not.toContain(part);
+    }
+  });
+
+  it('keeps the world\'s hidden truths from the planner and from a person', () => {
+    const c = filed();
+    c.world = { ...c.world, bible: '## Setting\nA fog harbour of ledgers.\n\n## Tensions now\nThe roster vote is tonight.\nHidden: the harbourmaster forged the roster.' };
+    for (const text of [storyBrief(c, 'roster vote', { who: 'planner' }), storyBrief(c, 'roster vote', { who: 'person', name: 'Ada', sawWholeChapter: true })]) {
+      expect(text).toContain('roster vote is tonight');
+      expect(text).not.toContain('forged the roster');
     }
   });
 

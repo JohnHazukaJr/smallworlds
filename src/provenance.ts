@@ -64,7 +64,7 @@ export function stampDrafted(marks: DraftMarks | undefined, written: Record<stri
 /** Story-facing character fields, by mark key. Lists are joined one item per line. */
 export const CHARACTER_TEXT_FIELDS = [
   'name', 'role', 'age', 'pronouns', 'appearance', 'mannerisms', 'backstory', 'summary', 'speechStyle',
-  'exampleLines', 'traits', 'desires', 'fears', 'flaws', 'secrets', 'mustNotKnow', 'anchors'
+  'exampleLines', 'traits', 'desires', 'lifeNow', 'fears', 'flaws', 'secrets', 'mustNotKnow', 'anchors'
 ] as const;
 export type CharacterTextField = typeof CHARACTER_TEXT_FIELDS[number];
 

@@ -526,6 +526,7 @@ function sceneVoiceFromCharacter(c: Character, room: Character[], recallQuery = 
     mustNotKnow: c.mustNotKnow,
     ...(anchors.length > 0 ? { anchors } : {}),
     ...(c.desires?.trim() ? { desires: c.desires.trim() } : {}),
+    ...(c.lifeNow?.trim() ? { lifeNow: c.lifeNow.trim() } : {}),
     ...(c.secrets?.trim() ? { secret: c.secrets.trim() } : {}),
     ...(memories.length > 0 ? { memories } : {})
   };
@@ -3988,7 +3989,7 @@ export async function draftCharacter(
   const result = await utilityJson<{
     name: string; role: string; age: string; pronouns?: string; appearance: string; mannerisms: string;
     backstory: string; summary: string;
-    speechStyle: string; exampleLines: string[]; traits: string; desires: string;
+    speechStyle: string; exampleLines: string[]; traits: string; desires: string; lifeNow?: string;
     fears: string; flaws: string; secrets: string; mustNotKnow?: string; anchors: string[];
     importance?: string;
     looks?: Record<string, unknown>;
@@ -4007,6 +4008,7 @@ export async function draftCharacter(
     '"speechStyle": "<how they sound when heard: sentence length, contractions, the words they reach for, 1-2 sentences>", ' +
     '"exampleLines": [<2-3 lines they would actually say aloud, mostly statements, not narration>], ' +
     '"traits": string, "desires": string, ' +
+    '"lifeNow": "<2-3 small things going on in their life lately that they would bring up: work, a worry, news they heard, a hobby>", ' +
     (call.lean ? '' : '"fears": string, "flaws": string, "secrets": "<something they keep to themselves, or empty: most people have nothing dramatic to hide>", ' +
     '"mustNotKnow": "<facts they must not know yet, or empty>", ' +
     '"anchors": [<3-4 hard behavioural rules they never break, e.g. "Never lies in writing">], ') +
@@ -4058,7 +4060,7 @@ export function sheetText(v: unknown): string {
   return '';
 }
 
-const SHEET_TEXT_FIELDS = ['name', 'role', 'age', 'pronouns', 'appearance', 'mannerisms', 'backstory', 'summary', 'speechStyle', 'traits', 'desires', 'fears', 'flaws', 'secrets', 'mustNotKnow'] as const;
+const SHEET_TEXT_FIELDS = ['name', 'role', 'age', 'pronouns', 'appearance', 'mannerisms', 'backstory', 'summary', 'speechStyle', 'traits', 'desires', 'lifeNow', 'fears', 'flaws', 'secrets', 'mustNotKnow'] as const;
 const SHEET_LIST_FIELDS = ['exampleLines', 'anchors'] as const;
 
 /** The model's sheet with every text field a string and every list a list of strings. */
@@ -4080,7 +4082,7 @@ const strList = (v: unknown) => (Array.isArray(v) ? v.map(str).filter(Boolean) :
 function missingDepth(c: Character): string[] {
   const out: string[] = [];
   if (!hasLooks(c.looks)) out.push('looks');
-  for (const k of ['mannerisms', 'backstory', 'fears', 'flaws', 'secrets'] as const) {
+  for (const k of ['mannerisms', 'backstory', 'lifeNow', 'fears', 'flaws', 'secrets'] as const) {
     if (!sheetText(c[k])) out.push(k);
   }
   // One anchor can be the stand-in the write-ready repair adds; real ones come in threes.
@@ -4107,6 +4109,7 @@ export async function fillCharacterDepth(world: World, characterIds: string[]): 
         '"clothing":"<their usual outfit>","details":"<scars, tattoos, jewellery, glasses, or empty>","senses":"<voice timbre and scent, or empty>"' +
         (adult ? ',"intimate":"<adult physical details, or empty>"' : '') + '}, ' +
         '"mannerisms":"<2-3 recurring physical habits, concrete and observable>","backstory":"<the history that shaped them, 2-3 sentences>",' +
+        '"lifeNow":"<2-3 small things going on in their life lately that they would bring up: work, a worry, news they heard, a hobby>",' +
         '"fears":string,"flaws":string,"secrets":"<something they keep to themselves, or empty: most people have nothing dramatic to hide>",' +
         '"anchors":[<3-4 hard behavioural rules they never break>]}. ' +
         'Stay consistent with the sheet. Concrete and specific, never generic.',
@@ -4124,8 +4127,8 @@ export async function fillCharacterDepth(world: World, characterIds: string[]): 
         const looks = mergeLooks(fresh.looks, result.looks as Character['looks'], intimateAllowed(world, fresh));
         if (looks) patch.looks = looks;
       }
-      for (const k of ['mannerisms', 'backstory', 'fears', 'flaws', 'secrets'] as const) {
-        if (!sheetText(fresh[k]) && str(result[k])) patch[k] = str(result[k]);
+      for (const k of ['mannerisms', 'backstory', 'lifeNow', 'fears', 'flaws', 'secrets'] as const) {
+        if (!sheetText(fresh[k]) && sheetText(result[k])) patch[k] = sheetText(result[k]);
       }
       const anchors = strList(result.anchors);
       const kept = fresh.anchors.filter((a) => a.trim());
@@ -4406,7 +4409,7 @@ export async function fleshOutCharacter(
     looks: character.looks ?? {},
     mannerisms: character.mannerisms, backstory: character.backstory, summary: character.summary,
     speechStyle: character.speechStyle, exampleLines: character.exampleLines, traits: character.traits,
-    desires: character.desires, fears: character.fears, flaws: character.flaws, secrets: character.secrets,
+    desires: character.desires, lifeNow: character.lifeNow ?? '', fears: character.fears, flaws: character.flaws, secrets: character.secrets,
     mustNotKnow: character.mustNotKnow,
     anchors: character.anchors,
     state: character.state,
@@ -4420,7 +4423,7 @@ export async function fleshOutCharacter(
   const result = await utilityJson<{
     name: string; role: string; age: string; pronouns?: string; appearance: string; mannerisms: string;
     backstory: string; summary: string;
-    speechStyle: string; exampleLines: string[]; traits: string; desires: string;
+    speechStyle: string; exampleLines: string[]; traits: string; desires: string; lifeNow?: string;
     fears: string; flaws: string; secrets: string; mustNotKnow?: string; anchors: string[];
     looks?: Record<string, unknown>;
     state?: { goal?: string; emotion?: string; location?: string; condition?: string };
@@ -4432,7 +4435,7 @@ export async function fleshOutCharacter(
     `"looks": {"face": string, "hair": string, "body": string, "clothing": "<usual outfit>", "details": string, "senses": "<voice timbre and scent>"` +
     `${intimateAllowed(world, character) ? ', "intimate": "<adult physical details>"' : ''}}, "mannerisms": string, ` +
     `"backstory": string, "summary": string, "speechStyle": string, "exampleLines": string[], "traits": string, ` +
-    `"desires": string, "fears": string, "flaws": string, "secrets": string, "mustNotKnow": string, "anchors": string[], ` +
+    `"desires": string, "lifeNow": "<2-3 small things going on in their life lately that they would bring up: work, a worry, news they heard, a hobby>", "fears": string, "flaws": string, "secrets": string, "mustNotKnow": string, "anchors": string[], ` +
     `"state":{"goal":string,"emotion":string,"location":string,"condition":string}, ` +
     `"relationships":[{"targetName":"<exact name from Other cast>","kind":"ally|rival|lover|debt|family|…","note":"<one-line history>"}]}\n` +
     `Only link to names listed in Other cast. Prefer unlinked cast first. If Other cast is empty, return relationships: []. ` +
@@ -4477,6 +4480,7 @@ export async function fleshOutCharacter(
     exampleLines: mergeLines(character.exampleLines, result.exampleLines ?? []),
     traits: keepIfBlank(character.traits, result.traits),
     desires: keepIfBlank(character.desires, result.desires),
+    lifeNow: keepIfBlank(character.lifeNow ?? '', result.lifeNow),
     fears: keepIfBlank(character.fears, result.fears),
     flaws: keepIfBlank(character.flaws, result.flaws),
     secrets: keepIfBlank(character.secrets, result.secrets),
