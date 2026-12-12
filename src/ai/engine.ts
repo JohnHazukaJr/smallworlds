@@ -5000,11 +5000,13 @@ export async function planWorld(
     .map((c) => `- ${c.name}${c.isPlayer ? ' (the protagonist, played by the person)' : ''}${c.role ? `, ${c.role}` : ''}: ${planClip(c.summary, 160)}`)
     .join('\n');
   const minLinks = Math.min(2, nChars - 1 + (existing.characters.length > 0 ? 1 : 0));
-  const pull = async () => normalizeWorldPlan(await utilityJson<unknown>(
+  const pull = async (note = '') => {
+    const raw = await utilityJson<unknown>(
     world,
     `You plan the opening people and places of a story world so that every part connects. ${playbookFor(world, shape)}\n` +
     'Call return_json with this shape:\n' +
-    '{"characters":[{"name":"<full name that fits this world>","role":"<role · what they are to the protagonist>",' +
+    '{"fromNotes":["<every person the author\'s notes or answers name or describe, other than the protagonist>"],' +
+    '"characters":[{"name":"<full name that fits this world>","role":"<role · what they are to the protagonist>",' +
     '"description":"<two sentences: who they are, and what they are doing as the story opens>",' +
     '"faction":"<a group named in the bible, or empty>","want":"<what they are working toward>","secret":"<what they hide, or empty>",' +
     '"place":"<exact name of a place below or already in the world where they are usually found>"}],' +
@@ -5014,6 +5016,7 @@ export async function planWorld(
     '"openingLocationIndex":<0-based index into locations where the story opens>}\n' +
     `Exactly ${nChars} new character(s) and ${nPlaces} new place(s); empty arrays when 0. No player or protagonist among them.\n` +
     'Rules:\n' +
+    '- The author\'s notes are canon. Each person in fromNotes who is not already in the world is one of the new characters, as the notes describe them: their name, role, and what they are to the protagonist. Invent only the rest.\n' +
     '- Use the bible by name: its factions, laws, customs, and tensions. Nothing generic.\n' +
     `- Every new character has at least ${Math.max(1, minLinks)} links to other people (new or existing), and a want drawn from the tensions (a secret only when the story needs one).\n` +
     '- At least one new character has a reason to need, fear, or owe the protagonist.\n' +
@@ -5026,17 +5029,43 @@ export async function planWorld(
     `Already in the world:\n${cast || '(nobody yet)'}\n` +
     (known.places.length ? `Places already in the world: ${known.places.join(', ')}\n` : '') +
     (player?.name.trim() ? `The protagonist is ${player.name.trim()}.\n` : '') +
-    `Names already taken: ${known.people.join(', ') || '(none)'}\n\nPlan the opening.`,
+    `Names already taken: ${known.people.join(', ') || '(none)'}\n\nPlan the opening.` + note,
     2600,
     call.signal,
     call.timeoutMs ?? CREATE_TIMEOUT_MS
-  ), { characters: nChars, locations: nPlaces }, known);
+    );
+    const fromNotes = textList((raw as { fromNotes?: unknown } | null)?.fromNotes).map((n) => n.trim()).filter(Boolean);
+    return { plan: normalizeWorldPlan(raw, { characters: nChars, locations: nPlaces }, known), fromNotes };
+  };
 
-  let plan = await pull();
-  if (isEmptyRosterProposal(plan, { characters: nChars, locations: nPlaces })) plan = await pull();
+  let { plan, fromNotes } = await pull();
+  if (isEmptyRosterProposal(plan, { characters: nChars, locations: nPlaces })) ({ plan, fromNotes } = await pull());
   if (isEmptyRosterProposal(plan, { characters: nChars, locations: nPlaces })) throw new AIError(EMPTY_WORLD_DRAFT);
+  // The people the author described come first: a plan that left any out is asked for once more.
+  const left = notesPeopleLeftOut(fromNotes, plan, known.people);
+  if (left.length > 0 && nChars > 0) {
+    const again = await pull(`\n\nThe author's notes describe these people, and the plan must include them as described: ${left.join(', ')}.`).catch(() => null);
+    if (again && !isEmptyRosterProposal(again.plan, { characters: nChars, locations: nPlaces }) &&
+      notesPeopleLeftOut(fromNotes, again.plan, known.people).length < left.length) {
+      plan = again.plan;
+    }
+  }
   return plan;
 }
+
+/** People the author's notes describe who are neither already in the world nor in the plan. Matched by any shared name word. */
+export function notesPeopleLeftOut(fromNotes: string[], plan: Pick<WorldPlan, 'characters'>, existing: string[]): string[] {
+  const words = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}' -]/gu, ' ').split(/\s+/)
+    .filter((w) => w.length >= 3 && !NAME_TITLES.has(w));
+  const have = new Set([...existing, ...plan.characters.map((c) => c.name)].flatMap(words));
+  return fromNotes.filter((n) => {
+    const own = words(n);
+    return own.length > 0 && !own.some((w) => have.has(w));
+  });
+}
+
+/** Titles that come with a name in notes ("Deputy Wade Hollis", "Mother Sallow") and say nothing about who it is. */
+const NAME_TITLES = new Set(['the', 'old', 'mrs', 'mr.', 'mrs.', 'miss', 'mister', 'mother', 'father', 'aunt', 'uncle', 'deputy', 'sheriff', 'doctor', 'dr.', 'sister', 'brother', 'grandma', 'grandpa', 'officer', 'captain', 'lady', 'lord', 'sir', 'madam']);
 
 /** A planned person as the brief their sheet is drafted from. */
 function plannedBrief(p: PlannedPerson): string {

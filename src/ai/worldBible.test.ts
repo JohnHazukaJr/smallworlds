@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  BIBLE_SECTIONS, bibleFor, composeBible, fillerIn, isSectionedBible, missingSections, parseBible,
-  rankedBibleSections, sectionBody, withSection
-} from './worldBible';
+import { BIBLE_SECTIONS, bibleFor, composeBible, fillerIn, isSectionedBible, missingSections, parseBible, rankedBibleSections, sectionBody, withSection, NOTES_CAP, NOTES_HEAD, notesWithin } from './worldBible';
 
 const bible = [
   'A port where every debt is public record.',
@@ -58,20 +55,56 @@ describe('isSectionedBible', () => {
 describe('bibleFor', () => {
   it('sends the author notes first, then the sections the purpose needs', () => {
     const out = bibleFor(bible, 'scene', 4000);
-    expect(out.startsWith('A port where every debt is public record.')).toBe(true);
+    expect(out.startsWith(`${NOTES_HEAD}\nA port where every debt is public record.`)).toBe(true);
     expect(out.indexOf('How the world works:')).toBeLessThan(out.indexOf('Setting:'));
     expect(out).toContain('Tone and texture:');
     expect(out).not.toContain('Daily life and custom:');
   });
 
-  it('stays within the cap and keeps a little of every section', () => {
+  it('keeps the sections within the cap and a little of every one, with the notes on top', () => {
     const out = bibleFor(bible, 'review', 400);
-    expect(out.length).toBeLessThanOrEqual(400);
+    const notes = `${NOTES_HEAD}\n${parseBible(bible).preamble}\n\n`;
+    expect(out.startsWith(notes)).toBe(true);
+    expect(out.length - notes.length).toBeLessThanOrEqual(400);
     for (const d of BIBLE_SECTIONS) expect(out).toContain(`${d.title}:`);
   });
 
-  it('clips an older bible with no sections whole', () => {
-    expect(bibleFor('x'.repeat(5000), 'character', 300)).toHaveLength(300);
+  it('gives a drafting call long notes whole, never a share of the cap', () => {
+    const notes = 'Rosa is a night nurse. '.repeat(90).trim();
+    const long = `${notes}\n\n${BIBLE_SECTIONS.map((d) => `## ${d.title}\n${'Words here. '.repeat(60)}`).join('\n\n')}`;
+    const out = bibleFor(long, 'character', 2600);
+    expect(out).toContain(notes);
+    expect(out).toContain('Setting:');
+  });
+
+  it('keeps the scene writer within its cap, the notes taking at most half', () => {
+    const notes = 'Rosa is a night nurse. '.repeat(90).trim();
+    const long = `${notes}\n\n${BIBLE_SECTIONS.map((d) => `## ${d.title}\n${'Words here. '.repeat(60)}`).join('\n\n')}`;
+    const out = bibleFor(long, 'scene', 1200);
+    expect(out.length).toBeLessThanOrEqual(1200);
+    expect(out).toContain('How the world works:');
+  });
+
+  it('leaves the notes out for a person, as before', () => {
+    expect(bibleFor(bible, 'scene', 4000, { notes: false })).not.toContain(NOTES_HEAD);
+  });
+
+  it('clips an older bible with no sections whole, as notes', () => {
+    expect(bibleFor('x'.repeat(5000), 'character', 300)).toHaveLength(NOTES_CAP);
+    expect(bibleFor('x'.repeat(5000), 'scene', 300)).toHaveLength(300);
+  });
+});
+
+describe('notesWithin', () => {
+  it('clips the notes before the answers', () => {
+    const preamble = `${'I play Eli. '.repeat(80).trim()}\n\nFrom my answers:\nQ: Who knows? A: Nobody.`;
+    const out = notesWithin(preamble, 300);
+    expect(out.length).toBeLessThanOrEqual(300);
+    expect(out.endsWith('From my answers:\nQ: Who knows? A: Nobody.')).toBe(true);
+  });
+
+  it('leaves notes that fit alone', () => {
+    expect(notesWithin('Short notes.', 300)).toBe('Short notes.');
   });
 });
 

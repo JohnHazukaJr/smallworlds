@@ -196,7 +196,8 @@ function clip(text: string, max: number): string {
 function fitBlocks(blocks: Array<{ head: string; body: string }>, cap: number): string {
   const live = blocks.filter((b) => b.body.trim());
   if (live.length === 0) return '';
-  const overhead = live.reduce((n, b) => n + b.head.length + 2, 0);
+  // Each block is its head and a line break, and blocks are joined by a blank line.
+  const overhead = live.reduce((n, b) => n + b.head.length + (b.head ? 1 : 0), 0) + 2 * (live.length - 1);
   let budget = Math.max(0, cap - overhead);
   const sizes = new Array<number>(live.length).fill(0);
   let open = live.map((_, i) => i);
@@ -238,26 +239,58 @@ function keptSentences(body: string, keep?: (sentence: string) => boolean): stri
     .join('\n');
 }
 
+/** The author's notes ride outside a creation call's cap, up to this many characters: they are canon. */
+export const NOTES_CAP = 3000;
+
+/** How the notes are headed, so every call can tell the author's words from what was drafted. */
+export const NOTES_HEAD = "The author's notes (canon):";
+
+const ANSWERS_MARK = 'From my answers:';
+
 /**
- * The parts of the bible a call needs, within `cap` characters.
- * The author's notes come first. An older bible with no known sections is clipped whole.
+ * The author's notes within `max` characters. Their answers to the start questions are kept
+ * whole and the notes above them clipped first: the answers are often the only place the
+ * author said who they are in the story.
+ */
+export function notesWithin(preamble: string, max: number): string {
+  const text = preamble.trim();
+  if (text.length <= max) return text;
+  const at = text.indexOf(ANSWERS_MARK);
+  if (at < 0) return clip(text, max);
+  const answers = text.slice(at).trim();
+  const notes = text.slice(0, at).trim();
+  const room = max - answers.length - 2;
+  return room >= 200 ? `${clip(notes, room)}\n\n${answers}` : clip(`${answers}\n\n${notes}`, max);
+}
+
+/**
+ * The parts of the bible a call needs. The author's notes come first and are never split with
+ * the sections: a call that drafts the world gets them whole (up to NOTES_CAP) on top of
+ * `cap`, and the scene writer, whose prompt has a budget, gives them up to half of `cap`.
+ * An older bible with no known sections is all notes and is clipped whole.
  */
 export function bibleFor(text: string, purpose: BiblePurpose, cap = 2400, reader: BibleReader = {}): string {
   const bible = (text ?? '').trim();
   if (!bible) return '';
   const parsed = parseBible(bible);
   const known = parsed.sections.filter((s) => s.key);
-  if (known.length === 0) return clip(keptSentences(bible, reader.keep), cap);
+  if (known.length === 0) {
+    const whole = keptSentences(bible, reader.keep);
+    return reader.notes === false ? clip(whole, cap) : notesWithin(whole, purpose === 'scene' ? cap : Math.max(cap, NOTES_CAP));
+  }
   const keys = PURPOSE_SECTIONS[purpose];
   const blocks: Array<{ head: string; body: string }> = [];
-  if (parsed.preamble && reader.notes !== false) blocks.push({ head: '', body: parsed.preamble });
+  const rawNotes = parsed.preamble && reader.notes !== false ? keptSentences(parsed.preamble, reader.keep) : '';
+  const notes = rawNotes ? notesWithin(rawNotes, purpose === 'scene' ? Math.floor(cap / 2) : NOTES_CAP) : '';
+  const sectionCap = purpose === 'scene' && notes ? Math.max(0, cap - notes.length - NOTES_HEAD.length - 3) : cap;
   for (const key of keys) {
     const s = parsed.sections.find((x) => x.key === key);
     if (s?.body.trim()) blocks.push({ head: `${BY_KEY.get(key)!.title}:`, body: s.body });
   }
   // Headings the author made up are theirs; they ride along when there is room.
   for (const s of parsed.sections.filter((x) => x.key === null)) blocks.push({ head: `${s.title}:`, body: s.body });
-  return fitBlocks(blocks.map((b) => ({ ...b, body: keptSentences(b.body, reader.keep) })), cap);
+  const sections = fitBlocks(blocks.map((b) => ({ ...b, body: keptSentences(b.body, reader.keep) })), sectionCap);
+  return [notes ? `${NOTES_HEAD}\n${notes}` : '', sections].filter(Boolean).join('\n\n');
 }
 
 const STOP = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'what', 'when', 'where', 'have', 'they', 'them', 'their', 'there', 'your', 'you', 'are', 'was', 'were', 'not', 'but', 'his', 'her', 'she', 'him', 'who', 'all', 'any', 'can', 'will', 'its', 'our', 'out', 'has', 'had']);
