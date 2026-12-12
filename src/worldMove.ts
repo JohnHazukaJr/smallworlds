@@ -66,7 +66,7 @@ export function worldMoveCue(input: {
   const time = long
     ? 'Time moves on without waiting for the player: skip ahead to later the same day, and say plainly how much time has passed. '
     : 'A little time passes, a few minutes or so, without waiting for the player. ';
-  const close = `End on something the player can answer.${due} Do not write the player's response.`;
+  const close = `Stop where the player can act.${due} Do not write the player's response.`;
   if (!input.mover) {
     return time + (long
       ? 'Something in the world comes to a head on its own: an open thread comes due, a consequence of earlier events catches up, or news arrives that changes things. '

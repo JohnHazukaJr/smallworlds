@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { asHeardBy, cleanPersonLine, creditPersonLines, personLinesCue, personTurnPrompt } from './personTurn';
 import { sceneTurnCue } from './prompts';
-import { firstHeardAt } from './engine';
+import { exampleLineFor, firstHeardAt } from './engine';
 import type { Turn } from '../types';
 
 const input = {
@@ -160,5 +160,13 @@ describe('personLinesCue', () => {
     });
     expect(cue).toContain('Tam Rook: "Two ales."');
     expect(cue).not.toContain('answers the player out loud');
+  });
+});
+
+describe('exampleLineFor', () => {
+  it('offers a statement before a question, since the card line sets the rhythm', () => {
+    expect(exampleLineFor(['Who signed for it?', 'Ink dries. Excuses don\'t.'])).toBe('Ink dries. Excuses don\'t.');
+    expect(exampleLineFor(['  ', 'Who signed for it?'])).toBe('Who signed for it?');
+    expect(exampleLineFor([])).toBeUndefined();
   });
 });

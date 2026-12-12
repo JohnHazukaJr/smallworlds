@@ -74,6 +74,7 @@ import {
   type SpeakerCandidate
 } from './roomDynamics';
 import { asHeardBy, cleanPersonLine, creditPersonLines, personLinesCue, personTurnPrompt } from './personTurn';
+import { asksIn } from './echo';
 import { newPlaceNamedIn, parseTurnPlan, storyLines, TURN_PLAN_TOOL, turnPlanCue, turnPlanPrompt, type TurnPlan } from './turnPlan';
 import { addAltPatch, switchAltPatch } from '../turnAlts';
 import { cleanSuggestions, dueEventsLine, pickWorldMover, worldMoveCue } from '../worldMove';
@@ -212,6 +213,8 @@ export interface WriteOptions {
   onProgress?: (label: string) => void;
   /** Soft recoverable notices (e.g. director fallback) — not hard errors. */
   onNotice?: (message: string) => void;
+  /** What the planner decided for this turn. The eval reads it; the app does not. */
+  onPlan?: (plan: TurnPlan) => void;
   /** Set when the screen already holds the story-write lock. */
   writeToken?: symbol;
   /**
@@ -479,6 +482,12 @@ function withPlayer(speakers: Character[], everyone: Character[]): Character[] {
   return room;
 }
 
+/** The line a card offers for rhythm. A question there teaches the person to ask, so a statement comes first. */
+export function exampleLineFor(lines: string[] | undefined): string | undefined {
+  const said = (lines ?? []).map((line) => line.trim()).filter(Boolean);
+  return said.find((line) => asksIn(`"${line.replace(/^["“”]+|["“”]+$/g, '')}"`).length === 0) ?? said[0];
+}
+
 function sceneVoiceFromCharacter(c: Character, room: Character[], recallQuery = '', cast: Character[] = room): SceneVoice {
   const emotion = liveCardNote(c.state?.emotion);
   const condition = liveCardNote(c.state?.condition);
@@ -511,7 +520,7 @@ function sceneVoiceFromCharacter(c: Character, room: Character[], recallQuery = 
     ...(emotion ? { emotion } : {}),
     ...(condition ? { condition } : {}),
     ...(ties ? { ties } : {}),
-    example: (c.exampleLines ?? []).find((line) => line.trim()),
+    example: exampleLineFor(c.exampleLines),
     mustNotKnow: c.mustNotKnow,
     ...(anchors.length > 0 ? { anchors } : {}),
     ...(c.desires?.trim() ? { desires: c.desires.trim() } : {}),
@@ -829,6 +838,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   // move lands, who responds, who comes and goes, and where the scene ends up. Without a plan
   // (it failed, or a world turn) the older reads below decide.
   const plan = injectionReply || opts.worldMove ? null : await planThisTurn(opts, ctx, plainMove, placeName, progress);
+  if (plan) opts.onPlan?.(plan);
   if (plan && opts.weight !== 'moment' && plan.arriving.length > 0) {
     const elsewhere = ctx.characters.filter((c) => !c.isPlayer && !ctx.episode.castIds.includes(c.id));
     const coming = plan.arriving.map((n) => findPerson(elsewhere, n)).filter((c): c is Character => !!c);
@@ -1684,7 +1694,7 @@ async function maybeRefreshLiveMemory(
   const memoryRules = fileCanon && inScene.length > 0
     ? `memories: for in-scene cast only (exact names), 0–${NPC_MEMORY_PER_PASS} per person, ` +
       'only for something they would still think about later: what happened, from their side, third person, under 160 characters. ' +
-      'feeling: a word or two for how it left them; doubt or suspicion only when the story showed them a reason. ' +
+      'feeling: a word or two for how it left them. A dodge or a lie the player told may leave a feeling once; it is never filed as something still to find out. ' +
       'salience: 1 passing, 2 notable, 3 they will never forget. ' +
       'Skip small talk, what the player told them about themselves (that is knowledge), and anything they did not witness. Omit if nothing is memorable.\n'
     : '';
@@ -1708,7 +1718,7 @@ async function maybeRefreshLiveMemory(
     ? `facts: 0–${LIVE_CANON_FACT_CAP} durable facts (debts, promises, objects, injuries, who saw what). ` +
       'Not weather, not mood, not a plot recap. Do not repeat Known facts.\n' +
       `threads: 0–${LIVE_CANON_THREAD_CAP} NEW open tensions in the world or between people, not already listed. ` +
-      'Never whether the player is honest or why they are here, unless the story has shown a reason.\n' +
+      'Never whether the player is honest, what they are hiding, or a question they did not answer.\n' +
       'place: lasting room condition and optional weather/light; omit if unchanged.\n' +
       'knowledge: in-scene named cast who clearly learned something, including what the player told them, taken at their word ("Rowan came from Hollin for the Registry job"); omit if none.\n'
     : 'Omit facts, threads, place, and knowledge on this pass.\n';
@@ -1741,8 +1751,8 @@ async function maybeRefreshLiveMemory(
         'emotion: a few words for how they feel ("tired, fond"), never what they are doing or looking at. ' +
         'A feeling toward the player changes only for something the player did; once its moment has passed, "none". ' +
         'goal: what this person is working toward themselves ("keep the ledger out of the Council\'s hands"), ' +
-        'never an answer to extract from the player ("get the player to name the source"), and only what the story set up. ' +
-        'Once the player has answered, refused, or the talk has moved on, drop that aim ("none") or replace it. ' +
+        'never an answer to extract from the player or something to find out about them ("get the player to name the source"), and only what the story set up. ' +
+        'Once the player has answered, dodged, refused, or lied, or the talk has moved on, drop that aim ("none") or replace it. ' +
         'wearing: set only when someone clearly changes, removes, or ruins clothes (a gown for the ball, a soaked coat); "none" when back in their usual clothes. ' +
         'For the player, only wearing may be set. ' +
         'Use "none" for a field that no longer applies. Keep each field under 120 characters.\n' +
@@ -3961,7 +3971,7 @@ export async function draftCharacter(
     '"backstory": "<the history that shaped them, 2-3 sentences>", ') +
     '"summary": "<who they are, 2-4 sentences of prose>", ' +
     '"speechStyle": "<how they sound when heard: sentence length, contractions, the words they reach for, 1-2 sentences>", ' +
-    '"exampleLines": [<2-3 lines they would actually say aloud, not narration>], ' +
+    '"exampleLines": [<2-3 lines they would actually say aloud, mostly statements, not narration>], ' +
     '"traits": string, "desires": string, ' +
     (call.lean ? '' : '"fears": string, "flaws": string, "secrets": "<something they keep to themselves, or empty: most people have nothing dramatic to hide>", ' +
     '"mustNotKnow": "<facts they must not know yet, or empty>", ' +
