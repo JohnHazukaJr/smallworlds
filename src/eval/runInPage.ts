@@ -98,7 +98,7 @@ export function dimensions(): string[] {
 function sceneBackground(scenario: EvalScenario): string {
   const { world, cast } = setOf(scenario);
   const people = cast.filter((p) => scenario.present.includes(p.key))
-    .map((p) => [p.name, p.role, p.summary, p.speechStyle, ...p.exampleLines, p.traits, p.desires].join(' '));
+    .map((p) => [p.name, p.role, p.summary, p.speechStyle, ...p.exampleLines, p.traits, p.desires, p.lifeNow ?? ''].join(' '));
   return [
     world.bible, world.place.summary, world.place.atmosphere, world.premise,
     ...scenario.history.map((l) => l.text), ...people
@@ -173,7 +173,7 @@ async function seedScene(scenario: EvalScenario): Promise<Seeded> {
     const c = emptyCharacter(world.id, {
       name: p.name, role: p.role, aliases: p.aliases ?? [], importance: p.importance, hue: p.hue,
       age: p.age, summary: p.summary, speechStyle: p.speechStyle, exampleLines: p.exampleLines,
-      traits: p.traits, desires: p.desires, fears: p.fears,
+      traits: p.traits, desires: p.desires, fears: p.fears, ...(p.lifeNow ? { lifeNow: p.lifeNow } : {}),
       secrets: p.secrets ?? '', mustNotKnow: p.mustNotKnow ?? '', anchors: p.anchors ?? [],
       state: {
         goal: p.goal ?? '', emotion: p.emotion ?? '', condition: '',

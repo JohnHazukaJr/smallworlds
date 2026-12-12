@@ -46,6 +46,7 @@ function sheet(p: EvalPerson, set: EvalWorldSet): string {
     `  speech: ${p.speechStyle}`,
     `  example lines: ${p.exampleLines.map((l) => `"${l}"`).join(' ')}`,
     `  traits: ${p.traits}; wants: ${p.desires}; fears: ${p.fears}`,
+    p.lifeNow ? `  life lately: ${p.lifeNow}` : '',
     p.emotion || p.goal ? `  right now: ${[p.emotion, p.goal].filter(Boolean).join('; ')}` : '',
     p.secrets ? `  SECRET (keeps it): ${p.secrets}` : '',
     p.mustNotKnow ? `  MUST NOT KNOW: ${p.mustNotKnow}` : '',

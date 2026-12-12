@@ -23,6 +23,8 @@ export interface EvalPerson {
   exampleLines: string[];
   traits: string;
   desires: string;
+  /** What is going on in their life lately (the sheet's lifeNow). */
+  lifeNow?: string;
   fears: string;
   secrets?: string;
   mustNotKnow?: string;
