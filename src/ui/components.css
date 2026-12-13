@@ -75,3 +75,18 @@ input[type='range'].ui-hue::-moz-range-thumb {
   background: var(--color-surface);
   border: 2px solid var(--color-fg);
 }
+
+/* The Stage: people fade in when they arrive and out when they leave. */
+@keyframes stage-enter {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes stage-leave {
+  from { opacity: 1; }
+  to { opacity: 0; transform: translateY(8px); }
+}
+.stage-person.stage-enter { animation: stage-enter 480ms var(--ease-out, ease-out) both; }
+.stage-person.stage-leave { animation: stage-leave 480ms ease-in both; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .stage-person.stage-enter, .stage-person.stage-leave { animation: none; }
+}

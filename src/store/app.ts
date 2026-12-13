@@ -73,12 +73,16 @@ export function storyAvatarHeight(size: unknown): number {
   return normalizeAvatarSize(size);
 }
 
-/** Write = full chrome + composer; Read = distraction-free. Director is always an overlay. */
-export type StoryLayout = 'write' | 'read';
+/**
+ * Write = full chrome + composer; Read = distraction-free; Stage = the people present
+ * standing in the place, the latest reply in a box below. Director is always an overlay.
+ */
+export type StoryLayout = 'write' | 'read' | 'stage';
 
-/** Map legacy persisted layout ids onto write|read. Missing → Read (the scene is the default). */
+/** Map legacy persisted layout ids onto write|read|stage. Missing → Read (the scene is the default). */
 export function normalizeStoryLayout(raw: unknown): StoryLayout {
   if (raw === 'write') return 'write';
+  if (raw === 'stage') return 'stage';
   return 'read';
 }
 

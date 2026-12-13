@@ -72,7 +72,10 @@ import {
   characterPortraits, evaluateWorldWriteReady, formatStoryDate,
   buildEpisodePlotTargets, latestEndedEpisode, nextEpisode, pendingPlotTargets, worldCalendar
 } from '../worldOps';
-import { expressionFor, expressionPicture, expressionsKey } from '../expressions';
+import { expressionFor, expressionFromMood, expressionPicture, expressionsKey } from '../expressions';
+import { latestReplyStart } from '../ui/presence';
+import { resolveScrollBackdrop } from '../ui/scrollBackdrop';
+import { StageView, type StageLine, type StagePerson } from '../ui/StageView';
 
 // ---------- prose rendering ----------
 
@@ -82,6 +85,8 @@ const WorldLookContext = createContext<WorldLook | null>(null);
 interface ProseBlock {
   text: string;
   speaker?: string;
+  /** The cast member speaking, when it is one. */
+  speakerId?: string;
   hue?: number;
   portrait?: string | null;
   kind: 'narration' | 'dialogue' | 'direction' | 'action' | 'speak';
@@ -198,6 +203,7 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
       text: body,
       speaker: who?.name ?? 'they',
       hue: who?.hue ?? 200,
+      ...(who ? { speakerId: who.id } : {}),
       portrait: who ? lineAvatar(who, body, face) : null,
       kind: spoken ? 'speak' : 'action',
       ...(spoken ? { segments: parseSpeakSegments(body) } : {}),
@@ -212,6 +218,7 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
         text: body,
         speaker: player?.name ?? 'you',
         hue: player?.hue ?? 60,
+        ...(player ? { speakerId: player.id } : {}),
         portrait: player ? lineAvatar(player, body, face) : null,
         kind: 'speak',
         segments: parseSpeakSegments(body),
@@ -225,6 +232,7 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
         text: body,
         speaker: player?.name ?? 'you',
         hue: player?.hue ?? 60,
+        ...(player ? { speakerId: player.id } : {}),
         portrait: player ? lineAvatar(player, body, face) : null,
         kind: 'action',
         deliveryTone: tone,
@@ -244,6 +252,7 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
       text: turn.text,
       speaker: who?.name ?? guest?.name ?? resolveSpeakerName(turn, characters, guests),
       hue: who?.hue ?? (guest ? guestHue(guest.id) : 200),
+      ...(who ? { speakerId: who.id } : {}),
       portrait: who ? lineAvatar(who, turn.text, face) : null,
       kind: 'speak',
       segments: parseSpeakSegments(turn.text)
@@ -281,6 +290,7 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
         text,
         speaker: who?.name ?? guest?.name ?? 'Someone',
         hue: who?.hue ?? (guest ? guestHue(guest.id) : 200),
+        ...(who ? { speakerId: who.id } : {}),
         portrait: who ? lineAvatar(who, text, face) : null,
         kind: 'speak',
         segments: parseSpeakSegments(text)
@@ -934,6 +944,7 @@ export function Story() {
   useSettings((s) => s.proseModel);
   const M = MOODS[mood];
   const readMode = layout === 'read';
+  const stageMode = layout === 'stage';
   // On a phone the portrait gives way to the text: at most 48px, so a line keeps its measure.
   const avatarPx = band === 'compact' ? Math.min(48, storyAvatarHeight(display.avatarSize)) : storyAvatarHeight(display.avatarSize);
   const fontPx = readMode ? display.textSize + 1 : display.textSize;
@@ -1088,7 +1099,7 @@ export function Story() {
   const [displayOpen, setDisplayOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   /** Short and wide (an open Fold or a phone on its side): the composer gets its own column beside the story. */
-  const side = composerBeside(width, height, !phone && !readMode) && !(readMode && !composerOpen);
+  const side = composerBeside(width, height, !phone && !readMode && !stageMode) && !(readMode && !composerOpen);
   /** Under the story on a short screen, rows of chips keep to one line and scroll sideways. */
   const oneLineRows = shortRows && !side;
   /** A narrow composer: the text takes its own line and the buttons sit beneath it. */
@@ -1868,6 +1879,76 @@ export function Story() {
     ),
     windowSize: turnWindow
   });
+  // The Stage: built only when it is the layout, from what the page already holds.
+  let stageView: ReactNode = null;
+  if (stageMode) {
+    const chapterEntries = manuscript.filter((entry) => entry.episode.id === episode.id);
+    const toLines = (entries: typeof chapterEntries): StageLine[] => entries.flatMap(({ turn, blocks }) =>
+      blocks.map((b, bi) => ({
+        key: `${turn.id}:${bi}`,
+        ...(b.speakerId ? { speakerId: b.speakerId } : {}),
+        ...(b.speaker ? { speaker: b.speaker } : {}),
+        portrait: b.portrait ?? null,
+        kind: b.kind,
+        text: b.text
+      })));
+    const start = latestReplyStart(chapterEntries.map((entry) => entry.turn.role));
+    const latestPicture = (episode.illustrations ?? []).reduce<ChapterIllustration | undefined>(
+      (best, p) => (!best || p.createdAt > best.createdAt ? p : best), undefined);
+    const backdrop = resolveScrollBackdrop({
+      mode: display.scrollBackdrop,
+      episodeImage: latestPicture?.dataUrl ?? episode.image ?? null,
+      locationPortrait: activeLocation?.portrait ?? null
+    });
+    const people: StagePerson[] = [
+      ...stageCast.filter((c) => !c.isPlayer).map((c) => ({
+        id: c.id,
+        name: c.name.trim() || 'Someone',
+        hue: c.hue,
+        face: expressionPicture(c, expressionFromMood(c.state.emotion), { mature }) ?? characterPortraits(c)[0] ?? null,
+        ...(c.figures?.[0] ? { figure: c.figures[0] } : {}),
+        ...(c.state.emotion.trim() ? { mood: c.state.emotion.trim() } : {}),
+        character: c
+      })),
+      ...stageGuests.map((g) => ({ id: g.id, name: g.name.trim() || 'Someone', hue: guestHue(g.id) }))
+    ];
+    stageView = (
+      <StageView
+        backdrop={backdrop.kind === 'image' ? backdrop.src : undefined}
+        dim={display.imageDim}
+        blur={display.imageBlur}
+        stain={<PageStain mood={mood} />}
+        people={people}
+        lines={toLines(chapterEntries.slice(start))}
+        history={toLines(chapterEntries)}
+        streaming={streaming}
+        narrow={narrow}
+        cast={characters}
+        mature={mature}
+        onEditPerson={(id) => openCast(id)}
+        tail={(
+          <StreamTail
+            sinkRef={streamSink}
+            active={streaming}
+            scrollRef={scrollRef}
+            followRef={followScroll}
+            pinRef={scrollPin}
+            onHasText={onTailText}
+            characters={characters}
+            guests={guests}
+            episodeId={episode.id}
+            worldId={world.id}
+            accent={M.accent}
+            prose={M.prose}
+            fontPx={fontPx}
+            avatarPx={avatarPx}
+            dialogueStyle="prose"
+            opening={turns.length === 0}
+          />
+        )}
+      />
+    );
+  }
   const bookPieces: BookPiece[] = [];
   if (book) {
     const visible = manuscript.slice(-turnWindow);
@@ -2129,7 +2210,7 @@ export function Story() {
             </Button>
           ) : !narrow && (
             <div role="group" aria-label="Layout" className="flex rounded-md border border-line p-0.5 mr-1">
-              {([['write', 'Write'], ['read', 'Read']] as const).map(([id, label]) => (
+              {([['write', 'Write'], ['read', 'Read'], ['stage', 'Stage']] as const).map(([id, label]) => (
                 <button
                   key={id}
                   type="button"
@@ -2154,6 +2235,8 @@ export function Story() {
             items={[
               ...(narrow && !readMode ? [{ label: 'Read mode', onSelect: () => setLayout('read') }] : []),
               ...(readMode ? [{ label: 'Leave read mode', onSelect: () => setLayout('write') }] : []),
+              ...(!stageMode && (narrow || readMode) ? [{ label: 'Stage', onSelect: () => setLayout('stage') }] : []),
+              ...(stageMode ? [{ label: 'Leave stage', onSelect: () => setLayout('write') }] : []),
               { label: 'Edit world', onSelect: () => { setWorldEditOpen(true); setHudTucked(false); } },
               { label: 'Text and layout', onSelect: () => setDisplayOpen(true) },
               { label: 'Characters', separated: true, onSelect: () => go('cast') },
@@ -2174,7 +2257,7 @@ export function Story() {
           gridTemplateRows: 'minmax(0, 1fr)'
         }}
       >
-        {book ? (
+        {stageMode ? stageView : book ? (
           <BookStage
             episodeId={episode.id}
             reveal={pageReveal}
@@ -2205,7 +2288,7 @@ export function Story() {
             )}
           />
         ) : null}
-        {!book && (
+        {!book && !stageMode && (
         <section ref={scrollRef} style={{ overflow: 'auto', minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
 
           <div
