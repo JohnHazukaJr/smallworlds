@@ -74,6 +74,8 @@ import {
 } from '../worldOps';
 import { expressionFor, expressionFromMood, expressionPicture, expressionsKey } from '../expressions';
 import { latestReplyStart } from '../ui/presence';
+import { configuredImageModel } from '../ai/models';
+import { arrivals, autoPictureCount, momentCap, momentPassage, momentPictureDue } from '../momentPictures';
 import { resolveScrollBackdrop } from '../ui/scrollBackdrop';
 import { StageView, type StageLine, type StagePerson } from '../ui/StageView';
 
@@ -1246,6 +1248,64 @@ export function Story() {
     };
   }, [book, turns.length, episode?.id, storyRowsReady, fontPx, height]);
 
+  const momentBusyRef = useRef(false);
+  /**
+   * A picture of a big moment, made in the background after a reply: only when the player
+   * turned it on, under the chapter's cap, and when someone arrived or the scene turned.
+   * It never blocks play; a failure is a quiet notice.
+   */
+  const pictureMoment = async (episodeId: string, planKind: string | null, castBefore: string[]) => {
+    const setting = useSettings.getState().momentPictures ?? 0;
+    if (!world || !setting || momentBusyRef.current) return;
+    momentBusyRef.current = true;
+    try {
+      const fresh = await db.episodes.get(episodeId);
+      if (!fresh) return;
+      const people = await db.characters.where('worldId').equals(world.id).toArray();
+      const player = people.find((c) => c.isPlayer);
+      const cap = momentCap(setting);
+      const due = momentPictureDue({
+        enabled: true,
+        hasImageModel: !!configuredImageModel(world),
+        planKind,
+        arrived: arrivals(castBefore, fresh.castIds, player?.id).length,
+        autoCount: autoPictureCount(fresh.illustrations),
+        cap
+      });
+      if (!due) return;
+      const chapterTurns = await db.turns.where('episodeId').equals(episodeId).sortBy('createdAt');
+      const passage = momentPassage(chapterTurns);
+      const last = chapterTurns.at(-1);
+      if (!passage || !last) return;
+      const here = people.filter((c) => c.isPlayer || fresh.castIds.includes(c.id));
+      const place = resolveScenePlace(fresh, locations);
+      const prompt = (await draftPassagePicture({
+        world,
+        passage,
+        names: [...here.map((c) => c.name), ...(fresh.guests ?? []).map((g) => g.name)],
+        place: place?.name || fresh.location
+      })).trim();
+      if (!prompt) return;
+      const dataUrl = await generateChapterPicture({
+        world, characters: people, castIds: fresh.castIds, userPrompt: prompt, style: pictureStyle, place: place ?? null
+      });
+      // Read again: the chapter may have changed while the picture was made.
+      const latest = await db.episodes.get(episodeId);
+      if (!latest || autoPictureCount(latest.illustrations) >= cap) return;
+      const picture: ChapterIllustration = {
+        id: crypto.randomUUID(), prompt, dataUrl, createdAt: Date.now(), afterTurnId: last.id, auto: true
+      };
+      await db.episodes.update(episodeId, {
+        illustrations: [...(latest.illustrations ?? []), picture],
+        updatedAt: Date.now()
+      });
+    } catch (e) {
+      setNotice(`Couldn't picture that moment: ${classifyError(e)}`);
+    } finally {
+      momentBusyRef.current = false;
+    }
+  };
+
   /** Shared streaming runner behind write / rewrite / retry. */
   const runNarration = async (
     mode: ComposeMode,
@@ -1268,6 +1328,8 @@ export function Story() {
     setProgressLabel('Writing…');
     const controller = new AbortController();
     abortRef.current = controller;
+    const castBefore = [...episode.castIds];
+    let planKind: string | null = null;
     try {
       await writeTurn({
         world, season, episode, mode, input: text, length: lengthOverride ?? length,
@@ -1284,10 +1346,12 @@ export function Story() {
         onNotice: setNotice,
         onDelta: (p, meta) => {
           streamSink.current(p, meta);
-        }
+        },
+        onPlan: (plan) => { planKind = plan.kind; }
       });
       setTailHasText(false);
       setPageReveal((n) => n + 1);
+      void pictureMoment(episode.id, planKind, castBefore);
       return { status: 'ok', beatsCompleted: 1, remaining: 0 };
     } catch (e) {
       setTailHasText(false);

@@ -37,6 +37,7 @@ interface SettingsStore extends AppSettings {
   setMatureDefault: (v: boolean) => void;
   setDefaultVisibility: (v: AppSettings['defaultVisibility']) => void;
   setContextWindowTokens: (n: number | null) => void;
+  setMomentPictures: (n: number) => void;
   /** Replace settings from a device restore (does not touch vault ciphertext). */
   hydrateFromBackup: (s: AppSettings) => void;
 }
@@ -52,6 +53,7 @@ export const useSettings = create<SettingsStore>()(
       matureDefault: true,
       defaultVisibility: 'private',
       contextWindowTokens: null,
+      momentPictures: 0,
       vaultPersistError: '',
       clearVaultPersistError: () => set({ vaultPersistError: '' }),
       addProvider: (p) => {
@@ -106,6 +108,7 @@ export const useSettings = create<SettingsStore>()(
       setContextWindowTokens: (n) => set({
         contextWindowTokens: n != null && n >= 2048 && n <= 2_000_000 ? Math.round(n) : null
       }),
+      setMomentPictures: (n) => set({ momentPictures: n > 0 ? Math.min(3, Math.round(n)) : 0 }),
       hydrateFromBackup: (s) => set({
         providers: s.providers,
         proseModel: s.proseModel,
@@ -114,7 +117,8 @@ export const useSettings = create<SettingsStore>()(
         matureImageModel: s.matureImageModel ?? null,
         matureDefault: s.matureDefault,
         defaultVisibility: s.defaultVisibility,
-        contextWindowTokens: s.contextWindowTokens ?? null
+        contextWindowTokens: s.contextWindowTokens ?? null,
+        momentPictures: s.momentPictures ?? 0
       })
     }),
     {
@@ -129,7 +133,8 @@ export const useSettings = create<SettingsStore>()(
         matureImageModel: s.matureImageModel ?? null,
         matureDefault: s.matureDefault,
         defaultVisibility: s.defaultVisibility,
-        contextWindowTokens: s.contextWindowTokens ?? null
+        contextWindowTokens: s.contextWindowTokens ?? null,
+        momentPictures: s.momentPictures ?? 0
         // vaultPersistError is session-only — not persisted
       })
     }

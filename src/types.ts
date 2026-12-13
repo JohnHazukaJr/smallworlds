@@ -268,6 +268,8 @@ export interface ChapterIllustration {
   createdAt: number;
   /** The passage it pictures. It sits right after that line; without one, after the latest line when it was made. */
   afterTurnId?: string;
+  /** Made on its own at a big moment, not asked for. Counts toward the chapter's cap. */
+  auto?: true;
 }
 
 export interface Episode {
@@ -892,6 +894,8 @@ export interface AppSettings {
    * Null means infer it from the model id.
    */
   contextWindowTokens: number | null;
+  /** Pictures a chapter may make on its own at big moments: 0 or unset is off, else 1 to 3. */
+  momentPictures?: number;
 }
 
 /** One row an applied change touched, and how to put it back. */

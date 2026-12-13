@@ -114,6 +114,24 @@ export function Settings() {
               Portraits and scenes. GLM Image on Z.ai, or an image model on OpenRouter. Writing models can't draw.
             </div>
             <ModelPicker value={s.imageModel ?? null} onChange={s.setImageModel} kind="image" />
+            <div className="flex flex-col gap-2 pt-2">
+              <div className="text-sm font-semibold text-fg">Picture big moments</div>
+              <div className="text-xs text-fg-muted">
+                When someone arrives or the scene turns, a chapter can make a picture on its own. Each one uses the picture model. Pictures you make by hand don't count.
+              </div>
+              <ChoiceGroup
+                label="Picture big moments"
+                size="sm"
+                value={String(s.momentPictures ?? 0) as '0' | '1' | '2' | '3'}
+                onChange={(id) => s.setMomentPictures(Number(id))}
+                options={[
+                  { id: '0', label: 'Off' },
+                  { id: '1', label: '1 per chapter' },
+                  { id: '2', label: '2' },
+                  { id: '3', label: '3' }
+                ]}
+              />
+            </div>
           </div>
         </div>
         <div style={{ marginTop: 14, maxWidth: 440, display: 'flex', flexDirection: 'column', gap: 8 }}>
