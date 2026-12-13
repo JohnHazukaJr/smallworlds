@@ -1,3 +1,5 @@
+import type { Expressions } from './expressions';
+
 // ---------- Core story records (persisted in IndexedDB) ----------
 
 export type Visibility = 'private' | 'invited' | 'public';
@@ -539,6 +541,11 @@ export interface Character {
    * so they never become the avatar or the face reference.
    */
   figures?: string[];
+  /**
+   * Their face in other moods, made from the main photo: happy, sad, angry, worried,
+   * surprised, flirty, heated. Shown beside lines that read that way. The main photo is calm.
+   */
+  expressions?: Expressions;
   // identity
   age: string;
   /** "she/her", "they/them", … Missing or empty means the story must not guess. */

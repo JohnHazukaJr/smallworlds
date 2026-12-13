@@ -72,6 +72,7 @@ import {
   characterPortraits, evaluateWorldWriteReady, formatStoryDate,
   buildEpisodePlotTargets, latestEndedEpisode, nextEpisode, pendingPlotTargets, worldCalendar
 } from '../worldOps';
+import { expressionFor, expressionPicture, expressionsKey } from '../expressions';
 
 // ---------- prose rendering ----------
 
@@ -177,7 +178,18 @@ function speakersOnPage(characters: Character[], guests: EpisodeGuest[]): SceneS
   ];
 }
 
-function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] = []): ProseBlock[] {
+/** What picks a face beside a line: whether this world is adult, and whether this is the latest reply. */
+interface FaceContext { mature: boolean; latest: boolean }
+
+/** Their main photo, or the face their line reads as when they have one made. */
+function lineAvatar(who: Character, text: string, face?: FaceContext): string | null {
+  const base = characterPortraits(who)[0] ?? null;
+  if (!face || !who.expressions) return base;
+  const key = expressionFor(text, { mood: who.state?.emotion, latest: face.latest });
+  return expressionPicture(who, key, { mature: face.mature }) ?? base;
+}
+
+function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] = [], face?: FaceContext): ProseBlock[] {
   if (turn.role === 'user' && turn.asCharacterId) {
     const who = characters.find((c) => c.id === turn.asCharacterId);
     const { tone, body } = parseDeliveryTone(turn.text);
@@ -186,7 +198,7 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
       text: body,
       speaker: who?.name ?? 'they',
       hue: who?.hue ?? 200,
-      portrait: who ? characterPortraits(who)[0] : null,
+      portrait: who ? lineAvatar(who, body, face) : null,
       kind: spoken ? 'speak' : 'action',
       ...(spoken ? { segments: parseSpeakSegments(body) } : {}),
       deliveryTone: tone
@@ -200,7 +212,7 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
         text: body,
         speaker: player?.name ?? 'you',
         hue: player?.hue ?? 60,
-        portrait: player ? characterPortraits(player)[0] : null,
+        portrait: player ? lineAvatar(player, body, face) : null,
         kind: 'speak',
         segments: parseSpeakSegments(body),
         deliveryTone: tone,
@@ -213,7 +225,7 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
         text: body,
         speaker: player?.name ?? 'you',
         hue: player?.hue ?? 60,
-        portrait: player ? characterPortraits(player)[0] : null,
+        portrait: player ? lineAvatar(player, body, face) : null,
         kind: 'action',
         deliveryTone: tone,
         ...(turn.check ? { check: turn.check } : {})
@@ -232,7 +244,7 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
       text: turn.text,
       speaker: who?.name ?? guest?.name ?? resolveSpeakerName(turn, characters, guests),
       hue: who?.hue ?? (guest ? guestHue(guest.id) : 200),
-      portrait: who ? characterPortraits(who)[0] : null,
+      portrait: who ? lineAvatar(who, turn.text, face) : null,
       kind: 'speak',
       segments: parseSpeakSegments(turn.text)
     }];
@@ -269,7 +281,7 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
         text,
         speaker: who?.name ?? guest?.name ?? 'Someone',
         hue: who?.hue ?? (guest ? guestHue(guest.id) : 200),
-        portrait: who ? characterPortraits(who)[0] : null,
+        portrait: who ? lineAvatar(who, text, face) : null,
         kind: 'speak',
         segments: parseSpeakSegments(text)
       });
@@ -698,12 +710,12 @@ function lineAddress(opts: {
 }
 
 /** Identity for parsed blocks. Speaker name, hue, and portrait change the markup. */
-function castParseKey(characters: Character[], guests: EpisodeGuest[]): string {
+function castParseKey(characters: Character[], guests: EpisodeGuest[], mature = false): string {
   const cast = characters.map((c) =>
-    `${c.id}\t${c.isPlayer ? 1 : 0}\t${c.name}\t${c.role ?? ''}\t${(c.aliases ?? []).join('|')}\t${c.hue}\t${c.portrait ?? ''}\t${(c.portraits ?? []).length}`
+    `${c.id}\t${c.isPlayer ? 1 : 0}\t${c.name}\t${c.role ?? ''}\t${(c.aliases ?? []).join('|')}\t${c.hue}\t${c.portrait ?? ''}\t${(c.portraits ?? []).length}\t${expressionsKey(c)}\t${c.age}`
   ).join('\n');
   const guest = guests.map((g) => `${g.id}\t${g.name}`).join('\n');
-  return `${cast}\n--\n${guest}`;
+  return `${mature ? 'adult' : ''}\n${cast}\n--\n${guest}`;
 }
 
 /**
@@ -1678,32 +1690,38 @@ export function Story() {
     key: '',
     map: new Map()
   });
+  const mature = !!world?.ai.mature;
   const manuscript = useMemo(() => {
-    const key = castParseKey(characters, []);
+    const key = castParseKey(characters, [], mature);
     if (blockCache.current.key !== key) {
       blockCache.current = { key, map: new Map() };
     }
     const cache = blockCache.current.map;
     const seen = new Set<string>();
     const out: { episode: Episode; turn: Turn; blocks: ProseBlock[] }[] = [];
-    for (const entry of bookEntries) {
+    // The latest reply is everything after the player's last line. Only it reads their current mood.
+    let lastUser = -1;
+    bookEntries.forEach((entry, i) => { if (entry.turn.role === 'user') lastUser = i; });
+    const moodKey = characters.filter((c) => c.expressions).map((c) => `${c.id}:${c.state?.emotion ?? ''}`).join('|');
+    for (const [index, entry] of bookEntries.entries()) {
       const t = entry.turn;
       const guestList = entry.episode.guests ?? [];
       seen.add(t.id);
       const hit = cache.get(t.id);
       const guestKey = guestList.map((g) => `${g.id}\t${g.name}`).join('\n');
-      const textKey = `${t.text}\t${t.asCharacterId ?? ''}\t${guestKey}`;
+      const latest = index > lastUser;
+      const textKey = `${t.text}\t${t.asCharacterId ?? ''}\t${guestKey}${latest ? `\t${moodKey}` : ''}`;
       if (hit && hit.text === textKey) {
         out.push({ episode: entry.episode, turn: t, blocks: hit.blocks });
         continue;
       }
-      const parsed = parseTurn(t, characters, guestList);
+      const parsed = parseTurn(t, characters, guestList, { mature, latest });
       cache.set(t.id, { text: textKey, blocks: parsed });
       out.push({ episode: entry.episode, turn: t, blocks: parsed });
     }
     for (const id of cache.keys()) if (!seen.has(id)) cache.delete(id);
     return out;
-  }, [bookEntries, characters]);
+  }, [bookEntries, characters, mature]);
 
   const recoverPad: CSSProperties = {
     padding: narrow ? '40px 20px' : '80px 60px',

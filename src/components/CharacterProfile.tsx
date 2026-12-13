@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { Character } from '../types';
 import { Badge, Button, Card } from '../ui/kit';
 import { glance, sectionOrigin, topMemories } from '../characterGlance';
+import { EXPRESSION_LABEL, expressionsOffered } from '../expressions';
 
 /** The editor tabs a profile section opens. */
 export type ProfileJump = 'persona' | 'voice' | 'psyche' | 'secrets' | 'relations' | 'memory';
@@ -33,10 +34,12 @@ function Part({ title, origin, onEdit, children, empty }: {
  * A person at a glance: who they are, how they sound, what is going on with them, what ties them
  * to the player, and what they remember and keep. Read-only; each part opens its editor tab.
  */
-export function CharacterProfile({ c, cast, onEdit }: {
+export function CharacterProfile({ c, cast, onEdit, mature = false }: {
   c: Character;
   cast: Character[];
   onEdit: (tab: ProfileJump) => void;
+  /** An adult world: the heated face may show. */
+  mature?: boolean;
 }) {
   const nameOf = (id: string) => cast.find((x) => x.id === id)?.name.trim() || '';
   const player = cast.find((x) => x.isPlayer);
@@ -44,10 +47,24 @@ export function CharacterProfile({ c, cast, onEdit }: {
   const others = c.relationships.filter((r) => r.targetId !== player?.id && nameOf(r.targetId)).slice(0, 4);
   const example = c.exampleLines.map((l) => l.trim().replace(/^["“”]+|["“”]+$/g, '')).find(Boolean);
   const memories = topMemories(c);
+  const faces = expressionsOffered(c, { mature }).flatMap((k) => (c.expressions?.[k] ? [{ key: k, url: c.expressions[k]! }] : []));
   const wants = [c.desires.trim(), c.state.goal.trim() && `Right now: ${c.state.goal.trim()}`].filter(Boolean);
 
   return (
     <div className="grid gap-3 grid-cols-1 md:grid-cols-2">
+      {faces.length > 0 && (
+        <Card className="flex flex-col gap-2 p-4 min-w-0 md:col-span-2">
+          <h3 className="m-0 text-xs font-semibold text-fg-muted">Faces</h3>
+          <div role="list" aria-label="Faces" className="flex flex-wrap gap-3">
+            {faces.map(({ key, url }) => (
+              <figure key={key} role="listitem" className="m-0 flex flex-col items-center gap-1">
+                <img src={url} alt={`${c.name || 'Character'}, ${EXPRESSION_LABEL[key].toLowerCase()}`} className="size-14 rounded-md border border-line object-cover" />
+                <figcaption className="text-xs text-fg-muted">{EXPRESSION_LABEL[key]}</figcaption>
+              </figure>
+            ))}
+          </div>
+        </Card>
+      )}
       <Part title="Who they are" origin={sectionOrigin(c, ['summary', 'backstory'])} onEdit={() => onEdit('persona')} empty={!c.summary.trim()}>
         <p className="m-0">{glance(c.summary, 280)}</p>
       </Part>

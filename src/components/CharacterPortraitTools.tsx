@@ -7,6 +7,7 @@ import {
 import { formatUserError } from '../errors';
 import type { Character, World } from '../types';
 import { ErrorNote } from '../ui/bits';
+import { ExpressionTools } from './ExpressionTools';
 import { fileToPortraitImage } from '../ui/image';
 import { ACCENT } from '../ui/theme';
 import { characterPortraits, MAX_CHARACTER_PORTRAITS, portraitsPatch, portraitStylesPatch } from '../worldOps';
@@ -15,7 +16,7 @@ function aborted(e: unknown): boolean {
   return e instanceof Error && e.name === 'AbortError';
 }
 
-type PortraitPatch = Partial<Pick<Character, 'portraits' | 'portrait' | 'figures' | 'portraitStyles'>>;
+type PortraitPatch = Partial<Pick<Character, 'portraits' | 'portrait' | 'figures' | 'portraitStyles' | 'expressions'>>;
 
 const chipStyle = (on: boolean) => ({
   fontSize: 'var(--text-xs)', padding: '6px 12px', minHeight: 36,
@@ -289,6 +290,8 @@ export function CharacterPortraitTools({
           </div>
         </div>
       )}
+
+      <ExpressionTools character={character} world={world} look={style} onChange={onChange} />
 
       {viewing && (
         <div
