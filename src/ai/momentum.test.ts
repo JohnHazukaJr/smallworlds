@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  asksForDirection, continueCue, exchangesOf, momentumCue, playerLinesForPace, goesAlong, leads, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale
+  asksForDirection, continueCue, exchangesOf, initiativeDue, momentumCue, onlyTalk, playerLinesForPace, goesAlong, leads, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale
 } from './momentum';
 import { worldMoveCue } from '../worldMove';
 
@@ -39,6 +39,20 @@ describe('readMomentum', () => {
     expect(read({ playerLines: [line], quietExchanges: 7 }).level).toBe('follow');
     expect(read({ playerLines: [line], quietExchanges: 8 }).level).toBe('push');
     expect(momentumCue(read({ playerLines: [line], quietExchanges: 8 }))).toContain('cut to where things pick up next');
+  });
+
+  it('now and then, while the player only chats, lets someone act on something of their own', () => {
+    const chat = '"Dev dragged me to the lake after. He talked about his podcast the entire time."';
+    expect(onlyTalk(chat)).toBe(true);
+    expect(onlyTalk('*sits down* "Long day."')).toBe(false);
+    expect(onlyTalk('"Do people still talk about the fire?"')).toBe(false);
+    const lines = (n: number, last = chat) => [...Array(n - 1).fill('"Hi."'), last];
+    // Default pacing, longform: every sixth line.
+    expect(initiativeDue(lines(5), 50, 'longform')).toBe(false);
+    expect(initiativeDue(lines(6), 50, 'longform')).toBe(true);
+    expect(initiativeDue(lines(12), 50, 'longform')).toBe(true);
+    expect(initiativeDue(lines(6, 'I grab a plate and sit down.'), 50, 'longform')).toBe(false);
+    expect(initiativeDue(lines(6, '"Peach?"'), 50, 'longform')).toBe(false);
   });
 
   it('holds on a turn marked as just a moment', () => {

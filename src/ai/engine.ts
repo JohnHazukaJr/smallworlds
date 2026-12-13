@@ -63,7 +63,7 @@ import {
   storyBrief
 } from './prompts';
 import {
-  continueCue, exchangesOf, momentumCue, playerLinesForPace, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale,
+  continueCue, exchangesOf, initiativeDue, momentumCue, playerLinesForPace, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale,
   type MomentumRead
 } from './momentum';
 import { normalizeLiveMemory } from './liveShape';
@@ -866,6 +866,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     };
     if (!isContinue) {
       paceRead = readMomentum({ ...scene, replies, weight: opts.weight });
+      if (paceRead.level === 'follow' && initiativeDue(playerLines, scene.pacing, scene.stance)) paceRead = { ...paceRead, initiative: true };
     } else {
       const everyReply = chapterTurns.filter((t) => t.role === 'narrator' || t.role === 'character').map((t) => t.text);
       const pressedInRow = repliesSinceMove(chapterTurns);
@@ -2136,7 +2137,7 @@ async function planThisTurn(
   try {
     const raw = await utilityJson<unknown>(opts.world, system, user, 700, opts.signal, TURN_PLAN_TIMEOUT_MS, 'utility', TURN_PLAN_TOOL);
     const plan = parseTurnPlan(raw);
-    return plan ? { ...plan, kind: kindForPace(plan.kind, pace), ...(pace ? { pace: pace.level } : {}) } : null;
+    return plan ? { ...plan, kind: kindForPace(plan.kind, pace), ...(pace ? { pace: pace.initiative ? 'initiative' : pace.level } : {}) } : null;
   } catch (e) {
     if (isAbortError(e)) throw new WriteAbortedError(0);
     return null;

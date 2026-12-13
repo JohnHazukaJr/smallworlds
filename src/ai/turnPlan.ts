@@ -11,8 +11,8 @@ export type TurnKind = 'moment' | 'follow' | 'happen';
 
 export interface TurnPlan {
   kind: TurnKind;
-  /** The pace read the planner was given, for the record (eval). */
-  pace?: MomentumRead['level'];
+  /** The pace read the planner was given, for the record (eval): hold, follow, push, or initiative. */
+  pace?: string;
   /** How the player's move lands and what happens this turn, in plain words. */
   happens: string;
   /** Who here responds, in order. Empty when the moment is better without words. */
@@ -64,6 +64,7 @@ export interface TurnPlanInput {
 export function paceLine(pace: MomentumRead | null | undefined): string {
   if (pace?.level === 'push') return `Pace: the scene is idling (${pace.why}). This turn is "happen": after the move lands, something changes that grows out of what is already here.`;
   if (pace?.level === 'hold') return `Pace: ${pace.why}. This turn is "moment".`;
+  if (pace?.initiative) return 'Pace: the talk has run a while. After the move lands, one person here acts on something of their own this turn: their news, what they want, or a thread they carry. They offer, decide, do, or tell. Small and grounded, nothing out of nowhere.';
   return '';
 }
 
@@ -71,6 +72,7 @@ export function paceLine(pace: MomentumRead | null | undefined): string {
 export function kindForPace(kind: TurnKind, pace: MomentumRead | null | undefined): TurnKind {
   if (pace?.level === 'push' && kind === 'moment') return 'happen';
   if (pace?.level === 'hold') return 'moment';
+  if (pace?.initiative && kind === 'moment') return 'follow';
   return kind;
 }
 

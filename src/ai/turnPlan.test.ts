@@ -88,6 +88,7 @@ describe('kindForPace', () => {
     expect(kindForPace('happen', { level: 'hold', why: '' })).toBe('moment');
     expect(kindForPace('moment', { level: 'follow', why: '' })).toBe('moment');
     expect(kindForPace('follow', null)).toBe('follow');
+    expect(kindForPace('moment', { level: 'follow', why: '', initiative: true })).toBe('follow');
   });
 });
 

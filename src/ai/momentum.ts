@@ -18,6 +18,8 @@ export interface MomentumRead {
   level: Momentum;
   /** Why, in a few words, for the cue and for anyone debugging a turn. */
   why: string;
+  /** On an ordinary turn of chat, now and then: someone here acts on something of their own (see initiativeDue). */
+  initiative?: true;
 }
 
 /** Words that only go along: agreeing, waiting, small gestures. */
@@ -62,6 +64,24 @@ export function asksForDirection(line: string): boolean {
 export function leads(line: string): boolean {
   if (goesAlong(line) || asksForDirection(line)) return false;
   return /\?/.test(line) || lineWords(line).length >= 10;
+}
+
+/** Words said and nothing done: chat ("Long day in the orchard."), not an action or a question. */
+export function onlyTalk(line: string): boolean {
+  const { body } = parseDeliveryTone(line.trim());
+  if (!/["“”]/.test(body) || /\?/.test(body)) return false;
+  return !/[\p{L}\p{N}]/u.test(body.replace(/["“][^"”“]*["”]/g, ' '));
+}
+
+/**
+ * While the player is only chatting, now and then someone here acts on something of their own:
+ * their news, what they want, a thread they carry. Seldom (every few lines more than the story's
+ * quiet spell), never on a question, and never when the player is doing something themselves.
+ */
+export function initiativeDue(playerLines: string[], pacing: number, stance: StoryStance): boolean {
+  const now = playerLines.at(-1) ?? '';
+  const every = quietLimit(pacing, stance) + 2;
+  return playerLines.length > 0 && playerLines.length % every === 0 && onlyTalk(now);
 }
 
 /** A reply that ends by putting a question or a demand to the player. */
