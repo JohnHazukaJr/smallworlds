@@ -7,7 +7,7 @@ import { Sheet } from './bits';
 import { Face } from './Face';
 import { LivingClip } from './LivingClip';
 import { Button, cx } from './kit';
-import { presenceChange, replyKey, speakerAt, stageOrder, stepLine } from './presence';
+import { onStage, presenceChange, replyKey, replyStartIndex, speakerAt, stageOrder, stepLine } from './presence';
 
 /** One line of the story as the Stage shows it. */
 export interface StageLine {
@@ -29,13 +29,24 @@ export interface StagePerson {
   face?: string | null;
   /** A full-body picture, when one was made. */
   figure?: string;
-  /** Their living avatar, set only when `face` is their main portrait. */
+  /** Their main photo: the first frame of their living avatar. */
+  photo?: string | null;
+  /** Their living avatar. When set it is always the picture on the Stage, over any mood face. */
   clipId?: string | null;
   mood?: string;
   character?: Character;
 }
 
 const LEAVE_MS = 520;
+
+/** Plates are sized in components.css by how many share the row (most it sizes for). */
+const MAX_PLATE_COUNT = 8;
+/** Spotlight: only whoever is speaking stands on the Stage, as big as it allows. */
+const SPOTLIGHT_KEY = 'sw-stage-spotlight';
+
+function readSpotlight(): boolean {
+  try { return localStorage.getItem(SPOTLIGHT_KEY) === '1'; } catch { return false; }
+}
 
 /** Dim and blur prefs as token classes, so the Stage keeps no inline styles. */
 const DIM = ['opacity-0', 'opacity-10', 'opacity-20', 'opacity-30', 'opacity-40', 'opacity-50', 'opacity-60', 'opacity-70', 'opacity-80', 'opacity-90'];
@@ -101,18 +112,29 @@ export function StageView({
   const [all, setAll] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [profileId, setProfileId] = useState<string | null>(null);
+  const [spotlight, setSpotlightState] = useState(readSpotlight);
+  const setSpotlight = (on: boolean) => {
+    setSpotlightState(on);
+    try { localStorage.setItem(SPOTLIGHT_KEY, on ? '1' : '0'); } catch { /* private mode: this session only */ }
+  };
   const boxRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   // Sheets go up to the story shell: inside the Stage they would sit under the header and composer.
   const [shell, setShell] = useState<Element | null>(null);
   useEffect(() => { setShell(rootRef.current?.closest('.story-world') ?? document.body); }, []);
 
-  // Opening a chapter starts at the first line. Once a reply has been watched being written,
-  // the box follows the newest line instead, and Back steps through it again.
-  const followRef = useRef(false);
-  if (streaming) followRef.current = true;
+  // A reply reads from its first line, like a book: a new reply opens at the top and one
+  // that grew opens at its first new line. Next steps on from there.
+  const keysRef = useRef<string[]>([]);
   useEffect(() => {
-    setIndex(followRef.current ? Math.max(0, lines.length - 1) : 0);
+    const keys = lines.map((l) => l.key);
+    const from = replyStartIndex(keysRef.current, keys);
+    keysRef.current = keys;
+    setIndex(from);
+    // In "All", bring that same line to the top of the box.
+    const box = boxRef.current;
+    const first = box?.children[from];
+    if (box && first instanceof HTMLElement) box.scrollTop = first.offsetTop - box.offsetTop;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
@@ -141,10 +163,10 @@ export function StageView({
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  // The whole reply scrolls to its end as it is written.
+  // While a reply is being written, the box follows the words as they come.
   useEffect(() => {
-    if (showAll && boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
-  }, [showAll, lines.length, streaming]);
+    if (streaming && boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
+  }, [streaming, lines.length]);
 
   // Arrivals fade in; leavers hold their slot while they fade out.
   const presentIds = people.map((p) => p.id);
@@ -170,6 +192,8 @@ export function StageView({
   const byId = useMemo(() => new Map([...leaving, ...people].map((p) => [p.id, p])), [people, leaving]);
   const shown = order.current.map((id) => byId.get(id)).filter((p): p is StagePerson => !!p);
 
+  const standing = onStage(shown, speaking, spotlight);
+
   const current = lines[at];
   const profile = profileId ? cast.find((c) => c.id === profileId) : undefined;
 
@@ -181,22 +205,30 @@ export function StageView({
         : stain}
       {backdrop && <div aria-hidden="true" className={cx('absolute inset-0 bg-black', dimClass(dim))} />}
 
-      {/* The people present. */}
+      {/* People above, the reply below, stacked: the people get whatever height the reply
+          box leaves, so a plate can never run over the text on any screen. */}
+      <div className="absolute inset-0 flex flex-col">
       <div
         role="list"
         aria-label="Here now"
-        className={cx('absolute inset-x-0 top-4 flex items-end justify-center px-3', narrow ? 'bottom-40 gap-2' : 'bottom-44 gap-6')}
+        data-count={Math.min(Math.max(standing.length, 1), MAX_PLATE_COUNT)}
+        data-wide={narrow ? undefined : ''}
+        data-spotlight={spotlight ? '' : undefined}
+        className="stage-people relative flex min-h-0 flex-1 items-end justify-center px-3 pt-4"
       >
-        {shown.map((p) => {
+        {standing.map((p) => {
           const isSpeaking = p.id === speaking;
           const face = isSpeaking && current?.speakerId === p.id && current.portrait ? current.portrait : p.face;
+          // A living avatar is always the picture; moods are optional and only show in the label.
+          const live = !!p.clipId && !!p.photo;
+          const plate = 'stage-plate relative block overflow-hidden rounded-xl shadow-xl';
           const state = leaving.some((l) => l.id === p.id) ? 'stage-leave' : arrived.includes(p.id) ? 'stage-enter' : '';
           return (
             <div
               key={p.id}
               role="listitem"
               className={cx(
-                'stage-person relative flex h-full min-w-0 flex-col items-center justify-end',
+                'stage-person relative flex h-full min-h-0 min-w-0 origin-bottom flex-col items-center justify-end',
                 'transition-all duration-500 motion-reduce:transition-none',
                 speaking && !isSpeaking ? 'opacity-60 scale-95 brightness-75' : 'opacity-100',
                 isSpeaking && 'z-10 scale-105',
@@ -208,9 +240,14 @@ export function StageView({
               aria-label={`${p.name}${p.mood ? `, ${p.mood}` : ''}. Open their profile`}
               aria-current={isSpeaking || undefined}
               onClick={() => setProfileId(p.id)}
-              className={cx('relative flex min-w-0 cursor-pointer flex-col items-center justify-end gap-2 border-0 bg-transparent p-0', p.figure && 'h-full')}
+              className="relative flex h-full min-h-0 min-w-0 cursor-pointer flex-col items-center justify-end gap-2 border-0 bg-transparent p-0"
             >
-              {p.figure ? (
+              {live ? (
+                <span className={plate}>
+                  <img src={p.photo!} alt="" className="size-full object-cover object-top" />
+                  <LivingClip clipId={p.clipId} />
+                </span>
+              ) : p.figure ? (
                 <>
                   <img src={p.figure} alt="" className={cx('min-h-0 w-auto flex-1 object-contain object-bottom drop-shadow-xl', narrow ? 'max-w-24' : 'max-w-64')} />
                   {face && (
@@ -218,9 +255,8 @@ export function StageView({
                   )}
                 </>
               ) : face ? (
-                <span className={cx('relative block overflow-hidden rounded-lg shadow-xl', narrow ? 'size-28' : 'size-48 lg:size-60')}>
+                <span className={plate}>
                   <img src={face} alt="" className="size-full object-cover object-top" />
-                  {face === p.face && <LivingClip clipId={p.clipId} />}
                 </span>
               ) : (
                 <Face hue={p.hue} size={narrow ? 96 : 160} name={p.name} />
@@ -236,7 +272,7 @@ export function StageView({
       </div>
 
       {/* The latest reply, a line at a time. */}
-      <div className={cx('absolute inset-x-0 bottom-0', narrow ? 'p-2' : 'p-5')}>
+      <div className={cx('relative z-20 shrink-0', narrow ? 'p-2' : 'p-5')}>
         <div className="mx-auto flex max-w-3xl flex-col gap-2 rounded-lg border border-line bg-surface/90 p-4 shadow-lg backdrop-blur-sm">
           <div
             ref={boxRef}
@@ -262,12 +298,19 @@ export function StageView({
             {lines.length > 1 && (
               <Button variant="quiet" size="sm" onClick={() => setAll((a) => !a)}>{all ? 'One at a time' : 'All'}</Button>
             )}
+            {shown.length > 1 && (
+              <Button variant="quiet" size="sm" aria-pressed={spotlight} onClick={() => setSpotlight(!spotlight)}
+                title={spotlight ? 'Show everyone here' : 'Show only whoever is speaking, as big as the Stage allows'}>
+                {spotlight ? 'Everyone' : 'Spotlight'}
+              </Button>
+            )}
             <Button variant="quiet" size="sm" onClick={() => setHistoryOpen(true)}>History</Button>
             {!showAll && !streaming && next !== null && (
               <Button variant="secondary" size="sm" onClick={advance} aria-label="Next line">Next ▸</Button>
             )}
           </div>
         </div>
+      </div>
       </div>
 
       {shell && createPortal(<>
@@ -282,7 +325,7 @@ export function StageView({
         {profile && (
           <div className="flex flex-col gap-3 p-4">
             <div className="flex items-center gap-3">
-              <Face hue={profile.hue} size={48} portrait={shown.find((p) => p.id === profile.id)?.face ?? null} clipId={shown.find((p) => p.id === profile.id)?.clipId} name={profile.name} />
+              <Face hue={profile.hue} size={48} portrait={(() => { const p = shown.find((x) => x.id === profile.id); return (p?.clipId ? p.photo : p?.face) ?? null; })()} clipId={shown.find((p) => p.id === profile.id)?.clipId} name={profile.name} />
               <div className="min-w-0 flex-1">
                 <h2 className="m-0 truncate text-lg text-fg">{profile.name}</h2>
                 {profile.state.emotion.trim() && <p className="m-0 text-xs text-fg-muted">{profile.state.emotion}</p>}

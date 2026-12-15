@@ -23,6 +23,22 @@ export function latestReplyStart(roles: readonly string[]): number {
   return lastUser === roles.length - 1 ? lastUser : lastUser + 1;
 }
 
+/**
+ * Where to start reading when the reply changes: a reply that grew (Continue) opens at its
+ * first new line; a new reply opens at its first line. Like a book, never at the end.
+ */
+export function replyStartIndex(before: readonly string[], after: readonly string[]): number {
+  const grew = before.length > 0 && after.length > before.length && before.every((k, i) => after[i] === k);
+  return grew ? before.length : 0;
+}
+
+/** Who stands on the Stage: everyone, or in spotlight only the speaker (everyone until someone speaks). */
+export function onStage<T extends { id: string }>(shown: T[], speaking: string | undefined, spotlight: boolean): T[] {
+  if (!spotlight || !speaking) return shown;
+  const one = shown.filter((p) => p.id === speaking);
+  return one.length ? one : shown;
+}
+
 /** The person speaking at a line, or the last one who spoke before it. */
 export function speakerAt(lines: ReadonlyArray<{ speakerId?: string }>, index: number): string | undefined {
   for (let i = Math.min(index, lines.length - 1); i >= 0; i--) {

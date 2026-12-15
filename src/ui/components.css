@@ -85,6 +85,27 @@ input[type='range'].ui-hue::-moz-range-thumb {
   from { opacity: 1; }
   to { opacity: 0; transform: translateY(8px); }
 }
+/* Stage plates fill the room above the reply box: as tall as the row allows (less the name
+   label and the speaker's 5% lift), never so wide that the row overflows, and upright 3:4. */
+.stage-people { container-type: size; --n: 1; --gap: 0.5rem; --cap: 28rem; gap: var(--gap); }
+.stage-people[data-wide] { --gap: 1.5rem; }
+.stage-people[data-spotlight] { --cap: 48rem; }
+.stage-people[data-count="2"] { --n: 2; }
+.stage-people[data-count="3"] { --n: 3; }
+.stage-people[data-count="4"] { --n: 4; }
+.stage-people[data-count="5"] { --n: 5; }
+.stage-people[data-count="6"] { --n: 6; }
+.stage-people[data-count="7"] { --n: 7; }
+.stage-people[data-count="8"] { --n: 8; }
+.stage-plate {
+  flex: none;
+  aspect-ratio: 3 / 4;
+  width: min(
+    calc((100cqh - 2.25rem) * 0.71),
+    calc((100cqw - (var(--n) - 1) * var(--gap)) / var(--n) / 1.05),
+    var(--cap)
+  );
+}
 .stage-person.stage-enter { animation: stage-enter 480ms var(--ease-out, ease-out) both; }
 .stage-person.stage-leave { animation: stage-leave 480ms ease-in both; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { latestReplyStart, presenceChange, replyKey, speakerAt, stageOrder, stepLine } from './presence';
+import { latestReplyStart, onStage, presenceChange, replyKey, replyStartIndex, speakerAt, stageOrder, stepLine } from './presence';
 
 describe('presence', () => {
   it('sees arrivals and leavers', () => {
@@ -35,5 +35,31 @@ describe('presence', () => {
   it('keeps people in their slots; leavers hold theirs while they fade', () => {
     expect(stageOrder(['b', 'c'], ['a'], ['a', 'b'])).toEqual(['a', 'b', 'c']);
     expect(stageOrder(['b', 'c'], [], ['a', 'b'])).toEqual(['b', 'c']);
+  });
+});
+
+describe('reading a reply like a book', () => {
+  it('opens a new reply at its first line', () => {
+    expect(replyStartIndex(['a:0', 'a:1'], ['b:0', 'b:1', 'b:2'])).toBe(0);
+    expect(replyStartIndex([], ['b:0', 'b:1'])).toBe(0);
+  });
+  it('opens a reply that grew at its first new line', () => {
+    expect(replyStartIndex(['a:0', 'a:1'], ['a:0', 'a:1', 'c:0', 'c:1'])).toBe(2);
+  });
+  it('starts over when the reply was rewritten or shrank', () => {
+    expect(replyStartIndex(['a:0', 'a:1'], ['a:0'])).toBe(0);
+    expect(replyStartIndex(['a:0', 'a:1'], ['a:0', 'x:1', 'x:2'])).toBe(0);
+  });
+});
+
+describe('spotlight', () => {
+  const people = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+  it('shows only whoever is speaking', () => {
+    expect(onStage(people, 'b', true)).toEqual([{ id: 'b' }]);
+  });
+  it('shows everyone when off, before anyone speaks, or when the speaker is not here', () => {
+    expect(onStage(people, 'b', false)).toHaveLength(3);
+    expect(onStage(people, undefined, true)).toHaveLength(3);
+    expect(onStage(people, 'z', true)).toHaveLength(3);
   });
 });

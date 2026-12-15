@@ -91,7 +91,7 @@ interface ProseBlock {
   speakerId?: string;
   hue?: number;
   portrait?: string | null;
-  /** Their living avatar, set only when `portrait` is their main photo. */
+  /** Their living avatar; when set, `portrait` is their main photo (its first frame). */
   clipId?: string | null;
   kind: 'narration' | 'dialogue' | 'direction' | 'action' | 'speak';
   /** For kind === 'speak': parsed *action* / "speech" segments */
@@ -198,12 +198,12 @@ function lineAvatar(who: Character, text: string, face?: FaceContext): string | 
   return expressionPicture(who, key, { mature: face.mature }) ?? base;
 }
 
-/** The line's face, plus their living avatar when that face is their main photo. */
+/** The line's face. A living avatar always wins over mood faces, which are optional. */
 function lineFace(who: Character | undefined, text: string, face?: FaceContext): { portrait: string | null; clipId?: string } {
   if (!who) return { portrait: null };
-  const portrait = lineAvatar(who, text, face);
   const main = characterPortraits(who)[0] ?? null;
-  return portrait && portrait === main && who.avatarClipId ? { portrait, clipId: who.avatarClipId } : { portrait };
+  if (main && who.avatarClipId) return { portrait: main, clipId: who.avatarClipId };
+  return { portrait: lineAvatar(who, text, face) };
 }
 
 function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] = [], face?: FaceContext): ProseBlock[] {
@@ -1968,7 +1968,8 @@ export function Story() {
         name: c.name.trim() || 'Someone',
         hue: c.hue,
         face: mood ?? still ?? null,
-        ...(!mood && still && c.avatarClipId ? { clipId: c.avatarClipId } : {}),
+        ...(still ? { photo: still } : {}),
+        ...(still && c.avatarClipId ? { clipId: c.avatarClipId } : {}),
         ...(c.figures?.[0] ? { figure: c.figures[0] } : {}),
         ...(c.state.emotion.trim() ? { mood: c.state.emotion.trim() } : {}),
         character: c
