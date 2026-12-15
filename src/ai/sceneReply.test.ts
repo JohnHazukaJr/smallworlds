@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_AI } from '../worldOps';
 import type { Character, Episode, Location, Season, Turn, World } from '../types';
-import { tiesAmong, tiesFor } from './engine';
-import { buildSceneReply, sceneSpeakerCard, storyBrief, type PromptContext } from './prompts';
+import { tiesFor } from './engine';
+import { buildSceneReply, sceneSpeakerCard, type PromptContext } from './prompts';
 import { splitSceneReply, type SceneSpeaker } from './sceneReply';
 
 /** Everything the writer reads: the system prompt, the transcript, and the scene block with the cue. */
@@ -123,10 +123,10 @@ describe('buildSceneReply', () => {
     const last = built.messages[built.messages.length - 1];
     expect(last?.role).toBe('user');
     const cue = last?.content ?? '';
-    expect(cue).toContain('Ada answers the player out loud');
+    expect(cue).toContain('This is most for Ada, who answers in their own voice.');
     expect(cue).not.toContain('cut in');
     expect(cue).toContain('Where is the ledger?');
-    expect(cue.lastIndexOf('Where is the ledger?')).toBeLessThan(cue.indexOf('Ada answers'));
+    expect(cue.lastIndexOf('Where is the ledger?')).toBeLessThan(cue.indexOf('This is most for Ada'));
     expect(cue).not.toContain('third of the reply');
     expect(cue).not.toContain('Only Ada may speak');
     expect(promptText(built)).toContain('## Here');
@@ -199,8 +199,8 @@ describe('buildSceneReply', () => {
     });
     const cue = built.messages[built.messages.length - 1]?.content ?? '';
     expect(cue).toContain('This is said to Ada.');
-    expect(cue).toContain('Ada answers the player out loud');
-    expect(cue.indexOf('This is said to Ada.')).toBeLessThan(cue.indexOf('Ada answers'));
+    expect(cue).toContain('This is most for Ada, who answers in their own voice.');
+    expect(cue.indexOf('This is said to Ada.')).toBeLessThan(cue.indexOf('This is most for Ada'));
     expect(cue).toContain('Where were you?');
     expect(cue.lastIndexOf('Where were you?')).toBeLessThan(cue.indexOf('This is said to Ada.'));
   });
@@ -249,7 +249,7 @@ describe('buildSceneReply', () => {
       ]
     });
     const cue = built.messages[built.messages.length - 1]?.content ?? '';
-    expect(cue).toContain('Ada answers the player out loud');
+    expect(cue).toContain('This is most for Ada, who answers in their own voice.');
     expect(cue).not.toContain('Only Ada');
     expect(cue).not.toContain('do not get a line');
     expect(promptText(built)).toContain('### Ada');
@@ -717,14 +717,6 @@ describe('ties between people', () => {
     expect(ties.match(/Lana/g)).toHaveLength(1);
     expect(ties).toContain('Lana, partner');
   });
-
-  it('gives the planner ties among people here, and to someone elsewhere only when named', () => {
-    const { lana, chad, mia, cast } = pair();
-    expect(tiesAmong(chad, [lana, chad], cast, '"Nice day."')).toBe('to Lana: lover');
-    expect(tiesAmong(lana, [lana], cast, '"Nice day."')).toBeUndefined();
-    expect(tiesAmong(lana, [lana], cast, '"Are you seeing Chad?"')).toBe('to Chad (not here): lover');
-    expect(tiesAmong(mia, [mia, lana], cast, '')).toBe('to Lana: mentor');
-  });
 });
 
 describe('sceneSpeakerCard', () => {
@@ -744,87 +736,5 @@ describe('sceneSpeakerCard', () => {
     const voice = { id: 'c', name: 'June', kind: 'cast' as const, mustNotKnow: 'The sheriff falsified the report' };
     expect(sceneSpeakerCard(voice)).toContain('Must not know or say: The sheriff falsified the report');
     expect(sceneSpeakerCard(voice, undefined, { forPerson: true })).not.toContain('falsified');
-  });
-});
-
-describe('storyBrief', () => {
-  const filed = (): PromptContext => {
-    const c = ctx();
-    c.episode = {
-      ...c.episode,
-      runningSummary: 'Ada caught Ben in the sealed archive.',
-      sceneLedger: ['The archive door is barred'],
-      plotTargets: [{ id: 't', text: 'Ada confesses the forgery', status: 'pending', source: 'outline' }]
-    };
-    c.locations = [{ ...loc(), rules: ['No lamps past the bell'], hidden: 'A tunnel under the floor' } as Location];
-    c.continuity = [
-      { id: 'f1', worldId: 'w', seasonId: 's', text: 'Ada now knows: Rowan came from Hollin for the Registry job.', source: 'auto', createdAt: 1 },
-      { id: 'f2', worldId: 'w', seasonId: 's', text: 'Ben now knows: the ledger page is forged.', source: 'auto', createdAt: 2 },
-      { id: 'f3', worldId: 'w', seasonId: 's', text: 'Ada promised to bring the roster tonight.', source: 'auto', createdAt: 3 },
-      { id: 'f4', worldId: 'w', seasonId: 's', text: 'Ben watched the grain ship unload at night.', source: 'auto', createdAt: 4 }
-    ];
-    c.threads = [{ id: 't1', worldId: 'w', seasonId: 's', text: 'Who signed the forged page', openedLabel: 'E2', status: 'open', createdAt: 1 }];
-    return c;
-  };
-
-  it('gives the planner the world, the place rules, what was filed, and what is in motion', () => {
-    const text = storyBrief(filed(), 'roster', { who: 'planner' });
-    for (const part of ['A coastal city of ledgers', 'No lamps past the bell', 'Ada caught Ben', 'The archive door is barred',
-      'Ada promised to bring the roster', 'Who signed the forged page', 'Ada confesses the forgery', 'The forged ledger']) {
-      expect(text).toContain(part);
-    }
-    expect(text).not.toContain('A tunnel under the floor');
-  });
-
-  it('gives a person only what they could know', () => {
-    const text = storyBrief(filed(), 'roster', { who: 'person', name: 'Ada', sawWholeChapter: false });
-    expect(text).toContain('A coastal city of ledgers');
-    expect(text).toContain('No lamps past the bell');
-    expect(text).toContain('The archive door is barred');
-    expect(text).toContain('Rowan came from Hollin for the Registry job');
-    expect(text).toContain('Ada promised to bring the roster');
-    // Someone else's knowledge, facts not about them, the plot, threads, hidden notes, and a chapter they missed.
-    for (const part of ['the ledger page is forged', 'grain ship', 'Ada confesses', 'Who signed', 'A tunnel', 'Ada caught Ben']) {
-      expect(text).not.toContain(part);
-    }
-  });
-
-  it('keeps the world\'s hidden truths from the planner and from a person', () => {
-    const c = filed();
-    c.world = { ...c.world, bible: '## Setting\nA fog harbour of ledgers.\n\n## Tensions now\nThe roster vote is tonight.\nHidden: the harbourmaster forged the roster.' };
-    for (const text of [storyBrief(c, 'roster vote', { who: 'planner' }), storyBrief(c, 'roster vote', { who: 'person', name: 'Ada', sawWholeChapter: true })]) {
-      expect(text).toContain('roster vote is tonight');
-      expect(text).not.toContain('forged the roster');
-    }
-  });
-
-  it('gives the chapter so far to someone who was there for it', () => {
-    expect(storyBrief(filed(), '', { who: 'person', name: 'Ada', sawWholeChapter: true })).toContain('Ada caught Ben');
-  });
-
-  it('keeps the author\'s notes and lines about the player away from a person, not the planner', () => {
-    const c = filed();
-    const player = { ...c.characters[0], id: 'p', name: 'Rowan Pike', aliases: [], isPlayer: true };
-    c.characters = [...c.characters, player];
-    c.world = {
-      ...c.world,
-      line: `${player.name} hides what they are from everyone.`,
-      bible: [
-        'I play the new clerk. My hands can stop the tide, and I hide it from everyone I love.',
-        '',
-        'From my answers:',
-        'Q: Does anyone know? A: Nobody.',
-        '',
-        '## Setting',
-        `A fog harbour of ledgers. ${player.name} can stop the tide with a touch. The bell rings each hour.`
-      ].join('\n')
-    };
-    const person = storyBrief(c, '', { who: 'person', name: 'Ada', sawWholeChapter: false });
-    expect(person).toContain('A fog harbour of ledgers.');
-    expect(person).toContain('The bell rings each hour.');
-    for (const part of ['I play', 'stop the tide', 'Does anyone know', 'hides what they are']) expect(person).not.toContain(part);
-    const planner = storyBrief(c, '', { who: 'planner' });
-    expect(planner).toContain('I play the new clerk');
-    expect(planner).toContain('stop the tide with a touch');
   });
 });

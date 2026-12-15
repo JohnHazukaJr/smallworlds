@@ -255,6 +255,11 @@ export const LIVE_MEMORY_TOOL: ToolSpec = {
           newPlace: { type: 'string', description: 'Short name of a place not on the list' }
         }
       },
+      left: {
+        type: 'array',
+        description: 'Exact names of in-scene cast who left the scene in the newest beats.',
+        items: { type: 'string' }
+      },
       knowledge: {
         type: 'array',
         items: {

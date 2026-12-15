@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { arrivals, autoPictureCount, momentCap, momentPassage, momentPictureDue } from './momentPictures';
 
 const due = (over: Partial<Parameters<typeof momentPictureDue>[0]> = {}) => momentPictureDue({
-  enabled: true, hasImageModel: true, planKind: 'happen', arrived: 0, autoCount: 0, cap: 1, ...over
+  enabled: true, hasImageModel: true, size: 'big', arrived: 0, autoCount: 0, cap: 1, ...over
 });
 
 describe('moment pictures', () => {
@@ -13,10 +13,10 @@ describe('moment pictures', () => {
   });
 
   it('only when something happened', () => {
-    expect(due({ planKind: 'moment' })).toBe(false);
-    expect(due({ planKind: 'follow' })).toBe(false);
-    expect(due({ planKind: null, arrived: 1 })).toBe(true);
-    expect(due({ planKind: 'moment', arrived: 2 })).toBe(true);
+    expect(due({ size: 'small' })).toBe(false);
+    expect(due({ size: 'moves' })).toBe(false);
+    expect(due({ size: null, arrived: 1 })).toBe(true);
+    expect(due({ size: 'small', arrived: 2 })).toBe(true);
   });
 
   it('keeps to the chapter cap; hand-made pictures do not count', () => {

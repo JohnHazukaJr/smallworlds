@@ -1253,7 +1253,7 @@ export function Story() {
    * turned it on, under the chapter's cap, and when someone arrived or the scene turned.
    * It never blocks play; a failure is a quiet notice.
    */
-  const pictureMoment = async (episodeId: string, planKind: string | null, castBefore: string[]) => {
+  const pictureMoment = async (episodeId: string, size: string | null, castBefore: string[]) => {
     const setting = useSettings.getState().momentPictures ?? 0;
     if (!world || !setting || momentBusyRef.current) return;
     momentBusyRef.current = true;
@@ -1266,7 +1266,7 @@ export function Story() {
       const due = momentPictureDue({
         enabled: true,
         hasImageModel: !!configuredImageModel(world),
-        planKind,
+        size,
         arrived: arrivals(castBefore, fresh.castIds, player?.id).length,
         autoCount: autoPictureCount(fresh.illustrations),
         cap
@@ -1327,7 +1327,7 @@ export function Story() {
     const controller = new AbortController();
     abortRef.current = controller;
     const castBefore = [...episode.castIds];
-    let planKind: string | null = null;
+    let size: string | null = null;
     try {
       await writeTurn({
         world, season, episode, mode, input: text, length: lengthOverride ?? length,
@@ -1344,11 +1344,11 @@ export function Story() {
         onDelta: (p, meta) => {
           streamSink.current(p, meta);
         },
-        onPlan: (plan) => { planKind = plan.kind; }
+        onPlan: (plan) => { size = plan.size ?? null; }
       });
       setTailHasText(false);
       setPageReveal((n) => n + 1);
-      void pictureMoment(episode.id, planKind, castBefore);
+      void pictureMoment(episode.id, size, castBefore);
       return { status: 'ok', beatsCompleted: 1, remaining: 0 };
     } catch (e) {
       setTailHasText(false);

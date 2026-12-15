@@ -376,8 +376,8 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
         ...moveFor(move, scenario, seeded),
         onDelta: () => {},
         onNotice: (m) => notices.push(m),
-        onPlan: (p: { kind: string; pace?: string; happens: string; people: Array<{ name: string; does: string }> }) => {
-          lastPlan = [`[${p.kind}${p.pace ? `/${p.pace}` : ''}] ${p.happens}`, ...p.people.map((x) => `${x.name}: ${x.does}`)].join(' | ');
+        onPlan: (p: { text: string; size?: string }) => {
+          lastPlan = `[${p.size ?? 'no size'}] ${p.text.replace(/\s*\n\s*/g, ' | ')}`;
         }
       } as Parameters<typeof writeTurn>[0]);
       const all = (await db.turns.where('episodeId').equals(seeded.episodeId).toArray())

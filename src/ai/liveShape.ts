@@ -26,6 +26,8 @@ export interface LiveMemoryResult {
   threads?: string[];
   place?: { name?: string; currentState?: string; atmosphere?: string };
   movedTo?: { place?: string; newPlace?: string } | null;
+  /** In-scene people who left the scene in the newest beats. */
+  left?: string[];
   knowledge?: Array<{ name?: string; nowKnows?: string }>;
   memories?: MemoryDraft[];
   inventory?: InventoryChange[];
@@ -36,7 +38,7 @@ export interface LiveMemoryResult {
 }
 
 const ROW_FIELDS = ['updates', 'ties', 'knowledge', 'memories', 'inventory', 'bonds', 'goals', 'currents'] as const;
-const TEXT_LIST_FIELDS = ['scene', 'facts', 'threads', 'suggestions'] as const;
+const TEXT_LIST_FIELDS = ['scene', 'facts', 'threads', 'suggestions', 'left'] as const;
 const OBJECT_FIELDS = ['place', 'movedTo'] as const;
 
 export function normalizeLiveMemory(raw: unknown): LiveMemoryResult {

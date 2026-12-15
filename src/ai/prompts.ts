@@ -2,6 +2,7 @@ import { looksText } from '../looks';
 import { intimateAllowed } from './portrait';
 import { activeMechanics, inventoryLine } from '../mechanics';
 import { BEAT_FORMAT_RULES, beatsToTagged, validBeats } from './beatProtocol';
+import { AUTHOR_PLAN_FORMAT } from './authorPlan';
 import { splitSceneReply, type SceneSpeaker } from './sceneReply';
 import type {
   CalendarEvent, Character, ComposeMode, ContinuityFact, Episode, EpisodeGuest, Location, OpenThread, Season, Turn, TurnLength, World
@@ -16,7 +17,7 @@ import { stancePlaybook } from './storyStance';
 import { offscreenLines } from './offscreenLife';
 import { currentsWriterSection, isCurrent } from './currents';
 import { placesAround, placeWhereLine, resolveScenePlace } from '../places';
-import { bibleFor, notAboutPlayer, rankedBibleSections } from './worldBible';
+import { bibleFor, rankedBibleSections } from './worldBible';
 
 
 /** Shared anti-generic-prose rules for narrator and speak agents. */
@@ -710,81 +711,6 @@ function worldNowSection(world: World, query: string, tight: boolean): string | 
   return body ? `## The world, where it touches this moment\n${body}` : null;
 }
 
-/** The place, short: what it is and its rules. Hidden notes stay with the narrator. */
-function placeBrief(ctx: PromptContext): string {
-  const place = resolveScenePlace(ctx.episode, ctx.locations);
-  if (!place) return ctx.episode.location.trim() ? `Where: ${clipText(ctx.episode.location.trim(), 160)}` : '';
-  const rules = place.rules.map((r) => r.trim()).filter(Boolean).slice(0, 4);
-  return [
-    `Where: ${place.name.trim() || 'here'}${place.summary.trim() ? `. ${clipText(place.summary.trim(), 220)}` : ''}`,
-    rules.length > 0 ? `Rules here: ${rules.map((r) => clipText(r, 140)).join(' ')}` : ''
-  ].filter(Boolean).join('\n');
-}
-
-export { notAboutPlayer };
-
-export type StoryBriefFor =
-  | { who: 'planner' }
-  | {
-    who: 'person';
-    /** The person's name as on their sheet. */
-    name: string;
-    /** Whether they have been here since the chapter began, so the chapter summary is theirs to know. */
-    sawWholeChapter: boolean;
-  };
-
-/**
- * The story as it has been written so far, for the calls that decide a turn: the planner, and
- * each person on their own turn. Facts only, no instructions. A person's brief holds only what
- * they could know: the world, the place, what is visible in the room, what they were told or
- * learned, and the chapter so far only if they were here for it.
- */
-export function storyBrief(ctx: PromptContext, query: string, opts: StoryBriefFor): string {
-  const person = opts.who === 'person';
-  const sections: string[] = [];
-  // A person lives in the world; they have not read the author's notes. Those notes, the logline,
-  // and lines about the player say who the player is and what they hide, and a person told that
-  // spends every turn probing for it. The world's hidden truths are the same: a person who reads
-  // one hints at it, and so does anyone the planner gives a part after reading one. The narrator
-  // keeps them (worldNowSection).
-  const reader = person ? { notes: false, secrets: false, keep: notAboutPlayer(ctx) } : { secrets: false };
-  const world = bibleFor(ctx.world.bible, person ? 'person' : 'scene', person ? 700 : 1000, reader) || (person ? '' : ctx.world.line.trim());
-  if (world) sections.push(`The world:\n${world}`);
-  const touching = rankedBibleSections(ctx.world.bible, query, 1, person ? 500 : 800, reader);
-  if (touching) sections.push(touching);
-  if (!person) sections.push(situationPremise(ctx).replace(/^## Opening\n/, ''));
-  const place = placeBrief(ctx);
-  if (place) sections.push(place);
-  const summary = ctx.episode.runningSummary?.trim();
-  if (summary && (!person || opts.sawWholeChapter)) {
-    sections.push(`Earlier in this chapter:\n${clipText(summary, person ? 700 : 1200)}`);
-  }
-  const ledger = (ctx.episode.sceneLedger ?? []).map((d) => d.trim()).filter(Boolean).slice(0, 6);
-  if (ledger.length > 0) sections.push(`In the room now:\n${ledger.map((d) => `- ${d}`).join('\n')}`);
-  if (person) {
-    const first = opts.name.trim().split(/\s+/)[0] ?? '';
-    const full = opts.name.trim().toLowerCase();
-    const mine = (f: ContinuityFact) => f.text.toLowerCase().startsWith(`${full} now knows:`);
-    const others = (f: ContinuityFact) => / now knows:/i.test(f.text) && !mine(f);
-    const named = first.length >= 2 ? new RegExp(`\\b${first.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i') : null;
-    const known = ctx.continuity.filter(mine).slice(-6).map((f) => `- ${f.text.replace(/^.*?now knows:\s*/i, '')}`);
-    if (known.length > 0) sections.push(`What you know (you were told it or saw it):\n${known.join('\n')}`);
-    const aboutThem = ctx.continuity
-      .filter((f) => !mine(f) && !others(f) && !!named?.test(f.text))
-      .slice(-4)
-      .map((f) => `- ${f.text}`);
-    if (aboutThem.length > 0) sections.push(`Already true, involving you:\n${aboutThem.join('\n')}`);
-  } else {
-    const facts = cappedContinuityLines(ctx.continuity, preferEpisodeBuckets(ctx), 8, query);
-    if (facts.length > 0) sections.push(`Established:\n${facts.join('\n')}`);
-    const threads = cappedThreadLines(ctx.threads, preferEpisodeBuckets(ctx), 5, query);
-    if (threads.length > 0) sections.push(`Open threads:\n${threads.join('\n')}`);
-    const targets = plotTargetsSection(ctx.episode, ctx.season);
-    if (targets) sections.push(targets.replace(/^## /, ''));
-  }
-  return sections.filter(Boolean).join('\n\n');
-}
-
 const SEASON_RECAP_CAP = 1600;
 
 /** What came before this season: its recap, carried beats, and what changed in the gap. */
@@ -1363,10 +1289,8 @@ export interface SceneReplyInput {
   worldMove?: string;
   /** Whether this turn should hold, follow, or move the story on (see momentum.ts). */
   momentum?: string;
-  /** What the turn planner decided happens this turn (see turnPlan.ts). */
-  plan?: string;
-  /** Lines the people already chose on their own turns (see personTurn.ts). */
-  personLines?: string;
+  /** Ask for a private plan before the scene (see authorPlan.ts). */
+  authorPlan?: boolean;
 }
 
 /** A character's look for the story, intimate details only for an adult in an adult world. */
@@ -1439,15 +1363,14 @@ function answerLine(names: string[], reacting = true): string {
       'Narration shows what happens around it.'
     ].join(' ');
   }
-  const lead = names.length === 1
-    ? `${names[0]} answers the player out loud, in their own voice.`
+  const aimed = names.length === 1
+    ? names[0]
     : names.length === 2
-      ? `${names[0]} and ${names[1]} answer the player out loud, in their own voices.`
-      : `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]} answer the player out loud, in their own voices.`;
-  const first = names[0];
+      ? `${names[0]} and ${names[1]}`
+      : `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
   return [
-    lead,
-    `Narration shows what happens and what ${first} does, as much as the moment needs. Stop when it is the player's turn.`
+    `This is most for ${aimed}, who ${names.length === 1 ? 'answers' : 'answer'} in their own voice.`,
+    'Anyone else here speaks or acts when they would. Narration shows what happens, as much as the moment needs. Stop when it is the player\'s turn.'
   ].join(' ');
 }
 
@@ -1465,8 +1388,7 @@ export function sceneTurnCue(opts: {
   worldMove?: string;
   /** Whether this turn should hold, follow, or move the story on (see momentum.ts). */
   momentum?: string;
-  plan?: string;
-  personLines?: string;
+  authorPlan?: boolean;
 }): string {
   const names = (opts.answerers ?? opts.speakers).map((s) => s.name.trim()).filter(Boolean);
   const saidTo = opts.saidTo?.trim() ?? '';
@@ -1480,8 +1402,8 @@ export function sceneTurnCue(opts: {
     : opts.narrationOnly
       ? 'Nobody new speaks. Write narration only. No quoted dialogue.'
       : direction
-        ? [DIRECTION_CAST, opts.personLines?.trim() ?? ''].filter(Boolean).join('\n')
-        : opts.personLines?.trim() || answerLine(names, !(opts.mode === 'continue' && !opts.playerText.trim()));
+        ? DIRECTION_CAST
+        : answerLine(names, !(opts.mode === 'continue' && !opts.playerText.trim()));
   const said = !opts.narrationOnly && !direction && saidTo ? `This is said to ${saidTo}.` : '';
   const move = opts.rewrite
     ? ''
@@ -1507,9 +1429,10 @@ export function sceneTurnCue(opts: {
   // invites the model to open by saying it back.
   const reacting = !opts.rewrite && !opts.narrationOnly && !direction && names.length > 0 && !!opts.playerText.trim();
   const pace = reacting ? opts.momentum?.trim() ?? '' : '';
-  // A settled check stays last: it is the one thing the reply must not overrule.
-  const plan = opts.rewrite ? '' : opts.plan?.trim() ?? '';
-  return [rewrite, move, said, who, plan, pace, sceneLengthHint(opts.length), outcome].filter(Boolean).join('\n\n');
+  // The author plans before writing (see authorPlan.ts). A settled check stays last: it is the
+  // one thing the reply must not overrule.
+  const plan = opts.authorPlan && !opts.rewrite && !opts.narrationOnly ? AUTHOR_PLAN_FORMAT : '';
+  return [rewrite, move, said, who, pace, sceneLengthHint(opts.length), plan, outcome].filter(Boolean).join('\n\n');
 }
 
 /**

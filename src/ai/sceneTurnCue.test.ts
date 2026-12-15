@@ -11,9 +11,19 @@ const base = {
 describe('sceneTurnCue by kind of turn', () => {
   it('a player line is answered, without saying it back', () => {
     const cue = sceneTurnCue({ ...base, mode: 'speak', playerText: 'Where is the ledger?', momentum: 'Follow the player.' });
-    expect(cue).toContain('Ada answers the player out loud');
+    expect(cue).toContain('This is most for Ada, who answers in their own voice.');
+    expect(cue).toContain('Anyone else here speaks or acts when they would.');
     expect(cue).toContain('Follow the player.');
     expect(HUMAN_DIALOGUE).toContain('it is answered, not said back');
+  });
+
+  it('asks the author to plan first, but not for a rewrite or a Write-as line', () => {
+    const plan = /<plan>/;
+    expect(sceneTurnCue({ ...base, mode: 'speak', playerText: 'Hi.', authorPlan: true })).toMatch(plan);
+    expect(sceneTurnCue({ ...base, mode: 'steer', playerText: 'The guard bursts in.', authorPlan: true })).toMatch(plan);
+    expect(sceneTurnCue({ ...base, mode: 'speak', playerText: 'Hi.' })).not.toMatch(plan);
+    expect(sceneTurnCue({ ...base, mode: 'speak', playerText: 'Hi.', authorPlan: true, narrationOnly: true })).not.toMatch(plan);
+    expect(sceneTurnCue({ ...base, mode: 'speak', playerText: '', authorPlan: true, rewrite: { speakerName: 'Ada', prior: '"No."' } })).not.toMatch(plan);
   });
 
   it('an author direction is the plot: nobody "answers the player", and it may bring people in', () => {

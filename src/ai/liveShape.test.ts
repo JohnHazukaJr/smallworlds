@@ -39,6 +39,11 @@ describe('normalizeLiveMemory', () => {
     expect(normalizeLiveMemory(['x'])).toEqual({});
   });
 
+  it('reads who left as a list of names', () => {
+    expect(normalizeLiveMemory({ left: 'Brannoc' }).left).toEqual(['Brannoc']);
+    expect(normalizeLiveMemory({ left: ['Brannoc', 'Ada'] }).left).toEqual(['Brannoc', 'Ada']);
+  });
+
   it('leaves absent fields absent, so "unchanged" still means unchanged', () => {
     expect(normalizeLiveMemory({ scene: ['Lamp lit.'] })).toEqual({ scene: ['Lamp lit.'] });
   });
