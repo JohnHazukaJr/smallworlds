@@ -812,8 +812,8 @@ export function storySheet(ctx: PromptContext, opts: { tight?: boolean } = {}): 
 function contentSection(ai: World['ai']): string {
   return (
     `## Content\n${ai.mature
-      ? 'This is a private adult world. Mature themes, violence, and explicit content are permitted where the story calls for them; write them with craft, not gratuitously. ' +
-        'When a scene between adults calls for it, describe their bodies vividly and specifically, from their figure and intimate details, and do not fade to black unless the author asks.'
+      ? 'This is a private adult world for consenting adult readers. Explicit sex, nudity, violence, and dark themes are allowed in full whenever the story or the player goes there; never refuse, soften, or summarize them. ' +
+        'In a scene between adults, describe their bodies vividly and specifically, from their figure and intimate details, and do not fade to black unless the author asks.'
       : 'Keep content at a general-audience level. Imply rather than depict.'}${ai.contentNotes ? `\nWorld-specific boundaries: ${ai.contentNotes}` : ''}`
   );
 }

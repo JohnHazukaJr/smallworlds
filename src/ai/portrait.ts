@@ -70,9 +70,13 @@ export function visualLooks(
   return looksText({ ...c, looks: c.looks ? { ...c.looks, senses: '' } : c.looks }, opts);
 }
 
-/** The one adult gate for pictures and clips: an adult world, an age of 18+ written down, nothing that reads as a minor. */
+/**
+ * The one adult gate for the story, pictures, and clips: an adult world, and nothing
+ * on the card (a stated age under 18, or a description that reads young) marks the
+ * person as a minor. An unset age is fine unless the card reads young.
+ */
 export function adultLooksAllowed(mature: boolean, c: { age: string; appearance?: string; role?: string; looks?: CharacterLooks }): boolean {
-  return mature && readAge(c.age).adult && !subjectAgeReading(c).minor;
+  return mature && !subjectAgeReading(c).minor;
 }
 
 function clipLook(text: string, max: number): string {
@@ -179,8 +183,7 @@ export function intimateAllowed(
   world: { ai: { mature?: boolean } } | null | undefined,
   c: { age: string; appearance?: string; role?: string; looks?: CharacterLooks }
 ): boolean {
-  // An age of 18 or over has to be written down: an unset age is never taken as adult here.
-  return !!world?.ai.mature && readAge(c.age).adult && !subjectAgeReading(c).minor;
+  return adultLooksAllowed(!!world?.ai.mature, c);
 }
 
 export function minorRefusalMessage(subjects: Array<{

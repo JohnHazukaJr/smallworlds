@@ -68,16 +68,16 @@ describe('mood', () => {
 });
 
 describe('who may have which face', () => {
-  it('flirty only for a clear adult; heated also needs an adult world', () => {
+  it('flirty unless they read as a minor; heated also needs an adult world', () => {
     expect(expressionsOffered(adult, { mature: false })).toContain('flirty');
     expect(expressionsOffered(adult, { mature: false })).not.toContain('aroused');
     expect(expressionsOffered(adult, { mature: true })).toContain('aroused');
-    for (const c of [teen, unknown]) {
-      const offered = expressionsOffered(c, { mature: true });
-      expect(offered).not.toContain('flirty');
-      expect(offered).not.toContain('aroused');
-      expect(offered).toContain('happy');
-    }
+    // No age written and nothing that reads young: treated as an adult.
+    expect(expressionsOffered(unknown, { mature: true })).toContain('aroused');
+    const offered = expressionsOffered(teen, { mature: true });
+    expect(offered).not.toContain('flirty');
+    expect(offered).not.toContain('aroused');
+    expect(offered).toContain('happy');
   });
 
   it('a stated adult age that reads as a child is not adult', () => {
@@ -85,7 +85,8 @@ describe('who may have which face', () => {
   });
 
   it('says why a face is missing', () => {
-    expect(expressionsWithheldNote(unknown, { mature: true })).toMatch(/adult age/);
+    expect(expressionsWithheldNote(teen, { mature: true })).toMatch(/under 18/);
+    expect(expressionsWithheldNote(unknown, { mature: true })).toBe('');
     expect(expressionsWithheldNote(adult, { mature: false })).toMatch(/adult worlds/);
     expect(expressionsWithheldNote(adult, { mature: true })).toBe('');
   });

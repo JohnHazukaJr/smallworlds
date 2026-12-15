@@ -1,4 +1,3 @@
-import { readAge } from './ai/ageRead';
 import { subjectAgeReading } from './ai/portrait';
 import type { Character } from './types';
 
@@ -22,12 +21,9 @@ export const EXPRESSION_LABEL: Record<ExpressionKey, string> = {
 
 type AgeSubject = Pick<Character, 'age' | 'appearance' | 'role' | 'looks'>;
 
-/** A stated adult age, and nothing in how they are written reads as under 18. */
+/** Nothing on the card (stated age or description) reads as under 18. */
 export function clearlyAdult(c: AgeSubject): boolean {
-  const stated = readAge(c.age ?? '');
-  if (!stated.adult || stated.minor) return false;
-  const reading = subjectAgeReading({ age: c.age ?? '', appearance: c.appearance, role: c.role, looks: c.looks });
-  return reading.adult && !reading.minor;
+  return !subjectAgeReading({ age: c.age ?? '', appearance: c.appearance, role: c.role, looks: c.looks }).minor;
 }
 
 /**
@@ -45,7 +41,7 @@ export function expressionsOffered(c: AgeSubject, opts: { mature: boolean }): Ex
 
 /** Why a face is missing from the offer, or '' when every face is offered. */
 export function expressionsWithheldNote(c: AgeSubject, opts: { mature: boolean }): string {
-  if (!clearlyAdult(c)) return 'Flirty and heated faces need an adult age (18 or over) on their card.';
+  if (!clearlyAdult(c)) return 'Flirty and heated faces are not made for someone who reads as under 18.';
   if (!opts.mature) return 'The heated face is only for adult worlds.';
   return '';
 }

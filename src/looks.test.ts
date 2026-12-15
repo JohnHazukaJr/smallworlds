@@ -105,12 +105,13 @@ describe('safety reads every part', () => {
     expect(intimateAllowed(world(true), ada({ age: '16' }))).toBe(false);
   });
 
-  it('needs an age of 18 or over written down: an unset or vague age is not enough', () => {
-    expect(intimateAllowed(world(true), ada({ age: '' }))).toBe(false);
-    expect(intimateAllowed(world(true), ada({ age: 'young' }))).toBe(false);
-    expect(intimateAllowed(world(true), ada({ age: 'late teens' }))).toBe(false);
+  it('is open to anyone not read as a minor: an unset age is fine, a young one is not', () => {
+    expect(intimateAllowed(world(true), ada({ age: '' }))).toBe(true);
     expect(intimateAllowed(world(true), ada({ age: '18' }))).toBe(true);
     expect(intimateAllowed(world(true), ada({ age: 'mid-thirties' }))).toBe(true);
+    expect(intimateAllowed(world(true), ada({ age: 'late teens' }))).toBe(false);
+    expect(intimateAllowed(world(true), ada({ age: '17' }))).toBe(false);
+    expect(intimateAllowed(world(true), ada({ age: '', looks: { body: 'a child’s build' } }))).toBe(false);
   });
 
   it('reads the adult figure parts for safety too', () => {

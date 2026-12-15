@@ -481,7 +481,7 @@ export async function generateCharacterPortrait(opts: {
   const described = [allLooksText(opts.character), opts.character.role].join('\n');
   // The adult route is photoreal. A comic portrait stays on the configured model unless there is none.
   const comicOnConfigured = opts.style === 'comic' && !!resolvedFirst && resolvedFirst.provider.kind === 'openai';
-  if (venice && !comicOnConfigured && opts.world.ai.mature && reading.adult && !reading.minor && textLooksSexual(described)) {
+  if (venice && !comicOnConfigured && opts.world.ai.mature && !reading.minor && textLooksSexual(described)) {
     if (framing === 'full' && face) {
       const kept = buildCharacterPortraitPrompt({
         framing, faceRef: true,
@@ -575,9 +575,7 @@ export function planAdultFaceEdit(opts: {
     return { action: 'refuse', error: minorRefusalMessage(opts.subjects) };
   }
   if (opts.style === 'comic') return { action: 'current' };
-  if (opts.subjects.length === 0 || readings.some((r) => !r.adult)) {
-    return { action: 'current' };
-  }
+  if (opts.subjects.length === 0) return { action: 'current' };
   return opts.faceCount < 1 ? { action: 'generate' } : { action: 'edit' };
 }
 

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { readAge } from '../ai/ageRead';
 import { subjectAgeReading } from '../ai/portrait';
 import { LOOK_SECTIONS, withPick, type LookKey } from '../looks';
 import type { Character, CharacterLooks } from '../types';
@@ -54,8 +53,8 @@ export function AppearanceFields({
   });
 
   const reading = subjectAgeReading({ age, appearance: overall, role, looks: parts });
-  // The same gate as the story and pictures use (intimateAllowed): an age of 18 or over, written down.
-  const adultOk = mature && readAge(age).adult && !reading.minor;
+  // The same gate as the story and pictures use (adultLooksAllowed): nothing reads as under 18.
+  const adultOk = mature && !reading.minor;
   const sections = LOOK_SECTIONS.filter((s) => !s.adultOnly || mature || (parts[s.key] ?? '').trim());
 
   const commitPart = (key: LookKey, raw: string) => {
@@ -143,7 +142,7 @@ export function AppearanceFields({
               )}
               {locked && (
                 <div className="label" style={{ fontSize: 'var(--text-xs)' }}>
-                  Not used unless this character has an age of 18 or over written down. Set their age to use it.
+                  Not used: this character reads as under 18. Set an adult age (18 or over) to use it.
                 </div>
               )}
             </div>

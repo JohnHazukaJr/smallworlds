@@ -31,10 +31,10 @@ describe('which model makes a clip', () => {
     expect(pick).toMatchObject({ route: 'venice', model: VENICE_ADULT_VIDEO_MODEL });
   });
 
-  it('never uses the adult model for a minor, an unstated age, or a non-adult world', () => {
+  it('never uses the adult model for a minor or outside an adult world', () => {
+    expect(livingAvatarModel(world(true), person({ age: '' }), { providers: [venice] })?.model).toBe(VENICE_ADULT_VIDEO_MODEL);
     for (const [w, c] of [
       [world(true), person({ age: '16' })],
-      [world(true), person({ age: '' })],
       [world(false), person()]
     ] as const) {
       const pick = livingAvatarModel(w, c, { providers: [venice] });

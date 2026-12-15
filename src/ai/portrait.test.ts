@@ -35,16 +35,18 @@ describe('pictures and clips read the whole card', () => {
     expect(p).not.toMatch(/Husky|tar/);
   });
 
-  it('adds the adult figure and intimate details only for a stated adult in an adult world', () => {
+  it('adds the adult figure and intimate details in an adult world, unless they read as a minor', () => {
     expect(prompt({})).toMatch(/Figure: Hourglass.*Bust: Full breasts.*Hips: Wide hips.*Skin: Freckled.*Intimate: A birthmark/);
+    expect(prompt({ age: '' })).toMatch(/Figure: Hourglass/);
     expect(prompt({ mature: false })).not.toMatch(/Hourglass|Full breasts|birthmark/);
-    expect(prompt({ age: '' })).not.toMatch(/Hourglass|Full breasts|birthmark/);
+    expect(prompt({ age: '16' })).not.toMatch(/Hourglass|Full breasts|birthmark/);
   });
 
   it('does the same for chapter pictures', () => {
     const c = { ...card, id: 'm' } as unknown as Character;
     expect(chapterPictureLooks([c], true)[0].look).toMatch(/Copper curls.*Oilskin coat.*Figure: Hourglass/);
-    expect(chapterPictureLooks([{ ...c, age: '' }], true)[0].look).not.toMatch(/Hourglass/);
+    expect(chapterPictureLooks([{ ...c, age: '' }], true)[0].look).toMatch(/Hourglass/);
+    expect(chapterPictureLooks([{ ...c, age: '15' }], true)[0].look).not.toMatch(/Hourglass/);
     expect(characterLookLine(c)).not.toMatch(/Husky/);
   });
 
