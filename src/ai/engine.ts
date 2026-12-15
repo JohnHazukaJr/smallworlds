@@ -22,7 +22,7 @@ import {
 import {
   buildNextSeasonPlotTargets, calendarPatch, emptyCharacter, emptyLocation,
   formatStoryDate, inferStanceFromInstructions, partsForDay, pendingPlotTargets,
-  povPersonLabel, storyStanceOf, worldCalendar, BIBLE_MIN_CHARS
+  povPersonLabel, storyStanceOf, worldCalendar, BIBLE_MIN_CHARS, nextEpisode
 } from '../worldOps';
 import {
   applyCurrentMoves, cleanCurrents, currentsLiveList, currentsLiveRules, currentsOn, currentsPrompt,
@@ -100,7 +100,7 @@ import {
   NPC_MEMORY_PER_PASS, addMemories, fadeForNewSeason, forgetFiledSince, recallMemories, memoryCardLine, type MemoryDraft
 } from '../npcMemory';
 import {
-  OFFSCREEN_SYSTEM, cleanOffscreen, offscreenLifeOn, offscreenLines, offscreenPrompt, pickOffscreenCast
+  OFFSCREEN_SYSTEM, cleanOffscreen, namesPhrase, offscreenLifeOn, offscreenLines, offscreenPrompt, pickOffscreenCast
 } from './offscreenLife';
 import {
   knowledgeFactLine,
@@ -678,7 +678,17 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   throwIfAborted(opts.signal, 0);
   const { provider, model } = proseModelFor(opts.world);
   await settlePostTurn();
+  // A chapter turning over is waited for in full: the reply belongs to the chapter that opens.
+  if (turnoverInFlight) {
+    opts.onProgress?.('Turning the page…');
+    await turnoverInFlight;
+  }
   throwIfAborted(opts.signal, 0);
+  const stored = await db.episodes.get(opts.episode.id);
+  if (stored?.status === 'ended') {
+    const open = (await db.episodes.where('seasonId').equals(opts.season.id).toArray()).find((e) => e.status === 'active');
+    if (open) opts = { ...opts, episode: open };
+  }
   // The last reply's passes may have moved people or the place: read the chapter as it stands.
   const episodeNow = (await db.episodes.get(opts.episode.id)) ?? opts.episode;
   const ctx = await loadContext(opts.world, opts.season, episodeNow);
@@ -1201,6 +1211,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
         // marks, the room, and people since this reply began. An ended chapter is left alone.
         let episode = await db.episodes.get(ctx.episode.id);
         if (!episode || episode.status === 'ended') return;
+        let chapterDone = false;
         // An author's direction lasts: filed before the keeper reads the scene, held until played out.
         if (opts.mode === 'steer' && plainMove) {
           const directions = withDirection(episode.directions, plainMove, uid, Date.now());
@@ -1215,9 +1226,16 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
           }),
           maybeRefreshLiveMemory(
             opts.world, fresh, saved, opts.signal, quiet, opts.onNotice,
-            textStillFiled, { direction: opts.mode === 'steer' }
+            textStillFiled, { direction: opts.mode === 'steer', onChapterDone: () => { chapterDone = true; } }
           )
         ]);
+        // The chapter closed on a scene's end: turn the page now, before the next reply.
+        // Only if this reply is still the chapter's last word: a newer move belongs to it.
+        const lastTurn = (await db.turns.where('episodeId').equals(fresh.episode.id).sortBy('createdAt')).at(-1);
+        if (chapterDone && lastTurn?.id === lastId && await textStillFiled()) {
+          await turnChapterOver(opts.world, fresh.season, fresh.episode.id, { automatic: true, onNotice: opts.onNotice });
+          return;
+        }
         // After the live pass, so the draft reads the room as it now stands.
         if (await textStillFiled()) await draftChapterCurrents(opts.world, fresh.season, fresh.episode.id, { signal: opts.signal });
       } catch (e) {
@@ -1575,7 +1593,7 @@ async function maybeRefreshLiveMemory(
   progress: (label: string) => void,
   onNotice?: (message: string) => void,
   textStillFiled?: () => Promise<boolean>,
-  turn: { direction?: boolean } = {}
+  turn: { direction?: boolean; onChapterDone?: () => void } = {}
 ): Promise<void> {
   if (turnsSaved <= 0) return;
   const inScene = ctx.characters.filter(
@@ -1712,6 +1730,19 @@ async function maybeRefreshLiveMemory(
       'A lasting one ("from now on…", a standing mood, rule, or arrangement) stays in force until the story itself ends it. Omit if none.\n'
     : '';
   const faceValue = 'What the player says and does is true and taken at face value, unless the story has shown otherwise. ';
+  // Chapters turn over on their own, at a scene's close: when the outline has played out, or
+  // sooner when the chapter has grown long. Never mid-scene, and never a very short chapter.
+  const replies = ctx.turns.filter((t) => t.episodeId === ctx.episode.id && t.role !== 'user').length;
+  const pressure = episodeContextPressure(chars);
+  const longChapter = pressure === 'warn' || pressure === 'escalate';
+  const outlineLeft = liveCurrents(ctx.episode.plotTargets).length;
+  const chapterRules = turn.onChapterDone && (longChapter || (replies >= CHAPTER_MIN_REPLIES && outlineLeft <= 1))
+    ? 'chapterDone: true only when the Newest beats close a scene: people part, the day or night ends, or the player sets off somewhere new. ' +
+      (longChapter
+        ? 'This chapter has run long, so any such close ends it. '
+        : 'The chapter\'s outline has (nearly) played out, so a close here ends the chapter. ') +
+      'Never in the middle of a conversation or a scene still going. Otherwise omit.\n'
+    : '';
 
   if (textStillFiled && !(await textStillFiled())) return;
 
@@ -1738,6 +1769,7 @@ async function maybeRefreshLiveMemory(
         suggestRules +
         currentRules +
         directionRules +
+        chapterRules +
         'movedTo: only when the Newest beats end with the scene in a different place than Place (the player walked, rode, or was taken there). ' +
         'Use place with the exact name from Saved places when it is one of them, else newPlace with a short name. Omit when they are still in the same place, only talk about going, or step briefly aside.\n' +
         'left: exact names from In-scene cast who leave the scene in the Newest beats and do not come back in them (walked out, went home, were sent away). Not someone who only steps aside or says they will go. Omit if nobody left.\n' +
@@ -1960,6 +1992,7 @@ async function maybeRefreshLiveMemory(
     await db.episodes.update(ctx.episode.id, epPatch);
     ctx.episode = { ...ctx.episode, ...epPatch };
     if (gone.length > 0) onNotice?.(`${gone.map((c) => c.name).join(' and ')} ${gone.length > 1 ? 'have' : 'has'} gone.`);
+    if (chapterRules && result.chapterDone) turn.onChapterDone?.();
     if (moving) await applySceneMove(world, ctx, result.movedTo);
     let packed = 0;
     if (inventoryRules && playerHere && result.inventory?.length) {
@@ -2647,6 +2680,58 @@ const draftingCurrents = new Set<string>();
  * has happened here. Runs once per chapter after a reply; `force` redrafts now
  * (the Journal's Redraft). Returns how many were drafted. Never throws unless forced.
  */
+/** Replies in a chapter before it may close on its own (a long chapter may close sooner). */
+const CHAPTER_MIN_REPLIES = 14;
+
+let turnoverInFlight: Promise<unknown> | null = null;
+
+/**
+ * Close a chapter and open the next: the recap and off-screen life, then a new chapter carrying
+ * the unfinished outline, the author's targets, and the directions in force. End chapter does
+ * this by hand; the keeper does it on its own at a scene's close (automatic), on the same day.
+ */
+export async function turnChapterOver(
+  world: World,
+  season: Season,
+  episodeId: string,
+  opts: { automatic?: boolean; onNotice?: (message: string) => void } = {}
+): Promise<{ next: Episode; movedOn: string[] } | null> {
+  const run = (async () => {
+    const current = await db.episodes.get(episodeId);
+    if (!current || current.status === 'ended') return null;
+    const hasTurns = (await db.turns.where('episodeId').equals(episodeId).count()) > 0;
+    let atmosphereNote: string | undefined;
+    let movedOn: string[] = [];
+    if (hasTurns) {
+      const filed = await commitSoftEpisodeWrap(world, season, current);
+      atmosphereNote = filed.atmosphereNote;
+      movedOn = (filed.wrap.offscreen ?? []).map((o) => o.name);
+    }
+    const after = (await db.episodes.get(episodeId)) ?? current;
+    const carried = pendingPlotTargets(after.plotTargets);
+    const day = episodeSceneDay(after, worldCalendar(world));
+    const next = await nextEpisode(after, {
+      ...(atmosphereNote ? { atmosphereNote } : {}),
+      ...(carried.length > 0 ? { plotTargets: carried } : {}),
+      ...(after.directions?.length ? { directions: after.directions } : {}),
+      // An automatic chapter is a page turn, not a time skip.
+      ...(opts.automatic ? { storyDayEnd: day, nextStoryDay: day } : {})
+    });
+    if (opts.automatic) {
+      opts.onNotice?.(movedOn.length > 0
+        ? `Chapter ${current.number} closes here. While you were away, ${namesPhrase(movedOn)} went on with their lives.`
+        : `Chapter ${current.number} closes here; the story goes on in chapter ${next.number}.`);
+    }
+    return { next, movedOn };
+  })();
+  turnoverInFlight = run;
+  try {
+    return await run;
+  } finally {
+    if (turnoverInFlight === run) turnoverInFlight = null;
+  }
+}
+
 /** Outline the chapter before its first reply, waiting at most a little: a slow model must not hold up play. */
 async function outlineBeforeWriting(world: World, season: Season, episodeId: string, signal?: AbortSignal): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;

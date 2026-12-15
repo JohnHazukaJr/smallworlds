@@ -352,7 +352,8 @@ export const KEEPER_TOOL: ToolSpec = pickTool(
       type: 'array',
       description: 'Numbers of listed Directions in force that have fully played out.',
       items: { type: 'integer' }
-    }
+    },
+    chapterDone: { type: 'boolean', description: 'Only when asked for: the newest beats close the scene that ends this chapter.' }
   }
 );
 

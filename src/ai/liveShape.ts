@@ -37,6 +37,8 @@ export interface LiveMemoryResult {
   currents?: CurrentMoveRow[];
   /** Numbers of listed directions that have played out. */
   directionsDone?: number[];
+  /** The newest beats closed a scene that ends the chapter. */
+  chapterDone?: boolean;
 }
 
 const ROW_FIELDS = ['updates', 'ties', 'knowledge', 'memories', 'inventory', 'bonds', 'goals', 'currents'] as const;
@@ -48,6 +50,7 @@ export function normalizeLiveMemory(raw: unknown): LiveMemoryResult {
   const out: Row = {};
   for (const k of ROW_FIELDS) if (k in src) out[k] = rowList(src[k]);
   for (const k of TEXT_LIST_FIELDS) if (k in src) out[k] = textList(src[k]);
+  if ('chapterDone' in src) out.chapterDone = src.chapterDone === true || src.chapterDone === 'true';
   if ('directionsDone' in src) {
     const v = src.directionsDone;
     out.directionsDone = (Array.isArray(v) ? v : [v])

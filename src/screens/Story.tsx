@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import {
-  commitSoftEpisodeWrap, draftColdOpenNarration,
+  turnChapterOver, draftColdOpenNarration,
   deleteTurn, deleteTurnsFrom, rewindTo, switchTurnAlt, undoRewind, type RewindUndo,
   endStoryWrite,
   canRewriteFromHere,
@@ -70,7 +70,7 @@ import { Button, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, confirmDial
 import { lookOf, Ornament, ThemeScope } from '../ui/worldLook';
 import {
   characterPortraits, evaluateWorldWriteReady, formatStoryDate,
-  buildEpisodePlotTargets, latestEndedEpisode, nextEpisode, pendingPlotTargets, worldCalendar
+  buildEpisodePlotTargets, latestEndedEpisode, nextEpisode, worldCalendar
 } from '../worldOps';
 import { expressionFor, expressionFromMood, expressionPicture, expressionsKey } from '../expressions';
 import { latestReplyStart } from '../ui/presence';
@@ -1729,20 +1729,9 @@ export function Story() {
     try {
       // The last reply's memory passes finish first, and the recap reads what they filed.
       await waitForPostTurn();
-      const current = (await db.episodes.get(episode.id)) ?? episode;
-      if (current.status === 'ended') return;
-      let atmosphereNote: string | undefined;
-      let movedOn: string[] = [];
-      if (turns.length > 0) {
-        const filed = await commitSoftEpisodeWrap(world, season, current);
-        atmosphereNote = filed.atmosphereNote;
-        movedOn = (filed.wrap.offscreen ?? []).map((o) => o.name);
-      }
-      const carried = pendingPlotTargets(current.plotTargets);
-      await nextEpisode(current, {
-        ...(atmosphereNote ? { atmosphereNote } : {}),
-        ...(carried.length > 0 ? { plotTargets: carried } : {})
-      });
+      const turned = await turnChapterOver(world, season, episode.id);
+      if (!turned) return;
+      const movedOn = turned.movedOn;
       // Say who moved, never what they did: that is for the story to reveal.
       setNotice(movedOn.length > 0
         ? `Chapter ended. While you were away, ${namesPhrase(movedOn)} went on with their lives.`

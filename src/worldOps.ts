@@ -3,7 +3,7 @@ import { tombstoneFor } from './worldRows';
 import { evaluateCalendarEvents } from './calendarEvents';
 import { useSettings } from './store/settings';
 import type {
-  Character, Episode, Location, PlotTarget, Season, StoryStance, World, WorldAISettings, WorldCalendar
+  Character, Episode, Location, PlotTarget, Season, StoryDirection, StoryStance, World, WorldAISettings, WorldCalendar
 } from './types';
 
 /** Max pending plot targets stored on an episode or season. */
@@ -894,6 +894,8 @@ export interface NextEpisodeOpts {
    * `null` or empty = open without a weather note.
    */
   atmosphereNote?: string | null;
+  /** The author's directions still in force: they carry into the next chapter. */
+  directions?: StoryDirection[];
 }
 
 /**
@@ -1003,6 +1005,7 @@ export async function nextEpisode(current: Episode, opts: NextEpisodeOpts = {}):
       storyDayEnd: null,
       dateNote: null,
       plotTargets: opts.plotTargets?.length ? opts.plotTargets : undefined,
+      ...(opts.directions?.length ? { directions: opts.directions } : {}),
       status: 'active',
       createdAt: Date.now(),
       updatedAt: Date.now()
