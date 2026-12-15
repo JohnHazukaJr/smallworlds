@@ -267,7 +267,7 @@ function AdultPictures() {
   );
 }
 
-/** One tap sets the picture model (and, for Best adult, Venice for adult pictures). */
+/** One tap sets the picture model (and, for Mature, Venice for mature pictures). */
 function ImagePresets() {
   const s = useSettings();
   const openrouter = s.providers.find((p) => presetFor(p)?.id === 'openrouter');

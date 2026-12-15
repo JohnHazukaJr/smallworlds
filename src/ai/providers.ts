@@ -198,7 +198,7 @@ export interface ImagePreset {
 export const IMAGE_PRESETS: ImagePreset[] = [
   { id: 'quality', label: 'Best quality', model: 'openai/gpt-image-2.5-sunburst', note: 'Top of the picture arenas; keeps faces from portraits.' },
   {
-    id: 'adult', label: 'Best adult', model: 'openai/gpt-image-2.5-sunburst', adult: true,
+    id: 'adult', label: 'Mature', model: 'openai/gpt-image-2.5-sunburst', adult: true,
     note: 'Best quality, plus Venice for adult pictures of adults in adult worlds.',
     withoutVenice: {
       model: 'bytedance-seed/seedream-5-5',

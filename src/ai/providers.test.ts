@@ -89,11 +89,11 @@ describe('catalogModelIds', () => {
 });
 
 describe('picture presets', () => {
-  it('point at suggested OpenRouter image models, and only Best adult turns on Venice', () => {
+  it('point at suggested OpenRouter image models, and only Mature turns on Venice', () => {
     const or = PROVIDER_PRESETS.find((p) => p.id === 'openrouter');
     for (const p of IMAGE_PRESETS) expect(suggestedModelsFor(or, 'image')).toContain(p.model);
     expect(IMAGE_PRESETS.filter((p) => p.adult).map((p) => p.id)).toEqual(['adult']);
-    // Best adult still works with no Venice key, on a suggested model.
+    // Mature still works with no Venice key, on a suggested model.
     const adult = IMAGE_PRESETS.find((p) => p.id === 'adult');
     expect(suggestedModelsFor(or, 'image')).toContain(adult?.withoutVenice?.model);
   });
