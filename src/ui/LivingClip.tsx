@@ -60,11 +60,24 @@ export function LivingClip({ clipId, className }: { clipId?: string | null; clas
   const reduced = useReducedMotion();
   const [url, setUrl] = useState<string | null>(null);
   const [fading, setFading] = useState(false);
+  /** Loaded only once it comes near the screen, so a long chapter of avatars stays light. */
+  const [near, setNear] = useState(typeof IntersectionObserver === 'undefined');
   const ref = useRef<HTMLVideoElement>(null);
+  const spot = useRef<HTMLSpanElement>(null);
   const active = !!clipId && on && !reduced;
 
   useEffect(() => {
-    if (!active || !clipId) return;
+    const el = spot.current;
+    if (!active || near || !el) return;
+    const io = new IntersectionObserver(([e]) => {
+      if (e.isIntersecting) setNear(true);
+    }, { rootMargin: '200px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [active, near]);
+
+  useEffect(() => {
+    if (!active || !near || !clipId) return;
     let live = true;
     let took = false;
     void takeClipUrl(clipId).then((u) => {
@@ -78,7 +91,7 @@ export function LivingClip({ clipId, className }: { clipId?: string | null; clas
       setUrl(null);
       if (took) releaseClipUrl(clipId);
     };
-  }, [active, clipId]);
+  }, [active, near, clipId]);
 
   useEffect(() => {
     const v = ref.current;
@@ -91,7 +104,8 @@ export function LivingClip({ clipId, className }: { clipId?: string | null; clas
     return () => io.disconnect();
   }, [url]);
 
-  if (!active || !url) return null;
+  if (!active) return null;
+  if (!near || !url) return <span ref={spot} aria-hidden="true" className="pointer-events-none absolute inset-0" />;
   return (
     <video
       ref={ref}

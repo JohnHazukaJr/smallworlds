@@ -91,6 +91,8 @@ interface ProseBlock {
   speakerId?: string;
   hue?: number;
   portrait?: string | null;
+  /** Their living avatar, set only when `portrait` is their main photo. */
+  clipId?: string | null;
   kind: 'narration' | 'dialogue' | 'direction' | 'action' | 'speak';
   /** For kind === 'speak': parsed *action* / "speech" segments */
   segments?: SpeakSegment[];
@@ -196,6 +198,14 @@ function lineAvatar(who: Character, text: string, face?: FaceContext): string | 
   return expressionPicture(who, key, { mature: face.mature }) ?? base;
 }
 
+/** The line's face, plus their living avatar when that face is their main photo. */
+function lineFace(who: Character | undefined, text: string, face?: FaceContext): { portrait: string | null; clipId?: string } {
+  if (!who) return { portrait: null };
+  const portrait = lineAvatar(who, text, face);
+  const main = characterPortraits(who)[0] ?? null;
+  return portrait && portrait === main && who.avatarClipId ? { portrait, clipId: who.avatarClipId } : { portrait };
+}
+
 function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] = [], face?: FaceContext): ProseBlock[] {
   if (turn.role === 'user' && turn.asCharacterId) {
     const who = characters.find((c) => c.id === turn.asCharacterId);
@@ -206,7 +216,7 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
       speaker: who?.name ?? 'they',
       hue: who?.hue ?? 200,
       ...(who ? { speakerId: who.id } : {}),
-      portrait: who ? lineAvatar(who, body, face) : null,
+      ...lineFace(who, body, face),
       kind: spoken ? 'speak' : 'action',
       ...(spoken ? { segments: parseSpeakSegments(body) } : {}),
       deliveryTone: tone
@@ -255,7 +265,7 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
       speaker: who?.name ?? guest?.name ?? resolveSpeakerName(turn, characters, guests),
       hue: who?.hue ?? (guest ? guestHue(guest.id) : 200),
       ...(who ? { speakerId: who.id } : {}),
-      portrait: who ? lineAvatar(who, turn.text, face) : null,
+      ...lineFace(who, turn.text, face),
       kind: 'speak',
       segments: parseSpeakSegments(turn.text)
     }];
@@ -293,7 +303,7 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
         speaker: who?.name ?? guest?.name ?? 'Someone',
         hue: who?.hue ?? (guest ? guestHue(guest.id) : 200),
         ...(who ? { speakerId: who.id } : {}),
-        portrait: who ? lineAvatar(who, text, face) : null,
+        ...lineFace(who, text, face),
         kind: 'speak',
         segments: parseSpeakSegments(text)
       });
@@ -543,6 +553,7 @@ function ProseBlockBody({
       hue={faceHue}
       size={continues ? Math.max(32, Math.round(avatarPx * 0.82)) : avatarPx}
       portrait={b.portrait}
+      clipId={b.clipId}
       name={b.speaker}
       glow={!continues}
     />
@@ -724,7 +735,7 @@ function lineAddress(opts: {
 /** Identity for parsed blocks. Speaker name, hue, and portrait change the markup. */
 function castParseKey(characters: Character[], guests: EpisodeGuest[], mature = false): string {
   const cast = characters.map((c) =>
-    `${c.id}\t${c.isPlayer ? 1 : 0}\t${c.name}\t${c.role ?? ''}\t${(c.aliases ?? []).join('|')}\t${c.hue}\t${c.portrait ?? ''}\t${(c.portraits ?? []).length}\t${expressionsKey(c)}\t${c.age}`
+    `${c.id}\t${c.isPlayer ? 1 : 0}\t${c.name}\t${c.role ?? ''}\t${(c.aliases ?? []).join('|')}\t${c.hue}\t${c.portrait ?? ''}\t${(c.portraits ?? []).length}\t${expressionsKey(c)}\t${c.age}\t${c.avatarClipId ?? ''}`
   ).join('\n');
   const guest = guests.map((g) => `${g.id}\t${g.name}`).join('\n');
   return `${mature ? 'adult' : ''}\n${cast}\n--\n${guest}`;

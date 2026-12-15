@@ -292,9 +292,9 @@ export function CharacterPortraitTools({
         </div>
       )}
 
-      <ExpressionTools character={character} world={world} look={style} onChange={onChange} />
-
       {world && character.worldId && <LivingAvatarTools character={character} world={world} onChange={onChange} />}
+
+      <ExpressionTools character={character} world={world} look={style} onChange={onChange} />
 
       {viewing && (
         <div

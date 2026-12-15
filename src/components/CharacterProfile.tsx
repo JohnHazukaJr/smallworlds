@@ -3,6 +3,8 @@ import type { Character } from '../types';
 import { Badge, Button, Card } from '../ui/kit';
 import { glance, sectionOrigin, topMemories } from '../characterGlance';
 import { EXPRESSION_LABEL, expressionsOffered } from '../expressions';
+import { LivingClip } from '../ui/LivingClip';
+import { characterPortraits } from '../worldOps';
 
 /** The editor tabs a profile section opens. */
 export type ProfileJump = 'persona' | 'voice' | 'psyche' | 'secrets' | 'relations' | 'memory';
@@ -50,8 +52,31 @@ export function CharacterProfile({ c, cast, onEdit, mature = false }: {
   const faces = expressionsOffered(c, { mature }).flatMap((k) => (c.expressions?.[k] ? [{ key: k, url: c.expressions[k]! }] : []));
   const wants = [c.desires.trim(), c.state.goal.trim() && `Right now: ${c.state.goal.trim()}`].filter(Boolean);
 
+  const photo = characterPortraits(c)[0];
+
   return (
     <div className="grid gap-3 grid-cols-1 md:grid-cols-2">
+      {photo && (
+        <Card className="flex items-center gap-4 p-4 min-w-0 md:col-span-2">
+          <div className="relative h-32 w-24 shrink-0 overflow-hidden rounded-md border border-line">
+            <img src={photo} alt={`${c.name || 'Character'}`} className="size-full object-cover object-top" />
+            {c.avatarClipId && <LivingClip clipId={c.avatarClipId} />}
+          </div>
+          <div className="flex min-w-0 flex-col gap-2">
+            <h3 className="m-0 text-xs font-semibold text-fg-muted">Living avatar</h3>
+            <p className="m-0 text-sm">
+              {c.avatarClipId
+                ? 'This clip plays as their avatar in the story.'
+                : 'Turn their portrait into a short looping clip that plays as their avatar in the story.'}
+            </p>
+            <div>
+              <Button size="sm" variant={c.avatarClipId ? 'quiet' : 'primary'} onClick={() => onEdit('persona')}>
+                {c.avatarClipId ? 'Change it' : 'Make a living avatar'}
+              </Button>
+            </div>
+          </div>
+        </Card>
+      )}
       {faces.length > 0 && (
         <Card className="flex flex-col gap-2 p-4 min-w-0 md:col-span-2">
           <h3 className="m-0 text-xs font-semibold text-fg-muted">Faces</h3>
