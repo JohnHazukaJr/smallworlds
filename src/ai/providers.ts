@@ -183,19 +183,28 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   }
 ];
 
-/** One-tap picture setups on OpenRouter. Adult pictures always go through Venice. */
+/** One-tap picture setups on OpenRouter. */
 export interface ImagePreset {
   id: 'quality' | 'adult' | 'budget';
   label: string;
   model: string;
   note: string;
-  /** Also turn on Venice for adult pictures in adult worlds. */
+  /** Also turn on Venice for adult pictures in adult worlds, when a Venice key is set. */
   adult?: boolean;
+  /** With no Venice key, the adult preset uses this more permissive model for every picture. */
+  withoutVenice?: { model: string; note: string };
 }
 
 export const IMAGE_PRESETS: ImagePreset[] = [
   { id: 'quality', label: 'Best quality', model: 'openai/gpt-image-2.5-sunburst', note: 'Top of the picture arenas; keeps faces from portraits.' },
-  { id: 'adult', label: 'Best adult', model: 'openai/gpt-image-2.5-sunburst', adult: true, note: 'Best quality, plus Venice for adult pictures of adults in adult worlds.' },
+  {
+    id: 'adult', label: 'Best adult', model: 'openai/gpt-image-2.5-sunburst', adult: true,
+    note: 'Best quality, plus Venice for adult pictures of adults in adult worlds.',
+    withoutVenice: {
+      model: 'bytedance-seed/seedream-5-5',
+      note: 'Seedream 5.5, the most permissive of the top picture models, for every picture. A Venice key (Adult pictures, below) is the surest route for explicit ones.'
+    }
+  },
   { id: 'budget', label: 'Budget', model: 'openai/gpt-image-2', note: 'About a cent a picture; still keeps faces.' }
 ];
 

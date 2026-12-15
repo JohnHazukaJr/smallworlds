@@ -93,6 +93,9 @@ describe('picture presets', () => {
     const or = PROVIDER_PRESETS.find((p) => p.id === 'openrouter');
     for (const p of IMAGE_PRESETS) expect(suggestedModelsFor(or, 'image')).toContain(p.model);
     expect(IMAGE_PRESETS.filter((p) => p.adult).map((p) => p.id)).toEqual(['adult']);
+    // Best adult still works with no Venice key, on a suggested model.
+    const adult = IMAGE_PRESETS.find((p) => p.id === 'adult');
+    expect(suggestedModelsFor(or, 'image')).toContain(adult?.withoutVenice?.model);
   });
 
   it('suggest current direct models, not retired ones', () => {

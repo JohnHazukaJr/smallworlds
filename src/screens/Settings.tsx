@@ -274,33 +274,28 @@ function ImagePresets() {
   const venice = s.providers.find((p) => presetFor(p)?.id === 'venice');
   if (!openrouter) return null;
   const veniceOn = !!venice && s.matureImageModel?.providerId === venice.id;
+  const modelFor = (p: (typeof IMAGE_PRESETS)[number]) => (p.adult && !venice && p.withoutVenice ? p.withoutVenice.model : p.model);
+  const noteFor = (p: (typeof IMAGE_PRESETS)[number]) => (p.adult && !venice && p.withoutVenice ? p.withoutVenice.note : p.note);
   const current = IMAGE_PRESETS.find((p) =>
-    s.imageModel?.providerId === openrouter.id && s.imageModel.model === p.model && !!p.adult === veniceOn);
+    s.imageModel?.providerId === openrouter.id && s.imageModel.model === modelFor(p) && (!venice || !!p.adult === veniceOn));
   return (
     <div className="flex flex-col gap-2 pt-1">
       <div className="flex flex-wrap gap-2" role="group" aria-label="Picture presets">
-        {IMAGE_PRESETS.map((p) => {
-          const blocked = p.adult && !venice;
-          return (
-            <button
-              key={p.id}
-              type="button"
-              className={current?.id === p.id ? 'btn-primary' : 'btn-ghost'}
-              aria-pressed={current?.id === p.id}
-              disabled={blocked}
-              title={blocked ? 'Add a Venice key under Adult pictures first.' : p.note}
-              onClick={() => {
-                s.setImageModel({ providerId: openrouter.id, model: p.model });
-                if (p.adult && venice) s.setMatureImageModel({ providerId: venice.id, model: VENICE_ADULT_EDIT_MODEL });
-              }}
-            >{p.label}</button>
-          );
-        })}
+        {IMAGE_PRESETS.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            className={current?.id === p.id ? 'btn-primary' : 'btn-ghost'}
+            aria-pressed={current?.id === p.id}
+            title={noteFor(p)}
+            onClick={() => {
+              s.setImageModel({ providerId: openrouter.id, model: modelFor(p) });
+              if (venice) s.setMatureImageModel(p.adult ? { providerId: venice.id, model: VENICE_ADULT_EDIT_MODEL } : null);
+            }}
+          >{p.label}</button>
+        ))}
       </div>
-      <div className="text-xs text-fg-muted">
-        {current ? current.note : 'Quick setups on OpenRouter.'}
-        {!venice && ' Best adult needs a Venice key (Adult pictures, below).'}
-      </div>
+      <div className="text-xs text-fg-muted">{current ? noteFor(current) : 'Quick setups on OpenRouter.'}</div>
     </div>
   );
 }
