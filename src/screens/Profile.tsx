@@ -189,7 +189,7 @@ export function Profile() {
                 className="btn-ghost" style={{ fontSize: 'var(--text-xs)', padding: '6px 12px' }}
                 onClick={async () => {
                   try {
-                    download(await exportWorld(w.id), `${fileSlug(w.title)}.smallworlds.json`);
+                    download(await exportWorld(w.id, { withClips: true }), `${fileSlug(w.title)}.smallworlds.json`);
                   } catch (e) {
                     setError(formatUserError(e));
                   }

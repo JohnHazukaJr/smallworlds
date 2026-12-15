@@ -38,6 +38,8 @@ interface SettingsStore extends AppSettings {
   setDefaultVisibility: (v: AppSettings['defaultVisibility']) => void;
   setContextWindowTokens: (n: number | null) => void;
   setMomentPictures: (n: number) => void;
+  setVideoModel: (m: ModelRef | null) => void;
+  setLivingAvatars: (on: boolean) => void;
   /** Replace settings from a device restore (does not touch vault ciphertext). */
   hydrateFromBackup: (s: AppSettings) => void;
 }
@@ -54,6 +56,8 @@ export const useSettings = create<SettingsStore>()(
       defaultVisibility: 'private',
       contextWindowTokens: null,
       momentPictures: 0,
+      videoModel: null,
+      livingAvatars: true,
       vaultPersistError: '',
       clearVaultPersistError: () => set({ vaultPersistError: '' }),
       addProvider: (p) => {
@@ -95,7 +99,8 @@ export const useSettings = create<SettingsStore>()(
           proseModel: s.proseModel?.providerId === id ? null : s.proseModel,
           utilityModel: s.utilityModel?.providerId === id ? null : s.utilityModel,
           imageModel: s.imageModel?.providerId === id ? null : s.imageModel,
-          matureImageModel: s.matureImageModel?.providerId === id ? null : s.matureImageModel
+          matureImageModel: s.matureImageModel?.providerId === id ? null : s.matureImageModel,
+          videoModel: s.videoModel?.providerId === id ? null : s.videoModel
         }));
         void syncVaultSafe(set);
       },
@@ -109,6 +114,8 @@ export const useSettings = create<SettingsStore>()(
         contextWindowTokens: n != null && n >= 2048 && n <= 2_000_000 ? Math.round(n) : null
       }),
       setMomentPictures: (n) => set({ momentPictures: n > 0 ? Math.min(3, Math.round(n)) : 0 }),
+      setVideoModel: (videoModel) => set({ videoModel }),
+      setLivingAvatars: (livingAvatars) => set({ livingAvatars }),
       hydrateFromBackup: (s) => set({
         providers: s.providers,
         proseModel: s.proseModel,
@@ -118,7 +125,9 @@ export const useSettings = create<SettingsStore>()(
         matureDefault: s.matureDefault,
         defaultVisibility: s.defaultVisibility,
         contextWindowTokens: s.contextWindowTokens ?? null,
-        momentPictures: s.momentPictures ?? 0
+        momentPictures: s.momentPictures ?? 0,
+        videoModel: s.videoModel ?? null,
+        livingAvatars: s.livingAvatars ?? true
       })
     }),
     {
@@ -134,7 +143,9 @@ export const useSettings = create<SettingsStore>()(
         matureDefault: s.matureDefault,
         defaultVisibility: s.defaultVisibility,
         contextWindowTokens: s.contextWindowTokens ?? null,
-        momentPictures: s.momentPictures ?? 0
+        momentPictures: s.momentPictures ?? 0,
+        videoModel: s.videoModel ?? null,
+        livingAvatars: s.livingAvatars ?? true
         // vaultPersistError is session-only — not persisted
       })
     }
@@ -160,6 +171,8 @@ export function settingsSnapshot(): AppSettings {
     matureImageModel: s.matureImageModel ?? null,
     matureDefault: s.matureDefault,
     defaultVisibility: s.defaultVisibility,
-    contextWindowTokens: s.contextWindowTokens ?? null
+    contextWindowTokens: s.contextWindowTokens ?? null,
+    videoModel: s.videoModel ?? null,
+    livingAvatars: s.livingAvatars ?? true
   };
 }

@@ -5,6 +5,7 @@ import { CharacterProfile } from '../components/CharacterProfile';
 import type { Character } from '../types';
 import { Sheet } from './bits';
 import { Face } from './Face';
+import { LivingClip } from './LivingClip';
 import { Button, cx } from './kit';
 import { presenceChange, replyKey, speakerAt, stageOrder, stepLine } from './presence';
 
@@ -28,6 +29,8 @@ export interface StagePerson {
   face?: string | null;
   /** A full-body picture, when one was made. */
   figure?: string;
+  /** Their living avatar, set only when `face` is their main portrait. */
+  clipId?: string | null;
   mood?: string;
   character?: Character;
 }
@@ -215,7 +218,10 @@ export function StageView({
                   )}
                 </>
               ) : face ? (
-                <img src={face} alt="" className={cx('rounded-lg object-cover shadow-xl', narrow ? 'size-28' : 'size-48 lg:size-60')} />
+                <span className={cx('relative block overflow-hidden rounded-lg shadow-xl', narrow ? 'size-28' : 'size-48 lg:size-60')}>
+                  <img src={face} alt="" className="size-full object-cover" />
+                  {face === p.face && <LivingClip clipId={p.clipId} />}
+                </span>
               ) : (
                 <Face hue={p.hue} size={narrow ? 96 : 160} name={p.name} />
               )}
@@ -276,7 +282,7 @@ export function StageView({
         {profile && (
           <div className="flex flex-col gap-3 p-4">
             <div className="flex items-center gap-3">
-              <Face hue={profile.hue} size={48} portrait={shown.find((p) => p.id === profile.id)?.face ?? null} name={profile.name} />
+              <Face hue={profile.hue} size={48} portrait={shown.find((p) => p.id === profile.id)?.face ?? null} clipId={shown.find((p) => p.id === profile.id)?.clipId} name={profile.name} />
               <div className="min-w-0 flex-1">
                 <h2 className="m-0 truncate text-lg text-fg">{profile.name}</h2>
                 {profile.state.emotion.trim() && <p className="m-0 text-xs text-fg-muted">{profile.state.emotion}</p>}

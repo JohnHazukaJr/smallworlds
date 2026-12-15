@@ -142,7 +142,7 @@ function SceneCastStrip({
       <div style={{ display: 'flex', alignItems: 'center' }}>
         {cast.map((c, i) => (
           <div key={c.id} style={{ marginLeft: i === 0 ? 0 : overlap, zIndex: i + 1 }}>
-            <Face hue={c.hue} size={size} portrait={characterPortraits(c)[0]} name={c.name} />
+            <Face hue={c.hue} size={size} portrait={characterPortraits(c)[0]} clipId={c.avatarClipId} name={c.name} />
           </div>
         ))}
         {guests.map((g, i) => (
@@ -1949,15 +1949,20 @@ export function Story() {
       locationPortrait: activeLocation?.portrait ?? null
     });
     const people: StagePerson[] = [
-      ...stageCast.filter((c) => !c.isPlayer).map((c) => ({
+      ...stageCast.filter((c) => !c.isPlayer).map((c) => {
+        const mood = expressionPicture(c, expressionFromMood(c.state.emotion), { mature });
+        const still = characterPortraits(c)[0];
+        return {
         id: c.id,
         name: c.name.trim() || 'Someone',
         hue: c.hue,
-        face: expressionPicture(c, expressionFromMood(c.state.emotion), { mature }) ?? characterPortraits(c)[0] ?? null,
+        face: mood ?? still ?? null,
+        ...(!mood && still && c.avatarClipId ? { clipId: c.avatarClipId } : {}),
         ...(c.figures?.[0] ? { figure: c.figures[0] } : {}),
         ...(c.state.emotion.trim() ? { mood: c.state.emotion.trim() } : {}),
         character: c
-      })),
+        };
+      }),
       ...stageGuests.map((g) => ({ id: g.id, name: g.name.trim() || 'Someone', hue: guestHue(g.id) }))
     ];
     stageView = (

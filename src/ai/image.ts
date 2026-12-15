@@ -987,6 +987,11 @@ async function localImageSource(src: string): Promise<{ url: string; release: ()
   return { url, release: () => URL.revokeObjectURL(url) };
 }
 
+/** A portrait sized for a video model's first frame. */
+export function downscaleForVideo(src: string): Promise<string> {
+  return urlToJpegDataUrl(src, 1024, 0.9);
+}
+
 async function urlToJpegDataUrl(src: string, maxDim = 1920, quality = 0.85): Promise<string> {
   if (src.startsWith('data:image/jpeg') && maxDim >= 1920) return src;
   const local = await localImageSource(src);

@@ -560,6 +560,12 @@ export interface Character {
    * surprised, flirty, heated. Shown beside lines that read that way. The main photo is calm.
    */
   expressions?: Expressions;
+  /**
+   * The living avatar shown in place of the still portrait: an id in the local
+   * avatarClips table. Clips stay on this device; where the clip is missing the
+   * portrait shows.
+   */
+  avatarClipId?: string | null;
   // identity
   age: string;
   /** "she/her", "they/them", … Missing or empty means the story must not guess. */
@@ -908,6 +914,10 @@ export interface AppSettings {
   contextWindowTokens: number | null;
   /** Pictures a chapter may make on its own at big moments: 0 or unset is off, else 1 to 3. */
   momentPictures?: number;
+  /** Model for living avatars (looping portrait clips). Unset picks one from the keys set. */
+  videoModel?: ModelRef | null;
+  /** Play living avatars. Unset means on; reduced motion always shows the still. */
+  livingAvatars?: boolean;
 }
 
 /** One row an applied change touched, and how to put it back. */

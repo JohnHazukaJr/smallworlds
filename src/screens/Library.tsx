@@ -93,7 +93,7 @@ export function Library() {
   };
 
   const runExport = async (worldId: string, title: string, passphrase: string) => {
-    const data = await exportWorld(worldId);
+    const data = await exportWorld(worldId, { withClips: true });
     if (passphrase) download(await encryptExport(data, passphrase), `${slug(title)}.smallworlds.enc.json`);
     else download(data, `${slug(title)}.smallworlds.json`);
   };

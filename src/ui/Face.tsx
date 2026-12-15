@@ -1,4 +1,5 @@
 import { faceFill, hueRim } from './theme';
+import { LivingClip } from './LivingClip';
 import type { CSSProperties } from 'react';
 
 /** Width as a fraction of height for a 3:4 photographic plate. */
@@ -40,13 +41,15 @@ export function faceStyle(opts: {
 }
 
 export function Face({
-  hue, size, portrait, name, glow
+  hue, size, portrait, name, glow, clipId
 }: {
   hue: number;
   size: number;
   portrait?: string | null;
   name?: string;
   glow?: boolean;
+  /** A living avatar to play over the portrait (see LivingClip). */
+  clipId?: string | null;
 }) {
   const photo = (portrait ?? '').trim();
   const initial = (name ?? '?').trim().charAt(0).toUpperCase() || '?';
@@ -56,6 +59,7 @@ export function Face({
       style={faceStyle({ hue, size, portrait, glow })}
       aria-hidden
     >
+      {photo && clipId && <LivingClip clipId={clipId} />}
       {!photo && (
         <span
           className="serif"

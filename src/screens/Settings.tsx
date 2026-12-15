@@ -2,6 +2,7 @@ import { ChoiceGroup, confirmDialog } from '../ui/kit';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useId, useRef, useState } from 'react';
 import { testConnection } from '../ai/client';
+import { OPENROUTER_VIDEO_MODELS, VENICE_VIDEO_MODEL, videoRouteFor } from '../ai/video';
 import {
   BYOK_PRESETS, hostedBaseUrl, isHostedProvider, listModels, type ModelRole, presetFor, suggestedModelsFor, VENICE_ADULT_EDIT_MODEL, VENICE_ADULT_GENERATE_MODEL,
   type ModelCatalogKind, type ProviderPreset
@@ -164,6 +165,8 @@ export function Settings() {
 
       <AdultPictures />
 
+      <LivingAvatars />
+
       {/* world AI settings */}
       {world && <WorldSettings world={world} />}
 
@@ -258,6 +261,51 @@ function AdultPictures() {
             <button className="btn-quiet" onClick={() => s.setMatureImageModel(null)}>Stop adult pictures</button>
           )}
         </div>
+      </div>
+    </Section>
+  );
+}
+
+function LivingAvatars() {
+  const s = useSettings();
+  const choices = s.providers.flatMap((p) => {
+    const route = videoRouteFor(p);
+    if (route === 'openrouter') return OPENROUTER_VIDEO_MODELS.map((model) => ({ p, model }));
+    if (route === 'venice') return [{ p, model: VENICE_VIDEO_MODEL }];
+    return [];
+  });
+  const value = s.videoModel ? `${s.videoModel.providerId}::${s.videoModel.model}` : '';
+  return (
+    <Section title="Living avatars" note="optional">
+      <div className="craft-row flex flex-col gap-3 p-4">
+        <p className="m-0 text-xs leading-relaxed text-fg-muted">
+          A character's portrait can become a short looping clip that plays in place of the still on the Stage and
+          in the cast. Make one from the character's photos. Clips need an OpenRouter or Venice key, stay on this
+          device, and go into world files you download. In an adult world, clips of adult characters go through
+          Venice when its key is set. With reduced motion on, the still shows.
+        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <Toggle on={s.livingAvatars !== false} onClick={() => s.setLivingAvatars(s.livingAvatars === false)} label="Play living avatars" />
+          <span className="text-sm">Play living avatars</span>
+        </div>
+        {choices.length > 0 ? (
+          <Field label="Video model">
+            <select
+              value={value}
+              onChange={(e) => {
+                const [providerId, ...rest] = e.target.value.split('::');
+                s.setVideoModel(providerId ? { providerId, model: rest.join('::') } : null);
+              }}
+            >
+              <option value="">Automatic</option>
+              {choices.map(({ p, model }) => (
+                <option key={`${p.id}::${model}`} value={`${p.id}::${model}`}>{p.label} · {model}</option>
+              ))}
+            </select>
+          </Field>
+        ) : (
+          <p className="m-0 text-xs text-fg-muted">Add an OpenRouter or Venice key above to make clips.</p>
+        )}
       </div>
     </Section>
   );
