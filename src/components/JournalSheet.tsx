@@ -9,7 +9,7 @@ import { currentsOn } from '../ai/currents';
 import { formatUserError } from '../errors';
 
 const TARGET_LABEL: Record<PlotTargetStatus, string> = { pending: 'open', hit: 'done', dropped: 'dropped' };
-const CURRENT_LABEL: Record<PlotTargetStatus, string> = { pending: 'in motion', hit: 'settled', dropped: 'faded' };
+const CURRENT_LABEL: Record<PlotTargetStatus, string> = { pending: 'to come', hit: 'happened', dropped: 'dropped' };
 const KIND_LABEL: Record<CurrentKind, string> = {
   agenda: 'someone\'s aim', season: 'the season', consequence: 'your doing', thread: 'a loose end', texture: 'texture'
 };
@@ -156,10 +156,10 @@ export function JournalSheet({
       </Section>
 
       {currentsOn(world) && (
-        <Section title={`In motion · ${liveCount}`}>
+        <Section title={`Chapter outline · ${liveCount} to come`}>
           <div className="label" style={{ lineHeight: 1.5 }}>
-            What the world is doing on its own: people&rsquo;s aims, the season, what your actions set off.
-            The story lets these surface; it never pushes you toward them.
+            Where this chapter is heading: what the world and its people do next. When you go along or press
+            Continue, the story plays the next beat; when you steer elsewhere, it follows you and the outline bends.
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <button type="button" className="btn-quiet" style={small} aria-expanded={showCurrents}
@@ -167,19 +167,19 @@ export function JournalSheet({
               {showCurrents ? 'Hide' : 'Show'} (may spoil)
             </button>
             <button type="button" className="btn-quiet" style={small} disabled={drafting} onClick={() => void redraft()}
-              title="Read the story so far again and redraft what is in motion">
+              title="Read the story so far again and redraft the outline">
               {drafting ? 'Redrafting…' : 'Redraft'}
             </button>
           </div>
           {showCurrents && (currents.length === 0
-            ? <div className="label">Nothing yet. Currents are drafted after the first reply of a chapter.</div>
-            : currents.map((t) => (
+            ? <div className="label">Nothing yet. The outline is written when the chapter opens.</div>
+            : currents.map((t, i) => (
               <Row
                 key={t.id}
                 text={t.text}
                 faded={t.status !== 'pending'}
                 meta={[
-                  CURRENT_LABEL[t.status],
+                  t.status === 'pending' && currents.findIndex((c) => c.status === 'pending') === i ? 'next' : CURRENT_LABEL[t.status],
                   t.kind ? KIND_LABEL[t.kind] : '',
                   t.who?.length ? t.who.join(', ') : '',
                   t.note ? `lately: ${t.note}` : '',

@@ -202,7 +202,7 @@ export async function utilityCall<T>(opts: {
   return run(false, bumpTokens);
 }
 
-/** Live scene state + canon in one post-write pass. */
+/** Every key the after-turn passes may return. The keeper and the archivist each take a part. */
 export const LIVE_MEMORY_TOOL: ToolSpec = {
   name: 'update_live_memory',
   description: 'Update live cast state, the room ledger, and file new durable canon from recent play.',
@@ -334,3 +334,31 @@ export const LIVE_MEMORY_TOOL: ToolSpec = {
     }
   }
 };
+
+function pickTool(name: string, description: string, keys: string[], extra: Record<string, unknown> = {}): ToolSpec {
+  const all = LIVE_MEMORY_TOOL.parameters.properties as Record<string, unknown>;
+  const properties: Record<string, unknown> = { ...extra };
+  for (const k of keys) properties[k] = all[k];
+  return { name, description, parameters: { type: 'object', additionalProperties: false, properties } };
+}
+
+/** After every reply: the scene as it now stands. Small and focused, so the next reply reads it right. */
+export const KEEPER_TOOL: ToolSpec = pickTool(
+  'keep_scene',
+  'Update who feels and wants what, the room, where the scene is, who left, what the player carries, the outline, directions, and next-move ideas.',
+  ['updates', 'scene', 'movedTo', 'left', 'inventory', 'suggestions', 'currents'],
+  {
+    directionsDone: {
+      type: 'array',
+      description: 'Numbers of listed Directions in force that have fully played out.',
+      items: { type: 'integer' }
+    }
+  }
+);
+
+/** Now and then: what happened, filed for good. Facts, threads, what people know and remember, and how bonds moved. */
+export const ARCHIVIST_TOOL: ToolSpec = pickTool(
+  'file_canon',
+  'File durable facts, open threads, the place\'s lasting condition, what people learned and will remember, shifted ties, and tracked bond and goal shifts.',
+  ['ties', 'facts', 'threads', 'place', 'knowledge', 'memories', 'bonds', 'goals']
+);

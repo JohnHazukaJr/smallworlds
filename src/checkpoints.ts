@@ -17,7 +17,7 @@ const PERSON_FIELDS = ['state', 'memories', 'inventory', 'relationships', 'goals
 export const SCENE_FIELDS = ['castIds', 'guests', 'activeGuestIds'] as const;
 /** Changed by the after-passes: saved when they are about to run. */
 const STORY_FIELDS = [
-  'location', 'locationId', 'sceneLedger', 'atmosphereNote', 'plotTargets', 'suggestions', 'currentsAt'
+  'location', 'locationId', 'sceneLedger', 'atmosphereNote', 'plotTargets', 'suggestions', 'currentsAt', 'directions'
 ] as const;
 
 type PersonField = typeof PERSON_FIELDS[number];

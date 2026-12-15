@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PlotTarget, World } from '../types';
 import {
   applyCurrentMoves, cleanCurrents, currentsLiveRules, currentsOn, currentsPrompt, currentsSystem,
-  currentsWriterSection, liveCurrents, stanceGuide, timeOfYearLine, withCurrents
+  outlineSection, liveCurrents, stanceGuide, timeOfYearLine, withCurrents
 } from './currents';
 import { gregorianWeekday, isEarthCalendar, partsForDay, startDatePatch, worldCalendar, formatStoryDate } from '../worldOps';
 
@@ -67,19 +67,37 @@ describe('applyCurrentMoves', () => {
 });
 
 describe('what the writer sees', () => {
-  it('lists live currents with the guardrails, and never the "could" directions', () => {
-    const section = currentsWriterSection([
+  it('lists the outline in order with the next beat starred, and never the "could" directions', () => {
+    const section = outlineSection([
       author,
+      cur('c0', 'Settled one', { status: 'hit' }),
       cur('c1', 'Ada is burning the draft copies', { who: ['Ada Vey'], note: 'smoke seen', could: ['Rowan smells smoke'] }),
-      cur('c2', 'Settled one', { status: 'hit' })
+      cur('c2', 'The Council sends for the ledger')
     ])!;
-    expect(section).toContain('pressures, not a script');
-    expect(section).toContain('Never steer the player toward one');
-    expect(section).toContain('- Ada is burning the draft copies (Ada Vey) — lately: smoke seen');
+    expect(section).toContain('✓ Settled one');
+    expect(section).toContain('★ Next: Ada is burning the draft copies (Ada Vey) (lately: smoke seen)');
+    expect(section).toContain('- Later: The Council sends for the ledger');
+    expect(section.indexOf('★ Next')).toBeLessThan(section.indexOf('- Later'));
+    expect(section).toContain('never the player\'s choices');
     expect(section).not.toContain('Rowan smells smoke');
-    expect(section).not.toContain('Settled one');
     expect(section).not.toContain('Find who forged the page');
-    expect(currentsWriterSection([author])).toBeNull();
+    expect(outlineSection([author])).toBeNull();
+    expect(outlineSection([author, cur('c0', 'Settled one', { status: 'hit' })])).toBeNull();
+  });
+
+  it('lets a pass reshape only one beat unless directed', () => {
+    const many = [cur('a', 'First beat of the chapter'), cur('b', 'Second beat of the chapter')];
+    const rows = [
+      { n: 1, status: 'bent', now: 'First beat, reshaped by the player' },
+      { n: 2, status: 'bent', now: 'Second beat, reshaped by the player' }
+    ];
+    const once = applyCurrentMoves(many, many, rows, 1)!;
+    expect(once[0].text).toBe('First beat, reshaped by the player');
+    expect(once[1].text).toBe('Second beat of the chapter');
+    const directed = applyCurrentMoves(many, many, rows)!;
+    expect(directed[1].text).toBe('Second beat, reshaped by the player');
+    expect(currentsLiveRules(many)).toContain('Bend at most one beat');
+    expect(currentsLiveRules(many, true)).toContain('bend any beats it changed');
   });
 
   it('tells the live pass that being ignored is not fading', () => {

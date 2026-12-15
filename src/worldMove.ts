@@ -1,44 +1,9 @@
 /**
- * "Let time pass": the world takes a turn without the player. One person here
- * acts on what they want; with nobody here, the world itself shifts.
+ * "Let time pass": the world takes a turn without the player. The story skips ahead to where it
+ * next picks up: the chapter outline's next beat, what someone here wants, or what is due.
  */
 
-import type { CalendarEvent, Character } from './types';
-
-export interface MoverCandidate {
-  id: string;
-  name: string;
-  /** What they want right now. */
-  goal?: string;
-  /** Spoken lines since they last spoke; Infinity when they never have. */
-  silence: number;
-  importance?: string;
-}
-
-const IMPORTANCE_WEIGHT: Record<string, number> = { lead: 3, regular: 2, occasional: 1, background: -2 };
-
-/**
- * Who moves: someone with a live goal, who has been quiet a while, weighted by
- * how central they are. `rng` breaks ties so it is not always the same person.
- */
-export function pickWorldMover(candidates: MoverCandidate[], rng: () => number = Math.random): MoverCandidate | null {
-  if (candidates.length === 0) return null;
-  let best: MoverCandidate | null = null;
-  let bestScore = -Infinity;
-  for (const c of candidates) {
-    const quiet = Number.isFinite(c.silence) ? Math.min(c.silence, 6) : 6;
-    const score =
-      (c.goal?.trim() ? 4 : 0) +
-      quiet * 0.6 +
-      (IMPORTANCE_WEIGHT[c.importance ?? 'regular'] ?? 2) +
-      rng() * 1.5;
-    if (score > bestScore) {
-      bestScore = score;
-      best = c;
-    }
-  }
-  return best;
-}
+import type { CalendarEvent } from './types';
 
 /** Calendar events due today or tomorrow, as a short clause. */
 export function dueEventsLine(events: CalendarEvent[], today: number): string {
@@ -51,35 +16,13 @@ export function dueEventsLine(events: CalendarEvent[], today: number): string {
 }
 
 /** The instruction for a world turn. */
-/**
- * The instruction for a world turn. `short`: a little while passes and the move is modest,
- * because the player has been steering. `long`: later the same day, and something comes due,
- * because the scene was idling or an event is near.
- */
-export function worldMoveCue(input: {
-  mover: Pick<Character, 'name'> & { goal?: string } | null;
-  due?: string;
-  scale?: 'short' | 'long';
-}): string {
-  const due = input.due?.trim() ? ` If it fits, let this bear on it: ${input.due.trim()}.` : '';
-  const long = input.scale === 'long';
-  const time = long
-    ? 'Time moves on without waiting for the player: skip ahead to later the same day, and say plainly how much time has passed. '
-    : 'A little time passes, a few minutes or so, without waiting for the player. ';
-  const close = `Stop where the player can act.${due} Do not write the player's response.`;
-  if (!input.mover) {
-    return time + (long
-      ? 'Something in the world comes to a head on its own: an open thread comes due, a consequence of earlier events catches up, or news arrives that changes things. '
-      : 'Something small shifts on its own: the weather or the crowd turns, someone passes through, a sound or a detail draws attention. ') +
-      `Make it concrete. ${close}`;
-  }
-  const goal = input.mover.goal?.trim();
-  return time + `${input.mover.name} acts on what they want` +
-    (goal ? ` (${goal})` : '') +
-    (long
-      ? ': a decisive move that changes the situation, or brings an open thread to a turn. Not small talk and not a recap. '
-      : ': a concrete, modest step that fits what was already happening. Not small talk, not a recap, and no twist that takes the scene away from the player. ') +
-    `Others here may react. ${close}`;
+export function timePassCue(due = ''): string {
+  return [
+    'Let time pass. Skip ahead, without waiting for the player, to where the story next picks up: the ★ beat of the outline when there is one, or what someone here wants, or what is due.',
+    'Say plainly how much time has passed: minutes, hours, or later the same day, whatever the story needs. Make it concrete, not a recap.',
+    due.trim() ? 'Due now or soon: ' + due.trim() + '.' : '',
+    'Stop where the player can act. Do not write the player\'s response.'
+  ].filter(Boolean).join(' ');
 }
 
 /** Clean the live pass's next-move ideas: short, distinct, at most three. */

@@ -10,10 +10,9 @@ const base = {
 
 describe('sceneTurnCue by kind of turn', () => {
   it('a player line is answered, without saying it back', () => {
-    const cue = sceneTurnCue({ ...base, mode: 'speak', playerText: 'Where is the ledger?', momentum: 'Follow the player.' });
+    const cue = sceneTurnCue({ ...base, mode: 'speak', playerText: 'Where is the ledger?' });
     expect(cue).toContain('This is most for Ada, who answers in their own voice.');
     expect(cue).toContain('Anyone else here speaks or acts when they would.');
-    expect(cue).toContain('Follow the player.');
     expect(HUMAN_DIALOGUE).toContain('it is answered, not said back');
   });
 
@@ -27,12 +26,11 @@ describe('sceneTurnCue by kind of turn', () => {
   });
 
   it('an author direction is the plot: nobody "answers the player", and it may bring people in', () => {
-    const cue = sceneTurnCue({ ...base, mode: 'steer', playerText: 'The guard bursts in.', saidTo: 'Ada', momentum: 'Push.' });
+    const cue = sceneTurnCue({ ...base, mode: 'steer', playerText: 'The guard bursts in.', saidTo: 'Ada' });
     expect(cue).toContain('The guard bursts in.');
     expect(cue).not.toContain('answers the player');
     expect(cue).not.toContain('Do not restate, re-ask');
     expect(cue).not.toContain('This is said to');
-    expect(cue).not.toContain('Push.');
     expect(cue).toContain('anyone it brings in arrives');
   });
 
@@ -46,9 +44,9 @@ describe('sceneTurnCue by kind of turn', () => {
     expect(HUMAN_DIALOGUE).toContain('After an author\'s direction, it happens');
   });
 
-  it('Continue carries the scene on from its own cue', () => {
-    const cue = sceneTurnCue({ ...base, mode: 'continue', playerText: '', momentum: 'Let it land.' });
-    expect(cue).toContain('Let it land.');
+  it('Continue carries the scene on toward the next beat', () => {
+    const cue = sceneTurnCue({ ...base, mode: 'continue', playerText: '' });
+    expect(cue).toContain('the ★ beat of the outline comes on');
     expect(cue).not.toContain('answers the player');
   });
 

@@ -39,6 +39,11 @@ describe('normalizeLiveMemory', () => {
     expect(normalizeLiveMemory(['x'])).toEqual({});
   });
 
+  it('reads which directions played out as numbers', () => {
+    expect(normalizeLiveMemory({ directionsDone: [1, '2', 'x', 0] }).directionsDone).toEqual([1, 2]);
+    expect(normalizeLiveMemory({ directionsDone: 3 }).directionsDone).toEqual([3]);
+  });
+
   it('reads who left as a list of names', () => {
     expect(normalizeLiveMemory({ left: 'Brannoc' }).left).toEqual(['Brannoc']);
     expect(normalizeLiveMemory({ left: ['Brannoc', 'Ada'] }).left).toEqual(['Brannoc', 'Ada']);

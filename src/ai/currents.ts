@@ -61,13 +61,13 @@ export function stanceGuide(stance: StoryStance): { min: number; max: number; ru
 export function currentsSystem(stance: StoryStance): string {
   const g = stanceGuide(stance);
   return (
-    'You keep the living outline for an interactive story. List what is already in motion in the world as the next stretch of story begins. ' +
-    `Write ${g.min}–${g.max} currents. ${g.rule} ` +
-    'A current is a pressure or possibility in the world, never a plan for the player: do not say what the player will do, should do, or will feel. ' +
-    'Every current must grow from something established: a person\'s goal, an open thread, something the player did, a dated event, or the time of year. ' +
-    'Prefer a mix: someone acting on their own want; the season or a dated event when there is one; a consequence of the player\'s own actions when there is one. ' +
-    'Keep each one chapter-sized. Do not invent major new characters, secrets, or twists. Do not repeat the author\'s targets; currents may support them. ' +
-    'Earlier currents that are still alive may carry over (reworded if the story moved them); drop ones the story left behind. ' +
+    'You outline the next chapter of an interactive story: the beats it is heading through, in order, so the story has somewhere to go. ' +
+    `Write ${g.min}–${g.max} beats, first to last. ${g.rule} ` +
+    'A beat is something the world or its people do or bring about ("Ada brings the forged page to the Council"), never a plan for the player: do not say what the player will do, should do, or will feel. ' +
+    'Every beat must grow from something established: a person\'s goal, an open thread, something the player did, a dated event, or the time of year. ' +
+    'The first beat can happen soon, from where the story stands now; each later beat follows from the ones before. ' +
+    'Keep the whole outline chapter-sized. Do not invent major new characters, secrets, or twists. Do not repeat the author\'s targets; beats may serve them. ' +
+    'Earlier beats that are still alive may carry over (reworded if the story moved them); drop ones the story left behind. ' +
     'could: two or three different places it might lead, none required, at least one that the player could prevent or ignore. ' +
     'Return JSON only: {"currents":[{"text":"<one line, present tense, about the world>","kind":"agenda|season|consequence|thread|texture",' +
     '"who":["<exact names of people driving it>"],"could":["<short>","<short>"]}]}'
@@ -198,19 +198,23 @@ export interface CurrentMoveRow {
 }
 
 /** Rules for the live-memory pass. Empty when there is nothing to track. */
-export function currentsLiveRules(live: PlotTarget[]): string {
+export function currentsLiveRules(live: PlotTarget[], direction = false): string {
   if (live.length === 0) return '';
   return (
-    'currents: only for listed Currents that the Newest beats actually touched, by number n. ' +
-    'stirred = it moved a little; bent = the player\'s choices changed its direction (put the reshaped current in now, one line about the world); ' +
-    'resolved = it is settled on the page; faded = the player\'s choices made it moot. ' +
-    'A current the player has not engaged is untouched: omit it, never mark it faded for being ignored. ' +
+    'currents: only for listed Outline beats that the Newest beats actually touched, by number n. ' +
+    'resolved = it has happened on the page; stirred = it moved a little; ' +
+    'bent = the player\'s choices changed where it goes (put the reshaped beat in now, one line about the world, never about what the player does); ' +
+    'faded = the player\'s choices made it moot. ' +
+    (direction
+      ? 'This turn carried an author\'s direction: bend any beats it changed so the outline fits it. '
+      : 'Bend at most one beat. ') +
+    'A beat the story has not reached yet is untouched: omit it, never mark it faded for being ignored. ' +
     'note: one short clause of what happened. Judge only what happened, never what should.\n'
   );
 }
 
 export function currentsLiveList(live: PlotTarget[]): string {
-  return live.map((t, i) => `${i + 1}. ${clip(t.text, 200)}`).join('\n');
+  return live.map((t, i) => `${i + 1}. ${i === 0 ? '★ ' : ''}${clip(t.text, 200)}`).join('\n');
 }
 
 /**
@@ -220,10 +224,12 @@ export function currentsLiveList(live: PlotTarget[]): string {
 export function applyCurrentMoves(
   targets: PlotTarget[] | undefined,
   live: PlotTarget[],
-  rows: CurrentMoveRow[] | undefined
+  rows: CurrentMoveRow[] | undefined,
+  maxBent = Infinity
 ): PlotTarget[] | null {
   if (!rows?.length || live.length === 0) return null;
   const byId = new Map<string, PlotTarget>();
+  let bent = 0;
   for (const row of rows) {
     const n = Math.round(Number(row?.n));
     const target = Number.isFinite(n) ? live[n - 1] : undefined;
@@ -234,8 +240,12 @@ export function applyCurrentMoves(
     if (move === 'resolved') next.status = 'hit';
     else if (move === 'faded') next.status = 'dropped';
     else if (move === 'bent') {
+      // The outline holds: a pass may reshape only so much of it (one beat, unless directed).
       const now = clip(str(row.now), 220);
-      if (now.length >= 12) next.text = now;
+      if (now.length >= 12 && bent < maxBent) {
+        next.text = now;
+        bent += 1;
+      }
     }
     if (next.text === target.text && next.status === target.status && next.note === target.note) continue;
     byId.set(target.id, next);
@@ -244,21 +254,22 @@ export function applyCurrentMoves(
   return (targets ?? []).map((t) => byId.get(t.id) ?? t);
 }
 
-/** What the writer sees. No "could": the writer never gets a direction to steer toward. */
-export function currentsWriterSection(targets: PlotTarget[] | undefined): string | null {
-  const live = liveCurrents(targets).slice(0, CURRENTS_CAP);
-  if (live.length === 0) return null;
-  const lines = live.map((t) =>
-    `- ${clip(t.text, 220)}${t.who?.length ? ` (${t.who.join(', ')})` : ''}${t.note ? ` — lately: ${clip(t.note, 140)}` : ''}`
-  );
+/**
+ * What the writer sees: the chapter's outline in order, the next beat starred. No "could": the
+ * writer gets where the world is heading, never a choice to steer the player into.
+ */
+export function outlineSection(targets: PlotTarget[] | undefined): string | null {
+  const beats = (targets ?? []).filter((t) => isCurrent(t) && t.text.trim());
+  const pending = beats.filter((t) => t.status === 'pending').slice(0, CURRENTS_CAP);
+  if (pending.length === 0) return null;
+  const done = beats.filter((t) => t.status === 'hit').slice(-2);
+  const who = (t: PlotTarget) => (t.who?.length ? ` (${t.who.join(', ')})` : '');
   return [
-    '## In motion (hidden from the player; pressures, not a script)',
-    'Things already moving in the world. The player\'s choices come first, always.',
-    '- Let a current surface only where the scene naturally touches it: a remark, a detail, someone acting on their own want.',
-    '- Never steer the player toward one, never make the player\'s character pursue one, and never resolve one for them.',
-    '- If the player is somewhere else, a current keeps moving off-stage; it follows them only if it plausibly would.',
-    '- At most one current shows in a single reply. None is fine.',
-    ...lines
+    '## The chapter\'s outline (private to you; the player never sees it)',
+    ...done.map((t) => `✓ ${clip(t.text, 160)}`),
+    `★ Next: ${clip(pending[0].text, 220)}${who(pending[0])}${pending[0].note ? ` (lately: ${clip(pending[0].note, 140)})` : ''}`,
+    ...pending.slice(1).map((t) => `- Later: ${clip(t.text, 200)}${who(t)}`),
+    'Beats are what the world and its people do, never the player\'s choices. When the player steers elsewhere, follow them: the beat waits, or reaches them where they are.'
   ].join('\n');
 }
 

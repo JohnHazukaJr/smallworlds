@@ -48,6 +48,27 @@ describe('splitAuthorReply', () => {
     expect(splitAuthorReply('<plan>Brannoc wants out. Size: big').scene).toBe('');
   });
 
+  it('a size line written into the story is read and taken out', () => {
+    const tail = splitAuthorReply('@narration\nThe fridge hums.\n\nSize: small');
+    expect(tail.scene).toBe('@narration\nThe fridge hums.');
+    expect(tail.size).toBe('small');
+    const inLine = splitAuthorReply('@Ada\n*looks up* "What were you looking for?" Size: small');
+    expect(inLine.scene).toBe('@Ada\n*looks up* "What were you looking for?"');
+    expect(splitAuthorReply('<plan>x</plan><scene>@narration\nRain.</scene>\n**Size:** big').scene).toBe('@narration\nRain.');
+  });
+
+  it('keeps only what is inside the scene tags', () => {
+    expect(splitAuthorReply('<plan>x\nSize: big</plan>\nHere it is:\n<scene>\n@narration\nRain.\n</scene>\nHope that works.').scene)
+      .toBe('@narration\nRain.');
+  });
+
+  it('a finished reply whose plan never closed keeps the scene from its first tag', () => {
+    const r = splitAuthorReply('<plan>Ada wants the ledger.\nSize: moves\n\n@narration\nRain.\n@Ada\n"Read it."');
+    expect(r.scene).toBe('@narration\nRain.\n@Ada\n"Read it."');
+    expect(r.plan).toBe('Ada wants the ledger.\nSize: moves');
+    expect(splitAuthorReply('<plan>Ada wants the ledger.\n@narration\nRain.', true).scene).toBe('');
+  });
+
   it('an unclosed plan still ends where the scene opens', () => {
     const r = splitAuthorReply('<plan>Brannoc wants out.\nSize: big\n<scene>\n@narration\nHe goes.</scene>');
     expect(r.scene).toBe('@narration\nHe goes.');

@@ -319,6 +319,9 @@ function report(meta, results, baseline) {
     lines.push(`### ${r.scenarioId} · run ${r.run}`);
     if (r.measures) lines.push(`- narration ${Math.round(r.measures.narrationShare * 100)}% · ${r.measures.questions} question(s) to the player · ${r.measures.words} words`);
     if (r.sceneAfter) lines.push(`- after: ${r.sceneAfter.place || '(no place)'}; present: ${r.sceneAfter.present.join(', ') || 'nobody'}`);
+    if (r.sceneAfter?.outline?.length) lines.push(`- outline: ${r.sceneAfter.outline.join(' | ')}`);
+    if (r.sceneAfter?.directions?.length) lines.push(`- directions in force: ${r.sceneAfter.directions.join(' | ')}`);
+    if (r.plan) lines.push(`- plan: ${String(r.plan).slice(0, 400)}`);
     if (r.verdict) lines.push(`- judge: ${DIMS.map((d) => `${d} ${r.verdict.scores[d]}`).join(' · ')}`);
     if (r.trace?.length) {
       lines.push('', `<details><summary>What the memory pass filed, turn by turn (${r.drift ?? 0} suspicious)</summary>`, '', '```');

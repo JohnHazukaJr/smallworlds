@@ -21,7 +21,7 @@ import {
   selectThreadsPinnedFirst
 } from './prompts';
 import { characterFitsPlace, lineBringsCharacter, namedNewcomer, openingFittingIds, rosterChangeNotice, stageSceneCast } from './sceneFit';
-import { LIVE_MEMORY_TOOL } from './utilityCall';
+import { ARCHIVIST_TOOL, KEEPER_TOOL, LIVE_MEMORY_TOOL } from './utilityCall';
 import type { Character, CharacterImportance, ContinuityFact, OpenThread, Turn } from '../types';
 
 const npc = (id: string, name: string): Character => ({
@@ -290,6 +290,17 @@ describe('dedupeSoftWrapExtract', () => {
     );
     expect(deduped.facts).toEqual(['The quay lock is forced']);
     expect(deduped.threads).toEqual(['What happened to the lamp?']);
+  });
+});
+
+describe('KEEPER_TOOL and ARCHIVIST_TOOL', () => {
+  it('split the after-turn work: the scene every turn, the records now and then', () => {
+    const keeper = Object.keys(KEEPER_TOOL.parameters.properties as object);
+    const archivist = Object.keys(ARCHIVIST_TOOL.parameters.properties as object);
+    expect(keeper).toEqual(expect.arrayContaining(['updates', 'scene', 'movedTo', 'left', 'currents', 'directionsDone']));
+    expect(archivist).toEqual(expect.arrayContaining(['facts', 'threads', 'knowledge', 'memories', 'ties', 'bonds', 'goals']));
+    expect(keeper.filter((k) => archivist.includes(k))).toEqual([]);
+    for (const k of [...keeper, ...archivist]) expect((KEEPER_TOOL.parameters.properties as Record<string, unknown>)[k] ?? (ARCHIVIST_TOOL.parameters.properties as Record<string, unknown>)[k]).toBeTruthy();
   });
 });
 

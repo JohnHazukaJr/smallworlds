@@ -30,7 +30,7 @@ import {
 } from './currents';
 import { AIError, streamChat, isPromptPackRetryError, type ChatMessage } from './client';
 import { contextWindowFor, imageModelFor, proseModelFor, utilityModelFor } from './models';
-import { LIVE_MEMORY_TOOL, utilityCall, type ToolSpec } from './utilityCall';
+import { ARCHIVIST_TOOL, KEEPER_TOOL, utilityCall, type ToolSpec } from './utilityCall';
 import { BIBLE_SECTIONS, bibleFor, composeBible, isSectionedBible, missingSections, parseBible, type BibleSectionKey } from './worldBible';
 import { characterTexts, placeTexts, seasonTexts, stampAiWrite, stampDrafted, withCharacterMarks, withPlaceMarks, worldTexts } from '../provenance';
 import { auditWorld, repairPatches, reviewWorld } from './worldCheck';
@@ -59,23 +59,19 @@ import {
   type PromptBuildOpts,
   playerMoveLabel
 } from './prompts';
-import {
-  continueCue, exchangesOf, initiativeDue, momentumCue, playerLinesForPace, quietExchangesOf, readContinue, readMomentum, repliesSinceMove, timePassScale,
-  type MomentumRead
-} from './momentum';
 import { normalizeLiveMemory } from './liveShape';
 import { rowList, textList } from './modelShape';
 import {
   selectAnswerers,
   speakerCandidates,
-  turnsSinceSpoke
 } from './roomDynamics';
 import { scrubBeats, scrubMeta } from './metaLeak';
 import { asksIn } from './echo';
 import { endedAsking, pressesPlayer, settledAsks, trimAsking } from './askedAlready';
 import { AUTHOR_PLAN_TOKENS, splitAuthorReply, type TurnSize } from './authorPlan';
+import { withDirection } from './directions';
 import { addAltPatch, switchAltPatch } from '../turnAlts';
-import { cleanSuggestions, dueEventsLine, pickWorldMover, worldMoveCue } from '../worldMove';
+import { cleanSuggestions, dueEventsLine, timePassCue } from '../worldMove';
 import { DEPARTED_LOCATION, isDeparted, parseCharacterImportance } from './characterWeight';
 import { escapeRe } from './escapeRe';
 import { arrivedSpeakers, characterFitsPlace, namedNewcomer, openingFittingIds, rosterChangeNotice, stageSceneCast } from './sceneFit';
@@ -850,73 +846,27 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     inScene = ctx.characters.filter((c) => ctx.episode.castIds.includes(c.id) && !c.isPlayer);
   }
 
-  // How hard this turn should move the story: hold, follow the player, or move on. A player
-  // move, Continue, and Let time pass each read the chapter their own way. The planner gets this
-  // read; without a plan, the writer does.
-  let paceCue = '';
-  let paceRead: MomentumRead | null = null;
-  let timeScale: 'short' | 'long' | undefined;
-  const isContinue = opts.mode === 'continue' && !moveText.trim();
-  if (!injectionReply && (isContinue || opts.mode === 'speak' || opts.mode === 'play' || opts.mode === 'act')) {
-    const chapterTurns = ctx.turns.filter((t) => t.episodeId === ctx.episode.id);
-    const { replies } = exchangesOf(chapterTurns);
-    const playerLines = playerLinesForPace(chapterTurns, isContinue ? '' : plainMove, !!userTurnId || !!opts.keepExistingUserTurn);
-    const chapterStart = chapterTurns[0]?.createdAt ?? 0;
-    const filed = [
-      ...ctx.continuity.filter((f) => f.episodeId === ctx.episode.id && f.source === 'auto').map((f) => f.createdAt),
-      ...ctx.threads.map((t) => t.updatedAt ?? t.createdAt).filter((at) => at >= chapterStart)
-    ];
-    const scene = {
-      playerLines,
-      quietExchanges: quietExchangesOf(
-        chapterTurns,
-        filed.length > 0 ? Math.max(...filed) : undefined,
-        (ctx.episode.liveCanonAtChars ?? 0) > 0
-      ),
-      pacing: opts.world.ai.pacing,
-      stance: storyStanceOf(opts.world)
-    };
-    if (!isContinue) {
-      paceRead = readMomentum({ ...scene, replies });
-      if (paceRead.level === 'follow' && initiativeDue(playerLines, scene.pacing, scene.stance)) paceRead = { ...paceRead, initiative: true };
-    } else {
-      const everyReply = chapterTurns.filter((t) => t.role === 'narrator' || t.role === 'character').map((t) => t.text);
-      const pressedInRow = repliesSinceMove(chapterTurns);
-      if (opts.worldMove) {
-        const day = episodeSceneDay(ctx.episode, worldCalendar(opts.world));
-        timeScale = timePassScale({
-          ...scene,
-          replies: everyReply,
-          pressedInRow,
-          dueSoon: !!dueEventsLine(ctx.calendarEvents ?? [], day)
-        });
-      } else {
-        paceRead = readContinue({ ...scene, replies: everyReply, pressedInRow });
-      }
-    }
+  // A chapter opens with its outline, so the first reply already knows where the story heads.
+  if (!injectionReply && currentsOn(opts.world) && !ctx.episode.currentsAt) {
+    progress('Outlining the chapter…');
+    await outlineBeforeWriting(opts.world, ctx.season, ctx.episode.id, opts.signal);
+    throwIfAborted(opts.signal, 0);
+    const outlined = await db.episodes.get(ctx.episode.id);
+    if (outlined) ctx.episode = { ...ctx.episode, plotTargets: outlined.plotTargets, currentsAt: outlined.currentsAt };
   }
+
+  // Pacing is the author's judgment, from the voice rules and the outline: no counters here.
   const sceneGuests = () => activeGuests(ctx.episode);
   const address = resolveLineAddress(opts, ctx.characters, inScene, sceneGuests());
   const stage = opts.asCharacterId
     ? inScene.filter((c) => c.id !== opts.asCharacterId)
     : inScene;
   const candidates = speakerCandidates(stage, sceneGuests());
-  if (paceRead) paceCue = isContinue ? continueCue(paceRead) : momentumCue(paceRead);
   let worldCue = '';
-  let moverId: string | undefined;
   if (opts.worldMove && !injectionReply) {
-    const silence = turnsSinceSpoke(ctx.turns, candidates);
-    const mover = pickWorldMover(stage.map((c) => ({
-      id: c.id,
-      name: c.name.trim(),
-      goal: liveCardNote(c.state?.goal),
-      silence: silence.get(c.id) ?? Number.POSITIVE_INFINITY,
-      importance: c.importance
-    })).filter((c) => c.name));
-    moverId = mover?.id;
     const day = episodeSceneDay(ctx.episode, worldCalendar(opts.world));
-    worldCue = worldMoveCue({ mover, due: dueEventsLine(ctx.calendarEvents ?? [], day), scale: timeScale });
-    progress(mover ? `${mover.name} makes a move…` : 'time passes…');
+    worldCue = timePassCue(dueEventsLine(ctx.calendarEvents ?? [], day));
+    progress('time passes…');
   }
   // Who the move is most for. A hint to the author, not a script: anyone here may speak.
   const picked = injectionReply
@@ -926,7 +876,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       playerText: plainMove,
       candidates,
       turns: ctx.turns,
-      preferId: moverId ?? address.preferId
+      preferId: address.preferId
     });
 
   const voices: SceneVoice[] = injectionReply
@@ -1033,7 +983,6 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       narrationOnly: injectionReply,
       ...(checkOrder ? { checkDirective: checkOrder } : {}),
       ...(worldCue ? { worldMove: worldCue } : {}),
-      ...(paceCue ? { momentum: paceCue } : {}),
       authorPlan
     });
     let local = '';
@@ -1097,13 +1046,24 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   const asWritten = () => (beats ? beatsToTagged(beats) : text);
   try {
     throwIfAborted(opts.signal, 0);
-    const first = await withOverflowRetry((pack) => streamScene(pack), opts.onNotice);
-    text = first.text;
-    beats = first.beats;
+    let first = await withOverflowRetry((pack) => streamScene(pack), opts.onNotice);
     if (authorPlan) {
       const split = splitAuthorReply(first.raw);
       planned = { text: split.plan, ...(split.size ? { size: split.size } : {}) };
+      // Some models plan and then stop, as if the scene were a separate turn. Ask for it once.
+      if (!first.text.trim() && first.raw.trim()) {
+        progress('writing the scene…');
+        first = await withOverflowRetry(
+          (pack) => streamScene(pack, [
+            { role: 'assistant', content: first.raw },
+            { role: 'user', content: 'Now write the <scene> itself, in the tag format, following that plan. Do not plan again.' }
+          ]),
+          opts.onNotice
+        );
+      }
     }
+    text = first.text;
+    beats = first.beats;
     if (narrationNeedsContinue(text, first)) {
       progress('finishing the line…');
       const sofar = { text, beats };
@@ -1239,8 +1199,14 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
         if (!(await textStillFiled())) return;
         // Read the chapter as it stands now: earlier passes in the queue may have moved its
         // marks, the room, and people since this reply began. An ended chapter is left alone.
-        const episode = await db.episodes.get(ctx.episode.id);
+        let episode = await db.episodes.get(ctx.episode.id);
         if (!episode || episode.status === 'ended') return;
+        // An author's direction lasts: filed before the keeper reads the scene, held until played out.
+        if (opts.mode === 'steer' && plainMove) {
+          const directions = withDirection(episode.directions, plainMove, uid, Date.now());
+          await guardStorage(() => db.episodes.update(episode!.id, { directions, updatedAt: Date.now() }));
+          episode = { ...episode, directions };
+        }
         const fresh = await loadContext(opts.world, ctx.season, episode);
         await Promise.all([
           maybeRefreshRunningSummary(opts.world, fresh, opts.signal, quiet, opts.onNotice, {
@@ -1249,7 +1215,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
           }),
           maybeRefreshLiveMemory(
             opts.world, fresh, saved, opts.signal, quiet, opts.onNotice,
-            textStillFiled
+            textStillFiled, { direction: opts.mode === 'steer' }
           )
         ]);
         // After the live pass, so the draft reads the room as it now stands.
@@ -1608,7 +1574,8 @@ async function maybeRefreshLiveMemory(
   signal: AbortSignal | undefined,
   progress: (label: string) => void,
   onNotice?: (message: string) => void,
-  textStillFiled?: () => Promise<boolean>
+  textStillFiled?: () => Promise<boolean>,
+  turn: { direction?: boolean } = {}
 ): Promise<void> {
   if (turnsSaved <= 0) return;
   const inScene = ctx.characters.filter(
@@ -1636,6 +1603,8 @@ async function maybeRefreshLiveMemory(
   const digest = compressOmittedTurns(source, ctx.characters, guests);
   if (!digest.trim()) return;
   const newest = compressOmittedTurns(turnsToGrade(ctx.turns, lastState), ctx.characters, guests);
+  // The archivist files everything since it last filed, so nothing between its passes is lost.
+  const newestCanon = fileCanonNow ? compressOmittedTurns(turnsToGrade(ctx.turns, lastCanon), ctx.characters, guests) : '';
 
   const castLines = scenePeople
     .map((c) => {
@@ -1712,7 +1681,7 @@ async function maybeRefreshLiveMemory(
       'Mix one bold, one careful, one curious. Never decide for them.\n'
     : '';
   const liveCurrentList = currentsOn(world) ? liveCurrents(ctx.episode.plotTargets) : [];
-  const currentRules = currentsLiveRules(liveCurrentList);
+  const currentRules = currentsLiveRules(liveCurrentList, !!turn.direction);
   const canonRules = fileCanonNow
     ? `facts: 0–${LIVE_CANON_FACT_CAP} durable facts (debts, promises, objects, injuries, who saw what). ` +
       'Not weather, not mood, not a plot recap. Do not repeat Known facts.\n' +
@@ -1737,15 +1706,23 @@ async function maybeRefreshLiveMemory(
     })
     .join('\n');
 
+  const directionList = (ctx.episode.directions ?? []).filter((d) => d.text.trim());
+  const directionRules = directionList.length > 0
+    ? 'directionsDone: numbers of listed Directions in force that have fully played out on the page and ask nothing more of later turns. ' +
+      'A lasting one ("from now on…", a standing mood, rule, or arrangement) stays in force until the story itself ends it. Omit if none.\n'
+    : '';
+  const faceValue = 'What the player says and does is true and taken at face value, unless the story has shown otherwise. ';
+
   if (textStillFiled && !(await textStillFiled())) return;
 
   try {
     progress('updating the room…');
-    const result = normalizeLiveMemory(await utilityJson<unknown>(
+    // Two focused passes instead of one overloaded one. The keeper runs after every reply and
+    // keeps the scene as it stands; the archivist files what lasts, when enough has happened.
+    const keeperCall = utilityJson<unknown>(
       world,
-      'You update live room state and file hard canon WHILE the episode is still open. ' +
-        'Call update_live_memory. Do not write story prose. ' +
-        'What the player says and does is true and taken at face value, unless the story has shown otherwise. ' +
+      'You keep the live state of a scene in an interactive story, after each reply. Call keep_scene. Do not write story prose. ' +
+        faceValue +
         'updates: only characters whose state clearly shifted. Omit unchanged fields. ' +
         'emotion: a few words for how they feel ("tired, fond"), never what they are doing or looking at. ' +
         'A feeling toward the player changes only for something the player did; once its moment has passed, "none". ' +
@@ -1755,42 +1732,76 @@ async function maybeRefreshLiveMemory(
         'wearing: set only when someone clearly changes, removes, or ruins clothes (a gown for the ball, a soaked coat); "none" when back in their usual clothes. ' +
         'For the player, only wearing may be set. ' +
         'Use "none" for a field that no longer applies. Keep each field under 120 characters.\n' +
-        'ties: at most 3, only when a relationship clearly shifted. Exact roster names. Omit if none.\n' +
         'scene: 3–6 short physical facts now true in this room. Rewrite the whole list: ' +
         'carry forward what still holds, drop what stopped being true. Concrete nouns, no feelings.\n' +
-        canonRules +
-        memoryRules +
         inventoryRules +
         suggestRules +
         currentRules +
-        shiftRules +
+        directionRules +
         'movedTo: only when the Newest beats end with the scene in a different place than Place (the player walked, rode, or was taken there). ' +
         'Use place with the exact name from Saved places when it is one of them, else newPlace with a short name. Omit when they are still in the same place, only talk about going, or step briefly aside.\n' +
         'left: exact names from In-scene cast who leave the scene in the Newest beats and do not come back in them (walked out, went home, were sent away). Not someone who only steps aside or says they will go. Omit if nobody left.\n' +
-        'bonds, goals, memories, and inventory come only from Newest beats. Recent beats are context: never grade or file them again.\n' +
-        'Omit any key that has nothing new. Each canon line under 220 characters.',
+        'inventory and the outline come only from Newest beats. Recent beats are context.\n' +
+        'Omit any key that has nothing new.',
       `World: ${world.title}. Episode ${ctx.episode.number}.\n` +
         `Place: ${placeLine}${loc?.currentState ? ` (now: ${loc.currentState})` : ''}\n` +
         `Saved places:\n${placeList || '(none)'}\n` +
         `In-scene cast (current state):\n${castLines || '(nobody on stage)'}\n\n` +
-        `Already established in this scene (do not refile as facts):\n${priorLedger || '(nothing yet)'}\n\n` +
-        `Ties in the room:\n${tieLines || '(none filed)'}\n\n` +
-        (askShifts ? `Tracked bonds:\n${bondList || '(none)'}\n\nPlayer goals:\n${goalList || '(none)'}\n\n` : '') +
+        `Already established in this scene:\n${priorLedger || '(nothing yet)'}\n\n` +
         (inventoryRules ? `Player carries: ${carried || '(nothing)'}\n\n` : '') +
-        (fileCanonNow
-          ? `Known facts (do not repeat):\n${knownBlock || '(none)'}\n\n` +
-            `Open threads (do not repeat):\n${threadBlock || '(none)'}\n\n`
-          : '') +
-        (currentRules ? `Currents:\n${currentsLiveList(liveCurrentList)}\n\n` : '') +
-        `Recent beats:\n${digest.slice(0, 10000)}\n\n` +
+        (currentRules ? `Outline (★ is the next beat):\n${currentsLiveList(liveCurrentList)}\n\n` : '') +
+        (directionRules ? `Directions in force:\n${directionList.map((d, i) => `${i + 1}. ${d.text.trim()}`).join('\n')}\n\n` : '') +
+        `Recent beats:\n${digest.slice(-6000)}\n\n` +
         `Newest beats:\n${newest.slice(0, 4000)}\n\n` +
-        `Call update_live_memory.`,
-      (askShifts ? 1400 : 1100) + (memoryRules ? 300 : 0),
+        `Call keep_scene.`,
+      1000 + (suggestRules ? 200 : 0),
       signal,
       25_000,
       'utility',
-      LIVE_MEMORY_TOOL
-    ));
+      KEEPER_TOOL
+    );
+    const archivistCall = fileCanonNow
+      ? utilityJson<unknown>(
+        world,
+        'You file what happened in an interactive story into its lasting records. Call file_canon. Do not write story prose. ' +
+          faceValue +
+          'ties: at most 3, only when a relationship clearly shifted. Exact roster names. Omit if none.\n' +
+          canonRules +
+          memoryRules +
+          shiftRules +
+          'bonds, goals, and memories come only from Newest beats. Recent beats are context: never grade or file them again.\n' +
+          'Omit any key that has nothing new. Each canon line under 220 characters.',
+        `World: ${world.title}. Episode ${ctx.episode.number}.\n` +
+          `Place: ${placeLine}${loc?.currentState ? ` (now: ${loc.currentState})` : ''}\n` +
+          `In-scene cast (current state):\n${castLines || '(nobody on stage)'}\n\n` +
+          `Already established in this scene (do not refile as facts):\n${priorLedger || '(nothing yet)'}\n\n` +
+          `Ties in the room:\n${tieLines || '(none filed)'}\n\n` +
+          (askShifts ? `Tracked bonds:\n${bondList || '(none)'}\n\nPlayer goals:\n${goalList || '(none)'}\n\n` : '') +
+          `Known facts (do not repeat):\n${knownBlock || '(none)'}\n\n` +
+          `Open threads (do not repeat):\n${threadBlock || '(none)'}\n\n` +
+          `Recent beats:\n${digest.slice(0, 10000)}\n\n` +
+          `Newest beats:\n${newestCanon.slice(-8000)}\n\n` +
+          `Call file_canon.`,
+        (askShifts ? 1400 : 1100) + (memoryRules ? 300 : 0),
+        signal,
+        30_000,
+        'utility',
+        ARCHIVIST_TOOL
+      )
+      : Promise.resolve(null);
+    const [kept, filed] = await Promise.allSettled([keeperCall, archivistCall]);
+    for (const r of [kept, filed]) {
+      if (r.status === 'rejected' && (r.reason as Error)?.name === 'AbortError') throw r.reason;
+    }
+    if (kept.status === 'rejected') throw kept.reason;
+    // A missed archive pass is caught up next time: its mark does not move.
+    if (filed.status === 'rejected') logAppError(filed.reason, 'live canon');
+    const canonFiled = fileCanonNow && filed.status === 'fulfilled' && filed.value != null;
+    const asRow = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
+    const result = normalizeLiveMemory({
+      ...(canonFiled && filed.status === 'fulfilled' ? asRow(filed.value) : {}),
+      ...asRow(kept.value)
+    });
 
     if (textStillFiled && !(await textStillFiled())) return;
     const applied = scenePeople.length > 0
@@ -1799,7 +1810,7 @@ async function maybeRefreshLiveMemory(
     const tiesApplied = await applyLiveRelationshipUpdates(scenePeople, result.ties ?? [], ctx.characters.map((c) => c.id));
     const moving = !!planSceneMove(result.movedTo, resolveScenePlace(ctx.episode, ctx.locations), ctx.locations);
     let shiftsApplied = 0;
-    if (askShifts) {
+    if (askShifts && canonFiled) {
       const changes = applyTrackedShifts({
         people: scenePeople,
         bonds: result.bonds ?? [],
@@ -1832,7 +1843,7 @@ async function maybeRefreshLiveMemory(
       existingThreads: existingThreadTexts,
       inSceneNames,
       episodeFactCount
-    }), fileCanonNow);
+    }), canonFiled);
 
     const now = Date.now();
     let remembered = 0;
@@ -1909,7 +1920,7 @@ async function maybeRefreshLiveMemory(
       liveStateAtChars: chars,
       // Only a pass that filed canon moves the canon mark. Moving it on every per-turn pass
       // meant canon came due only when one turn alone grew past the threshold: almost never.
-      ...(fileCanonNow ? { liveCanonAtChars: chars } : {}),
+      ...(canonFiled ? { liveCanonAtChars: chars } : {}),
       updatedAt: now
     };
     if (moving) {
@@ -1935,8 +1946,16 @@ async function maybeRefreshLiveMemory(
     if (liveCurrentList.length > 0 && result.currents?.length) {
       // Apply to the stored list: the author may have edited targets meanwhile.
       const stored = (await db.episodes.get(ctx.episode.id))?.plotTargets;
-      const moved = applyCurrentMoves(stored, liveCurrentList, result.currents);
+      const moved = applyCurrentMoves(stored, liveCurrentList, result.currents, turn.direction ? Infinity : 1);
       if (moved) epPatch.plotTargets = moved;
+    }
+    // A direction that has played out leaves "Directions in force". Applied to the stored list.
+    const doneIds = new Set((result.directionsDone ?? [])
+      .map((n) => directionList[n - 1]?.id)
+      .filter((id): id is string => !!id));
+    if (doneIds.size > 0) {
+      const stored = (await db.episodes.get(ctx.episode.id))?.directions ?? [];
+      epPatch.directions = stored.filter((d) => !doneIds.has(d.id));
     }
     await db.episodes.update(ctx.episode.id, epPatch);
     ctx.episode = { ...ctx.episode, ...epPatch };
@@ -2628,6 +2647,18 @@ const draftingCurrents = new Set<string>();
  * has happened here. Runs once per chapter after a reply; `force` redrafts now
  * (the Journal's Redraft). Returns how many were drafted. Never throws unless forced.
  */
+/** Outline the chapter before its first reply, waiting at most a little: a slow model must not hold up play. */
+async function outlineBeforeWriting(world: World, season: Season, episodeId: string, signal?: AbortSignal): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    draftChapterCurrents(world, season, episodeId, { signal }),
+    new Promise<void>((resolve) => { timer = setTimeout(resolve, OUTLINE_WAIT_MS); })
+  ]);
+  if (timer) clearTimeout(timer);
+}
+
+const OUTLINE_WAIT_MS = 30_000;
+
 export async function draftChapterCurrents(
   world: World,
   season: Season,
@@ -2641,7 +2672,6 @@ export async function draftChapterCurrents(
   draftingCurrents.add(episodeId);
   try {
     const ctx = await loadContext(world, season, episode);
-    if (!opts.force && !ctx.turns.some((t) => t.role !== 'user')) return 0;
     const cal = worldCalendar(world);
     const day = episodeSceneDay(episode, cal);
     const parts = partsForDay(cal, day);

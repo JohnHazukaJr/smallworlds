@@ -191,6 +191,13 @@ export type CurrentKind = 'agenda' | 'season' | 'consequence' | 'thread' | 'text
  * AI drafted from the story so far. Currents are pressures, never a script; the author's
  * own targets (every other source) always outrank them.
  */
+/** An author's direction that lasts: "From now on Brannoc avoids Rowan." */
+export interface StoryDirection {
+  id: string;
+  text: string;
+  createdAt: number;
+}
+
 export interface PlotTarget {
   id: string;
   text: string;
@@ -335,6 +342,8 @@ export interface Episode {
   currentsAt?: number;
   /** Next-move ideas for the player, written after the latest turn. Stale once a newer turn lands. */
   suggestions?: { afterTurnId: string; items: string[] };
+  /** The author's directions still in force: they hold on later turns until they have played out. */
+  directions?: StoryDirection[];
   status: 'active' | 'ended';
   createdAt: number;
   /** bumped on mutating writes — used for sync LWW */

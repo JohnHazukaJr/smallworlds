@@ -15,7 +15,7 @@ import { inferContextWindowTokens } from './contextBudget';
 import { deliveryPhrase, parseDeliveryTone } from './deliveryTone';
 import { stancePlaybook } from './storyStance';
 import { offscreenLines } from './offscreenLife';
-import { currentsWriterSection, isCurrent } from './currents';
+import { isCurrent, outlineSection } from './currents';
 import { placesAround, placeWhereLine, resolveScenePlace } from '../places';
 import { bibleFor, rankedBibleSections } from './worldBible';
 
@@ -540,9 +540,8 @@ export function sceneLedgerSection(episode: Episode, cap = 8): string | null {
     .slice(0, cap);
   if (details.length === 0) return null;
   return (
-    `## Already true in this room (established earlier in this chapter)\n` +
-    `Stay consistent with these. Do not re-introduce them as if new, and do not quietly ` +
-    `undo one without showing it change:\n` +
+    `## Already true in this room\n` +
+    `Keep these consistent. Do not re-introduce them as new, or undo one without showing it change:\n` +
     details.map((d) => `- ${d}`).join('\n')
   );
 }
@@ -551,8 +550,7 @@ function runningSummaryFor(episode: Episode, cap: number): string | null {
   const running = episode.runningSummary?.trim();
   if (!running) return null;
   return (
-    `## Earlier in this chapter (running summary)\n` +
-    `Glue only — what just happened after early turns dropped. Continuity facts and the room ledger outrank this if they conflict.\n` +
+    `## Earlier in this chapter (what happened before the transcript below picks up)\n` +
     clipText(running, cap)
   );
 }
@@ -593,10 +591,7 @@ function threadsBlock(
   if (tone === 'speak') {
     return `## Open threads — tensions you may lean on if you know them\n${lines.join('\n')}`;
   }
-  return (
-    `## Open threads — unresolved tensions to draw on sparingly (do not resolve them all at once; soft backlog, not the plot-target hit-list)\n` +
-    lines.join('\n')
-  );
+  return `## Open threads (unresolved in the story; people here remember them)\n${lines.join('\n')}`;
 }
 
 /** Premise (+ optional plot targets). Threads stay separate so order stays premise → targets → … → threads. */
@@ -731,26 +726,62 @@ export function seasonBibleSection(season: Season, recapCap = SEASON_RECAP_CAP):
   ).trim();
 }
 
-function plotTargetsSection(episode: Episode, season: Season): string | null {
-  // The author's targets. Currents are drafted by the AI and listed apart, below.
-  const ep = (episode.plotTargets ?? [])
+/** The author's own aims for the chapter and the season. They outrank the AI's outline. */
+function authorAimsSection(episode: Episode, season: Season): string | null {
+  const aims = (targets: Episode['plotTargets']) => (targets ?? [])
     .filter((t) => t.status === 'pending' && t.text.trim() && !isCurrent(t))
     .slice(0, PLOT_TARGET_CAP)
     .map((t) => `- ${clipText(t.text.trim(), 220)}`);
-  const sea = (season.plotTargets ?? [])
-    .filter((t) => t.status === 'pending' && t.text.trim() && !isCurrent(t))
-    .slice(0, PLOT_TARGET_CAP)
-    .map((t) => `- ${clipText(t.text.trim(), 220)}`);
-  const currents = currentsWriterSection(episode.plotTargets);
-  if (ep.length === 0 && sea.length === 0) return currents;
-  const parts: string[] = [
-    '## Plot targets — work toward these when natural; do not force every target in one turn; prefer story-driven progress over checklist completion' +
-      (currents ? '. These are the author\'s and outrank anything merely in motion' : '')
-  ];
-  if (ep.length > 0) parts.push(`Episode:\n${ep.join('\n')}`);
-  if (sea.length > 0) parts.push(`Season arc:\n${sea.join('\n')}`);
-  if (currents) parts.push(currents);
-  return parts.join('\n');
+  const ep = aims(episode.plotTargets);
+  const sea = aims(season.plotTargets);
+  if (ep.length === 0 && sea.length === 0) return null;
+  return [
+    '## The author\'s aims (the story works toward these; they come before the outline)',
+    ...(ep.length > 0 ? [`This chapter:\n${ep.join('\n')}`] : []),
+    ...(sea.length > 0 ? [`This season:\n${sea.join('\n')}`] : [])
+  ].join('\n');
+}
+
+/** How each person here is right now, from the live state. Only what is filed. */
+function peopleNowLines(ctx: PromptContext): string[] {
+  return ctx.characters
+    .filter((c) => !c.isPlayer && ctx.episode.castIds.includes(c.id) && c.name.trim())
+    .map((c) => {
+      const s = c.state ?? {};
+      const bits = [
+        s.emotion?.trim() && s.emotion.trim() !== 'none' ? `feeling ${clipText(s.emotion.trim(), 80)}` : '',
+        s.goal?.trim() && s.goal.trim() !== 'none' ? `wants ${clipText(s.goal.trim(), 140)}` : '',
+        s.condition?.trim() && s.condition.trim() !== 'none' ? clipText(s.condition.trim(), 80) : ''
+      ].filter(Boolean);
+      return bits.length > 0 ? `- ${c.name.trim()}: ${bits.join('; ')}` : '';
+    })
+    .filter(Boolean)
+    .slice(0, 8);
+}
+
+/**
+ * Where the story stands, in one dense block just before the turn's instruction: the room, the
+ * people here, the author's aims, the chapter's outline with its next beat, and the directions
+ * still in force. Last is the strongest place in the prompt, so this is what the writer follows.
+ */
+export function storySheet(ctx: PromptContext, opts: { tight?: boolean } = {}): string {
+  const parts: string[] = [];
+  const ledger = sceneLedgerSection(ctx.episode, opts.tight ? 4 : 8);
+  if (ledger) parts.push(ledger);
+  const people = peopleNowLines(ctx);
+  if (people.length > 0) parts.push(`## The people here, right now\n${people.join('\n')}`);
+  const aims = authorAimsSection(ctx.episode, ctx.season);
+  if (aims) parts.push(aims);
+  const outline = outlineSection(ctx.episode.plotTargets);
+  if (outline) parts.push(outline);
+  const directions = (ctx.episode.directions ?? []).map((d) => d.text.trim()).filter(Boolean);
+  if (directions.length > 0) {
+    parts.push(`## Directions in force (the author's; they hold on every turn until played out)\n${directions.map((d) => `- ${clipText(d, 300)}`).join('\n')}`);
+  }
+  if (outline || aims || directions.length > 0) {
+    parts.push('Follow the player when they steer, all the way. When they go along, idle, or press Continue, bring on the ★ beat, grown from what is here. Directions in force always hold.');
+  }
+  return parts.join('\n\n');
 }
 
 
@@ -1114,8 +1145,8 @@ export function turnsSinceCharMark<T extends { text: string }>(turns: T[], markC
 }
 
 /**
- * Concrete lines that fell off the verbatim tail.
- * A running summary does not replace them — the summary can flatten a beat the next line still needs.
+ * Lines that fell off the verbatim tail and the running summary does not cover yet. Sampled
+ * slices of turns the summary already tells were noise: half-sentences that read as new events.
  */
 function earlierEpisodePrefix(
   episode: Episode | undefined,
@@ -1123,10 +1154,12 @@ function earlierEpisodePrefix(
   characters: Character[],
   guests: EpisodeGuest[]
 ): ChatMessage | null {
-  const digest = compressOmittedTurns(omitted, characters, guests);
+  const summarized = episode?.runningSummary?.trim() ? episode.runningSummaryAtChars ?? 0 : 0;
+  const uncovered = turnsSinceCharMark(omitted, summarized);
+  const digest = compressOmittedTurns(uncovered, characters, guests);
   if (!digest) return null;
-  const note = episode?.runningSummary?.trim()
-    ? '(Concrete lines from earlier in this chapter. The running summary may have flattened these. Recent turns follow.)'
+  const note = summarized > 0
+    ? '(Earlier in this chapter, after the running summary and before the recent turns — compressed.)'
     : '(Earlier in this chapter — compressed; recent turns follow.)';
   return {
     role: 'user',
@@ -1287,8 +1320,6 @@ export interface SceneReplyInput {
   checkDirective?: string;
   /** "Let time pass": the instruction for a turn the world takes on its own. */
   worldMove?: string;
-  /** Whether this turn should hold, follow, or move the story on (see momentum.ts). */
-  momentum?: string;
   /** Ask for a private plan before the scene (see authorPlan.ts). */
   authorPlan?: boolean;
 }
@@ -1386,8 +1417,6 @@ export function sceneTurnCue(opts: {
   rewrite?: { speakerName: string; prior: string };
   checkDirective?: string;
   worldMove?: string;
-  /** Whether this turn should hold, follow, or move the story on (see momentum.ts). */
-  momentum?: string;
   authorPlan?: boolean;
 }): string {
   const names = (opts.answerers ?? opts.speakers).map((s) => s.name.trim()).filter(Boolean);
@@ -1416,8 +1445,8 @@ export function sceneTurnCue(opts: {
           : 'Describe it. Do not quote a new speaker and do not hand the line to anyone else.'
       ].filter(Boolean).join(' ')}\n${opts.playerText.trim()}`
     : opts.mode === 'continue' && !opts.playerText.trim()
-      ? opts.worldMove?.trim() || opts.momentum?.trim() ||
-        'No new player line. Continue the scene from the last beat. Do not recap. Do not wait for the player.'
+      ? opts.worldMove?.trim() ||
+        'No new player line. Carry the scene on from the last beat: someone here acts on what they want, or the ★ beat of the outline comes on. Do not recap. Do not wait for the player.'
       : MODE_PREFIX[opts.mode](opts.playerText);
   const rewrite = !opts.rewrite
     ? ''
@@ -1426,13 +1455,10 @@ export function sceneTurnCue(opts: {
       : `Rewrite only ${opts.rewrite.speakerName}'s previous line with fresh wording and the same job. Do not copy it.\nPrevious line:\n${opts.rewrite.prior.trim()}`;
   const outcome = opts.checkDirective?.trim() ?? '';
   // The move comes first and the instructions last. Ending on the player's quoted line
-  // invites the model to open by saying it back.
-  const reacting = !opts.rewrite && !opts.narrationOnly && !direction && names.length > 0 && !!opts.playerText.trim();
-  const pace = reacting ? opts.momentum?.trim() ?? '' : '';
-  // The author plans before writing (see authorPlan.ts). A settled check stays last: it is the
+  // invites the model to open by saying it back. The author plans before writing (see authorPlan.ts). A settled check stays last: it is the
   // one thing the reply must not overrule.
   const plan = opts.authorPlan && !opts.rewrite && !opts.narrationOnly ? AUTHOR_PLAN_FORMAT : '';
-  return [rewrite, move, said, who, pace, sceneLengthHint(opts.length), plan, outcome].filter(Boolean).join('\n\n');
+  return [rewrite, move, said, who, sceneLengthHint(opts.length), plan, outcome].filter(Boolean).join('\n\n');
 }
 
 /**
@@ -1458,9 +1484,9 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
       BEAT_FORMAT_RULES,
       'Never write the player\'s dialogue, decisions, or inner thoughts. Do not repeat their line.',
       'Do not recap the transcript. People come and go as they naturally would.',
-      'Pace the story with judgment. When the player is driving, follow them and do not hijack the moment with a twist. ' +
-        'When the talk is circling, idling on small talk, or the player is just going along, move it on with something that grows out of what is already here. ' +
-        'Not every reply needs an event, and no scene should sit still for long. The turn instruction says which this turn is. ' +
+      'Pace the story with judgment. When the player steers, follow them all the way and do not hijack the moment. ' +
+        'When they go along, idle, or press Continue, the story moves: play the next beat of the chapter\'s outline (★ in the story sheet), grown from what is already here. ' +
+        'Not every reply needs an event, and no scene should sit still for long. ' +
         'Scenes end. When the player goes somewhere, they arrive: skip the journey unless it matters and write them there. ' +
         'When a scene has played out, close it and cut to where things pick up next.',
       proseDensityLine(ai),
@@ -1499,8 +1525,6 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   if (worldNow) scene.push(worldNow);
   const threads = threadsBlock(ctx, 'narrator', 'narrator', tight ? 4 : SCENE_THREAD_CAP, query);
   if (threads) scene.push(threads);
-  const ledger = sceneLedgerSection(ctx.episode, tight ? 4 : 8);
-  if (ledger) scene.push(ledger);
   const answererNames = new Set((opts.answerers ?? []).map((a) => a.name.trim().toLowerCase()));
   const ordered = [...opts.speakers].sort((a, b) => {
     const ar = answererNames.has(a.name.trim().toLowerCase()) ? 0 : 1;
@@ -1549,11 +1573,6 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
     : '';
   // Who the player is barely changes, so it stays in the cached system prompt.
   sections.push(`## The player\n${playerLine}`);
-  // Plot targets and currents change only when a chapter's currents are drafted or one resolves.
-  // Last in the system prompt, so a change costs only what follows. Not beside the cue: right
-  // before the reply they pulled the plot into small talk ("currents-ignored" in the NPC eval).
-  const targets = plotTargetsSection(ctx.episode, ctx.season);
-  if (targets) sections.push(targets);
   // The running summary covers turns that dropped out of the transcript, so it must come before
   // the transcript: after it, the writer reads old events as the latest ones. It is refiled only
   // now and then, so last in the system prompt it costs the cache little.
@@ -1570,6 +1589,9 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   const facts = continuityBlock(ctx, 'narrator', 'hard', tight ? 6 : SCENE_FACT_CAP, query);
   if (facts) scene.push(facts);
   scene.push(...currentLocationBlock(ctx));
+  // Where the story stands goes last, right before the turn's instruction (see storySheet).
+  const sheet = storySheet(ctx, { tight });
+  if (sheet) scene.push(sheet);
 
   const system = sections.join('\n\n');
   const sceneNow = `# The scene now\n\n${scene.filter(Boolean).join('\n\n')}`;

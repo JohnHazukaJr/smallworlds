@@ -74,7 +74,7 @@ export interface EvalRunResult {
   /** Share of this scene's replies, warm-up turns included, that end by putting the player on the spot. */
   pressed?: number;
   /** Where the scene stands after the graded move and its memory pass: did anyone move? */
-  sceneAfter?: { place: string; present: string[] };
+  sceneAfter?: { place: string; present: string[]; outline?: string[]; directions?: string[] };
   /** Tokens the scene spent, by job (prose, utility, wrap). The judge is not counted. */
   usage?: Record<string, TokenUsage & { calls: number }>;
   /** Share of this scene's replies in which an NPC doubts or questions the player's word. */
@@ -464,7 +464,16 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
         background: scenario.history.map((l) => l.text).join('\n')
       }),
       ...(scenario.trace ? { trace, drift: trace.reduce((n, s) => n + s.suspicious.length, 0) } : {}),
-      ...(after ? { sceneAfter: { place: after.location, present: names } } : {}),
+      ...(after ? {
+        sceneAfter: {
+          place: after.location,
+          present: names,
+          // The chapter's outline as the keeper left it, and the directions still in force.
+          outline: (after.plotTargets ?? []).filter((t) => t.source === 'outline')
+            .map((t) => `${t.status === 'hit' ? '✓' : t.status === 'dropped' ? '✗' : '·'} ${t.text}`),
+          directions: (after.directions ?? []).map((d) => d.text)
+        }
+      } : {}),
       ...(earlier.length ? { earlier } : {})
     };
     if (!cfg.noJudge) {

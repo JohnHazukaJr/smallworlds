@@ -490,7 +490,7 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
                 <Chip active={world.ai.offscreenLife === false} onClick={() => patchAI({ offscreenLife: false })}>Off</Chip>
               </div>
             </Field>
-            <Field label="What's in motion" note="Each chapter, the AI notes a few things already moving in the world (people's aims, the season, what your actions set off) and keeps them current as you play. Pressures, never a script. One utility-model call per chapter.">
+            <Field label="Chapter outline" note="When a chapter opens, the AI outlines where it is heading: a few beats the world and its people play out. Going along or pressing Continue plays the next beat; steering anywhere else bends the outline to follow you. One utility-model call per chapter.">
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <Chip active={world.ai.chapterCurrents !== false} onClick={() => patchAI({ chapterCurrents: true })}>On</Chip>
                 <Chip active={world.ai.chapterCurrents === false} onClick={() => patchAI({ chapterCurrents: false })}>Off</Chip>

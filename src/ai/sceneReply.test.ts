@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_AI } from '../worldOps';
 import type { Character, Episode, Location, Season, Turn, World } from '../types';
 import { tiesFor } from './engine';
-import { buildSceneReply, sceneSpeakerCard, type PromptContext } from './prompts';
+import { buildSceneReply, sceneSpeakerCard, storySheet, type PromptContext } from './prompts';
 import { splitSceneReply, type SceneSpeaker } from './sceneReply';
 
 /** Everything the writer reads: the system prompt, the transcript, and the scene block with the cue. */
@@ -736,5 +736,54 @@ describe('sceneSpeakerCard', () => {
     const voice = { id: 'c', name: 'June', kind: 'cast' as const, mustNotKnow: 'The sheriff falsified the report' };
     expect(sceneSpeakerCard(voice)).toContain('Must not know or say: The sheriff falsified the report');
     expect(sceneSpeakerCard(voice, undefined, { forPerson: true })).not.toContain('falsified');
+  });
+});
+
+describe('storySheet', () => {
+  const staged = (): PromptContext => {
+    const c = ctx();
+    c.season.plotTargets = [{ id: 'a', text: 'The forger is unmasked', status: 'pending', source: 'manual' }];
+    c.episode = {
+      ...c.episode,
+      sceneLedger: ['The archive door is barred'],
+      plotTargets: [
+        { id: 'o1', text: 'Ada hides the second ledger', status: 'hit', source: 'outline' },
+        { id: 'o2', text: 'Ben is summoned before the Council', status: 'pending', source: 'outline' },
+        { id: 'o3', text: 'The Council seals the harbour office', status: 'pending', source: 'outline' }
+      ],
+      directions: [{ id: 'd', text: 'From now on Ben avoids the player.', createdAt: 0 }]
+    };
+    return c;
+  };
+
+  it('sets out where the story stands, in order, with the next beat starred', () => {
+    const sheet = storySheet(staged());
+    const order = ['Already true in this room', 'The people here, right now', "The author's aims", "The chapter's outline", 'Directions in force'];
+    const at = order.map((h) => sheet.indexOf(h));
+    expect(at.every((i) => i >= 0)).toBe(true);
+    expect([...at].sort((x, y) => x - y)).toEqual(at);
+    expect(sheet).toContain('- Ada: feeling wary; wants Close the books');
+    expect(sheet).toContain('✓ Ada hides the second ledger');
+    expect(sheet).toContain('★ Next: Ben is summoned before the Council');
+    expect(sheet).toContain('- From now on Ben avoids the player.');
+    expect(sheet).toContain('bring on the ★ beat');
+  });
+
+  it('is the last thing before the turn\'s instruction, and the system prompt no longer carries targets', () => {
+    const built = buildSceneReply({
+      ctx: staged(), mode: 'speak', playerText: 'Well?', length: 'beat',
+      speakers: [{ id: 'c1', name: 'Ada', kind: 'cast' }], present: [{ name: 'Ada' }]
+    });
+    const last = built.messages[built.messages.length - 1].content;
+    expect(last.indexOf('Directions in force')).toBeGreaterThan(last.indexOf('## Here'));
+    expect(last.indexOf('Directions in force')).toBeLessThan(last.indexOf('---'));
+    expect(built.system).not.toContain('Ben is summoned');
+    expect(built.system).not.toContain('sparingly');
+    expect(built.system).not.toContain('Glue only');
+  });
+
+  it('says nothing about pacing when there is no outline, aim, or direction', () => {
+    expect(storySheet(ctx())).not.toContain('★');
+    expect(storySheet(ctx())).not.toContain('bring on');
   });
 });

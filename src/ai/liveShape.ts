@@ -35,6 +35,8 @@ export interface LiveMemoryResult {
   bonds?: Array<{ name?: string; shift?: number; reason?: string }>;
   goals?: Array<{ index?: number; text?: string; shift?: number; reason?: string }>;
   currents?: CurrentMoveRow[];
+  /** Numbers of listed directions that have played out. */
+  directionsDone?: number[];
 }
 
 const ROW_FIELDS = ['updates', 'ties', 'knowledge', 'memories', 'inventory', 'bonds', 'goals', 'currents'] as const;
@@ -46,6 +48,12 @@ export function normalizeLiveMemory(raw: unknown): LiveMemoryResult {
   const out: Row = {};
   for (const k of ROW_FIELDS) if (k in src) out[k] = rowList(src[k]);
   for (const k of TEXT_LIST_FIELDS) if (k in src) out[k] = textList(src[k]);
+  if ('directionsDone' in src) {
+    const v = src.directionsDone;
+    out.directionsDone = (Array.isArray(v) ? v : [v])
+      .map((n) => Math.round(Number(n)))
+      .filter((n) => Number.isFinite(n) && n >= 1);
+  }
   for (const k of OBJECT_FIELDS) {
     if (!(k in src)) continue;
     const v = src[k];

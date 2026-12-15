@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Turn, TurnBeat } from './types';
 import { ALT_CAP, addAltPatch, altPosition, editAltPatch, switchAltPatch } from './turnAlts';
-import { cleanSuggestions, dueEventsLine, pickWorldMover, worldMoveCue } from './worldMove';
+import { cleanSuggestions, dueEventsLine, timePassCue } from './worldMove';
 import { sceneTurnCue } from './ai/prompts';
 
 const turn = (over: Partial<Turn> = {}): Turn => ({
@@ -54,25 +54,13 @@ describe('kept versions', () => {
 });
 
 describe('world moves', () => {
-  const fixed = () => 0;
-
-  it('prefers someone with a goal who has been quiet', () => {
-    const mover = pickWorldMover([
-      { id: 'a', name: 'Ada', silence: 0 },
-      { id: 'b', name: 'Ben', goal: 'find the ledger', silence: 4 },
-      { id: 'c', name: 'Cy', silence: Number.POSITIVE_INFINITY, importance: 'background' }
-    ], fixed);
-    expect(mover?.id).toBe('b');
-    expect(pickWorldMover([], fixed)).toBeNull();
-  });
-
-  it('writes a cue for a mover, and for an empty room', () => {
-    const cue = worldMoveCue({ mover: { name: 'Ben', goal: 'find the ledger' }, due: 'the harbour auction' });
-    expect(cue).toContain('Ben acts on what they want (find the ledger)');
-    expect(cue).toContain('the harbour auction');
+  it('skips ahead to the next beat and says how much time passed', () => {
+    const cue = timePassCue('the harbour auction');
+    expect(cue).toContain('the ★ beat of the outline');
+    expect(cue).toContain('Say plainly how much time has passed');
+    expect(cue).toContain('Due now or soon: the harbour auction.');
     expect(cue).toContain("Do not write the player's response");
-    expect(worldMoveCue({ mover: null })).toContain('Something small shifts on its own');
-    expect(worldMoveCue({ mover: null, scale: 'long' })).toContain('Something in the world comes to a head on its own');
+    expect(timePassCue()).not.toContain('Due now');
   });
 
   it('lists calendar events due today or tomorrow', () => {
