@@ -30,7 +30,7 @@ export function faceStyle(opts: {
     border: `1px solid ${photo ? hueRim(hue, 0.35) : 'var(--color-line-strong)'}`,
     boxShadow: 'none',
     background: photo
-      ? `center / cover no-repeat url(${JSON.stringify(photo)})`
+      ? `center top / cover no-repeat url(${JSON.stringify(photo)})`
       : faceFill(hue),
     display: 'flex',
     alignItems: 'center',

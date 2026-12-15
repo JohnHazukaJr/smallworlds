@@ -1808,7 +1808,7 @@ function CastCard({ c, expanded, world, hasAI, fleshBusy, onToggle, onRemove, on
           {primary && (
             <div style={{
               height: 140, borderRadius: 12, border: '1px solid var(--rule)',
-              backgroundImage: `url(${primary})`, backgroundSize: 'cover', backgroundPosition: 'center'
+              backgroundImage: `url(${primary})`, backgroundSize: 'cover', backgroundPosition: 'center top'
             }} />
           )}
           <CharacterPortraitTools

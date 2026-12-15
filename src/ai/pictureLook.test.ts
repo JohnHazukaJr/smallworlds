@@ -43,9 +43,9 @@ describe('characterLookLine', () => {
 });
 
 describe('portrait framing', () => {
-  it('keeps head and shoulders by default', () => {
+  it('frames from the waist up by default, with room above the head', () => {
     const built = buildCharacterPortraitPrompt(portraitBase);
-    expect(built.ok && built.prompt).toMatch(/head and shoulders/);
+    expect(built.ok && built.prompt).toMatch(/from the waist up/);
   });
 
   it('asks for the whole figure on full body, with the face kept from the photo', () => {

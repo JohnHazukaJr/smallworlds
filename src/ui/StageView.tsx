@@ -214,12 +214,12 @@ export function StageView({
                 <>
                   <img src={p.figure} alt="" className={cx('min-h-0 w-auto flex-1 object-contain object-bottom drop-shadow-xl', narrow ? 'max-w-24' : 'max-w-64')} />
                   {face && (
-                    <img src={face} alt="" className="absolute right-0 top-2 size-12 rounded-full border-2 border-surface object-cover shadow-md md:size-16" />
+                    <img src={face} alt="" className="absolute right-0 top-2 size-12 rounded-full border-2 border-surface object-cover object-top shadow-md md:size-16" />
                   )}
                 </>
               ) : face ? (
                 <span className={cx('relative block overflow-hidden rounded-lg shadow-xl', narrow ? 'size-28' : 'size-48 lg:size-60')}>
-                  <img src={face} alt="" className="size-full object-cover" />
+                  <img src={face} alt="" className="size-full object-cover object-top" />
                   {face === p.face && <LivingClip clipId={p.clipId} />}
                 </span>
               ) : (

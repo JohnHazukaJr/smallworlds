@@ -5,7 +5,7 @@ import { portraitsPatch } from '../worldOps';
 import { buildCharacterPortraitPrompt, characterLookLine } from './portrait';
 import { chapterPictureLooks } from './image';
 import { livingAvatarPrompt } from './video';
-import type { Character } from '../types';
+import type { Character, CharacterLooks } from '../types';
 
 const base = {
   name: 'Marisol',
@@ -56,6 +56,33 @@ describe('pictures and clips read the whole card', () => {
     expect(p).toMatch(/Copper curls.*Oilskin coat/);
     expect(p).not.toMatch(/Hourglass/);
     expect(livingAvatarPrompt(c, { adult: true })).toMatch(/Figure: Hourglass/);
+  });
+});
+
+describe('portrait framing', () => {
+  const her: typeof base & { pronouns: string; looks: CharacterLooks } = { ...base, pronouns: 'she/her', looks: { bust: 'Full breasts' } };
+  const text = (over: Partial<typeof her>) => {
+    const built = buildCharacterPortraitPrompt({ ...her, ...over });
+    return built.ok ? built.prompt : built.error;
+  };
+
+  it('frames everyone from the waist up with room above the head, not a tight head-and-shoulders crop', () => {
+    const p = text({ pronouns: 'he/him', looks: {} });
+    expect(p).toMatch(/from the waist up/);
+    expect(p).toMatch(/nothing cropped at the top/);
+    expect(p).not.toMatch(/head and shoulders/);
+  });
+
+  it('keeps a woman\'s bust in frame and on display in a mature world', () => {
+    expect(text({})).toMatch(/Her bust is in frame and on display/);
+    expect(text({ looks: {} })).toMatch(/Her bust is in frame/); // pronouns alone are enough
+    expect(text({ pronouns: '' })).toMatch(/Her bust is in frame/); // a bust on the card is enough
+  });
+
+  it('never for a man without a bust, outside a mature world, or for anyone who reads as under 18', () => {
+    expect(text({ pronouns: 'he/him', looks: {} })).not.toMatch(/bust/i);
+    expect(text({ mature: false })).not.toMatch(/Her bust/);
+    expect(text({ age: '16' })).not.toMatch(/Her bust/);
   });
 });
 

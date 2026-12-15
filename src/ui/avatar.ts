@@ -14,6 +14,6 @@ export function characterAvatarStyle(
   if (!face) return base;
   return {
     ...base,
-    background: `center / cover no-repeat url(${face})`
+    background: `center top / cover no-repeat url(${face})`
   };
 }

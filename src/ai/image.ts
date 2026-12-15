@@ -467,6 +467,7 @@ export async function generateCharacterPortrait(opts: {
     age: opts.character.age,
     appearance: opts.character.appearance,
     looks: opts.character.looks,
+    pronouns: opts.character.pronouns,
     role: opts.character.role,
     contentNotes: opts.world.ai.contentNotes ?? '',
     mature: !!opts.world.ai.mature,
@@ -486,7 +487,7 @@ export async function generateCharacterPortrait(opts: {
       const kept = buildCharacterPortraitPrompt({
         framing, faceRef: true,
         name: opts.character.name, age: opts.character.age, appearance: opts.character.appearance,
-        looks: opts.character.looks,
+        looks: opts.character.looks, pronouns: opts.character.pronouns,
         role: opts.character.role,
         contentNotes: opts.world.ai.contentNotes ?? '', mature: true, style: opts.style
       });
@@ -495,7 +496,7 @@ export async function generateCharacterPortrait(opts: {
       const url = await requestVeniceFaceEdit({ provider: venice.provider, prompt: kept.prompt, refs, signal: opts.signal });
       return urlToJpegDataUrl(url, 1280, 0.8);
     }
-    const request = veniceGenerateRequest({ baseUrl: venice.provider.baseUrl, prompt: built.prompt, tall: framing === 'full' });
+    const request = veniceGenerateRequest({ baseUrl: venice.provider.baseUrl, prompt: built.prompt, tall: true });
     const res = await providerFetch(request.url, {
       method: 'POST',
       headers: imageHeaders(venice.provider),

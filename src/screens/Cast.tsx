@@ -402,7 +402,7 @@ export function Cast() {
                         backgroundImage: primary
                           ? `url(${primary})`
                           : plateFill(d.hue),
-                        backgroundSize: 'cover', backgroundPosition: 'center'
+                        backgroundSize: 'cover', backgroundPosition: 'center top'
                       }}>
                       {gallery.length === 0 && (
                         <span style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', background: 'transparent', padding: '5px 8px', borderRadius: 6 }}>

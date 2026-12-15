@@ -152,7 +152,7 @@ export function CharacterPortraitTools({
                 style={{
                   width: 52, height: 52, borderRadius: 10, padding: 0, cursor: i === 0 ? 'default' : 'pointer',
                   border: i === 0 ? `2px solid ${ACCENT}` : '1px solid var(--rule)',
-                  backgroundImage: `url(${url})`, backgroundSize: 'cover', backgroundPosition: 'center'
+                  backgroundImage: `url(${url})`, backgroundSize: 'cover', backgroundPosition: 'center top'
                 }}
               />
               {i === 0 && (

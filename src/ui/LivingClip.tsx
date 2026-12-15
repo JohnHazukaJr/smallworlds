@@ -112,7 +112,7 @@ export function LivingClip({ clipId, className }: { clipId?: string | null; clas
         setFading(false);
       }}
       className={cx(
-        'pointer-events-none absolute inset-0 size-full object-cover transition-opacity duration-500',
+        'pointer-events-none absolute inset-0 size-full object-cover object-top transition-opacity duration-500',
         fading ? 'opacity-0' : 'opacity-100',
         className
       )}

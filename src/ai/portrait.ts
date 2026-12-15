@@ -21,6 +21,13 @@ export interface PortraitPromptInput {
   faceRef?: boolean;
   /** Face, hair, body, clothing, and the rest. */
   looks?: CharacterLooks;
+  /** "she/her", "he/him", … Used only to frame the figure in a mature world. */
+  pronouns?: string;
+}
+
+/** A woman, by her pronouns or a bust written on her card. */
+function readsAsWoman(input: Pick<PortraitPromptInput, 'pronouns' | 'looks'>): boolean {
+  return /\b(she|her)\b/i.test(input.pronouns ?? '') || !!input.looks?.bust?.trim();
 }
 
 export type PortraitPromptResult =
@@ -230,7 +237,11 @@ export function buildCharacterPortraitPrompt(input: PortraitPromptInput): Portra
   const who = input.name.trim() || 'one person';
   const frame = input.framing === 'full'
     ? `Full-body portrait of ${who}, the whole figure visible from head to feet, outfit fully shown, one person only`
-    : `Portrait of ${who}, head and shoulders, one person only`;
+    : `Portrait of ${who} from the waist up: the whole head with space above it, shoulders, chest, and upper body in frame, nothing cropped at the top, one person only`;
+  // In a mature world a woman's figure is part of the portrait, never cropped out.
+  const figure = adult && readsAsWoman(input)
+    ? 'Her bust is in frame and on display as her card describes it, in a low or open neckline that shows cleavage; her figure is shown, not hidden'
+    : '';
   const style = input.style === 'comic'
     ? portraitStyleLine('comic')
     : input.framing === 'full'
@@ -245,6 +256,7 @@ export function buildCharacterPortraitPrompt(input: PortraitPromptInput): Portra
     input.age.trim() ? `Age: ${input.age.trim()}` : '',
     input.role.trim() ? `Role and costume: ${clipLook(input.role.trim(), 200)}` : '',
     appearance ? `Appearance: ${appearance}` : '',
+    figure,
     input.contentNotes.trim() ? `Boundaries: ${clipLook(input.contentNotes.trim(), 200)}` : '',
     audience,
     input.style === 'comic' ? 'Drawn, not photographed. No text, no watermark, no extra people' : 'No text, no watermark, no extra people'
