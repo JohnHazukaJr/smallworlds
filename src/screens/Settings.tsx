@@ -4,7 +4,7 @@ import { useId, useRef, useState } from 'react';
 import { testConnection } from '../ai/client';
 import { OPENROUTER_VIDEO_CHOICES, VENICE_VIDEO_MODEL, videoRouteFor } from '../ai/video';
 import {
-  BYOK_PRESETS, hostedBaseUrl, isHostedProvider, listModels, type ModelRole, presetFor, suggestedModelsFor, VENICE_ADULT_EDIT_MODEL, VENICE_ADULT_GENERATE_MODEL,
+  BYOK_PRESETS, IMAGE_PRESETS, hostedBaseUrl, isHostedProvider, listModels, type ModelRole, presetFor, suggestedModelsFor, VENICE_ADULT_EDIT_MODEL, VENICE_ADULT_GENERATE_MODEL,
   type ModelCatalogKind, type ProviderPreset
 } from '../ai/providers';
 import { COST_BEAT, COST_IMAGE, COST_UTILITY, HOSTED_IMAGE_MODEL, HOSTED_PROSE_MODEL, HOSTED_UTILITY_MODEL } from '../billing/plans';
@@ -115,6 +115,7 @@ export function Settings() {
               Portraits and scenes. GLM Image on Z.ai, or an image model on OpenRouter. Writing models can't draw.
             </div>
             <ModelPicker value={s.imageModel ?? null} onChange={s.setImageModel} kind="image" />
+            <ImagePresets />
             <div className="flex flex-col gap-2 pt-2">
               <div className="text-sm font-semibold text-fg">Picture big moments</div>
               <div className="text-xs text-fg-muted">
@@ -263,6 +264,44 @@ function AdultPictures() {
         </div>
       </div>
     </Section>
+  );
+}
+
+/** One tap sets the picture model (and, for Best adult, Venice for adult pictures). */
+function ImagePresets() {
+  const s = useSettings();
+  const openrouter = s.providers.find((p) => presetFor(p)?.id === 'openrouter');
+  const venice = s.providers.find((p) => presetFor(p)?.id === 'venice');
+  if (!openrouter) return null;
+  const veniceOn = !!venice && s.matureImageModel?.providerId === venice.id;
+  const current = IMAGE_PRESETS.find((p) =>
+    s.imageModel?.providerId === openrouter.id && s.imageModel.model === p.model && !!p.adult === veniceOn);
+  return (
+    <div className="flex flex-col gap-2 pt-1">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Picture presets">
+        {IMAGE_PRESETS.map((p) => {
+          const blocked = p.adult && !venice;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              className={current?.id === p.id ? 'btn-primary' : 'btn-ghost'}
+              aria-pressed={current?.id === p.id}
+              disabled={blocked}
+              title={blocked ? 'Add a Venice key under Adult pictures first.' : p.note}
+              onClick={() => {
+                s.setImageModel({ providerId: openrouter.id, model: p.model });
+                if (p.adult && venice) s.setMatureImageModel({ providerId: venice.id, model: VENICE_ADULT_EDIT_MODEL });
+              }}
+            >{p.label}</button>
+          );
+        })}
+      </div>
+      <div className="text-xs text-fg-muted">
+        {current ? current.note : 'Quick setups on OpenRouter.'}
+        {!venice && ' Best adult needs a Venice key (Adult pictures, below).'}
+      </div>
+    </div>
   );
 }
 

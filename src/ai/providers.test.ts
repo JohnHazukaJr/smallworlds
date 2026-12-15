@@ -3,6 +3,7 @@ import { HOSTED_IMAGE_MODEL, HOSTED_PROSE_MODEL, HOSTED_UTILITY_MODEL } from '..
 import type { ProviderConfig } from '../types';
 import {
   catalogModelIds,
+  IMAGE_PRESETS,
   isOpenRouterHost,
   listModels,
   modelsListUrl,
@@ -87,11 +88,27 @@ describe('catalogModelIds', () => {
   });
 });
 
+describe('picture presets', () => {
+  it('point at suggested OpenRouter image models, and only Best adult turns on Venice', () => {
+    const or = PROVIDER_PRESETS.find((p) => p.id === 'openrouter');
+    for (const p of IMAGE_PRESETS) expect(suggestedModelsFor(or, 'image')).toContain(p.model);
+    expect(IMAGE_PRESETS.filter((p) => p.adult).map((p) => p.id)).toEqual(['adult']);
+  });
+
+  it('suggest current direct models, not retired ones', () => {
+    const ids = PROVIDER_PRESETS.flatMap((p) => [...p.suggestedModels, ...(p.suggestedUtilityModels ?? [])]);
+    for (const retired of ['kimi-latest', 'kimi-k2-0905-preview', 'gemini-2.5-pro', 'gpt-5', 'claude-sonnet-4-5', 'grok-4']) {
+      expect(ids).not.toContain(retired);
+    }
+  });
+});
+
 describe('suggestedModelsFor', () => {
   it('uses image generators for the image picker', () => {
     const or = PROVIDER_PRESETS.find((p) => p.id === 'openrouter');
     expect(suggestedModelsFor(or, 'text')[0]).toBe('moonshotai/kimi-k3.1-pro');
-    expect(suggestedModelsFor(or, 'image')).toContain('google/gemini-2.5-flash-image');
+    expect(suggestedModelsFor(or, 'image')[0]).toBe('openai/gpt-image-2.5-sunburst');
+    expect(suggestedModelsFor(or, 'image')).toContain('google/gemini-3.1-flash-image');
     expect(suggestedModelsFor(or, 'image').some((m) => m.includes('glm-5'))).toBe(false);
   });
 

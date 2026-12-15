@@ -63,11 +63,15 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
       'z-ai/glm-5.3-flash',
       'openai/gpt-6-luna'
     ],
+    // Pictures (2026-12): top of the text-to-image arenas, all taking reference photos so
+    // faces carry over. Then the cheapest that still renders well.
     suggestedImageModels: [
-      'google/gemini-2.5-flash-image',
-      'black-forest-labs/flux.2-pro',
-      'openai/gpt-5-image',
-      'google/gemini-3-pro-image-preview'
+      'openai/gpt-image-2.5-sunburst',
+      'google/gemini-nano-banana-3',
+      'bytedance-seed/seedream-5-5',
+      'google/gemini-3.1-flash-image',
+      'x-ai/grok-imagine-image-2.0',
+      'openai/gpt-image-2'
     ],
     note: 'One key, hundreds of models. Writing: moonshotai/kimi-k3.1-pro, or z-ai/glm-5.3 to save money. Helper: anthropic/claude-haiku-5.5, or deepseek/deepseek-v4.1-flash to save money. Image models are a separate OpenRouter catalog — fetch list on the image picker, not the writing one.'
   },
@@ -87,8 +91,9 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     kind: 'anthropic',
     baseUrl: 'https://api.anthropic.com/v1',
     keyUrl: 'https://console.anthropic.com/settings/keys',
-    suggestedModels: ['claude-sonnet-4-5', 'claude-opus-4-1', 'claude-haiku-4-5'],
-    note: 'Direct Claude access. API billing is separate from a Claude Pro subscription.'
+    suggestedModels: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2', 'claude-haiku-5-5'],
+    suggestedUtilityModels: ['claude-haiku-5-5'],
+    note: 'Direct Claude access. Fine prose, but no explicit sexual content: for adult worlds pick another writer. API billing is separate from a Claude Pro subscription.'
   },
   {
     id: 'openai',
@@ -96,7 +101,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     kind: 'openai',
     baseUrl: 'https://api.openai.com/v1',
     keyUrl: 'https://platform.openai.com/api-keys',
-    suggestedModels: ['gpt-5', 'gpt-5-mini', 'gpt-4.1'],
+    suggestedModels: ['gpt-6.2-sol', 'gpt-6.3-astra', 'gpt-6.1-terra', 'gpt-6-luna'],
+    suggestedUtilityModels: ['gpt-6-luna', 'gpt-6.1-terra'],
     note: 'Direct OpenAI access.'
   },
   {
@@ -105,7 +111,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     kind: 'gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     keyUrl: 'https://aistudio.google.com/apikey',
-    suggestedModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+    suggestedModels: ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash'],
+    suggestedUtilityModels: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
     note: 'Direct Gemini access with an AI Studio key.'
   },
   {
@@ -114,8 +121,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     kind: 'openai',
     baseUrl: 'https://api.moonshot.ai/v1',
     keyUrl: 'https://platform.moonshot.ai/console/api-keys',
-    suggestedModels: ['kimi-k2-0905-preview', 'kimi-latest'],
-    note: 'Kimi direct. Also available through OpenRouter.'
+    suggestedModels: ['kimi-k3.1-pro', 'kimi-k3.1-pro-highspeed', 'kimi-k3'],
+    note: 'Kimi direct: kimi-k3.1-pro is the top-rated roleplay writer. Also available through OpenRouter.'
   },
   {
     id: 'together',
@@ -123,7 +130,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     kind: 'openai',
     baseUrl: 'https://api.together.xyz/v1',
     keyUrl: 'https://api.together.xyz/settings/api-keys',
-    suggestedModels: ['moonshotai/Kimi-K2-Instruct', 'deepseek-ai/DeepSeek-V3.1'],
+    suggestedModels: ['moonshotai/Kimi-K3.1-Pro', 'zai-org/GLM-5.3', 'moonshotai/Kimi-K3', 'deepseek-ai/DeepSeek-V4.1-Flash'],
+    suggestedUtilityModels: ['deepseek-ai/DeepSeek-V4.1-Flash', 'zai-org/GLM-5.3-Flash'],
     note: 'Open-weight models at speed.'
   },
   {
@@ -132,7 +140,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     kind: 'openai',
     baseUrl: 'https://api.deepseek.com/v1',
     keyUrl: 'https://platform.deepseek.com/api_keys',
-    suggestedModels: ['deepseek-chat', 'deepseek-reasoner'],
+    suggestedModels: ['deepseek-v4-pro', 'deepseek-flash'],
+    suggestedUtilityModels: ['deepseek-flash'],
     note: 'DeepSeek direct.'
   },
   {
@@ -141,7 +150,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     kind: 'openai',
     baseUrl: 'https://api.x.ai/v1',
     keyUrl: 'https://console.x.ai',
-    suggestedModels: ['grok-4', 'grok-4-fast'],
+    suggestedModels: ['grok-4.7', 'grok-4.6', 'grok-4.3'],
+    suggestedUtilityModels: ['grok-4.3'],
     note: 'Grok direct.'
   },
   {
@@ -171,6 +181,22 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     suggestedModels: [],
     note: 'Any OpenAI-compatible server: LM Studio, vLLM, llama.cpp, a proxy — anything.'
   }
+];
+
+/** One-tap picture setups on OpenRouter. Adult pictures always go through Venice. */
+export interface ImagePreset {
+  id: 'quality' | 'adult' | 'budget';
+  label: string;
+  model: string;
+  note: string;
+  /** Also turn on Venice for adult pictures in adult worlds. */
+  adult?: boolean;
+}
+
+export const IMAGE_PRESETS: ImagePreset[] = [
+  { id: 'quality', label: 'Best quality', model: 'openai/gpt-image-2.5-sunburst', note: 'Top of the picture arenas; keeps faces from portraits.' },
+  { id: 'adult', label: 'Best adult', model: 'openai/gpt-image-2.5-sunburst', adult: true, note: 'Best quality, plus Venice for adult pictures of adults in adult worlds.' },
+  { id: 'budget', label: 'Budget', model: 'openai/gpt-image-2', note: 'About a cent a picture; still keeps faces.' }
 ];
 
 /** Presets a person adds with their own key. Hosted is enabled from Settings, not this list. */

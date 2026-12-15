@@ -358,7 +358,7 @@ export function imageGenerationsBodies(opts: {
 /** Chat + `modalities: image` — Gemini/GPT image models, not Flux-style generators. */
 export function imageModelUsesChatFallback(model: string): boolean {
   const m = model.toLowerCase();
-  if (m.includes('gemini') && m.includes('image')) return true;
+  if (m.includes('gemini') && (m.includes('image') || m.includes('nano-banana'))) return true;
   if (m.includes('gpt-image') || (m.includes('gpt') && m.includes('image'))) return true;
   return false;
 }

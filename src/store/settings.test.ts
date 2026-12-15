@@ -26,7 +26,7 @@ describe('addProvider', () => {
     useSettings.setState({ ...empty, vaultPersistError: '' });
   });
 
-  it('picks the first suggested model when prose and utility are unset', () => {
+  it('picks the first suggested writer and helper when prose and utility are unset', () => {
     useSettings.getState().addProvider({
       id: 'p1',
       kind: 'openai',
@@ -35,8 +35,8 @@ describe('addProvider', () => {
       apiKey: 'sk-test'
     });
     const s = useSettings.getState();
-    expect(s.proseModel).toEqual({ providerId: 'p1', model: 'gpt-5' });
-    expect(s.utilityModel).toEqual({ providerId: 'p1', model: 'gpt-5' });
+    expect(s.proseModel).toEqual({ providerId: 'p1', model: 'gpt-6.2-sol' });
+    expect(s.utilityModel).toEqual({ providerId: 'p1', model: 'gpt-6-luna' });
   });
 
   it('does not invent a model id when the preset has no suggestions', () => {
