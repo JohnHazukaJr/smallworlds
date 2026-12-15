@@ -18,15 +18,21 @@ import type { Character, ModelRef, ProviderConfig, World } from '../types';
 
 export type VideoRoute = 'openrouter' | 'venice';
 
-/** Suggested OpenRouter video models, best loop first. */
-export const OPENROUTER_VIDEO_MODELS = [
-  'google/veo-3.1-lite',
-  'bytedance/seedance-2.0',
-  'alibaba/wan-3.0',
-  'minimax/hailuo-3',
-  'x-ai/grok-imagine-video',
-  'google/veo-3.1'
+/**
+ * Suggested OpenRouter video models for living avatars (2026-12, from OpenRouter's
+ * /videos/models catalog and the image-to-video arenas). Every one takes the portrait
+ * as both first and last frame, so the clip ends where it began. Ranked for this job:
+ * keeping the face, an upright frame, then price for a ~4s clip at 480p.
+ */
+export const OPENROUTER_VIDEO_CHOICES: Array<{ id: string; note: string }> = [
+  { id: 'bytedance/seedance-2.5', note: 'best at keeping the face' },
+  { id: 'minimax/hailuo-3-max', note: 'near the top of the arena, about $0.25 a clip' },
+  { id: 'alibaba/wan-3.0', note: 'strong and cheap, about $0.20 a clip' },
+  { id: 'x-ai/grok-imagine-video-1.5', note: 'natural motion, about $0.32 a clip' },
+  { id: 'bytedance/seedance-2.0-mini', note: 'budget' },
+  { id: 'google/veo-3.1-lite', note: 'cheapest, about $0.12 a clip; 9:16 only' }
 ];
+export const OPENROUTER_VIDEO_MODELS = OPENROUTER_VIDEO_CHOICES.map((c) => c.id);
 export const VENICE_VIDEO_MODEL = 'wan-2.5-preview-image-to-video';
 /** Venice's adult-capable image-to-video model. Used only for adults in adult worlds. */
 export const VENICE_ADULT_VIDEO_MODEL = 'wan-2-7-enhanced-image-to-video';

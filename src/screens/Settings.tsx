@@ -2,7 +2,7 @@ import { ChoiceGroup, confirmDialog } from '../ui/kit';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useId, useRef, useState } from 'react';
 import { testConnection } from '../ai/client';
-import { OPENROUTER_VIDEO_MODELS, VENICE_VIDEO_MODEL, videoRouteFor } from '../ai/video';
+import { OPENROUTER_VIDEO_CHOICES, VENICE_VIDEO_MODEL, videoRouteFor } from '../ai/video';
 import {
   BYOK_PRESETS, hostedBaseUrl, isHostedProvider, listModels, type ModelRole, presetFor, suggestedModelsFor, VENICE_ADULT_EDIT_MODEL, VENICE_ADULT_GENERATE_MODEL,
   type ModelCatalogKind, type ProviderPreset
@@ -270,8 +270,8 @@ function LivingAvatars() {
   const s = useSettings();
   const choices = s.providers.flatMap((p) => {
     const route = videoRouteFor(p);
-    if (route === 'openrouter') return OPENROUTER_VIDEO_MODELS.map((model) => ({ p, model }));
-    if (route === 'venice') return [{ p, model: VENICE_VIDEO_MODEL }];
+    if (route === 'openrouter') return OPENROUTER_VIDEO_CHOICES.map((c) => ({ p, model: c.id, note: c.note }));
+    if (route === 'venice') return [{ p, model: VENICE_VIDEO_MODEL, note: 'Venice' }];
     return [];
   });
   const value = s.videoModel ? `${s.videoModel.providerId}::${s.videoModel.model}` : '';
@@ -297,9 +297,9 @@ function LivingAvatars() {
                 s.setVideoModel(providerId ? { providerId, model: rest.join('::') } : null);
               }}
             >
-              <option value="">Automatic</option>
-              {choices.map(({ p, model }) => (
-                <option key={`${p.id}::${model}`} value={`${p.id}::${model}`}>{p.label} · {model}</option>
+              <option value="">Automatic (Seedance 2.5 on OpenRouter, else Venice)</option>
+              {choices.map(({ p, model, note }) => (
+                <option key={`${p.id}::${model}`} value={`${p.id}::${model}`}>{p.label} · {model} ({note})</option>
               ))}
             </select>
           </Field>
