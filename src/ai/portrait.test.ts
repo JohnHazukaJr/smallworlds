@@ -2,7 +2,10 @@ import '../test/storagePolyfill';
 import { describe, expect, it } from 'vitest';
 import { characterAvatarStyle } from '../ui/avatar';
 import { portraitsPatch } from '../worldOps';
-import { buildCharacterPortraitPrompt } from './portrait';
+import { buildCharacterPortraitPrompt, characterLookLine } from './portrait';
+import { chapterPictureLooks } from './image';
+import { livingAvatarPrompt } from './video';
+import type { Character } from '../types';
 
 const base = {
   name: 'Marisol',
@@ -13,6 +16,46 @@ const base = {
   mature: true,
   style: 'realistic' as const
 };
+
+describe('pictures and clips read the whole card', () => {
+  const looks = {
+    face: 'Round face, green eyes', hair: 'Copper curls to the shoulder', body: 'Short and strong',
+    clothing: 'Oilskin coat over a wool dress', details: 'Anchor tattoo on her wrist', senses: 'Husky voice, smells of tar',
+    figure: 'Hourglass', bust: 'Full breasts', hips: 'Wide hips', skin: 'Freckled', intimate: 'A birthmark on her hip'
+  };
+  const card = { ...base, appearance: 'Weathered and quick to smile', looks };
+  const prompt = (over: Partial<typeof card>) => {
+    const built = buildCharacterPortraitPrompt({ ...card, ...over });
+    return built.ok ? built.prompt : built.error;
+  };
+
+  it('sends face, hair, body, clothing, and details, but never voice or scent', () => {
+    const p = prompt({ mature: false });
+    for (const bit of ['Round face', 'Copper curls', 'Short and strong', 'Oilskin coat', 'Anchor tattoo']) expect(p).toContain(bit);
+    expect(p).not.toMatch(/Husky|tar/);
+  });
+
+  it('adds the adult figure and intimate details only for a stated adult in an adult world', () => {
+    expect(prompt({})).toMatch(/Figure: Hourglass.*Bust: Full breasts.*Hips: Wide hips.*Skin: Freckled.*Intimate: A birthmark/);
+    expect(prompt({ mature: false })).not.toMatch(/Hourglass|Full breasts|birthmark/);
+    expect(prompt({ age: '' })).not.toMatch(/Hourglass|Full breasts|birthmark/);
+  });
+
+  it('does the same for chapter pictures', () => {
+    const c = { ...card, id: 'm' } as unknown as Character;
+    expect(chapterPictureLooks([c], true)[0].look).toMatch(/Copper curls.*Oilskin coat.*Figure: Hourglass/);
+    expect(chapterPictureLooks([{ ...c, age: '' }], true)[0].look).not.toMatch(/Hourglass/);
+    expect(characterLookLine(c)).not.toMatch(/Husky/);
+  });
+
+  it('gives a living avatar the card too, so the motion keeps their look', () => {
+    const c = { ...card, mannerisms: '' } as unknown as Character;
+    const p = livingAvatarPrompt(c, { adult: false });
+    expect(p).toMatch(/Copper curls.*Oilskin coat/);
+    expect(p).not.toMatch(/Hourglass/);
+    expect(livingAvatarPrompt(c, { adult: true })).toMatch(/Figure: Hourglass/);
+  });
+});
 
 describe('buildCharacterPortraitPrompt', () => {
   it('uses a photograph line for realistic and a comic line for comic', () => {

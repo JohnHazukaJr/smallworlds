@@ -55,6 +55,25 @@ export function wantsFullBody(text: string): boolean {
 }
 
 const LOOK_MAX = 480;
+/** Room for the adult figure parts when they are allowed in. */
+const ADULT_LOOK_MAX = 900;
+
+/**
+ * Everything the eye can see on a card, in card order: overall line, face, hair, body,
+ * clothing (and what they wear now), details, then the adult figure parts and intimate
+ * details when `adult` is set. Voice and scent are not visual and are left out.
+ */
+export function visualLooks(
+  c: { appearance: string; looks?: CharacterLooks; state?: Pick<CharacterState, 'wearing'> },
+  opts: { adult?: boolean; wearing?: boolean } = {}
+): string {
+  return looksText({ ...c, looks: c.looks ? { ...c.looks, senses: '' } : c.looks }, opts);
+}
+
+/** The one adult gate for pictures and clips: an adult world, an age of 18+ written down, nothing that reads as a minor. */
+export function adultLooksAllowed(mature: boolean, c: { age: string; appearance?: string; role?: string; looks?: CharacterLooks }): boolean {
+  return mature && readAge(c.age).adult && !subjectAgeReading(c).minor;
+}
 
 function clipLook(text: string, max: number): string {
   const flat = text.replace(/\s+/g, ' ').trim();
@@ -70,16 +89,17 @@ export function characterLookLine(
     name: string; age: string; appearance: string; role: string;
     looks?: CharacterLooks; state?: Pick<CharacterState, 'wearing'>;
   },
-  max = LOOK_MAX,
+  max?: number,
   opts: { adult?: boolean } = {}
 ): string {
+  const cap = max ?? (opts.adult ? ADULT_LOOK_MAX : LOOK_MAX);
   const parts = [
-    looksText(c, { adult: !!opts.adult, wearing: true }).replace(/\.$/, ''),
+    visualLooks(c, { adult: !!opts.adult, wearing: true }).replace(/\.$/, ''),
     c.role.trim() ? `dressed as befits: ${c.role.trim()}` : ''
   ].filter(Boolean);
   if (parts.length === 0) return '';
   const who = [c.name.trim() || 'They', c.age.trim()].filter(Boolean).join(', ');
-  return clipLook(`${who}: ${parts.join('; ')}`, max);
+  return clipLook(`${who}: ${parts.join('; ')}`, cap);
 }
 
 export function rememberedPortraitStyle(): PortraitStyle {
@@ -183,10 +203,10 @@ export function buildCharacterPortraitPrompt(input: PortraitPromptInput): Portra
   const reading = subjectAgeReading(input);
   const minor = reading.minor;
   // The intimate section is sent only for an adult in an adult world. Voice and scent are not visual.
+  const adult = adultLooksAllowed(input.mature, input);
   const appearance = clipLook(
-    looksText({ ...input, looks: input.looks ? { ...input.looks, senses: '' } : input.looks }, { adult: input.mature && !minor })
-      .replace(/\.$/, ''),
-    PORTRAIT_LOOK_CHARS
+    visualLooks(input, { adult }).replace(/\.$/, ''),
+    adult ? ADULT_LOOK_MAX : PORTRAIT_LOOK_CHARS
   );
   const look = [appearance, input.role].map((s) => s.trim()).filter(Boolean);
   if (look.length === 0) {

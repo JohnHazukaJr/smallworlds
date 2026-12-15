@@ -10,7 +10,7 @@
  * The player fades back to the portrait still at the end of every pass, so a clip loops
  * without a seam on either route.
  */
-import { intimateAllowed } from './portrait';
+import { characterLookLine, intimateAllowed } from './portrait';
 import { AIError } from './client';
 import { isHostedProvider, isOpenRouterHost } from './providers';
 import { useSettings } from '../store/settings';
@@ -87,10 +87,15 @@ export function livingAvatarModel(
 }
 
 /** The idle motion asked for. Nothing in it changes the picture's content. */
-export function livingAvatarPrompt(c: Pick<Character, 'name' | 'mannerisms'>, opts: { adult: boolean }): string {
+export function livingAvatarPrompt(
+  c: Pick<Character, 'name' | 'age' | 'appearance' | 'role' | 'looks' | 'mannerisms'> & { state?: Character['state'] },
+  opts: { adult: boolean }
+): string {
   const habit = (c.mannerisms ?? '').split(/[.;\n]/)[0]?.trim();
+  const look = characterLookLine({ ...c, role: c.role ?? '' }, undefined, { adult: opts.adult });
   return [
     'A living portrait: the same person, framing, clothing, lighting, and background as the picture, held still as if on a camera.',
+    look ? `Keep them exactly as their card describes. ${look}` : '',
     'Only small idle motion: slow breathing, a natural blink or two, a slight shift of the head and eyes, hair and fabric stirring a little.',
     habit ? `If it fits, a hint of their habit: ${habit.slice(0, 120)}.` : '',
     'No talking, no camera movement, no cuts, no new people or objects. End in the same pose it starts in so it loops.',

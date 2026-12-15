@@ -7,6 +7,7 @@ import { readAge } from './ageRead';
 import { configuredImageModel, configuredMatureImageModel } from './models';
 import {
   buildCharacterPortraitPrompt,
+  adultLooksAllowed,
   characterLookLine,
   minorRefusalMessage,
   portraitStyleLine,
@@ -234,7 +235,7 @@ export function chapterPictureLooks(subjects: Character[], mature = false): Pict
     .slice(0, FACE_REF_CAP)
     .map((c) => ({
       name: c.name.trim() || 'someone',
-      look: characterLookLine(c, undefined, { adult: mature && !subjectAgeReading(c).minor })
+      look: characterLookLine(c, undefined, { adult: adultLooksAllowed(mature, c) })
     }))
     .filter((l) => l.look);
 }
