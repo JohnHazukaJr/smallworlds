@@ -385,8 +385,6 @@ export const PAGE_LENGTH_LABELS: Record<TurnLength, string> = {
   episode: 'A longer page'
 };
 
-export type ActionWeight = 'moment' | 'matters';
-
 export interface Turn {
   id: string;
   episodeId: string;
@@ -394,8 +392,6 @@ export interface Turn {
   role: TurnRole;
   /** for user turns: which mode produced it */
   mode: ComposeMode | null;
-  /** Whether this action may move people, places, and threads. Omitted on older turns. */
-  weight?: ActionWeight;
   /** When set, the player took this action with that person's hands. Omitted means the player. */
   asCharacterId?: string;
   /** Who this line was said to. A cast id, including the player when an NPC speaks to them. */

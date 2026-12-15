@@ -10,7 +10,7 @@
 
 import { parseDeliveryTone } from './deliveryTone';
 import { asksIn } from './echo';
-import type { ActionWeight, StoryStance } from '../types';
+import type { StoryStance } from '../types';
 
 export type Momentum = 'hold' | 'follow' | 'push';
 
@@ -109,10 +109,8 @@ export function readMomentum(input: {
   quietExchanges?: number;
   pacing: number;
   stance: StoryStance;
-  weight?: ActionWeight;
 }): MomentumRead {
   const now = input.playerLines.at(-1) ?? '';
-  if (input.weight === 'moment') return { level: 'hold', why: 'the player marked this as just a moment' };
   if (asksForDirection(now)) return { level: 'push', why: 'the player is asking what happens next' };
   const limit = quietLimit(input.pacing, input.stance);
   if (leads(now)) {
@@ -253,8 +251,7 @@ function idleReason(input: IdleInput): string | null {
  * a second in a row moves the story, the next lets that land, and so on, so pressing
  * Continue never stalls and never stacks twist on twist. An idle scene moves on the first press.
  */
-export function readContinue(input: IdleInput & { pressedInRow: number; weight?: ActionWeight }): MomentumRead {
-  if (input.weight === 'moment') return { level: 'hold', why: 'the player marked this as just a moment' };
+export function readContinue(input: IdleInput & { pressedInRow: number }): MomentumRead {
   const n = Math.max(1, input.pressedInRow);
   if (n >= 2) {
     return n % 2 === 0

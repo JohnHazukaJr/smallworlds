@@ -198,8 +198,6 @@ export interface WriteOptions {
   input: string;
   length: TurnLength;
   signal?: AbortSignal;
-  /** This changes things, or only this moment. A moment is not filed as canon. */
-  weight?: 'moment' | 'matters';
   /** The action is taken as this cast member. Omitted means the player. */
   asCharacterId?: string;
   /** This line is said to this cast member. The player id means an NPC is speaking to them. */
@@ -399,6 +397,22 @@ export function enqueuePostTurn(task: () => Promise<void>): void {
 
 export function waitForPostTurn(): Promise<void> {
   return postTurnTail;
+}
+
+/** Longest a reply waits for the last reply's memory passes before it reads the chapter. */
+export const POST_TURN_WAIT_MS = 10_000;
+
+/**
+ * The last reply's passes, given at most `ms` to finish. A reply written before they land reads
+ * last turn's moods, room, and place. A pass that hangs must not hold the story up for long.
+ */
+export async function settlePostTurn(ms = POST_TURN_WAIT_MS): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    postTurnTail,
+    new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); })
+  ]);
+  if (timer) clearTimeout(timer);
 }
 
 /** One reply or rewrite at a time. Taken synchronously, before any await. */
@@ -672,18 +686,22 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   const writeStartedAt = Date.now();
   throwIfAborted(opts.signal, 0);
   const { provider, model } = proseModelFor(opts.world);
-  const ctx = await loadContext(opts.world, opts.season, opts.episode);
-  let inScene = ctx.characters.filter((c) => opts.episode.castIds.includes(c.id) && !c.isPlayer);
+  await settlePostTurn();
+  throwIfAborted(opts.signal, 0);
+  // The last reply's passes may have moved people or the place: read the chapter as it stands.
+  const episodeNow = (await db.episodes.get(opts.episode.id)) ?? opts.episode;
+  const ctx = await loadContext(opts.world, opts.season, episodeNow);
+  let inScene = ctx.characters.filter((c) => ctx.episode.castIds.includes(c.id) && !c.isPlayer);
   let beatsCompleted = 0;
   let userTurnId: string | null = null;
   const filedText = new Map<string, string>();
   // Pre-delta scene — restored if we abort/fail with zero beats after director mutated cast.
   const sceneSnapshot = {
-    castIds: [...opts.episode.castIds],
-    guests: [...(opts.episode.guests ?? [])] as EpisodeGuest[],
+    castIds: [...ctx.episode.castIds],
+    guests: [...(ctx.episode.guests ?? [])] as EpisodeGuest[],
     /** undefined means field was omitted (all guests active) */
-    activeGuestIds: opts.episode.activeGuestIds
-      ? [...opts.episode.activeGuestIds]
+    activeGuestIds: ctx.episode.activeGuestIds
+      ? [...ctx.episode.activeGuestIds]
       : undefined as string[] | undefined
   };
   let sceneMutated = false;
@@ -730,7 +748,6 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     const userTurn: Turn = {
       id: uid(), episodeId: opts.episode.id, worldId: opts.world.id,
       role: 'user', mode: opts.mode, text: userText, createdAt: Date.now(),
-      weight: opts.weight ?? 'matters',
       ...(opts.asCharacterId ? { asCharacterId: opts.asCharacterId } : {}),
       ...(aimed.toCharacterId && (opts.toCharacterId === aimed.toCharacterId || opts.toPlayer)
         ? { toCharacterId: aimed.toCharacterId }
@@ -822,7 +839,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       ...ctx.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])]),
       ...(ctx.episode.guests ?? []).map((g) => g.name)
     ];
-    const newbie = opts.weight === 'moment' ? null : namedNewcomer(plainMove, known);
+    const newbie = namedNewcomer(plainMove, known);
     if (newbie) {
       const guest: EpisodeGuest = { id: uid(), name: newbie, brief: 'Named on this line.' };
       const guests = [...(ctx.episode.guests ?? []), guest];
@@ -865,7 +882,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       stance: storyStanceOf(opts.world)
     };
     if (!isContinue) {
-      paceRead = readMomentum({ ...scene, replies, weight: opts.weight });
+      paceRead = readMomentum({ ...scene, replies });
       if (paceRead.level === 'follow' && initiativeDue(playerLines, scene.pacing, scene.stance)) paceRead = { ...paceRead, initiative: true };
     } else {
       const everyReply = chapterTurns.filter((t) => t.role === 'narrator' || t.role === 'character').map((t) => t.text);
@@ -879,7 +896,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
           dueSoon: !!dueEventsLine(ctx.calendarEvents ?? [], day)
         });
       } else {
-        paceRead = readContinue({ ...scene, replies: everyReply, pressedInRow, weight: opts.weight });
+        paceRead = readContinue({ ...scene, replies: everyReply, pressedInRow });
       }
     }
   }
@@ -888,7 +905,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   // (it failed, or a world turn) the older reads below decide.
   const plan = injectionReply || opts.worldMove ? null : await planThisTurn(opts, ctx, plainMove, placeName, progress, paceRead);
   if (plan) opts.onPlan?.(plan);
-  if (plan && opts.weight !== 'moment' && plan.arriving.length > 0) {
+  if (plan && plan.arriving.length > 0) {
     const elsewhere = ctx.characters.filter((c) => !c.isPlayer && !isDeparted(c) && !ctx.episode.castIds.includes(c.id));
     const coming = plan.arriving.map((n) => findPerson(elsewhere, n)).filter((c): c is Character => !!c);
     if (coming.length > 0) {
@@ -1238,7 +1255,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     ctx.episode = { ...ctx.episode, castIds };
     opts.onNotice?.(`${arrived.map((c) => c.name).join(' and ')} ${arrived.length > 1 ? 'are' : 'is'} here now.`);
   }
-  if (plan && opts.weight !== 'moment') await applyPlannedMoves(opts.world, ctx, plan, plainMove, opts.onNotice);
+  if (plan) await applyPlannedMoves(opts.world, ctx, plan, plainMove, opts.onNotice);
 
   if (!opts.signal?.aborted) {
     const saved = beatsCompleted;
@@ -1264,7 +1281,6 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
           }),
           maybeRefreshLiveMemory(
             opts.world, fresh, saved, opts.signal, quiet, opts.onNotice,
-            opts.weight !== 'moment',
             textStillFiled
           )
         ]);
@@ -1596,7 +1612,7 @@ function matchByExactContainsOrTokens<T extends { id: string }>(
 }
 
 /**
- * A "just this moment" beat still updates the room. It does not file durable canon.
+ * A pass that is not due to file canon still updates the room. It does not file durable canon.
  * Atmosphere can stay; facts, threads, knowledge, and a lasting place change do not.
  */
 export function rememberedExtract(extract: LiveCanonExtract, fileCanon: boolean): LiveCanonExtract {
@@ -1624,7 +1640,6 @@ async function maybeRefreshLiveMemory(
   signal: AbortSignal | undefined,
   progress: (label: string) => void,
   onNotice?: (message: string) => void,
-  fileCanon = true,
   textStillFiled?: () => Promise<boolean>
 ): Promise<void> {
   if (turnsSaved <= 0) return;
@@ -1644,8 +1659,7 @@ async function maybeRefreshLiveMemory(
   // "few": the older cadence, one pass per few turns' worth of new story.
   if (world.ai.liveUpdates === 'few' && lastState > 0 && chars < lastState + growthNeeded) return;
   const canonDue = lastCanon === 0 || chars >= lastCanon + growthNeeded;
-  // fileCanon is false on a "just this moment" turn: nothing durable is filed then.
-  const fileCanonNow = fileCanon && canonDue;
+  const fileCanonNow = canonDue;
 
   const since = turnsSinceCharMark(ctx.turns, fileCanonNow ? lastCanon : lastState);
   // A per-turn pass still reads a little of what came before, for who and where.
@@ -1693,8 +1707,7 @@ async function maybeRefreshLiveMemory(
     )).filter((row) => row.name).slice(0, 4)
     : [];
   const trackedGoals = (playerHere?.goals ?? []).filter((g) => g.text.trim()).slice(0, 4);
-  // fileCanon is false on a "just this moment" turn, which must not move a score.
-  const askShifts = fileCanon && (trackedBonds.length > 0 || trackedGoals.length > 0);
+  const askShifts = (trackedBonds.length > 0 || trackedGoals.length > 0);
   const bondList = trackedBonds.map((row, index) => {
     const words = meaningWords(bondScore(row.rel), row.rel.marks, FALLBACK_BOND_MARKS);
     return `${index + 1}. ${row.name}. Now: ${words.current}.${words.next ? ` Next: ${words.next}.` : ''}`;
@@ -1710,7 +1723,7 @@ async function maybeRefreshLiveMemory(
       'Do not put a tracked bond in ties.\n' +
       `${BOND_RUBRIC}\n`
     : '';
-  const memoryRules = fileCanon && inScene.length > 0
+  const memoryRules = inScene.length > 0
     ? `memories: for in-scene cast only (exact names), 0–${NPC_MEMORY_PER_PASS} per person, ` +
       'only for something they would still think about later: what happened, from their side, third person, under 160 characters. ' +
       'feeling: a word or two for how it left them. A dodge or a lie the player told may leave a feeling once; it is never filed as something still to find out. ' +
@@ -1719,7 +1732,7 @@ async function maybeRefreshLiveMemory(
     : '';
   const rulesOn = !!activeMechanics(world);
   const carried = inventoryLine(playerHere?.inventory);
-  const inventoryRules = rulesOn && fileCanon && playerHere
+  const inventoryRules = rulesOn && playerHere
     ? 'inventory: only things the player clearly gained, lost, used up, or gave away in these beats. ' +
       'action is add or remove; name is short (a noun phrase); qty defaults to 1. ' +
       'When removing, use the exact name from Player carries. Omit if nothing changed hands.\n'
@@ -1730,8 +1743,7 @@ async function maybeRefreshLiveMemory(
       'each under 14 words, in their voice. A spoken line goes in "double quotes"; an action is a bare phrase starting with a verb. ' +
       'Mix one bold, one careful, one curious. Never decide for them.\n'
     : '';
-  // A "just this moment" turn moves nothing durable, currents included.
-  const liveCurrentList = fileCanon && currentsOn(world) ? liveCurrents(ctx.episode.plotTargets) : [];
+  const liveCurrentList = currentsOn(world) ? liveCurrents(ctx.episode.plotTargets) : [];
   const currentRules = currentsLiveRules(liveCurrentList);
   const canonRules = fileCanonNow
     ? `facts: 0–${LIVE_CANON_FACT_CAP} durable facts (debts, promises, objects, injuries, who saw what). ` +
@@ -1815,11 +1827,8 @@ async function maybeRefreshLiveMemory(
     const applied = scenePeople.length > 0
       ? await applyLiveCharacterStateUpdates(scenePeople, result.updates ?? [])
       : 0;
-    // A "just this moment" turn (fileCanon false) moves no ties and no places.
-    const tiesApplied = fileCanon
-      ? await applyLiveRelationshipUpdates(scenePeople, result.ties ?? [], ctx.characters.map((c) => c.id))
-      : 0;
-    const moving = fileCanon && !!planSceneMove(result.movedTo, resolveScenePlace(ctx.episode, ctx.locations), ctx.locations);
+    const tiesApplied = await applyLiveRelationshipUpdates(scenePeople, result.ties ?? [], ctx.characters.map((c) => c.id));
+    const moving = !!planSceneMove(result.movedTo, resolveScenePlace(ctx.episode, ctx.locations), ctx.locations);
     let shiftsApplied = 0;
     if (askShifts) {
       const changes = applyTrackedShifts({

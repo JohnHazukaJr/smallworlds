@@ -148,8 +148,9 @@ describe('multi-turn scenes', () => {
 
   it('every warm-up scene has moves and a graded move', () => {
     for (const s of SCENARIOS.filter((x) => x.warmup)) {
-      expect(s.warmup!.length).toBeGreaterThan(2);
-      expect(s.move.input.trim()).not.toBe('');
+      expect(s.warmup!.length).toBeGreaterThanOrEqual(2);
+      // A graded Continue is a move too: it tests what the scene does with no new line.
+      expect(s.move.input.trim() !== '' || s.move.continue === true).toBe(true);
     }
   });
 

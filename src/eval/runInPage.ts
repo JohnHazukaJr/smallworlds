@@ -242,7 +242,7 @@ async function seedScene(scenario: EvalScenario): Promise<Seeded> {
     const createdAt = now + 100 + i;
     if (line.who === 'player') {
       const { mode } = composeOutgoingLine({ direct: false, asCharacterId: null, tone: null, text: line.text });
-      return { ...base, id: uid(), role: 'user', mode, weight: 'matters', text: line.text, createdAt };
+      return { ...base, id: uid(), role: 'user', mode, text: line.text, createdAt };
     }
     if (line.who === 'narrator') {
       return { ...base, id: uid(), role: 'narrator', mode: null, text: line.text, createdAt };
@@ -373,7 +373,6 @@ export async function runScenario(id: string, cfg: EvalConfig): Promise<EvalRunR
       await writeTurn({
         world, season, episode,
         length: move.length ?? 'beat',
-        weight: 'matters',
         ...moveFor(move, scenario, seeded),
         onDelta: () => {},
         onNotice: (m) => notices.push(m),

@@ -55,10 +55,6 @@ describe('readMomentum', () => {
     expect(initiativeDue(lines(6, '"Peach?"'), 50, 'longform')).toBe(false);
   });
 
-  it('holds on a turn marked as just a moment', () => {
-    expect(read({ playerLines: ['ok'], weight: 'moment', quietExchanges: 9 }).level).toBe('hold');
-  });
-
   it('carries on after a single nod', () => {
     const r = read({ playerLines: ['I tell her about the letter and the seal on it, every word.', '*nods*'] });
     expect(r.level).toBe('follow');
@@ -110,10 +106,6 @@ describe('Continue', () => {
   it('moves on the first press when the scene is already idle', () => {
     expect(readContinue({ ...scene, playerLines: ['ok', 'sure'], pressedInRow: 1 }).level).toBe('push');
     expect(readContinue({ ...scene, quietExchanges: 5, pressedInRow: 1 }).level).toBe('push');
-  });
-
-  it('stays small on a turn marked as just a moment', () => {
-    expect(readContinue({ ...scene, pressedInRow: 2, weight: 'moment' }).level).toBe('hold');
   });
 
   it('counts presses since the player last moved', () => {

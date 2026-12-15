@@ -51,7 +51,7 @@ import { hasWritingModel } from '../ai/models';
 import { useSettings } from '../store/settings';
 import type {
   ChapterIllustration, Character, CheckResult, ComposeMode, Episode, EpisodeGuest,
-  Location, Turn, TurnLength, ActionWeight,
+  Location, Turn, TurnLength,
   WorldLook, WorldOrnament
 } from '../types';
 import { AppError, classifyError } from '../errors';
@@ -1023,7 +1023,6 @@ export function Story() {
     } catch { /* ignore */ }
     return 'scene';
   });
-  const [weight, setWeight] = useState<ActionWeight>('matters');
   const [asCharacterId, setAsCharacterId] = useState<string | null>(null);
   const [speakTo, setSpeakTo] = useState<SpeakTarget | null>(null);
   const [direct, setDirect] = useState(false);
@@ -1311,7 +1310,6 @@ export function Story() {
     mode: ComposeMode,
     text: string,
     lengthOverride?: TurnLength,
-    actionWeight?: ActionWeight,
     handsId?: string | null,
     writeToken?: symbol,
     keepExistingUserTurn?: boolean,
@@ -1333,7 +1331,6 @@ export function Story() {
     try {
       await writeTurn({
         world, season, episode, mode, input: text, length: lengthOverride ?? length,
-        weight: actionWeight ?? weight,
         asCharacterId: handsId === undefined ? (asCharacterId ?? undefined) : (handsId ?? undefined),
         ...(address?.toCharacterId ? { toCharacterId: address.toCharacterId } : {}),
         ...(address?.toGuestId ? { toGuestId: address.toGuestId } : {}),
@@ -1410,7 +1407,6 @@ export function Story() {
         outgoing.mode,
         outgoing.text,
         undefined,
-        weight,
         outgoing.asCharacterId,
         token,
         undefined,
@@ -1438,7 +1434,7 @@ export function Story() {
     const token = tryBeginStoryWrite();
     if (!token) { setNotice(WRITE_BUSY_NOTE); return; }
     try {
-      await runNarration('continue', '', undefined, weight, null, token);
+      await runNarration('continue', '', undefined, null, token);
     } finally {
       endStoryWrite(token);
     }
@@ -1462,7 +1458,7 @@ export function Story() {
     const token = tryBeginStoryWrite();
     if (!token) { setNotice(WRITE_BUSY_NOTE); return; }
     try {
-      await runNarration('continue', '', undefined, weight, null, token, undefined, undefined, true);
+      await runNarration('continue', '', undefined, null, token, undefined, undefined, true);
     } finally {
       endStoryWrite(token);
     }
@@ -1699,7 +1695,6 @@ export function Story() {
         turn.mode && turn.mode !== 'continue' ? turn.mode : 'play',
         turn.text,
         undefined,
-        turn.weight ?? 'matters',
         turn.asCharacterId ?? null,
         token,
         true,
@@ -1926,7 +1921,7 @@ export function Story() {
     : asCharacterId
       ? 'What do they do?'
       : 'What do you do, or what do you say?';
-  const composeStatus = `${speakingLabel} · ${weight === 'moment' ? 'Just this moment' : 'Changes things'} · ${
+  const composeStatus = `${speakingLabel} · ${
     length === 'beat' ? 'Short' : length === 'episode' ? 'Long' : 'Normal'
   }`;
   const sendTitle = `Send (${/Mac|iPhone|iPad|iPod/.test(navigator.platform) ? 'Cmd' : 'Ctrl'}+Enter)`;
@@ -2868,13 +2863,6 @@ export function Story() {
             )}
           </div>
           )}
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-            <span className="label" style={{ fontSize: 'var(--text-xs)' }}>
-              This turn
-            </span>
-            <Chip active={weight === 'matters'} onClick={() => setWeight('matters')}>Changes things</Chip>
-            <Chip active={weight === 'moment'} onClick={() => setWeight('moment')}>Just this moment</Chip>
-          </div>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
             <span className="label" style={{ fontSize: 'var(--text-xs)' }}>
               Reply length
