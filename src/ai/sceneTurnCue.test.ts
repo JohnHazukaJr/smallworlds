@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { HUMAN_DIALOGUE, sceneTurnCue, summaryFoldPlan, whenSection } from './prompts';
+import { sceneTurnCue, summaryFoldPlan, voiceBrief, whenSection } from './prompts';
+import { DEFAULT_AI } from '../worldOps';
+
+const BRIEF = voiceBrief({ title: 'Harbour', ai: { ...DEFAULT_AI } } as World);
 import type { CalendarEvent, Episode, World } from '../types';
 
 const base = {
@@ -13,7 +16,7 @@ describe('sceneTurnCue by kind of turn', () => {
     const cue = sceneTurnCue({ ...base, mode: 'speak', playerText: 'Where is the ledger?' });
     expect(cue).toContain('This is most for Ada, who answers in their own voice.');
     expect(cue).toContain('Anyone else here speaks or acts when they would.');
-    expect(HUMAN_DIALOGUE).toContain('it is answered, not said back');
+    expect(BRIEF).toContain('never say their line back to them');
   });
 
   it('asks the author to plan first, but not for a rewrite or a Write-as line', () => {
@@ -41,7 +44,7 @@ describe('sceneTurnCue by kind of turn', () => {
     expect(cue).toContain('go there and write the scene from there');
     expect(cue).toContain('Do not turn it into a conversation');
     expect(cue).not.toContain('Spoken lines lead');
-    expect(HUMAN_DIALOGUE).toContain('After an author\'s direction, it happens');
+    expect(BRIEF).toContain('An author\'s direction happens fully, on the page, this turn');
   });
 
   it('Continue carries the scene on toward the next beat', () => {
@@ -51,15 +54,22 @@ describe('sceneTurnCue by kind of turn', () => {
   });
 
   it('the standing rules do not claim the player just spoke on every turn', () => {
-    expect(HUMAN_DIALOGUE).toContain('When the player speaks or acts');
-    expect(HUMAN_DIALOGUE).toContain('On Continue or Let time pass there is no new line');
+    expect(BRIEF).toContain('Each turn the player speaks or acts, presses Continue, lets time pass');
+    expect(BRIEF).toContain('When they go along, idle, or press Continue, the story moves');
   });
 });
 
 describe('the people here are ordinary', () => {
   it('the player is taken at their word; nobody is guarded or curt by default', () => {
-    expect(HUMAN_DIALOGUE).toContain('taken at face value unless the story has shown otherwise');
-    expect(HUMAN_DIALOGUE).not.toMatch(/Strangers are guarded|pushes back, or dodges|validate everything/);
+    expect(BRIEF).toContain('They take the player at their word');
+    expect(BRIEF).not.toMatch(/Strangers are guarded|pushes back, or dodges|validate everything/);
+  });
+
+  it('is short, and leaves turn-by-turn matters to the story sheet', () => {
+    expect(BRIEF.length).toBeLessThan(2600);
+    expect(BRIEF).toContain('Format: start every block with a tag');
+    const quiet = voiceBrief({ title: 'Harbour', ai: { ...DEFAULT_AI } } as World, { narrationOnly: true });
+    expect(quiet).not.toContain('They talk like themselves');
   });
 });
 

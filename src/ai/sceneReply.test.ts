@@ -305,7 +305,7 @@ describe('buildSceneReply', () => {
         { name: 'Sam', role: 'the player' }
       ]
     });
-    expect(promptText(built)).toContain('Story stance: wander.');
+    expect(promptText(built)).toContain('This story wanders');
     expect(promptText(built)).toContain('Rain is already on the window.');
     expect(promptText(built)).toContain('They argued about the missing page.');
     expect(promptText(built)).toContain('Ada hid the real ledger under the desk.');

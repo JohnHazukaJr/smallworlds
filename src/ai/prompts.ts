@@ -13,28 +13,52 @@ import { selectCalendarEventsForPrompt } from '../calendarEvents';
 import type { ChatMessage } from './client';
 import { inferContextWindowTokens } from './contextBudget';
 import { deliveryPhrase, parseDeliveryTone } from './deliveryTone';
-import { stancePlaybook } from './storyStance';
 import { offscreenLines } from './offscreenLife';
 import { isCurrent, outlineSection } from './currents';
 import { placesAround, placeWhereLine, resolveScenePlace } from '../places';
 import { bibleFor, rankedBibleSections } from './worldBible';
 
 
-/** Shared anti-generic-prose rules for narrator and speak agents. */
-export const ANTI_SLOP_PROSE =
-  `## Prose\n` +
-  `- Concrete and specific. Show what happens instead of naming feelings, and skip stock phrases ("a shiver ran down", "let out a breath they didn't know they were holding").\n` +
-  `- Narration is mostly what people do and what changes. Describe the setting when a scene opens or something in it changes; do not reuse a gesture, a sound, or a bit of weather from earlier replies.`;
+/** How the world's stance shapes the story, in one line. */
+function stanceLine(stance: ReturnType<typeof storyStanceOf>): string {
+  switch (stance) {
+    case 'wander':
+      return 'This story wanders: it lives in place and people, with no ticking clock. When things go quiet, people here bring up their own errands, news, and small troubles.';
+    case 'intimate':
+      return 'This story is intimate: it is about who the player is with, not an outside crisis. When a moment runs dry, the other person moves it along.';
+    case 'sandbox':
+      return 'This story is a sandbox: found in play, with nothing that must happen, but people pursue what they want and choices come back around.';
+    default:
+      return 'This story has a through-line: it builds, and when a scene idles, a thread or a consequence comes due.';
+  }
+}
 
-/** What makes people in the scene sound like people instead of a helpful assistant. */
-export const HUMAN_DIALOGUE =
-  `## The people here\n` +
-  `- Each person is who their card says (their traits, voice, wants, history, how they feel about the player) and behaves as that person would on an ordinary day: polite, chatty, busy, helpful, distracted, or short with people, as fits them. Friends are easy with each other. What the player says and does is true and taken at face value unless the story has shown otherwise. A secret is something they steer around, not a reason to treat everyone as a suspect.\n` +
-  `- When the player speaks or acts, the person it was aimed at answers it, the way they would. The player knows what they said, so it is answered, not said back. A question gets asked once: an answer, a dodge, a refusal, a change of subject, or a lie settles it, and then it is let go, not hinted at or circled back to.\n` +
-  `- They talk like themselves: their age, work, and mood, contractions, mostly short lines. No speeches, maxims, or quotable one-liners.\n` +
-  `- They have their own lives. They bring up their news, make plans, suggest things, get up and do things, and come and go.\n` +
-  `- On Continue or Let time pass there is no new line, so the scene carries on from the last beat. After an author's direction, it happens, and people react to what happened.\n` +
-  `- What they leave unsaid, and what their hands do meanwhile, carries the feeling.`;
+/**
+ * The author's brief: one short set of standing instructions for the one writer of every turn.
+ * Everything that changes turn to turn is in the story sheet and the cue, not here.
+ */
+export function voiceBrief(world: World, opts: { narrationOnly?: boolean } = {}): string {
+  const ai = world.ai;
+  const rules = ai.narratorRules.filter((r) => r.trim());
+  const opening = [
+    `You are the author of "${world.title}", an interactive story told in ${ai.pov} person, ${ai.tense} tense. ${proseDensityLine(ai)} ${pacingLine(ai)}`,
+    stanceLine(storyStanceOf(world)),
+    'Each turn the player speaks or acts, presses Continue, lets time pass, or gives an author\'s direction; the instruction at the end says which.'
+  ].join('\n');
+  const how = [
+    '## How you write',
+    '- The people here are real people, each from their card: their history, wants, mood, and how they feel about the player and each other. They remember what has happened in this story, and it shows in what they do. They take the player at their word; a question is asked once, and a settled thing is let go.',
+    opts.narrationOnly
+      ? ''
+      : '- They talk like themselves: their age, work, and mood; short lines, contractions, interruptions, things left unsaid. No speeches, maxims, or assistant manners. Each has a life of their own (news, plans, errands) and they come and go.',
+    '- Narration is what people do and what changes, concrete and specific. No stock phrases, and no gesture, sound, or weather reused from earlier replies.',
+    '- Never write the player\'s words, choices, or thoughts, and never say their line back to them.',
+    '- When the player steers, follow them all the way. When they go along, idle, or press Continue, the story moves: play the ★ beat of the outline, grown from what is here. Not every reply needs an event, but no scene sits still for long. Scenes end: when the player goes somewhere, cut to them arriving.',
+    '- An author\'s direction happens fully, on the page, this turn, and people react to what happened. Directions in force keep holding.'
+  ].filter(Boolean).join('\n');
+  const standing = rules.length > 0 ? `## The author's standing rules\n${rules.map((r) => `- ${r}`).join('\n')}` : '';
+  return [opening, how, BEAT_FORMAT_RULES, standing].filter(Boolean).join('\n\n');
+}
 
 
 export type PromptPack = 'normal' | 'tight';
@@ -1476,27 +1500,7 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
     ctx.episode.location
   ]);
   const sections: string[] = [];
-  const rules = ai.narratorRules.filter((r) => r.trim());
-  sections.push(
-    [
-      `You run the scene in "${ctx.world.title}", in ${ai.pov} person, ${ai.tense} tense. Each turn the player speaks or acts, presses Continue, lets time pass, or gives an author's direction; the turn instruction at the end says which.`,
-      'Narration tells what happens and what the player notices, as much as the moment needs. People speak when they would.',
-      BEAT_FORMAT_RULES,
-      'Never write the player\'s dialogue, decisions, or inner thoughts. Do not repeat their line.',
-      'Do not recap the transcript. People come and go as they naturally would.',
-      'Pace the story with judgment. When the player steers, follow them all the way and do not hijack the moment. ' +
-        'When they go along, idle, or press Continue, the story moves: play the next beat of the chapter\'s outline (★ in the story sheet), grown from what is already here. ' +
-        'Not every reply needs an event, and no scene should sit still for long. ' +
-        'Scenes end. When the player goes somewhere, they arrive: skip the journey unless it matters and write them there. ' +
-        'When a scene has played out, close it and cut to where things pick up next.',
-      proseDensityLine(ai),
-      pacingLine(ai),
-      rules.length > 0 ? rules.map((r) => `- ${r}`).join('\n') : ''
-    ].filter(Boolean).join('\n')
-  );
-  sections.push(stancePlaybook(storyStanceOf(ctx.world)));
-  sections.push(ANTI_SLOP_PROSE);
-  if (!opts.narrationOnly) sections.push(HUMAN_DIALOGUE);
+  sections.push(voiceBrief(ctx.world, { narrationOnly: opts.narrationOnly }));
   sections.push(contentSection(ai));
   if (ai.customInstructions.trim() && !isGeneratedShapeTag(ai.customInstructions.trim())) {
     sections.push(`## Author's instructions (follow verbatim)\n${ai.customInstructions.trim()}`);
