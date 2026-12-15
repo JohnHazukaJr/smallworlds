@@ -510,6 +510,13 @@ export interface CharacterLooks {
   details?: string;
   /** Voice and scent: how they sound and smell. */
   senses?: string;
+  /** The adult figure, in parts. Adult worlds and characters with a stated age of 18 or over only. */
+  figure?: string;
+  bust?: string;
+  waist?: string;
+  hips?: string;
+  legs?: string;
+  skin?: string;
   /** Adult worlds and adult characters only. */
   intimate?: string;
 }

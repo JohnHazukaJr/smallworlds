@@ -91,7 +91,7 @@ import {
   activeMechanics, applyInventoryChanges, checkDirective, inventoryLine, needsReferee
 } from '../mechanics';
 import { checkFromRuling, ruleMove } from './checks';
-import { hasLooks, mergeLooks } from '../looks';
+import { adultLooksShape, hasLooks, mergeLooks } from '../looks';
 import {
   announceSceneMove, ensurePlacesMigrated, placesAround, placeWhereLine, planSceneMove, resolveScenePlace, setScenePlace
 } from '../places';
@@ -3871,7 +3871,8 @@ export async function draftCharacter(
     (call.lean ? '' :
       '"looks":{"face":"<features and expression>","hair":"<color, length, style>","body":"<build, height, how they move>",' +
       '"clothing":"<their usual outfit>","details":"<scars, tattoos, jewellery, glasses, or empty>","senses":"<voice timbre and scent, or empty>"' +
-      (world?.ai.mature ? ',"intimate":"<adult physical details, only for an adult, or empty>"' : '') + '}, ') +
+      // Filled only for an adult aged 18 or over; the code drops them for anyone else (intimateAllowed).
+      (world?.ai.mature ? adultLooksShape().replace(/>"/g, ', only for an adult aged 18 or over, else empty>"') : '') + '}, ') +
     (call.lean ? '' : '"mannerisms": "<2-3 recurring physical habits or tics, concrete and observable>", ' +
     '"backstory": "<the history that shaped them, 2-3 sentences>", ') +
     '"summary": "<who they are, 2-4 sentences of prose>", ' +
@@ -3977,7 +3978,7 @@ export async function fillCharacterDepth(world: World, characterIds: string[]): 
         'You finish a story character sheet. Call return_json with this shape: ' +
         '{"looks":{"face":"<features and expression>","hair":"<color, length, style>","body":"<build, height, how they move>",' +
         '"clothing":"<their usual outfit>","details":"<scars, tattoos, jewellery, glasses, or empty>","senses":"<voice timbre and scent, or empty>"' +
-        (adult ? ',"intimate":"<adult physical details, or empty>"' : '') + '}, ' +
+        (adult ? adultLooksShape() : '') + '}, ' +
         '"mannerisms":"<2-3 recurring physical habits, concrete and observable>","backstory":"<the history that shaped them, 2-3 sentences>",' +
         '"lifeNow":"<2-3 small things going on in their life lately that they would bring up: work, a worry, news they heard, a hobby>",' +
         '"fears":string,"flaws":string,"secrets":"<something they keep to themselves, or empty: most people have nothing dramatic to hide>",' +
@@ -4303,7 +4304,7 @@ export async function fleshOutCharacter(
     `You flesh out character sheets for longform interactive fiction. ${subjectFrame} ${NON_DESTRUCTIVE_RULE}\n` +
     `Call return_json with this shape: {"name": string, "role": string, "age": string, "pronouns": string, "appearance": string, ` +
     `"looks": {"face": string, "hair": string, "body": string, "clothing": "<usual outfit>", "details": string, "senses": "<voice timbre and scent>"` +
-    `${intimateAllowed(world, character) ? ', "intimate": "<adult physical details>"' : ''}}, "mannerisms": string, ` +
+    `${intimateAllowed(world, character) ? adultLooksShape() : ''}}, "mannerisms": string, ` +
     `"backstory": string, "summary": string, "speechStyle": string, "exampleLines": string[], "traits": string, ` +
     `"desires": string, "lifeNow": "<2-3 small things going on in their life lately that they would bring up: work, a worry, news they heard, a hobby>", "fears": string, "flaws": string, "secrets": string, "mustNotKnow": string, "anchors": string[], ` +
     `"state":{"goal":string,"emotion":string,"location":string,"condition":string}, ` +

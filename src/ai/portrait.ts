@@ -159,7 +159,8 @@ export function intimateAllowed(
   world: { ai: { mature?: boolean } } | null | undefined,
   c: { age: string; appearance?: string; role?: string; looks?: CharacterLooks }
 ): boolean {
-  return !!world?.ai.mature && !subjectAgeReading(c).minor;
+  // An age of 18 or over has to be written down: an unset age is never taken as adult here.
+  return !!world?.ai.mature && readAge(c.age).adult && !subjectAgeReading(c).minor;
 }
 
 export function minorRefusalMessage(subjects: Array<{

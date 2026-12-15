@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_AI, emptyCharacter } from './worldOps';
-import { allLooksText, hasLooks, looksText, mergeLooks, wearingNow } from './looks';
+import { ADULT_LOOK_KEYS, LOOK_SECTIONS, allLooksText, hasLooks, looksText, mergeLooks, wearingNow, withPick } from './looks';
 import { intimateAllowed, subjectAgeReading } from './ai/portrait';
 import { buildSceneReply, characterLooksLine, type PromptContext } from './ai/prompts';
 import type { Character, World } from './types';
@@ -54,6 +54,31 @@ describe('looksText', () => {
   });
 });
 
+describe('the adult figure', () => {
+  const curvy = ada({ looks: { hair: 'Red', figure: 'hourglass', bust: 'full breasts', hips: 'wide hips', skin: 'freckled' } });
+
+  it('is a set of adult-only parts, with quick picks, before the intimate details', () => {
+    expect(ADULT_LOOK_KEYS).toEqual(['figure', 'bust', 'waist', 'hips', 'legs', 'skin', 'intimate']);
+    expect(LOOK_SECTIONS.find((s) => s.key === 'figure')?.picks?.[0]).toBe('hourglass');
+  });
+
+  it('reaches a prompt only for an adult', () => {
+    expect(looksText(curvy)).not.toMatch(/Figure|Bust|Hips|Skin/);
+    expect(looksText(curvy, { adult: true })).toMatch(/Figure: hourglass\. Bust: full breasts\. Hips: wide hips\. Skin: freckled\./);
+  });
+
+  it('is drafted only when allowed', () => {
+    expect(mergeLooks(undefined, { figure: 'curvy', face: 'Round' }, false)).toEqual({ face: 'Round' });
+    expect(mergeLooks(undefined, { figure: 'curvy' }, true)).toEqual({ figure: 'curvy' });
+  });
+
+  it('adds a quick pick once, after what is written', () => {
+    expect(withPick('', 'curvy')).toBe('curvy');
+    expect(withPick('soft, curvy.', 'curvy')).toBe('soft, curvy');
+    expect(withPick('soft', 'wide hips')).toBe('soft, wide hips');
+  });
+});
+
 describe('mergeLooks', () => {
   it('fills only empty parts, and the intimate part only when allowed', () => {
     const merged = mergeLooks({ hair: 'Red' }, { hair: 'Blue', face: 'Round', intimate: 'x', nonsense: 'y' }, false);
@@ -78,6 +103,19 @@ describe('safety reads every part', () => {
     expect(intimateAllowed(world(true), ada())).toBe(true);
     expect(intimateAllowed(world(false), ada())).toBe(false);
     expect(intimateAllowed(world(true), ada({ age: '16' }))).toBe(false);
+  });
+
+  it('needs an age of 18 or over written down: an unset or vague age is not enough', () => {
+    expect(intimateAllowed(world(true), ada({ age: '' }))).toBe(false);
+    expect(intimateAllowed(world(true), ada({ age: 'young' }))).toBe(false);
+    expect(intimateAllowed(world(true), ada({ age: 'late teens' }))).toBe(false);
+    expect(intimateAllowed(world(true), ada({ age: '18' }))).toBe(true);
+    expect(intimateAllowed(world(true), ada({ age: 'mid-thirties' }))).toBe(true);
+  });
+
+  it('reads the adult figure parts for safety too', () => {
+    expect(subjectAgeReading(ada({ age: '22', looks: { figure: 'a child’s build' } })).minor).toBe(true);
+    expect(intimateAllowed(world(true), ada({ age: '22', looks: { figure: 'a child’s build' } }))).toBe(false);
   });
 });
 

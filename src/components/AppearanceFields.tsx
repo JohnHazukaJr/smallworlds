@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { readAge } from '../ai/ageRead';
 import { subjectAgeReading } from '../ai/portrait';
-import { LOOK_SECTIONS, type LookKey } from '../looks';
+import { LOOK_SECTIONS, withPick, type LookKey } from '../looks';
 import type { Character, CharacterLooks } from '../types';
 import { Chip, Field } from '../ui/bits';
 
@@ -8,7 +9,8 @@ type AppearancePatch = Partial<Pick<Character, 'appearance' | 'looks'>>;
 
 /**
  * Appearance as an overall line plus add-as-needed parts: face, hair, body,
- * clothing, details, voice & scent, and an intimate section in adult worlds.
+ * clothing, details, voice & scent, and in adult worlds the adult figure in parts
+ * (with quick picks) and intimate details, for a character with a stated age of 18 or over.
  * Filled parts stay open; empty ones wait as chips. Saves on blur.
  */
 export function AppearanceFields({
@@ -52,6 +54,8 @@ export function AppearanceFields({
   });
 
   const reading = subjectAgeReading({ age, appearance: overall, role, looks: parts });
+  // The same gate as the story and pictures use (intimateAllowed): an age of 18 or over, written down.
+  const adultOk = mature && readAge(age).adult && !reading.minor;
   const sections = LOOK_SECTIONS.filter((s) => !s.adultOnly || mature || (parts[s.key] ?? '').trim());
 
   const commitPart = (key: LookKey, raw: string) => {
@@ -99,7 +103,7 @@ export function AppearanceFields({
           }}
         />
         {shown.map((section) => {
-          const locked = section.adultOnly && reading.minor;
+          const locked = section.adultOnly && !adultOk;
           return (
             <div key={section.key} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               <label
@@ -126,9 +130,20 @@ export function AppearanceFields({
                   commitPart(section.key, e.target.value);
                 }}
               />
+              {!locked && section.picks && (
+                <div role="group" aria-label={`Quick picks: ${section.label}`} className="flex flex-wrap gap-1">
+                  {section.picks.map((pick) => (
+                    <Chip key={pick} onClick={() => {
+                      const value = withPick(parts[section.key], pick);
+                      setParts((p) => ({ ...p, [section.key]: value }));
+                      commitPart(section.key, value);
+                    }}>{pick}</Chip>
+                  ))}
+                </div>
+              )}
               {locked && (
                 <div className="label" style={{ fontSize: 'var(--text-xs)' }}>
-                  Not used while this character reads as under 18. Set an age of 18 or over to use it.
+                  Not used unless this character has an age of 18 or over written down. Set their age to use it.
                 </div>
               )}
             </div>
@@ -137,9 +152,9 @@ export function AppearanceFields({
         {chips.length > 0 && (
           <div role="group" aria-label="Add to appearance" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             {chips.map((section) => {
-              const locked = section.adultOnly && reading.minor;
+              const locked = section.adultOnly && !adultOk;
               return (
-                <span key={section.key} title={locked ? 'Set an age of 18 or over to add intimate details.' : undefined}>
+                <span key={section.key} title={locked ? 'Set an age of 18 or over to add adult details.' : undefined}>
                   <Chip disabled={locked} onClick={() => { if (!locked) open(section.key); }}>
                     + {section.label}{section.adultOnly ? ' (18+)' : ''}
                   </Chip>
