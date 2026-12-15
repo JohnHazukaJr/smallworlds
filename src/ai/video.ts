@@ -202,6 +202,21 @@ export function readVenicePoll(json: unknown): VideoPoll {
 
 export type LivingAvatarStatus = { stage: 'sending' | 'waiting' | 'downloading'; progress?: number };
 
+/**
+ * Make sure what came back is a video before it is kept: an error page saved as a clip
+ * plays as a blank box. A generic content type is labelled as MP4 so every browser plays it.
+ */
+export async function asVideoBlob(blob: Blob): Promise<Blob> {
+  const type = blob.type.toLowerCase();
+  if (type.includes('json') || type.startsWith('text/')) {
+    let detail = '';
+    try { detail = (await blob.text()).slice(0, 200); } catch { /* unreadable */ }
+    throw new AIError(`The provider sent back a message instead of a video${detail ? `: ${detail}` : '.'}`);
+  }
+  if (blob.size < 1024) throw new AIError('The provider sent back an empty clip. Try again or pick another video model.');
+  return type.startsWith('video/') ? blob : new Blob([blob], { type: 'video/mp4' });
+}
+
 export interface LivingAvatarResult {
   blob: Blob;
   model: string;
@@ -311,7 +326,7 @@ async function viaOpenRouter(
         ? { headers: headersFor(provider), signal, redirect: 'error' }
         : { signal });
       if (!file.ok) throw await httpError(file, 'Downloading the clip failed');
-      return { blob: await file.blob(), model, route: 'openrouter', loopsBack, cost: state.cost };
+      return { blob: await asVideoBlob(await file.blob()), model, route: 'openrouter', loopsBack, cost: state.cost };
     }
     if (Date.now() - started > GIVE_UP_MS) throw new AIError('The clip is taking too long. Try again later.');
   }
@@ -350,7 +365,8 @@ async function viaVenice(
   if (!res.ok) throw await httpError(res, 'Venice refused the request');
   const job = await res.json() as { queue_id?: string; download_url?: string };
   if (!job.queue_id) throw new AIError('Venice did not start a job.');
-  const done = async (blob: Blob): Promise<LivingAvatarResult> => {
+  const done = async (raw: Blob): Promise<LivingAvatarResult> => {
+    const blob = await asVideoBlob(raw);
     // Tidy up Venice's copy; the clip is ours now.
     void fetch(`${base}/video/complete`, {
       method: 'POST', headers: headersFor(provider), body: JSON.stringify({ model, queue_id: job.queue_id })

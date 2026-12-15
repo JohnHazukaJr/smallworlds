@@ -12,6 +12,8 @@ const CSP = [
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self'",
   "img-src 'self' data: blob:",
+  // Living avatar clips play from blob: URLs made from IndexedDB.
+  "media-src 'self' blob: data:",
   "connect-src https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:*",
   "manifest-src 'self'",
   "worker-src 'self'",

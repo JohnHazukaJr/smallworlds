@@ -248,6 +248,19 @@ export interface AvatarClipExport {
   data: string;
 }
 
+/** Decoded by hand: the page's security policy does not let fetch() read data: URLs. */
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const comma = dataUrl.indexOf(',');
+  const head = dataUrl.slice(5, comma);
+  const type = head.split(';')[0] || 'application/octet-stream';
+  const body = dataUrl.slice(comma + 1);
+  if (!head.includes(';base64')) return new Blob([decodeURIComponent(body)], { type });
+  const bin = atob(body);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type });
+}
+
 function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -269,7 +282,7 @@ async function clipsFromImport(worldId: string, clips: AvatarClipExport[] | unde
   for (const c of clips ?? []) {
     if (!c || typeof c.data !== 'string' || !/^data:video\//.test(c.data)) continue;
     try {
-      const blob = await (await fetch(c.data)).blob();
+      const blob = dataUrlToBlob(c.data);
       out.push({ id: c.id, worldId, characterId: c.characterId, model: c.model, createdAt: c.createdAt, blob });
     } catch { /* a broken clip is skipped; the portrait shows */ }
   }

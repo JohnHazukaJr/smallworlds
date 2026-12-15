@@ -4,7 +4,7 @@ import type { Character, ProviderConfig, World } from '../types';
 vi.mock('./image', () => ({ downscaleForVideo: async (src: string) => src }));
 
 import {
-  OPENROUTER_VIDEO_MODELS, VENICE_ADULT_VIDEO_MODEL, VENICE_VIDEO_MODEL,
+  OPENROUTER_VIDEO_MODELS, VENICE_ADULT_VIDEO_MODEL, VENICE_VIDEO_MODEL, asVideoBlob,
   livingAvatarModel, livingAvatarPrompt, makeLivingAvatar, openRouterVideoBody, pickVideoShape,
   readOpenRouterPoll, readVenicePoll, veniceVideoBody, videoRouteFor
 } from './video';
@@ -95,6 +95,20 @@ describe('the clip request', () => {
   });
 });
 
+describe('what gets kept as a clip', () => {
+  it('refuses an error message saved as a video, and an empty file', async () => {
+    await expect(asVideoBlob(new Blob(['{"error":"Content policy violation"}'], { type: 'application/json' })))
+      .rejects.toThrow(/Content policy violation/);
+    await expect(asVideoBlob(new Blob(['x'], { type: 'video/mp4' }))).rejects.toThrow(/empty/);
+  });
+
+  it('labels a generic download as MP4 so browsers play it', async () => {
+    const out = await asVideoBlob(new Blob([new Uint8Array(4096)], { type: 'application/octet-stream' }));
+    expect(out.type).toBe('video/mp4');
+    expect(out.size).toBe(4096);
+  });
+});
+
 describe('making a clip through OpenRouter', () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -122,14 +136,15 @@ describe('making a clip through OpenRouter', () => {
           ? { status: 'in_progress' }
           : { status: 'completed', urls: ['https://storage.example/clip.mp4'], usage: { cost: 0.2 } }));
       }
-      if (url === 'https://storage.example/clip.mp4') return new Response(new Blob(['mp4'], { type: 'video/mp4' }));
+      if (url === 'https://storage.example/clip.mp4') return new Response(new Blob(['mp4'.repeat(1000)], { type: 'video/mp4' }));
       throw new Error(`unexpected ${url}`);
     }));
     const made = makeLivingAvatar({ world: world(false), character: person(), portrait: 'data:image/png;base64,AA' });
     await vi.advanceTimersByTimeAsync(11_000);
     const out = await made;
     expect(out).toMatchObject({ route: 'openrouter', loopsBack: false, cost: 0.2, model: OPENROUTER_VIDEO_MODELS[0] });
-    expect(await out.blob.text()).toBe('mp4');
+    expect(out.blob.type).toBe('video/mp4');
+    expect(out.blob.size).toBe(3000);
     // The job's own polling URL pointed elsewhere, so it was not used.
     expect(calls.some((c) => c.url.startsWith('https://evil.example'))).toBe(false);
     // The signed download on another host got no key.
