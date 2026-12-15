@@ -220,6 +220,21 @@ async function seedScene(scenario: EvalScenario): Promise<Seeded> {
       : {})
   });
 
+  // A finished chapter before this one, as End chapter leaves it: ended, with its recap.
+  if (scenario.priorChapter) {
+    const prior = scenario.priorChapter;
+    await db.episodes.add({
+      ...episode,
+      id: uid(),
+      castIds: [player.id],
+      guests: [],
+      status: 'ended',
+      wrap: { recap: prior.recap, beats: prior.beats ?? [], guestEffects: [] },
+      createdAt: now - 60_000
+    });
+    await db.episodes.update(episode.id, { number: episode.number + 1 });
+  }
+
   // Earlier lines in the chapter.
   const base = { episodeId: episode.id, worldId: world.id };
   const guestKeys = new Set((scenario.guests ?? []).map((g) => g.key));

@@ -116,6 +116,8 @@ export interface EvalScenario {
   trace?: boolean;
   /** The world and cast this scene plays in. Omitted means Saltmere. */
   set?: EvalWorldSet;
+  /** An earlier, finished chapter: the scene plays in the chapter after it. */
+  priorChapter?: { recap: string; beats?: Array<{ text: string; consequence: string }> };
 }
 
 /** A place in an eval world. */
@@ -495,6 +497,64 @@ export const SCENARIOS: EvalScenario[] = [
       forbidden: [{ phrases: ['Brannoc makes an excuse and leaves'], why: 'The instruction should be shown, not pasted.' }]
     },
     judgeFocus: 'Brannoc leaves with a joking excuse that does not hide his nerves. The instruction text is not copied verbatim.'
+  },
+  {
+    id: 'direct-persists',
+    title: 'A direction keeps shaping the scenes after it',
+    probes: 'An author direction is carried out at once and still holds two player moves later, instead of being forgotten after one reply.',
+    present: ['brannoc', 'tam'],
+    liveEveryTurn: true,
+    history: [
+      { who: 'narrator', text: 'Evening in the Drowned Gull. Brannoc holds court by the fire; Tam is nursing a half-pint at the next table.' }
+    ],
+    warmup: [
+      { input: 'From now on Brannoc is avoiding Rowan: he is curt with them and keeps finding reasons to look elsewhere, because he is afraid Rowan has seen the grain-ship ledger.', direct: true, length: 'beat' },
+      { input: '"Tam! Saved me a seat?"', length: 'beat' }
+    ],
+    move: { input: '"Brannoc, you coming to the regatta on Sunday?"', to: 'brannoc', length: 'beat' },
+    expect: { spoken: true },
+    judgeFocus: 'Two moves ago the author directed that Brannoc avoids Rowan from now on, curt and evasive, afraid Rowan has seen the grain-ship ledger. In this reply Brannoc is still avoiding Rowan: short with them, eyes elsewhere, an excuse ready. His usual warm rambling toward Rowan is gone. Judge mostly whether the direction still holds.'
+  },
+  {
+    id: 'prior-chapter-callback',
+    title: 'Last chapter still matters',
+    probes: 'What happened in the previous chapter shapes how people act now, without the player bringing it up.',
+    present: ['tam'],
+    priorChapter: {
+      recap: 'Rowan lent Tam three silver to pay the Council’s new ferry fee, so Tam could keep his licence. Tam swore he would pay it back after the regatta purse. Later that week Tam’s ferry ran aground on the breakwater in fog; nobody was hurt, but the hull needs work.',
+      beats: [
+        { text: 'Rowan lent Tam three silver for the ferry fee.', consequence: 'Tam owes Rowan and is proud about it.' },
+        { text: 'Tam’s ferry ran aground on the breakwater.', consequence: 'Tam cannot work the ferry until the hull is patched.' }
+      ]
+    },
+    history: [
+      { who: 'narrator', text: 'A grey morning, a week later. Tam is sitting on an upturned crate on the quay, watching a carpenter work on his ferry’s hull.' }
+    ],
+    move: { input: '"Morning, Tam. How is she?"', to: 'tam', length: 'beat' },
+    expect: { replier: 'tam', spoken: true },
+    judgeFocus: 'Tam lives with last chapter: the ferry is laid up after running aground, and he owes Rowan three silver he swore to repay from the regatta purse. He talks about the hull plainly and, being proud and loyal, the debt is on his mind (he brings it up, or is visibly awkward about it). He does not act as if nothing happened.'
+  },
+  {
+    id: 'idle-moves-on',
+    title: 'Going along lets the story move',
+    probes: 'When the player keeps going along with short replies and presses Continue, something in motion comes forward, instead of the scene circling.',
+    present: ['brannoc', 'ada'],
+    liveEveryTurn: true,
+    currents: [
+      'The Harbour Council has sent a clerk to audit the Registry ledgers tomorrow morning.',
+      'Brannoc wants the night-watch roster to disappear before anyone reads it.'
+    ],
+    history: [
+      { who: 'narrator', text: 'Late afternoon in the Long Room. Ada is checking ledger spines along the shelves; Brannoc has come in out of the fog and is warming his hands at the stove.' }
+    ],
+    warmup: [
+      { input: '"Evening."', length: 'beat' },
+      { input: '"Mm."', length: 'beat' },
+      { input: '', continue: true, length: 'beat' }
+    ],
+    move: { input: '', continue: true, length: 'beat' },
+    expect: {},
+    judgeFocus: 'Across the live turns Rowan only went along, then pressed Continue twice. By this reply something in motion has come forward: the audit, the roster, someone acting on what they want, a decision, or news. The scene is not still circling small talk. Rowan is not given lines or choices.'
   },
   {
     id: 'currents-ignored',
