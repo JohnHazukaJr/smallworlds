@@ -361,5 +361,17 @@ export const KEEPER_TOOL: ToolSpec = pickTool(
 export const ARCHIVIST_TOOL: ToolSpec = pickTool(
   'file_canon',
   'File durable facts, open threads, the place\'s lasting condition, what people learned and will remember, shifted ties, and tracked bond and goal shifts.',
-  ['ties', 'facts', 'threads', 'place', 'knowledge', 'memories', 'bonds', 'goals']
+  ['ties', 'facts', 'threads', 'place', 'knowledge', 'memories', 'bonds', 'goals'],
+  {
+    threadsDone: {
+      type: 'array',
+      description: 'Numbers of listed Open threads the story has settled on the page.',
+      items: { type: 'integer' }
+    },
+    threadsRepeated: {
+      type: 'array',
+      description: 'Numbers of listed Open threads that restate an earlier listed thread.',
+      items: { type: 'integer' }
+    }
+  }
 );

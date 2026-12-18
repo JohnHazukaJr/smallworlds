@@ -37,6 +37,10 @@ export interface LiveMemoryResult {
   currents?: CurrentMoveRow[];
   /** Numbers of listed directions that have played out. */
   directionsDone?: number[];
+  /** Numbers of listed open threads the story has settled. */
+  threadsDone?: number[];
+  /** Numbers of listed open threads that restate an earlier listed one. */
+  threadsRepeated?: number[];
   /** The newest beats closed a scene that ends the chapter. */
   chapterDone?: boolean;
 }
@@ -44,6 +48,15 @@ export interface LiveMemoryResult {
 const ROW_FIELDS = ['updates', 'ties', 'knowledge', 'memories', 'inventory', 'bonds', 'goals', 'currents'] as const;
 const TEXT_LIST_FIELDS = ['scene', 'facts', 'threads', 'suggestions', 'left'] as const;
 const OBJECT_FIELDS = ['place', 'movedTo'] as const;
+/** Numbers into a list the prompt showed, counted from 1. */
+const NUMBER_LIST_FIELDS = ['directionsDone', 'threadsDone', 'threadsRepeated'] as const;
+
+/** Whole numbers from 1 up, whether the model sent a list, one number, or numbers as text. */
+function listNumbers(v: unknown): number[] {
+  return (Array.isArray(v) ? v : [v])
+    .map((n) => Math.round(Number(n)))
+    .filter((n) => Number.isFinite(n) && n >= 1);
+}
 
 export function normalizeLiveMemory(raw: unknown): LiveMemoryResult {
   const src = isPlainObject(raw) ? raw : {};
@@ -51,12 +64,7 @@ export function normalizeLiveMemory(raw: unknown): LiveMemoryResult {
   for (const k of ROW_FIELDS) if (k in src) out[k] = rowList(src[k]);
   for (const k of TEXT_LIST_FIELDS) if (k in src) out[k] = textList(src[k]);
   if ('chapterDone' in src) out.chapterDone = src.chapterDone === true || src.chapterDone === 'true';
-  if ('directionsDone' in src) {
-    const v = src.directionsDone;
-    out.directionsDone = (Array.isArray(v) ? v : [v])
-      .map((n) => Math.round(Number(n)))
-      .filter((n) => Number.isFinite(n) && n >= 1);
-  }
+  for (const k of NUMBER_LIST_FIELDS) if (k in src) out[k] = listNumbers(src[k]);
   for (const k of OBJECT_FIELDS) {
     if (!(k in src)) continue;
     const v = src[k];

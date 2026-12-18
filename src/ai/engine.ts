@@ -1,5 +1,6 @@
 import { db, guardStorage, recordTombstones, tombstoneAndDeleteTurns, uid } from '../db';
 import { rewindStory, saveCheckpoint, undoRewindStory, type RewindEffects } from '../checkpoints';
+import { LISTED_THREAD_CAP, threadPassChanges } from '../threadPass';
 import { beginAppWrite, endAppWrite } from '../security/writeGate';
 import { emptyCalendarEvent, evaluateCalendarEvents } from '../calendarEvents';
 import { logAppError } from '../errors';
@@ -1700,11 +1701,17 @@ async function maybeRefreshLiveMemory(
     : '';
   const liveCurrentList = currentsOn(world) ? liveCurrents(ctx.episode.plotTargets) : [];
   const currentRules = currentsLiveRules(liveCurrentList, !!turn.direction);
+  // Every open thread the pass may close or call a repeat, numbered: the newest, oldest first.
+  const listedThreads = [...ctx.threads].sort((a, b) => a.createdAt - b.createdAt).slice(-LISTED_THREAD_CAP);
   const canonRules = fileCanonNow
     ? `facts: 0–${LIVE_CANON_FACT_CAP} durable facts (debts, promises, objects, injuries, who saw what). ` +
       'Not weather, not mood, not a plot recap. Do not repeat Known facts.\n' +
-      `threads: 0–${LIVE_CANON_THREAD_CAP} NEW open tensions in the world or between people, not already listed. ` +
+      `threads: 0–${LIVE_CANON_THREAD_CAP} NEW open tensions in the world or between people. One already listed, in any wording, is not new. ` +
       'Never whether the player is honest, what they are hiding or denied, what someone suspects of them, or a question they did not answer.\n' +
+      (listedThreads.length > 0
+        ? 'threadsDone: numbers of listed Open threads the story has settled on the page (the question answered, the debt paid, the danger past). One that has only gone quiet stays open.\n' +
+          'threadsRepeated: numbers of listed Open threads that restate an earlier listed one.\n'
+        : '') +
       'place: lasting room condition and optional weather/light; omit if unchanged.\n' +
       'knowledge: in-scene named cast who clearly learned something, including what the player told them, taken at their word ("Rowan came from Hollin for the Registry job"); omit if none.\n'
     : 'Omit facts, threads, place, and knowledge on this pass.\n';
@@ -1714,7 +1721,7 @@ async function maybeRefreshLiveMemory(
   const existingThreadTexts = ctx.threads.map((t) => t.text);
   const episodeFactCount = ctx.continuity.filter((f) => f.episodeId === ctx.episode.id).length;
   const knownBlock = existingFactTexts.slice(-24).map((t) => `- ${t}`).join('\n');
-  const threadBlock = existingThreadTexts.slice(0, 16).map((t) => `- ${t}`).join('\n');
+  const threadBlock = listedThreads.map((t, i) => `${i + 1}. ${t.text}`).join('\n');
   const loc = resolveScenePlace(ctx.episode, ctx.locations);
   const placeLine = loc?.name.trim() || ctx.episode.location || '(unnamed)';
   const placeList = placesAround(loc, ctx.locations, 12)
@@ -1810,7 +1817,7 @@ async function maybeRefreshLiveMemory(
           `Ties in the room:\n${tieLines || '(none filed)'}\n\n` +
           (askShifts ? `Tracked bonds:\n${bondList || '(none)'}\n\nPlayer goals:\n${goalList || '(none)'}\n\n` : '') +
           `Known facts (do not repeat):\n${knownBlock || '(none)'}\n\n` +
-          `Open threads (do not repeat):\n${threadBlock || '(none)'}\n\n` +
+          `Open threads:\n${threadBlock || '(none)'}\n\n` +
           `Recent beats:\n${digest.slice(0, 10000)}\n\n` +
           `Newest beats:\n${newestCanon.slice(-8000)}\n\n` +
           `Call file_canon.`,
@@ -1946,6 +1953,10 @@ async function maybeRefreshLiveMemory(
         await db.characters.update(c.id, { mustNotKnow: nextWall, updatedAt: now });
         c.mustNotKnow = nextWall;
       }
+    }
+    // Threads the story settled close; one that restates an earlier thread goes.
+    if (canonFiled && listedThreads.length > 0) {
+      await applyThreadPass(listedThreads, result.threadsDone, result.threadsRepeated);
     }
 
     const epPatch: Partial<Episode> = {
@@ -3067,6 +3078,29 @@ export interface EpisodeWrapCharacterUpdate {
 }
 
 /** Match wrap "resolved" lines to open threads (exact, contains, then token overlap). */
+/**
+ * Close the listed threads the filing pass called settled, and remove the ones it called
+ * repeats (the earliest copy stays). Read from the stored rows: the player may have pinned,
+ * resolved or removed one since the list was shown, and those are left alone.
+ */
+async function applyThreadPass(listed: OpenThread[], done?: number[], repeated?: number[]): Promise<void> {
+  if (!done?.length && !repeated?.length) return;
+  const stored = await db.threads.bulkGet(listed.map((t) => t.id));
+  // A row no longer open keeps its number but is treated as untouchable.
+  const current = listed.map((t, i) => {
+    const row = stored[i];
+    return row && row.status === 'open' ? row : { ...t, pinned: true };
+  });
+  const { close, remove } = threadPassChanges(current, done, repeated);
+  const doomed = current.filter((t) => remove.includes(t.id));
+  if (doomed.length > 0) {
+    await recordTombstones(doomed.map((t) => ({ table: 'threads' as const, id: t.id, worldId: t.worldId, seasonId: t.seasonId })));
+    await db.threads.bulkDelete(doomed.map((t) => t.id));
+  }
+  const now = Date.now();
+  for (const id of close) await db.threads.update(id, { status: 'resolved', updatedAt: now });
+}
+
 function matchOpenThreads(
   open: OpenThread[],
   resolvedLines: string[]

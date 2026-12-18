@@ -1,12 +1,13 @@
 /**
  * Rewind checkpoints. A reply's after-passes change more than the transcript: people's moods,
  * memories, scores and walls, the player's things, where the scene is, the chapter's currents,
- * and auto-filed facts and threads. Before those passes run, the state they may change is saved;
+ * auto-filed facts and threads, and the threads they closed or removed. Before those passes run, the state they may change is saved;
  * a rewind puts back the state from before the first removed reply, and its undo swaps back.
  */
 
 import { db, guardStorage, uid } from './db';
 import { tombstoneFor } from './worldRows';
+import { threadsToReopen, type ReopenedThread } from './threadPass';
 import type { Character, ContinuityFact, Episode, OpenThread } from './types';
 
 /** Older checkpoints are dropped: a rewind further back falls back to forgetting memories by time. */
@@ -31,6 +32,8 @@ export interface StorySnapshot {
   people: PersonSnapshot[];
   episode: EpisodeSnapshot;
   places: Array<{ id: string; currentState: string }>;
+  /** The season's open threads: a pass may close one or remove a repeat. Missing on older checkpoints. */
+  openThreads?: OpenThread[];
 }
 
 export interface TurnCheckpoint extends StorySnapshot {
@@ -47,6 +50,8 @@ export interface RewindEffects {
   after: StorySnapshot;
   facts: ContinuityFact[];
   threads: OpenThread[];
+  /** Threads the rewind opened again, as they were just before. */
+  reopened: ReopenedThread[];
 }
 
 /** Copy the named fields. A missing field is kept as undefined, so restoring clears it. */
@@ -82,10 +87,12 @@ async function captureStory(worldId: string, episodeId: string): Promise<StorySn
     db.locations.where('worldId').equals(worldId).toArray()
   ]);
   if (!episode) return null;
+  const openThreads = await db.threads.where('seasonId').equals(episode.seasonId).filter((t) => t.status === 'open').toArray();
   return {
     people: people.map((p) => ({ id: p.id, ...pickFields(p, PERSON_FIELDS) })),
     episode: pickFields(episode, [...SCENE_FIELDS, ...STORY_FIELDS]),
-    places: places.map((l) => ({ id: l.id, currentState: l.currentState }))
+    places: places.map((l) => ({ id: l.id, currentState: l.currentState })),
+    openThreads
   };
 }
 
@@ -160,7 +167,16 @@ export async function rewindStory(worldId: string, episodeId: string, removed: A
       await db.tombstones.bulkPut(threads.map((t) => tombstoneFor('threads', t, worldId, now)));
     }
     await restoreStory(episodeId, checkpoint);
-    return { after, facts, threads };
+    // Threads open then that a pass has since closed or removed as a repeat: open again.
+    const saved = checkpoint.openThreads ?? [];
+    const stored = await db.threads.bulkGet(saved.map((t) => t.id));
+    const reopened = threadsToReopen(saved, new Map(stored.filter((t): t is OpenThread => !!t).map((t) => [t.id, t])));
+    if (reopened.length) {
+      const ids = new Set(reopened.map((r) => r.id));
+      await db.threads.bulkPut(saved.filter((t) => ids.has(t.id)).map((t) => ({ ...t, status: 'open' as const, updatedAt: now })));
+      await db.tombstones.bulkDelete([...ids].map((id) => `threads:${id}`));
+    }
+    return { after, facts, threads, reopened };
   }));
 }
 
@@ -175,5 +191,16 @@ export async function undoRewindStory(episodeId: string, effects: RewindEffects)
       ...effects.threads.map((t) => `threads:${t.id}`)
     ];
     if (keys.length) await db.tombstones.bulkDelete(keys);
+    // Threads the rewind opened again go back to how they were: closed, or removed.
+    const now = Date.now();
+    for (const r of effects.reopened ?? []) {
+      if (r.was) {
+        await db.threads.put(r.was);
+        continue;
+      }
+      const row = await db.threads.get(r.id);
+      await db.threads.delete(r.id);
+      if (row) await db.tombstones.put(tombstoneFor('threads', row, row.worldId, now));
+    }
   }));
 }

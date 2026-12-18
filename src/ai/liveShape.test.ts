@@ -44,6 +44,12 @@ describe('normalizeLiveMemory', () => {
     expect(normalizeLiveMemory({ directionsDone: 3 }).directionsDone).toEqual([3]);
   });
 
+  it('reads which threads were settled or repeated as numbers', () => {
+    const r = normalizeLiveMemory({ threadsDone: ['1', 2.4, 'none'], threadsRepeated: 5 });
+    expect(r.threadsDone).toEqual([1, 2]);
+    expect(r.threadsRepeated).toEqual([5]);
+  });
+
   it('reads who left as a list of names', () => {
     expect(normalizeLiveMemory({ left: 'Brannoc' }).left).toEqual(['Brannoc']);
     expect(normalizeLiveMemory({ left: ['Brannoc', 'Ada'] }).left).toEqual(['Brannoc', 'Ada']);
