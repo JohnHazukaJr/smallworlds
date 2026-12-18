@@ -6,7 +6,6 @@ import {
   type EncryptedExport
 } from '../db';
 import { replaceImportMessage } from '../importFile';
-import { compactWorldToVolume } from '../ai/compactWorld';
 import { formatUserError } from '../errors';
 import { IMPORT_TOO_LARGE, importTooLarge } from '../security/importLimit';
 import { decryptDeviceExport } from '../sync/serialize';
@@ -59,13 +58,11 @@ export function Library() {
     }
   };
 
-  // Passphrase dialogs and the condensed copy in progress.
+  // Passphrase dialogs.
   const [pendingExport, setPendingExport] = useState<{ worldId: string; title: string } | null>(null);
   const [pendingImport, setPendingImport] = useState<EncryptedExport | null>(null);
   const [dialogBusy, setDialogBusy] = useState(false);
   const [dialogError, setDialogError] = useState('');
-  const [compactingId, setCompactingId] = useState<string | null>(null);
-  const [compactProgress, setCompactProgress] = useState('');
 
   const finishImport = async (data: unknown) => {
     const message = replaceImportMessage(await importConflictTitles(data));
@@ -96,27 +93,6 @@ export function Library() {
     const data = await exportWorld(worldId, { withClips: true });
     if (passphrase) download(await encryptExport(data, passphrase), `${slug(title)}.smallworlds.enc.json`);
     else download(data, `${slug(title)}.smallworlds.json`);
-  };
-
-  const runCompact = async (w: World) => {
-    if (compactingId) return;
-    const ok = await confirmDialog({
-      title: `Make a condensed copy of ${w.title}?`,
-      body: 'The original stays on your shelf. The copy starts again at chapter one, with its notes, people, and places rewritten from everything that has happened. It takes a few minutes.',
-      confirmLabel: 'Make the copy'
-    });
-    if (!ok) return;
-    setCompactingId(w.id);
-    setCompactProgress('Starting…');
-    setError('');
-    try {
-      openWorld(await compactWorldToVolume(w.id, { onProgress: setCompactProgress }));
-    } catch (e) {
-      setError(formatUserError(e));
-    } finally {
-      setCompactingId(null);
-      setCompactProgress('');
-    }
   };
 
   const runDelete = async (w: World) => {
@@ -176,12 +152,10 @@ export function Library() {
         <ul className="list-none m-0 p-0 grid gap-x-6 gap-y-10 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
           {worlds.map((w) => {
             const st = stats?.[w.id];
-            const busy = compactingId === w.id;
             return (
               <li key={w.id} className="flex flex-col gap-3 min-w-0">
                 <button
                   type="button"
-                  disabled={!!compactingId}
                   onClick={() => openWorld(w.id)}
                   aria-label={`Open ${w.title}`}
                   className="shelf-book block w-full p-0 border-0 bg-transparent cursor-pointer text-left disabled:cursor-default"
@@ -192,20 +166,17 @@ export function Library() {
                   <div className="flex flex-col min-w-0">
                     <span className="text-sm font-medium text-fg truncate">{w.title}</span>
                     <span className="text-xs text-fg-muted truncate">
-                      {busy
-                        ? compactProgress || 'Making a condensed copy…'
-                        : st
-                          ? [plural(st.episodes, 'chapter'), st.cast > 1 ? plural(st.cast - 1, 'person', 'people') : ''].filter(Boolean).join(' · ')
-                          : ' '}
+                      {st
+                        ? [plural(st.episodes, 'chapter'), st.cast > 1 ? plural(st.cast - 1, 'person', 'people') : ''].filter(Boolean).join(' · ')
+                        : ' '}
                     </span>
                   </div>
                   <Menu
                     label={`More for ${w.title}`}
                     items={[
                       { label: 'Open', onSelect: () => openWorld(w.id) },
-                      { label: 'Export', disabled: !!compactingId, onSelect: () => setPendingExport({ worldId: w.id, title: w.title }) },
-                      { label: 'Make a condensed copy', disabled: !!compactingId, onSelect: () => void runCompact(w) },
-                      { label: 'Delete', danger: true, separated: true, disabled: !!compactingId, onSelect: () => void runDelete(w) }
+                      { label: 'Export', onSelect: () => setPendingExport({ worldId: w.id, title: w.title }) },
+                      { label: 'Delete', danger: true, separated: true, onSelect: () => void runDelete(w) }
                     ]}
                   />
                 </div>

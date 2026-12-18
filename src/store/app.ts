@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { normalizeScrollBackdrop, type ScrollBackdrop } from '../ui/scrollBackdrop';
 
-export type Screen = 'library' | 'story' | 'cast' | 'locations' | 'sequel' | 'profile' | 'settings' | 'onboard';
+export type Screen = 'library' | 'story' | 'cast' | 'locations' | 'profile' | 'settings' | 'onboard';
 export type MoodId = 'ember' | 'ash' | 'frost' | 'rot' | 'dusk' | 'bloom' | 'storm' | 'brine';
 export type BackdropId = 'scene' | 'moment' | 'character' | 'none';
 /** How spoken turns sit on the page: running prose, or a staged cast list. */

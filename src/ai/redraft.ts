@@ -9,7 +9,7 @@
  * (snapshotWorld), and undoRedraft puts back exactly what changed since.
  */
 import { db, guardStorage } from '../db';
-import { deleteCharacter, shapeTagFor, storyStanceOf } from '../worldOps';
+import { deleteCharacter, pictureFieldsOf, shapeTagFor, storyStanceOf } from '../worldOps';
 import { removePlace } from '../places';
 import { normalizeRelationships } from '../relationships';
 import { tombstoneFor } from '../worldRows';
@@ -28,7 +28,7 @@ import type { Character, Episode, Location, Season, World } from '../types';
 // ---------------------------------------------------------------------------
 // Undo
 
-const SNAPSHOT_TABLES = ['worlds', 'seasons', 'episodes', 'characters', 'locations', 'continuity', 'threads'] as const;
+const SNAPSHOT_TABLES = ['worlds', 'seasons', 'episodes', 'characters', 'locations', 'continuity', 'threads', 'calendarEvents'] as const;
 type SnapshotTable = typeof SNAPSHOT_TABLES[number];
 type Row = { id: string; updatedAt?: number } & Record<string, unknown>;
 
@@ -73,20 +73,39 @@ export function undoPlan(before: Row[], now: Row[]): { restore: Row[]; remove: R
  */
 export async function undoRedraft(undo: RedraftUndo): Promise<void> {
   const now = Date.now();
-  const tables = [...SNAPSHOT_TABLES.map((t) => db.table(t)), db.tombstones];
+  const tables = [...SNAPSHOT_TABLES.map((t) => db.table(t)), db.turns, db.tombstones];
   await guardStorage(() => db.transaction('rw', tables, async () => {
     for (const table of SNAPSHOT_TABLES) {
-      const { restore, remove } = undoPlan(undo.rows[table], await rowsOf(table, undo.worldId));
+      const current = await rowsOf(table, undo.worldId);
+      const byId = new Map(current.map((row) => [row.id, row]));
+      const { restore, remove } = undoPlan(undo.rows[table], current);
       for (const row of remove) {
         await db.table(table).delete(row.id);
         if (table !== 'worlds') await db.tombstones.put(tombstoneFor(table, row, undo.worldId, now));
+        if (table === 'episodes') {
+          // A chapter the undo takes away takes its pages with it.
+          const turns = await db.turns.where('episodeId').equals(row.id).toArray();
+          for (const turn of turns) await db.tombstones.put(tombstoneFor('turns', turn, undo.worldId, now));
+          await db.turns.bulkDelete(turns.map((t) => t.id));
+        }
       }
       for (const row of restore) {
-        await db.table(table).put({ ...row, updatedAt: now });
+        await db.table(table).put({ ...keepPictures(table, row, byId.get(row.id)), updatedAt: now });
         await db.tombstones.delete(`${table}:${row.id}`);
       }
     }
   }));
+}
+
+/**
+ * Pictures are never part of a redraft or a sequel, so an undo keeps the ones there now:
+ * a photo made after the change survives undoing it.
+ */
+export function keepPictures(table: SnapshotTable, row: Row, current: Row | undefined): Row {
+  if (!current) return row;
+  if (table === 'characters') return { ...row, ...pictureFieldsOf(current as unknown as Character) } as Row;
+  if (table === 'locations') return { ...row, portrait: current.portrait };
+  return row;
 }
 
 // ---------------------------------------------------------------------------

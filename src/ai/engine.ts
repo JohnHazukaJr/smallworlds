@@ -8,8 +8,8 @@ import { GAP_DAYS, GAP_LABELS } from '../ui/theme';
 import type {
   CalendarEvent, CalendarEventKind, CalendarEventPromptPolicy, CalendarEventScale,
   Character, CharacterState, ComposeMode,   Episode, EpisodeGuest, EpisodeWrap, Location,
-  OpenThread, PlayerGoal, Relationship, ScoreMark, Season, SeasonWrap, SeasonWrapPlotArc, SeasonWrapRelationshipUpdate,
-  NpcMemory, OffscreenBeat, Turn, TurnBeat, TurnLength, TurnRole, World, WrapBeat, WrapCharacterOutcome
+  CarriedBeat, OpenThread, PlayerGoal, Relationship, ScoreMark, Season,
+  NpcMemory, OffscreenBeat, Turn, TurnBeat, TurnLength, TurnRole, World
 } from '../types';
 import {
   CALENDAR_EVENT_CAP, defaultVisibilityForKind, isPlayerAgencyMode, worldCalendarEventPrefs
@@ -17,7 +17,7 @@ import {
 import { normalizeRelationships, suggestInverseKind } from '../relationships';
 import {
   applyTrackedShifts, authoredMarks, bondCue, bondScore, FALLBACK_BOND_MARKS, FALLBACK_GOAL_MARKS,
-  goalsToKeep, keptBond, marksToKeep, meaningWords, PLAYER_GOAL_CAP,
+  goalsToKeep, marksToKeep, meaningWords, PLAYER_GOAL_CAP,
   shouldDraftBondMeanings, shouldDraftGoalMeanings, worldBondPace, BOND_RUBRIC
 } from '../bonds';
 import {
@@ -57,8 +57,7 @@ import {
   episodeHistoryChars, summaryFoldPlan,
   omittedTurnsForNarratorTail,
   HISTORY_CHAR_BUDGET,
-  type PromptBuildOpts,
-  playerMoveLabel
+  type PromptBuildOpts
 } from './prompts';
 import { normalizeLiveMemory } from './liveShape';
 import { rowList, textList } from './modelShape';
@@ -73,7 +72,7 @@ import { AUTHOR_PLAN_TOKENS, splitAuthorReply, type TurnSize } from './authorPla
 import { withDirection } from './directions';
 import { addAltPatch, switchAltPatch } from '../turnAlts';
 import { cleanSuggestions, dueEventsLine, timePassCue } from '../worldMove';
-import { DEPARTED_LOCATION, isDeparted, parseCharacterImportance } from './characterWeight';
+import { isDeparted, parseCharacterImportance } from './characterWeight';
 import { escapeRe } from './escapeRe';
 import { arrivedSpeakers, characterFitsPlace, namedNewcomer, openingFittingIds, rosterChangeNotice, stageSceneCast } from './sceneFit';
 import {
@@ -296,17 +295,6 @@ export async function runLimited<T, R>(items: T[], n: number, task: (item: T, in
   await Promise.all(Array.from({ length: Math.max(1, Math.min(n, items.length)) }, worker));
   if (failed !== null) throw failed;
   return out;
-}
-
-function labelTurn(t: Turn, characters: Character[], guests: EpisodeGuest[] = []): string {
-  if (t.role === 'user') return `[${playerMoveLabel(t.mode, characters)}]: ${t.text}`;
-  if (t.role === 'character') {
-    const name = t.guestId
-      ? (guests.find((g) => g.id === t.guestId)?.name ?? 'Walk-on')
-      : (characters.find((c) => c.id === t.characterId)?.name ?? 'NPC');
-    return `[${name}]: ${t.text}`;
-  }
-  return `[narrator]: ${t.text}`;
 }
 
 function narrationSceneDate(world: World, episode: Episode): string {
@@ -1521,47 +1509,6 @@ export function textMatchScore(a: string, b: string): number {
   // Need at least two shared content words — single-token hits are too noisy for wrap matching.
   if (inter < 2) return 0;
   return inter / Math.min(A.size, B.size);
-}
-
-function matchByExactContainsOrTokens<T extends { id: string }>(
-  items: T[],
-  lines: string[],
-  textOf: (item: T) => string
-): T[] {
-  const matched: T[] = [];
-  const used = new Set<string>();
-  for (const line of lines) {
-    const key = line.trim().toLowerCase();
-    if (!key) continue;
-    let hit = items.find((t) => !used.has(t.id) && textOf(t).trim().toLowerCase() === key);
-    if (!hit) {
-      hit = items.find((t) => {
-        if (used.has(t.id)) return false;
-        const tKey = textOf(t).trim().toLowerCase();
-        // Avoid matching very short needles into long texts.
-        if (key.length < 8 && tKey.length > key.length * 2) return false;
-        return tKey.includes(key) || key.includes(tKey);
-      });
-    }
-    if (!hit) {
-      let best: T | undefined;
-      let bestScore = 0.62;
-      for (const t of items) {
-        if (used.has(t.id)) continue;
-        const score = textMatchScore(key, textOf(t));
-        if (score > bestScore) {
-          bestScore = score;
-          best = t;
-        }
-      }
-      hit = best;
-    }
-    if (hit) {
-      used.add(hit.id);
-      matched.push(hit);
-    }
-  }
-  return matched;
 }
 
 /**
@@ -3052,8 +2999,6 @@ export async function rollbackTurnSnapshot(
 
 // ---------- Utility calls (JSON tasks on the utility model) ----------
 
-const WRAP_ANALYZE_TIMEOUT_MS = 90_000;
-
 async function utilityJson<T>(
   world: World | null,
   system: string,
@@ -3099,13 +3044,6 @@ async function applyThreadPass(listed: OpenThread[], done?: number[], repeated?:
   }
   const now = Date.now();
   for (const id of close) await db.threads.update(id, { status: 'resolved', updatedAt: now });
-}
-
-function matchOpenThreads(
-  open: OpenThread[],
-  resolvedLines: string[]
-): OpenThread[] {
-  return matchByExactContainsOrTokens(open, resolvedLines, (t) => t.text);
 }
 
 /** Match wrap hits to calendar events by id first, then title. */
@@ -3158,343 +3096,6 @@ export function matchCalendarEventsByTitle(
   return matched;
 }
 
-/** Step 1 of the sequel pipeline: read the season, propose beats + character outcomes. */
-export async function analyzeSeason(world: World, season: Season): Promise<SeasonWrap> {
-  const episodes = await db.episodes.where('seasonId').equals(season.id).sortBy('number');
-  const characters = await db.characters.where('worldId').equals(world.id).toArray();
-
-  // Map-reduce: summarize each episode, then analyze the summaries.
-  const episodeSummaries: string[] = [];
-  for (const ep of episodes) {
-    const turns = await db.turns.where('episodeId').equals(ep.id).sortBy('createdAt');
-    if (turns.length === 0) continue;
-    const guests = ep.guests ?? [];
-    const text = turns.map((t) => labelTurn(t, characters, guests)).join('\n\n');
-    if (text.length < 6000) {
-      episodeSummaries.push(`Episode ${ep.number}${ep.title ? ` (${ep.title})` : ''}:\n${text}`);
-    } else {
-      const { provider, model } = utilityModelFor(world);
-      const { text: summary } = await streamChat({
-        provider, model,
-        system: 'Summarize this story episode in 150-250 words, keeping every event that could matter later: decisions, revelations, injuries, promises, relationship shifts.',
-        messages: [{ role: 'user', content: text.slice(0, 48000) }],
-        maxTokens: 800, temperature: 0.3
-      });
-      episodeSummaries.push(`Episode ${ep.number}${ep.title ? ` (${ep.title})` : ''} (summary):\n${summary}`);
-    }
-  }
-
-  const result = await utilityJson<{
-    beats: { where: string; text: string; consequence: string }[];
-    characters: { name: string; outcome: string }[];
-  }>(
-    world,
-    `You are a story editor reviewing a finished season. Call return_json with this shape:\n{"beats": [{"where": "S${season.number} · E<n> · <place>", "text": "<what happened, one sentence>", "consequence": "<what it left behind, one sentence>"}], "characters": [{"name": "<character name>", "outcome": "<where the season leaves them, 1-2 sentences>"}]}\nExtract 4-7 beats — the events that will shape what comes next. Cover every named character in "characters".`,
-    `World: ${world.title}. Season ${season.number} premise: ${season.premise}\n\nCast: ${characters.map((c) => c.name).join(', ')}\n\n${episodeSummaries.join('\n\n---\n\n').slice(0, 60000)}`,
-    4000,
-    undefined,
-    WRAP_ANALYZE_TIMEOUT_MS,
-    'wrap'
-  );
-
-  const now = Date.now();
-  // A missing list, a beat sent as a string, or a nameless outcome used to throw and lose the season read.
-  const beats = rowList<{ where?: string; text?: string; consequence?: string }>(result.beats)
-    .map((b) => ({ where: (b.where ?? '').trim(), text: (b.text ?? '').trim(), consequence: (b.consequence ?? '').trim() }))
-    .filter((b) => b.text);
-  const outcomes = rowList<{ name?: string; outcome?: string }>(result.characters, 'outcome');
-  const wrap: SeasonWrap = {
-    id: uid(), seasonId: season.id, worldId: world.id,
-    beats: beats.map((b) => ({ ...b, disposition: 'keep' as const })),
-    characters: characters.map((c) => ({
-      characterId: c.id,
-      name: c.name,
-      outcome: (outcomes.find((r) => (r.name ?? '').trim().toLowerCase() === c.name.trim().toLowerCase())?.outcome ?? '').trim(),
-      evolution: '',
-      returning: true
-    })),
-    gap: 1, premise: '', status: 'draft', createdAt: now, updatedAt: now
-  };
-  // One draft wrap per season: replace any previous draft.
-  const old = await db.wraps.where('seasonId').equals(season.id).filter((w) => w.status === 'draft').toArray();
-  if (old.length > 0) {
-    await recordTombstones(old.map((w) => ({
-      table: 'wraps' as const, id: w.id, worldId: w.worldId, seasonId: w.seasonId, payload: w
-    })));
-    await db.wraps.bulkDelete(old.map((w) => w.id));
-  }
-  await db.wraps.add(wrap);
-  return wrap;
-}
-
-/** Step 3: propose cast / relationship / plot evolution across the time gap. */
-export async function evolveCharacters(world: World, wrap: SeasonWrap, gapLabel: string): Promise<SeasonWrap> {
-  const returning = wrap.characters.filter((c) => c.returning);
-  if (returning.length === 0) return wrap;
-
-  const cast = await db.characters.where('worldId').equals(world.id).toArray();
-  const byId = new Map(cast.map((c) => [c.id, c]));
-  const season = await db.seasons.get(wrap.seasonId);
-
-  const sheetBrief = (c: Character) => {
-    const rels = c.relationships
-      .map((r) => {
-        const t = cast.find((x) => x.id === r.targetId);
-        return t ? `${r.kind} of ${t.name}${r.note ? ` (${r.note})` : ''}` : null;
-      })
-      .filter(Boolean)
-      .slice(0, 6)
-      .join('; ');
-    return [
-      `Name: ${c.name}${c.isPlayer ? ' (PLAYER)' : ''}`,
-      c.role && `Role: ${c.role}`,
-      c.summary && `Summary: ${c.summary.slice(0, 280)}`,
-      c.traits && `Traits: ${c.traits.slice(0, 160)}`,
-      c.desires && `Desires: ${c.desires.slice(0, 160)}`,
-      c.fears && `Fears: ${c.fears.slice(0, 160)}`,
-      c.flaws && `Flaws: ${c.flaws.slice(0, 120)}`,
-      c.mustNotKnow && `Must not know: ${c.mustNotKnow.slice(0, 200)}`,
-      rels && `Relationships: ${rels}`,
-      c.memories?.length && `Remembers: ${recallMemories(c.memories, '').map(memoryCardLine).join('; ').slice(0, 400)}`,
-      (c.state.goal || c.state.emotion || c.state.location || c.state.condition) &&
-        `Live state: goal=${c.state.goal || '—'}; emotion=${c.state.emotion || '—'}; location=${c.state.location || '—'}; condition=${c.state.condition || '—'}`
-    ].filter(Boolean).join('\n');
-  };
-
-  const pendingSeason = pendingPlotTargets(season?.plotTargets)
-    .map((t) => `- ${t.text}`)
-    .join('\n');
-
-  type EvolveResult = {
-    characters?: Array<{
-      name: string;
-      evolution?: string;
-      statePatch?: Partial<CharacterState>;
-      sheetPatch?: WrapCharacterOutcome['sheetPatch'];
-      knowledge?: WrapCharacterOutcome['knowledge'];
-    }>;
-    relationshipUpdates?: Array<{ from: string; to: string; kind?: string; note?: string }>;
-    plotArc?: Array<{ text: string }>;
-  };
-
-  const result = await utilityJson<EvolveResult>(
-    world,
-    'You are a senior story editor handing a cast from one finished season into the next. ' +
-    'Propose only earned changes across the time gap. Call return_json with this shape:\n' +
-    '{"characters":[{' +
-    '"name":string,' +
-    '"evolution":"<1-2 sentences of what changed off-screen>",' +
-    '"statePatch":{"goal"?:string,"emotion"?:string,"location"?:string,"condition"?:string},' +
-    '"sheetPatch":{"role"?:string,"summary"?:string,"traits"?:string,"desires"?:string,"fears"?:string,"flaws"?:string},' +
-    '"knowledge":{"nowKnows"?:string,"clearMustNotKnow"?:string}' +
-    '}],' +
-    '"relationshipUpdates":[{"from":"<exact name>","to":"<exact name>","kind":string,"note":string}],' +
-    '"plotArc":[{"text":"<season-arc situation for next season>"}]}' +
-    '\nRules:\n' +
-    '- Prefer omission over noise — omit unchanged fields entirely.\n' +
-    '- Never rewrite speechStyle, example lines, anchors, or customInstructions.\n' +
-    '- sheetPatch: only for non-player NPCs; concrete earned shifts (1-2 sentences max per field).\n' +
-    '- PLAYER characters: evolution + light statePatch only — no sheetPatch.\n' +
-    '- statePatch: how they OPEN the next season, not a recap dump.\n' +
-    '- relationshipUpdates: only edges that shifted; use exact cast names.\n' +
-    '- plotArc: 2-5 distinct arc situations for season N+1; do not duplicate Raise beats already listed.\n' +
-    '- knowledge.clearMustNotKnow: substring of their wall they can now safely lose; nowKnows: what they learned.',
-    `World: ${world.title}\nTime gap before next season: ${gapLabel}\n\n` +
-    `Beats carried forward:\n${wrap.beats.filter((b) => b.disposition !== 'drop').map((b) => `- [${b.disposition}] ${b.text} → ${b.consequence}`).join('\n') || '(none)'}\n\n` +
-    `Raise beats (already become season plot targets — do not restate in plotArc):\n${wrap.beats.filter((b) => b.disposition === 'raise').map((b) => `- ${b.text} → ${b.consequence}`).join('\n') || '(none raised)'}\n\n` +
-    `Pending season plot targets still open:\n${pendingSeason || '(none)'}\n\n` +
-    `Returning cast sheets:\n${returning.map((w) => {
-      const c = byId.get(w.characterId);
-      const head = `- ${w.name}: season outcome — ${w.outcome || 'unknown'}`;
-      return c ? `${head}\n${sheetBrief(c)}` : head;
-    }).join('\n\n')}`,
-    4500,
-    undefined,
-    WRAP_ANALYZE_TIMEOUT_MS,
-    'wrap'
-  );
-
-  const charResults = rowList<NonNullable<typeof result.characters>[number]>(result.characters);
-  const relUpdates: SeasonWrapRelationshipUpdate[] = rowList<NonNullable<typeof result.relationshipUpdates>[number]>(result.relationshipUpdates)
-    .map((r) => ({
-      from: (r.from ?? '').trim(),
-      to: (r.to ?? '').trim(),
-      kind: (r.kind ?? '').trim() || undefined,
-      note: (r.note ?? '').trim() || undefined,
-      keep: true
-    }))
-    .filter((r) => r.from && r.to && r.from.toLowerCase() !== r.to.toLowerCase());
-
-  const plotArc: SeasonWrapPlotArc[] = rowList<NonNullable<typeof result.plotArc>[number]>(result.plotArc)
-    .map((p) => ({ text: (p.text ?? '').trim(), keep: true }))
-    .filter((p) => p.text);
-
-  const cleanState = (raw?: Partial<CharacterState>): Partial<CharacterState> | undefined => {
-    if (!raw || typeof raw !== 'object') return undefined;
-    const next: Partial<CharacterState> = {};
-    for (const key of ['goal', 'emotion', 'location', 'condition'] as const) {
-      const v = raw[key];
-      if (typeof v === 'string' && v.trim()) next[key] = v.trim();
-    }
-    return Object.keys(next).length > 0 ? next : undefined;
-  };
-
-  const cleanSheet = (
-    raw?: WrapCharacterOutcome['sheetPatch'],
-    isPlayer?: boolean
-  ): WrapCharacterOutcome['sheetPatch'] | undefined => {
-    if (isPlayer || !raw || typeof raw !== 'object') return undefined;
-    const next: NonNullable<WrapCharacterOutcome['sheetPatch']> = {};
-    for (const key of ['role', 'summary', 'traits', 'desires', 'fears', 'flaws'] as const) {
-      const v = raw[key];
-      if (typeof v === 'string' && v.trim()) next[key] = v.trim();
-    }
-    return Object.keys(next).length > 0 ? next : undefined;
-  };
-
-  const cleanKnowledge = (
-    raw?: WrapCharacterOutcome['knowledge']
-  ): WrapCharacterOutcome['knowledge'] | undefined => {
-    if (!raw || typeof raw !== 'object') return undefined;
-    const nowKnows = raw.nowKnows?.trim() || undefined;
-    const clearMustNotKnow = raw.clearMustNotKnow?.trim() || undefined;
-    if (!nowKnows && !clearMustNotKnow) return undefined;
-    return { nowKnows, clearMustNotKnow };
-  };
-
-  const updated: SeasonWrap = {
-    ...wrap,
-    characters: wrap.characters.map((c) => {
-      if (!c.returning) return c;
-      const hit = charResults.find((r) => r.name.toLowerCase() === c.name.toLowerCase());
-      if (!hit) return c;
-      const sheet = byId.get(c.characterId);
-      const sheetPatch = cleanSheet(hit.sheetPatch, sheet?.isPlayer);
-      const statePatch = cleanState(hit.statePatch);
-      const knowledge = cleanKnowledge(hit.knowledge);
-      return {
-        ...c,
-        evolution: hit.evolution?.trim() || c.evolution,
-        sheetPatch,
-        statePatch,
-        knowledge,
-        keepSheet: sheetPatch ? true : undefined,
-        keepState: statePatch ? true : undefined,
-        keepKnowledge: knowledge ? true : undefined
-      };
-    }),
-    relationshipUpdates: relUpdates,
-    plotArc,
-    updatedAt: Date.now()
-  };
-  await db.wraps.put(updated);
-  return updated;
-}
-
-/** Merge season-open state from wrap outcome (exported for tests). */
-export function mergeSeasonOpenState(
-  prior: CharacterState,
-  outcome: Pick<WrapCharacterOutcome, 'evolution' | 'outcome' | 'statePatch' | 'keepState'>
-): CharacterState {
-  if (outcome.keepState === false) {
-    return { ...prior };
-  }
-  const patch = outcome.statePatch;
-  const conditionFallback = (outcome.evolution || outcome.outcome || prior.condition).trim();
-  // Only replace goal/emotion when statePatch explicitly provides them.
-  // Without a statePatch, keep prior goal/emotion and only refresh condition from evolution.
-  if (!patch) {
-    return {
-      goal: prior.goal,
-      emotion: prior.emotion,
-      location: prior.location,
-      condition: conditionFallback || prior.condition
-    };
-  }
-  return {
-    goal: patch.goal !== undefined ? patch.goal.trim() : prior.goal,
-    emotion: patch.emotion !== undefined ? patch.emotion.trim() : prior.emotion,
-    location: patch.location !== undefined ? patch.location.trim() : prior.location,
-    condition: patch.condition !== undefined
-      ? patch.condition.trim()
-      : (conditionFallback || prior.condition)
-  };
-}
-
-/** Merge earned sheet fields; never touches voice/anchors (exported for tests). */
-export function mergeSeasonSheetPatch(
-  character: Character,
-  outcome: Pick<WrapCharacterOutcome, 'sheetPatch' | 'keepSheet'>
-): Partial<Character> | null {
-  if (character.isPlayer || outcome.keepSheet === false || !outcome.sheetPatch) return null;
-  const patch: Partial<Character> = {};
-  const src = outcome.sheetPatch;
-  for (const key of ['role', 'summary', 'traits', 'desires', 'fears', 'flaws'] as const) {
-    const v = src[key]?.trim();
-    if (v) patch[key] = v;
-  }
-  return Object.keys(patch).length > 0 ? patch : null;
-}
-
-/** Apply relationship name-pairs onto an in-memory cast list (exported for tests). */
-export function applySeasonRelationshipUpdates(
-  cast: Character[],
-  updates: SeasonWrapRelationshipUpdate[] | undefined
-): Character[] {
-  if (!updates?.length) return cast;
-  const next = cast.map((c) => ({ ...c, relationships: [...c.relationships] }));
-  const byName = (name: string) =>
-    next.find((x) => x.name.toLowerCase() === name.trim().toLowerCase());
-  const ids = next.map((c) => c.id);
-  for (const r of updates) {
-    if (r.keep === false) continue;
-    const from = byName(r.from);
-    const to = byName(r.to);
-    if (!from || !to || from.id === to.id) continue;
-    const prev = from.relationships.find((edge) => edge.targetId === to.id);
-    from.relationships = normalizeRelationships(
-      [
-        ...from.relationships.filter((edge) => edge.targetId !== to.id),
-        {
-          ...keptBond(prev),
-          targetId: to.id,
-          kind: (r.kind ?? '').trim() || 'linked',
-          note: (r.note ?? '').trim()
-        }
-      ],
-      ids,
-      from.id
-    );
-  }
-  return next;
-}
-
-/** Draft (or redraft) the next-season premise from the wrap sheet. */
-export async function draftPremise(world: World, season: Season, wrap: SeasonWrap, gapLabel: string): Promise<string> {
-  const { provider, model } = utilityModelFor(world);
-  const keptArc = (wrap.plotArc ?? []).filter((p) => p.keep !== false && p.text.trim());
-  const keptRels = (wrap.relationshipUpdates ?? []).filter((r) => r.keep !== false);
-  const { text: premise } = await streamChat({
-    provider, model,
-    system: `You write season premises for longform interactive fiction. ${stancePlaybook(storyStanceOf(world))} One paragraph, 2-4 sentences, present tense, concrete situation. Open on the raised beats. No preamble — return only the premise.`,
-    messages: [{
-      role: 'user',
-      content:
-        `World: ${world.title} — ${world.line}\nSeason ${season.number} just ended. Season ${season.number + 1} opens ${gapLabel.toLowerCase()} later.\n\n` +
-        `Beats:\n${wrap.beats.filter((b) => b.disposition !== 'drop').map((b) => `- [${b.disposition}] ${b.text} → ${b.consequence}`).join('\n') || '(none carried)'}\n\n` +
-        `Returning cast:\n${wrap.characters.filter((c) => c.returning).map((c) => `- ${c.name}: ${c.evolution || c.outcome}`).join('\n')}` +
-        (keptRels.length
-          ? `\n\nRelationship shifts:\n${keptRels.map((r) => `- ${r.from} → ${r.to}: ${r.kind || 'linked'}${r.note ? ` — ${r.note}` : ''}`).join('\n')}`
-          : '') +
-        (keptArc.length
-          ? `\n\nExtra plot situations:\n${keptArc.map((p) => `- ${p.text}`).join('\n')}`
-          : '')
-    }],
-    maxTokens: 500, temperature: 0.9
-  });
-  return premise.trim();
-}
-
 /** Resolve season-open place from the prior season's last episode (pure — easy to test). */
 export function seasonOpenPlaceFromLastEpisode(
   lastEp: { location: string; locationId?: string | null } | undefined,
@@ -3513,251 +3114,137 @@ export function seasonOpenPlaceFromLastEpisode(
   return { location: '', locationId: null };
 }
 
-/** Steps 4-5: build the season bible, create season N+1, evolve character sheets/state. */
-export async function beginNextSeason(world: World, season: Season, wrap: SeasonWrap, gapLabel: string): Promise<Season> {
-  const { provider, model } = utilityModelFor(world);
+/** What a sequel hands the next season: the plan the person reviewed. */
+export interface NextSeasonPlan {
+  premise: string;
+  /** Index into GAP_LABELS. */
+  gap: number;
+  /** "Previously": what the writer reads before this season. */
+  recap: string;
+  carried: CarriedBeat[];
+  /** What changed while time passed. */
+  offscreen: string;
+  /** What this season works toward. */
+  aims: string[];
+  /** Open threads the sequel settled: resolved, not carried. */
+  settledThreadIds: string[];
+}
 
-  const kept = wrap.beats.filter((b) => b.disposition !== 'drop');
-  const { text: recap } = await streamChat({
-    provider, model,
-    system: 'You write "previously on" recaps for longform stories. Write one recap paragraph (120-220 words) weighted by disposition: RAISE beats vivid and present, KEEP beats brief, SOFTEN beats a single distant clause. Do not mention dropped events at all. Return only the recap.',
-    messages: [{
-      role: 'user',
-      content: `World: ${world.title}\n\nBeats:\n${kept.map((b) => `- [${b.disposition}] ${b.text} → ${b.consequence}`).join('\n') || '(nothing carried)'}`
-    }],
-    maxTokens: 700, temperature: 0.6
-  });
-
-  const offscreenLines: string[] = wrap.characters
-    .filter((c) => c.returning && c.evolution)
-    .map((c) => `- ${c.name}: ${c.evolution}`);
-  for (const c of wrap.characters) {
-    if (!c.returning || c.keepSheet === false || !c.sheetPatch) continue;
-    const bits = (['role', 'summary', 'desires', 'fears'] as const)
-      .map((k) => c.sheetPatch?.[k]?.trim())
-      .filter(Boolean);
-    if (bits.length > 0) {
-      offscreenLines.push(`- ${c.name} (sheet): ${bits[0]}`);
-    }
-  }
-  const offscreen = offscreenLines.join('\n');
-
-  const raised = wrap.beats.filter((b) => b.disposition === 'raise');
+/**
+ * Open season N+1 in the same world: its "previously", premise and aims; its first chapter at
+ * the place the last one ended, with whoever fits there and has not gone; the calendar moved on
+ * by the gap; facts carried, open threads moved (settled ones resolved), memories faded.
+ * Sheets are not touched here: the sequel applies the reviewed changes first.
+ */
+export async function openNextSeason(world: World, season: Season, plan: NextSeasonPlan): Promise<Season> {
+  const gapLabel = GAP_LABELS[plan.gap] ?? null;
   const plotTargets = buildNextSeasonPlotTargets({
-    raiseBeats: raised,
-    plotArc: wrap.plotArc,
+    raiseBeats: plan.carried.filter((b) => b.disposition === 'raise'),
+    plotArc: plan.aims.map((text) => ({ text })),
     carried: season.plotTargets
   });
-
+  const now = Date.now();
   const next: Season = {
     id: uid(), worldId: world.id, number: season.number + 1,
-    title: '', premise: wrap.premise, timeGap: gapLabel,
-    bible: {
-      recap: recap.trim(),
-      carriedBeats: kept.map(({ where: _where, ...b }): { text: string; consequence: string; disposition: WrapBeat['disposition'] } => b),
-      offscreenChanges: offscreen
-    },
+    title: '', premise: plan.premise.trim(), timeGap: gapLabel,
+    bible: { recap: plan.recap.trim(), carriedBeats: plan.carried, offscreenChanges: plan.offscreen.trim() },
     plotTargets: plotTargets.length > 0 ? plotTargets : undefined,
-    status: 'active', createdAt: Date.now(), updatedAt: Date.now()
+    status: 'active', createdAt: now, updatedAt: now
   };
 
   const calForSeason = worldCalendar(world);
-  const gapIdx = GAP_LABELS.indexOf(gapLabel);
-  const seasonOpenDay = calForSeason.currentDay + (gapIdx >= 0 ? GAP_DAYS[gapIdx] : 0);
+  const seasonOpenDay = Math.max(1, calForSeason.currentDay + (GAP_DAYS[plan.gap] ?? 0));
 
   const allCharacters = await db.characters.where('worldId').equals(world.id).toArray();
   const playerId = allCharacters.find((c) => c.isPlayer)?.id;
-  // Who is gone for this season: those not returning, and anyone gone before whom it does not bring back.
-  const returningIds = new Set(wrap.characters.filter((o) => o.returning).map((o) => o.characterId));
-  const goneIds = new Set(allCharacters
-    .filter((c) => !c.isPlayer && !returningIds.has(c.id) &&
-      (isDeparted(c) || wrap.characters.some((o) => o.characterId === c.id && !o.returning)))
-    .map((c) => c.id));
-
-  // Carry place into season-open E1 when the last episode still had a valid location.
   const priorEps = await db.episodes.where('seasonId').equals(season.id).toArray();
   const lastEp = [...priorEps].sort((a, b) => b.number - a.number)[0];
   const worldPlaces = await db.locations.where('worldId').equals(world.id).toArray();
   const placeById = new Map(worldPlaces.map((l) => [l.id, { id: l.id, name: l.name }]));
-  const { location: openLocation, locationId: openLocationId } = seasonOpenPlaceFromLastEpisode(
-    lastEp,
-    (id) => placeById.get(id)
-  );
+  const { location: openLocation, locationId: openLocationId } = seasonOpenPlaceFromLastEpisode(lastEp, (id) => placeById.get(id));
   const openPlace = openLocationId
     ? worldPlaces.find((l) => l.id === openLocationId)
     : worldPlaces.find((l) => l.name.trim() && l.name.trim().toLowerCase() === openLocation.trim().toLowerCase());
-    const fittingIds = openingFittingIds(allCharacters.filter((c) => !c.isPlayer && !goneIds.has(c.id) && characterFitsPlace(c, {
+  const fittingIds = openingFittingIds(allCharacters.filter((c) => !c.isPlayer && !isDeparted(c) && characterFitsPlace(c, {
     name: openPlace?.name || openLocation,
     inhabitants: openPlace?.inhabitants ?? '',
     residentIds: openPlace?.residentIds
   })));
-  const castIds = playerId
-    ? [playerId, ...fittingIds.filter((id) => id !== playerId)]
-    : fittingIds;
+  const castIds = playerId ? [playerId, ...fittingIds.filter((id) => id !== playerId)] : fittingIds;
 
   const firstEpisode: Episode = {
     id: uid(), seasonId: next.id, worldId: world.id, number: 1,
     title: '', location: openLocation, locationId: openLocationId,
     castIds,
-    storyDay: Math.max(1, seasonOpenDay),
+    storyDay: seasonOpenDay,
     storyDayEnd: null,
     dateNote: null,
-    status: 'active', createdAt: Date.now(), updatedAt: Date.now()
+    status: 'active', createdAt: now, updatedAt: now
   };
 
-  await db.transaction(
-    'rw',
-    [db.seasons, db.episodes, db.worlds, db.wraps, db.characters, db.threads, db.continuity],
-    async () => {
-      await db.seasons.update(season.id, { status: 'wrapped', updatedAt: Date.now() });
-      await db.seasons.add(next);
-      await db.episodes.add(firstEpisode);
-      const liveWorld = await db.worlds.get(world.id);
-      await db.worlds.update(world.id, {
-        activeSeasonId: next.id,
-        calendar: calendarPatch(liveWorld ?? world, { currentDay: Math.max(1, seasonOpenDay) }),
-        updatedAt: Date.now()
-      });
-      await db.wraps.update(wrap.id, { status: 'committed', updatedAt: Date.now() });
-
-      const now = Date.now();
-      const castLive = await db.characters.where('worldId').equals(world.id).toArray();
-      const byId = new Map(castLive.map((c) => [c.id, c]));
-
-      // Character state + sheet + knowledge for returning / departed.
-      for (const outcome of wrap.characters) {
-        const c = byId.get(outcome.characterId);
-        if (!c) continue;
-        // Player always returns; never stamp them as departed.
-        const returning = c.isPlayer ? true : outcome.returning;
-        if (!returning) {
-          await db.characters.update(c.id, {
-            state: { ...c.state, location: DEPARTED_LOCATION },
-            updatedAt: now
-          });
-          continue;
-        }
-
-        const merged = mergeSeasonOpenState(c.state, outcome);
-        // Someone gone before who comes back this season is no longer stamped as gone.
-        const state = isDeparted({ state: merged }) ? { ...merged, location: '' } : merged;
-        const memories = fadeForNewSeason(c.memories);
-        const sheet = mergeSeasonSheetPatch(c, outcome);
-        let mustNotKnow = c.mustNotKnow;
-        if (outcome.keepKnowledge !== false && outcome.knowledge) {
-          mustNotKnow = clearMustNotKnowClause(mustNotKnow, outcome.knowledge.clearMustNotKnow);
-          if (outcome.knowledge.nowKnows?.trim()) {
-            await db.continuity.add({
-              id: uid(),
-              worldId: world.id,
-              seasonId: next.id,
-              episodeId: firstEpisode.id,
-              text: `${c.name} now knows: ${outcome.knowledge.nowKnows.trim()}`,
-              source: 'auto',
-              createdAt: now
-            });
-          }
-        }
-        const patch: Partial<Character> = {
-          state,
-          updatedAt: now,
-          ...(sheet ?? {}),
-          ...(mustNotKnow !== c.mustNotKnow ? { mustNotKnow } : {}),
-          ...(memories ? { memories } : {})
-        };
-        await db.characters.update(c.id, patch);
-        // Keep in-memory list fresh for relationship apply.
-        Object.assign(c, patch);
-      }
-
-      // Relationships after sheet updates so name resolution uses current cast.
-      const relTouched = applySeasonRelationshipUpdates(
-        [...byId.values()],
-        wrap.relationshipUpdates
-      );
-      for (const c of relTouched) {
-        const prior = byId.get(c.id);
-        if (!prior) continue;
-        const same =
-          prior.relationships.length === c.relationships.length &&
-          prior.relationships.every((r, i) =>
-            r.targetId === c.relationships[i]?.targetId &&
-            r.kind === c.relationships[i]?.kind &&
-            r.note === c.relationships[i]?.note
-          );
-        if (!same) {
-          await db.characters.update(c.id, { relationships: c.relationships, updatedAt: now });
-        }
-      }
-
-      // Carry durable facts into the new season (prompts load by seasonId).
-      const priorFacts = await db.continuity.where('seasonId').equals(season.id).toArray();
-      const carriedFacts = [...priorFacts]
-        .sort((a, b) => b.createdAt - a.createdAt)
-        .slice(0, 24);
-      const beatFacts = kept
-        .filter((b) => b.disposition === 'raise' || b.disposition === 'keep')
-        .slice(0, 8)
-        .map((b) => ({
-          id: uid(),
-          worldId: world.id,
-          seasonId: next.id,
-          text: `${b.text.trim()}${b.consequence?.trim() ? ` → ${b.consequence.trim()}` : ''}`,
-          source: 'auto' as const,
-          createdAt: now
-        }))
-        .filter((f) => f.text.trim());
-      const migrated = carriedFacts.map((f) => ({
-        id: uid(),
-        worldId: world.id,
-        seasonId: next.id,
-        episodeId: f.episodeId,
-        text: f.text,
-        source: f.source,
-        createdAt: now
-      }));
-      // Prefer beat seeds first, then prior facts; dedupe by normalized text.
-      const seen = new Set<string>();
-      const toAdd = [...beatFacts, ...migrated].filter((f) => {
-        const key = f.text.trim().toLowerCase();
-        if (!key || seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      }).slice(0, 32);
-      if (toAdd.length > 0) await db.continuity.bulkAdd(toAdd);
-
-      // Dropped beats close matching threads; surviving open threads from this season move forward.
-      const threads = await db.threads
-        .where('seasonId')
-        .equals(season.id)
-        .filter((t) => t.status === 'open')
-        .toArray();
-      const dropLines = wrap.beats
-        .filter((b) => b.disposition === 'drop')
-        .flatMap((b) => [b.text, b.consequence].map((s) => (s ?? '').trim()).filter(Boolean));
-      const droppedHits = matchOpenThreads(threads, dropLines);
-      const droppedIds = new Set(droppedHits.map((t) => t.id));
-      for (const t of droppedHits) {
-        await db.threads.update(t.id, { status: 'resolved', updatedAt: now });
-      }
-      for (const t of threads) {
-        if (droppedIds.has(t.id)) continue;
-        await db.threads.update(t.id, { seasonId: next.id });
-      }
+  await db.transaction('rw', [db.seasons, db.episodes, db.worlds, db.characters, db.threads, db.continuity], async () => {
+    await db.seasons.update(season.id, { status: 'wrapped', updatedAt: now });
+    // The chapter still open ends here; its pages stay readable.
+    for (const ep of priorEps) {
+      if (ep.status === 'active') await db.episodes.update(ep.id, { status: 'ended', storyDayEnd: calForSeason.currentDay, updatedAt: now });
     }
-  );
+    await db.seasons.add(next);
+    await db.episodes.add(firstEpisode);
+    const liveWorld = await db.worlds.get(world.id);
+    await db.worlds.update(world.id, {
+      activeSeasonId: next.id,
+      calendar: calendarPatch(liveWorld ?? world, { currentDay: seasonOpenDay }),
+      updatedAt: now
+    });
+
+    // Last season's memories fade a step; who is gone stays gone.
+    for (const c of await db.characters.where('worldId').equals(world.id).toArray()) {
+      const memories = fadeForNewSeason(c.memories);
+      if (memories) await db.characters.update(c.id, { memories, updatedAt: now });
+    }
+
+    // Facts carry (prompts load them by season), the strongest carried beats first.
+    const priorFacts = await db.continuity.where('seasonId').equals(season.id).toArray();
+    const beatFacts = plan.carried
+      .filter((b) => b.disposition === 'raise' || b.disposition === 'keep')
+      .slice(0, 8)
+      .map((b) => `${b.text.trim()}${b.consequence?.trim() ? ` → ${b.consequence.trim()}` : ''}`);
+    const migrated = [...priorFacts].sort((a, b) => b.createdAt - a.createdAt).slice(0, 24);
+    const seen = new Set<string>();
+    const toAdd = [
+      ...beatFacts.map((text) => ({ text, source: 'auto' as const, episodeId: undefined as string | undefined })),
+      ...migrated.map((f) => ({ text: f.text, source: f.source, episodeId: f.episodeId }))
+    ].filter((f) => {
+      const key = f.text.trim().toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).slice(0, 32).map((f) => ({
+      id: uid(), worldId: world.id, seasonId: next.id, text: f.text, source: f.source,
+      ...(f.episodeId ? { episodeId: f.episodeId } : {}), createdAt: now
+    }));
+    if (toAdd.length > 0) await db.continuity.bulkAdd(toAdd);
+
+    // Settled threads close; every other open thread moves forward.
+    const settled = new Set(plan.settledThreadIds);
+    const threads = await db.threads.where('seasonId').equals(season.id).filter((t) => t.status === 'open').toArray();
+    for (const t of threads) {
+      await db.threads.update(t.id, settled.has(t.id) && !t.pinned
+        ? { status: 'resolved', updatedAt: now }
+        : { seasonId: next.id, updatedAt: now });
+    }
+  });
 
   // Close out overdue calendar texture on the wrapped season across the time gap.
   await evaluateCalendarEvents({
     worldId: world.id,
     seasonId: season.id,
     fromDay: calForSeason.currentDay,
-    toDay: Math.max(1, seasonOpenDay),
+    toDay: seasonOpenDay,
     mode: 'wrap',
     world
   });
 
-  // Optional AI seed for the new season's calendar texture.
   const nextPrefs = worldCalendarEventPrefs(world);
   if (nextPrefs.enabled && nextPrefs.aiSeedOnSeasonStart) {
     try {

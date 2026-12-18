@@ -46,6 +46,8 @@ import type { SceneSpeaker } from '../ai/sceneReply';
 import { checkChipDetail, checkChipText } from '../mechanics';
 import { altPosition, editAltPatch } from '../turnAlts';
 import { JournalSheet } from '../components/JournalSheet';
+import { SequelSheet } from '../components/SequelSheet';
+import { undoRedraft, type RedraftUndo } from '../ai/redraft';
 import { scenePiecesOf, validBeats } from '../ai/beatProtocol';
 import { hasWritingModel } from '../ai/models';
 import { useSettings } from '../store/settings';
@@ -987,15 +989,42 @@ export function Story() {
     },
     [season === null ? 'none' : season?.id]
   );
+  /** Earlier seasons' chapters, oldest first: read-only, ahead of this season's on the page. */
+  const pastSeasons = useLiveQuery(
+    async () => {
+      if (!world || !season) return [] as Array<{ number: number; episodes: Episode[] }>;
+      const earlier = (await db.seasons.where('worldId').equals(world.id).toArray())
+        .filter((s) => s.id !== season.id && s.number < season.number)
+        .sort((a, b) => a.number - b.number);
+      return Promise.all(earlier.map(async (s) => ({
+        number: s.number,
+        episodes: (await db.episodes.where('seasonId').equals(s.id).toArray()).sort((a, b) => a.number - b.number)
+      })));
+    },
+    [world?.id, season?.id, season?.number]
+  );
+  const pastEpisodes = useMemo(() => (pastSeasons ?? []).flatMap((s) => s.episodes), [pastSeasons]);
+  /** "Season two · " on chapter headings, once a world has more than one season. */
+  const seasonNumberOf = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const s of pastSeasons ?? []) for (const e of s.episodes) map.set(e.seasonId, s.number);
+    return map;
+  }, [pastSeasons]);
+  const seasonPrefix = (chapter: Episode): string => {
+    if (!season || seasonNumberOf.size === 0) return '';
+    return `Season ${numberWord(seasonNumberOf.get(chapter.seasonId) ?? season.number)} · `;
+  };
   const episode = seasonEpisodes?.find((e) => e.status === 'active');
   const lastEndedEpisode = seasonEpisodes ? latestEndedEpisode(seasonEpisodes) : undefined;
   const goLocations = () => openLocations(episode?.locationId ?? null);
   const goCast = () => openCast(null);
-  const bookKey = seasonEpisodes?.map((e) => `${e.id}:${e.number}:${e.title}:${e.status}`).join('|') ?? '';
+  const bookKey = seasonEpisodes
+    ? [...pastEpisodes, ...seasonEpisodes].map((e) => `${e.id}:${e.number}:${e.title}:${e.status}`).join('|')
+    : '';
   const bookTurnsLive = useLiveQuery(
     async () => {
       if (!seasonEpisodes || seasonEpisodes.length === 0) return [] as Array<{ episode: Episode; turn: Turn }>;
-      const ordered = [...seasonEpisodes].sort((a, b) => a.number - b.number);
+      const ordered = [...pastEpisodes, ...[...seasonEpisodes].sort((a, b) => a.number - b.number)];
       const chunks = await Promise.all(ordered.map(async (ep) => {
         const rows = await db.turns.where('episodeId').equals(ep.id).sortBy('createdAt');
         return rows.map((turn) => ({ episode: ep, turn }));
@@ -1094,6 +1123,8 @@ export function Story() {
   /** The last rewind, while Undo can still put it back. */
   const [rewound, setRewound] = useState<RewindUndo | null>(null);
   const [journalOpen, setJournalOpen] = useState(false);
+  const [sequelOpen, setSequelOpen] = useState(false);
+  const [sequelUndo, setSequelUndo] = useState<RedraftUndo | null>(null);
   const [writeAnyway, setWriteAnyway] = useState(false);
   const [recoverBusy, setRecoverBusy] = useState(false);
   const recoverBusyRef = useRef(false);
@@ -1487,6 +1518,22 @@ export function Story() {
       const undo = await rewindTo(turn);
       setRewound(undo);
       if (editing && undo?.removed.some((t) => t.id === editing.id)) setEditing(null);
+    } catch (e) {
+      setError(classifyError(e));
+    } finally {
+      endStoryWrite(token);
+    }
+  };
+
+  const undoSequel = async () => {
+    const undo = sequelUndo;
+    if (!undo || streaming) return;
+    const token = tryBeginStoryWrite();
+    if (!token) { setNotice(WRITE_BUSY_NOTE); return; }
+    setSequelUndo(null);
+    try {
+      await undoRedraft(undo);
+      toast('Back to before the sequel.');
     } catch (e) {
       setError(classifyError(e));
     } finally {
@@ -1996,14 +2043,16 @@ export function Story() {
   }`;
   const sendTitle = `Send (${/Mac|iPhone|iPad|iPod/.test(navigator.platform) ? 'Cmd' : 'Ctrl'}+Enter)`;
   const chapters = seasonEpisodes ?? [];
+  const bookChapters = [...pastEpisodes, ...chapters];
+  const activeChapterIds = new Set(chapters.map((chapter) => chapter.id));
   const picturePlacement = placeChapterPictures({
     turns: manuscript.map((entry) => ({
       id: entry.turn.id,
       episodeId: entry.episode.id,
       createdAt: entry.turn.createdAt
     })),
-    episodeOrder: chapters.map((chapter) => chapter.id),
-    pictures: chapters.flatMap((chapter) =>
+    episodeOrder: bookChapters.map((chapter) => chapter.id),
+    pictures: bookChapters.flatMap((chapter) =>
       (chapter.illustrations ?? []).map((picture) => ({ episodeId: chapter.id, picture }))
     ),
     windowSize: turnWindow
@@ -2168,7 +2217,7 @@ export function Story() {
               {turns.length === 0 ? (
                 <>
                   <div className="serif" style={{ fontSize: 'var(--text-xs)', letterSpacing: '0.01em', color: 'var(--ink-muted)', fontWeight: 500 }}>
-                    Chapter {numberWord(episode.number)}
+                    {seasonPrefix(episode)}Chapter {numberWord(episode.number)}
                   </div>
                   <div className="serif" style={{ fontSize: 'var(--text-2xl)', fontWeight: 400, lineHeight: 1.2, margin: '12px 0 0', color: 'var(--ink-heading)' }}>
                     {chapterTitle}
@@ -2262,7 +2311,7 @@ export function Story() {
           node: (
             <div style={{ margin: '1.6em 0 1.2em', textAlign: 'center' }}>
               <div className="serif" style={{ fontSize: 'var(--text-xs)', letterSpacing: '0.01em', color: 'var(--ink-muted)' }}>
-                Chapter {chapter.number}
+                {seasonPrefix(chapter)}Chapter {chapter.number}
               </div>
               <div className="serif" style={{ fontSize: 'var(--text-2xl)', fontWeight: 400, marginTop: 10, color: 'var(--ink-heading)' }}>{breakTitle}</div>
             </div>
@@ -2302,7 +2351,7 @@ export function Story() {
           )
         });
       });
-      {
+      if (activeChapterIds.has(turn.episodeId)) {
         const tools = toolHandlers(turn);
         bookPieces.push({
           key: `tools-${turn.id}`,
@@ -2332,7 +2381,7 @@ export function Story() {
     }
   }
   const bookSignature = book
-    ? `${episode.id}\n${fontPx}\n${turnWindow}\n${writing ?? ''}\n${editing?.id ?? ''}\n${chapters.flatMap((chapter) => (chapter.illustrations ?? []).map((picture) => picture.id)).join(',')}\n${manuscript.map((entry) => `${entry.turn.id}:${entry.turn.text.length}`).join('|')}`
+    ? `${episode.id}\n${fontPx}\n${turnWindow}\n${writing ?? ''}\n${editing?.id ?? ''}\n${bookChapters.flatMap((chapter) => (chapter.illustrations ?? []).map((picture) => picture.id)).join(',')}\n${manuscript.map((entry) => `${entry.turn.id}:${entry.turn.text.length}`).join('|')}`
     : '';
 
   const look = lookOf(world);
@@ -2416,7 +2465,8 @@ export function Story() {
               { label: 'Text and layout', onSelect: () => setDisplayOpen(true) },
               { label: 'Characters', separated: true, onSelect: () => go('cast') },
               { label: 'Places', onSelect: () => goLocations() },
-              { label: 'End chapter', separated: true, disabled: wrapBusy || streaming, onSelect: () => void skipWrapAndEnd() }
+              { label: 'End chapter', separated: true, disabled: wrapBusy || streaming, onSelect: () => void skipWrapAndEnd() },
+              { label: 'Start a sequel…', disabled: wrapBusy || streaming, onSelect: () => { setSequelOpen(true); setHudTucked(false); } }
             ]}
           />
         </div>
@@ -2489,6 +2539,7 @@ export function Story() {
                 )}
                 <div style={{ minWidth: 0, flex: 1 }}>
               <ChapterOpener
+                season={seasonPrefix(episode)}
                 number={episode.number}
                 title={episode.title.trim() || activeLocation?.name || episode.location || 'Untitled chapter'}
                 ornament={look.ornament}
@@ -2706,7 +2757,7 @@ export function Story() {
                 return (
                   <div key={turn.id} data-turn-id={turn.id}>
                     {showBreak && (
-                      <ChapterHeading number={chapter.number} title={chapterTitle} ornament={look.ornament} />
+                      <ChapterHeading season={seasonPrefix(chapter)} number={chapter.number} title={chapterTitle} ornament={look.ornament} />
                     )}
                     {(picturePlacement.before.get(turn.id) ?? []).map((picture) => (
                       <ChapterFigure key={picture.id} picture={picture} />
@@ -2722,7 +2773,7 @@ export function Story() {
                       prevSpeaker={ti > 0 ? lastSpokenBy(visible[ti - 1].blocks) : null}
                       streaming={streaming}
                       opening={manuscript.length <= turnWindow && ti === 0}
-                      {...toolHandlers(turn)}
+                      {...(activeChapterIds.has(turn.episodeId) ? toolHandlers(turn) : {})}
                       editing={editing?.id === turn.id}
                     />
                     {(picturePlacement.after.get(turn.id) ?? []).map((picture) => (
@@ -2766,13 +2817,22 @@ export function Story() {
         )}
       </div>
 
-      {(error || notice || rewound) && (
+      {(error || notice || rewound || sequelUndo) && (
         <div className="story-note" style={{
           position: 'relative', zIndex: 3, flexShrink: 0,
           padding: narrow ? '10px 12px 0' : '12px 24px 0',
           display: 'flex', flexDirection: 'column', gap: 10
         }}>
           {error && <ErrorNote error={error} onDismiss={() => setError('')} />}
+          {sequelUndo && !streaming && (
+            <div className="glass-nudge flex flex-wrap items-center gap-3 border border-solid border-accent/35 bg-accent/10" role="status">
+              <div className="min-w-0 flex-1 text-xs leading-relaxed text-fg">
+                Season {numberWord(season.number)} has begun. People, places and the world notes were updated.
+              </div>
+              <Button variant="quiet" size="sm" onClick={() => void undoSequel()}>Undo the sequel</Button>
+              <IconButton label="Dismiss" size="sm" onClick={() => setSequelUndo(null)}>×</IconButton>
+            </div>
+          )}
           {rewound && !streaming && (
             <div className="glass-nudge" role="status" style={{
               border: `1px solid ${ACCENT_RGBA.a35}`,
@@ -3169,6 +3229,15 @@ export function Story() {
         locations={locations}
       />
 
+      <SequelSheet
+        open={sequelOpen}
+        onClose={() => setSequelOpen(false)}
+        narrow={sheetBottom}
+        world={world}
+        season={season}
+        onApplied={(undo) => { setRewound(null); setSequelUndo(undo); }}
+      />
+
       <JournalSheet
         open={journalOpen}
         onClose={() => setJournalOpen(false)}
@@ -3383,12 +3452,12 @@ function TurnRow({
 /** The place's mood laid over the sheet: a flat wash plus that climate's edge stain. */
 /** The top of a chapter: the world's ornament, the chapter, its title in the world's face. */
 function ChapterOpener({
-  number, title, ornament, date, large
-}: { number: number; title: string; ornament: WorldOrnament; date: ReactNode; large: boolean }) {
+  season, number, title, ornament, date, large
+}: { season: string; number: number; title: string; ornament: WorldOrnament; date: ReactNode; large: boolean }) {
   return (
     <div className={cx('flex flex-col items-center text-center', large ? 'gap-3 pt-2 pb-2' : 'gap-2')}>
       <div className="world-ornament"><Ornament kind={ornament} width={large ? 128 : 96} /></div>
-      <div className="text-xs font-medium text-fg-muted">Chapter {numberWord(number)}</div>
+      <div className="text-xs font-medium text-fg-muted">{season}Chapter {numberWord(number)}</div>
       <h2 className={cx('world-display m-0 font-normal text-fg', large ? 'text-2xl' : 'text-xl')}>{title}</h2>
       <div className="text-sm text-fg-muted">{date}</div>
     </div>
@@ -3396,11 +3465,11 @@ function ChapterOpener({
 }
 
 /** Where one chapter ends and the next begins, inside the manuscript. */
-function ChapterHeading({ number, title, ornament }: { number: number; title: string; ornament: WorldOrnament }) {
+function ChapterHeading({ season, number, title, ornament }: { season: string; number: number; title: string; ornament: WorldOrnament }) {
   return (
     <div className="flex flex-col items-center text-center gap-2 mt-12 mb-8">
       <div className="world-ornament"><Ornament kind={ornament} width={96} /></div>
-      <div className="text-xs font-medium text-fg-muted">Chapter {numberWord(number)}</div>
+      <div className="text-xs font-medium text-fg-muted">{season}Chapter {numberWord(number)}</div>
       <h2 className="world-display m-0 text-xl font-normal text-fg">{title}</h2>
     </div>
   );
