@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { flushSync } from 'react-dom';
 import {
   turnChapterOver, draftColdOpenNarration,
-  deleteTurn, deleteTurnsFrom, rewindTo, switchTurnAlt, undoRewind, type RewindUndo,
+  deleteTurn, deleteTurnsFrom, restoreTurns, rewindTo, switchTurnAlt, undoRewind, type RewindUndo,
   endStoryWrite,
   canRewriteFromHere,
   finalizeChapterMemory,
@@ -66,7 +66,8 @@ import { Face } from '../ui/Face';
 import { attributionRun, isDialogueBlock, lastSpokenBy } from '../ui/attribution';
 import { abortWriteNotice, NOTICE_ADD_MODEL, noticeNavAction } from '../ui/writeNotices';
 import { avatarStyle, speakerInk, MOODS, ACCENT_RGBA } from '../ui/theme';
-import { Button, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, confirmDialog, IconButton, JournalIcon, Menu, PlaceIcon, cx, type MenuItem } from '../ui/kit';
+import { Button, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, choiceDialog, confirmDialog, IconButton, JournalIcon, Menu, PlaceIcon, cx, toast, type MenuItem } from '../ui/kit';
+import { withoutLine } from '../turnLines';
 import { lookOf, Ornament, ThemeScope } from '../ui/worldLook';
 import {
   characterPortraits, evaluateWorldWriteReady, formatStoryDate,
@@ -1535,41 +1536,99 @@ export function Story() {
     if (!editing || !episode || editBusy) return;
     const text = editing.text.trim();
     if (!text) return;
-    const current = turns.find((turn) => turn.id === editing.id);
-    if (current?.text === text) {
+    // Read it fresh: the line may be in an earlier chapter, outside `turns`.
+    const current = await db.turns.get(editing.id);
+    if (!current) {
       setEditing(null);
       return;
     }
+    if (current.text === text) {
+      setEditing(null);
+      return;
+    }
+    const fromPlayer = current.role === 'user';
+    // A move of yours with replies after it: those replies answered the old wording.
+    let redo = false;
+    if (fromPlayer && canRewindHere(current) && !streaming) {
+      const choice = await choiceDialog({
+        title: 'Change what comes after?',
+        body: 'The story after this line was written for what it said before.',
+        confirmLabel: 'Redo from here',
+        altLabel: 'Keep the story'
+      });
+      if (!choice) return;
+      redo = choice === 'confirm';
+    }
     setEditBusy(true);
     setError('');
+    let saved = false;
     try {
       // Tagged beats described the old wording; the prose splitter reads the edit.
+      // A move's settled roll was for the old wording too: a redo rolls again.
       const now = Date.now();
-      const versioned = current ? editAltPatch(current, text, now) : null;
-      await db.turns.update(editing.id, { text, beats: undefined, ...(versioned ?? {}), updatedAt: now });
-      await finalizeChapterMemory(episode.id);
+      const versioned = fromPlayer ? null : editAltPatch(current, text, now);
+      await db.turns.update(current.id, {
+        text, beats: undefined, ...(fromPlayer ? { check: undefined } : {}), ...(versioned ?? {}), updatedAt: now
+      });
+      await finalizeChapterMemory(current.episodeId);
       setEditing(null);
+      saved = true;
     } catch (e) {
       setError(classifyError(e));
     } finally {
       setEditBusy(false);
     }
+    if (saved && redo) await redoAfter({ ...current, text, check: undefined });
   };
 
+  /** Delete one passage (with Undo), or it and everything after it in its chapter. */
   const deletePassage = async (turn: Turn, fromHere: boolean) => {
     if (!episode || streaming) return;
-    if (turn.role !== 'narrator' && turn.role !== 'character') return;
-    const ok = await confirmDialog(fromHere
-      ? { title: 'Delete from here?', body: 'This passage and everything after it in this chapter are deleted.', confirmLabel: 'Delete', tone: 'danger' }
-      : { title: 'Delete this passage?', confirmLabel: 'Delete', tone: 'danger' });
-    if (!ok) return;
+    if (fromHere) {
+      const ok = await confirmDialog({
+        title: 'Delete from here?', body: 'This passage and everything after it in this chapter are deleted.', confirmLabel: 'Delete', tone: 'danger'
+      });
+      if (!ok) return;
+    }
     setError('');
     setNotice('');
     try {
-      if (fromHere) await deleteTurnsFrom(turn.id, episode.id);
-      else await deleteTurn(turn.id, episode.id);
-      await finalizeChapterMemory(episode.id);
+      if (fromHere) {
+        await deleteTurnsFrom(turn.id, turn.episodeId);
+        await finalizeChapterMemory(turn.episodeId);
+      } else {
+        const removed = await deleteTurn(turn.id);
+        if (removed) offerUndo('Deleted.', removed);
+      }
       if (editing?.id === turn.id) setEditing(null);
+    } catch (e) {
+      setError(classifyError(e));
+    }
+  };
+
+  /** A short Undo that puts a deleted or shortened line back as it was. */
+  const offerUndo = (message: string, before: Turn) => {
+    toast(message, {
+      action: {
+        label: 'Undo',
+        onClick: () => { void restoreTurns([before]).catch((e) => setError(classifyError(e))); }
+      }
+    });
+  };
+
+  /** Take one shown line out of a passage; the rest of it stays. */
+  const deleteLineOf = async (turn: Turn, line: string) => {
+    if (streaming) return;
+    const shorter = withoutLine(turn, line);
+    if (!shorter) {
+      setNotice('That line can’t be taken out on its own. Delete this passage removes the whole reply.');
+      return;
+    }
+    setError('');
+    try {
+      await db.turns.update(turn.id, { text: shorter.text, beats: shorter.beats, updatedAt: Date.now() });
+      await finalizeChapterMemory(turn.episodeId);
+      offerUndo('Line deleted.', turn);
     } catch (e) {
       setError(classifyError(e));
     }
@@ -1695,6 +1754,17 @@ export function Story() {
     }
     const ok = await confirmDialog({ title: 'Rewrite what comes after?', body: 'Everything after this passage is written again. This passage stays.', confirmLabel: 'Rewrite' });
     if (!ok) return;
+    await redoAfter(turn);
+  };
+
+  /** Drop what came after a line of yours and write the reply to it again; undone if nothing lands. */
+  const redoAfter = async (turn: Turn) => {
+    if (!world || !season || !episode || streaming) return;
+    if (!canRewriteFromHere(turn)) return;
+    if (!hasAI) {
+      setNotice(NOTICE_ADD_MODEL);
+      return;
+    }
     const token = tryBeginStoryWrite();
     if (!token) { setNotice(WRITE_BUSY_NOTE); return; }
     // The same snapshot as Rewind, so a failed rewrite also gives back what
@@ -1938,6 +2008,21 @@ export function Story() {
     ),
     windowSize: turnWindow
   });
+  /** The per-passage menu's actions for one turn, the same in every layout. */
+  const toolHandlers = (turn: Turn) => {
+    const rewritable = turn.role === 'narrator' || turn.role === 'character';
+    return {
+      onEdit: () => beginEdit(turn),
+      onRewrite: rewritable ? () => { void rewritePassage(turn); } : undefined,
+      onRewriteFromHere: canRewriteFromHere(turn) ? () => { void rewriteFromInjection(turn); } : undefined,
+      onDeleteLine: () => { void deletePassage(turn, false); },
+      onDeleteFromHere: () => { void deletePassage(turn, true); },
+      onAlt: rewritable ? (index: number) => { void flipAlt(turn, index); } : undefined,
+      onRewindHere: canRewindHere(turn) ? () => { void rewindHere(turn); } : undefined,
+      onPicture: turn.role !== 'user' ? () => { void pictureThis(turn); } : undefined
+    };
+  };
+
   // The Stage: built only when it is the layout, from what the page already holds.
   let stageView: ReactNode = null;
   if (stageMode) {
@@ -1945,6 +2030,7 @@ export function Story() {
     const toLines = (entries: typeof chapterEntries): StageLine[] => entries.flatMap(({ turn, blocks }) =>
       blocks.map((b, bi) => ({
         key: `${turn.id}:${bi}`,
+        turnId: turn.id,
         ...(b.speakerId ? { speakerId: b.speakerId } : {}),
         ...(b.speaker ? { speaker: b.speaker } : {}),
         portrait: b.portrait ?? null,
@@ -1977,8 +2063,40 @@ export function Story() {
       }),
       ...stageGuests.map((g) => ({ id: g.id, name: g.name.trim() || 'Someone', hue: guestHue(g.id) }))
     ];
+    const stageTurns = new Map(chapterEntries.map((entry) => [entry.turn.id, entry]));
+    const stageTools = (line: StageLine, { onPicked, above }: { onPicked: () => void; above?: boolean }) => {
+      const entry = line.turnId ? stageTurns.get(line.turnId) : undefined;
+      if (!entry) return null;
+      const { turn, blocks } = entry;
+      // Close the History sheet first, so the edit box and the Undo note can be seen.
+      const then = (fn?: () => void) => (fn ? () => { onPicked(); fn(); } : undefined);
+      const tools = toolHandlers(turn);
+      const many = blocks.length > 1;
+      // Offered only when the line can come out alone; a one-line passage just goes.
+      const alone = many && !!withoutLine(turn, line.text);
+      return (
+        <TurnTools
+          streaming={streaming}
+          canEdit
+          editing={editing?.id === turn.id}
+          onEdit={() => { onPicked(); tools.onEdit(); }}
+          onRewrite={then(tools.onRewrite)}
+          onRewriteFromHere={then(tools.onRewriteFromHere)}
+          onDeleteBlock={!many
+            ? () => { onPicked(); void deletePassage(turn, false); }
+            : alone ? () => { onPicked(); void deleteLineOf(turn, line.text); } : undefined}
+          onDeleteLine={many ? then(tools.onDeleteLine) : undefined}
+          onDeleteFromHere={then(tools.onDeleteFromHere)}
+          onRewindHere={then(tools.onRewindHere)}
+          onPicture={then(tools.onPicture)}
+          compact
+          menuSide={above ? 'above' : 'below'}
+        />
+      );
+    };
     stageView = (
       <StageView
+        toolsFor={stageTools}
         backdrop={backdrop.kind === 'image' ? backdrop.src : undefined}
         dim={display.imageDim}
         blur={display.imageBlur}
@@ -2184,25 +2302,17 @@ export function Story() {
           )
         });
       });
-      const canEdit = turn.role === 'narrator' || turn.role === 'character';
-      const fromUser = canRewriteFromHere(turn);
-      if (canEdit || fromUser) {
+      {
+        const tools = toolHandlers(turn);
         bookPieces.push({
           key: `tools-${turn.id}`,
           node: (
             <TurnTools
               streaming={streaming}
-              canEdit={canEdit}
+              canEdit
               editing={editing?.id === turn.id}
-              onEdit={() => beginEdit(turn)}
-              onRewrite={canEdit ? () => { void rewritePassage(turn); } : undefined}
-              onRewriteFromHere={fromUser ? () => { void rewriteFromInjection(turn); } : undefined}
-              onDeleteLine={canEdit ? () => { void deletePassage(turn, false); } : undefined}
-              onDeleteFromHere={canEdit ? () => { void deletePassage(turn, true); } : undefined}
-              alt={canEdit ? altPosition(turn) : null}
-              onAlt={canEdit ? (index) => { void flipAlt(turn, index); } : undefined}
-              onRewindHere={canRewindHere(turn) ? () => { void rewindHere(turn); } : undefined}
-              onPicture={turn.role !== 'user' ? () => { void pictureThis(turn); } : undefined}
+              {...tools}
+              alt={tools.onAlt ? altPosition(turn) : null}
             />
           )
         });
@@ -2593,8 +2703,6 @@ export function Story() {
                   && !(prevEpisodeId === '' && chapter.id === episode.id);
                 prevEpisodeId = chapter.id;
                 const chapterTitle = chapter.title.trim() || chapter.location || `Chapter ${chapter.number}`;
-                const canEdit = turn.role === 'narrator' || turn.role === 'character';
-                const fromUser = canRewriteFromHere(turn);
                 return (
                   <div key={turn.id} data-turn-id={turn.id}>
                     {showBreak && (
@@ -2614,15 +2722,8 @@ export function Story() {
                       prevSpeaker={ti > 0 ? lastSpokenBy(visible[ti - 1].blocks) : null}
                       streaming={streaming}
                       opening={manuscript.length <= turnWindow && ti === 0}
-                      onRewrite={canEdit ? () => { void rewritePassage(turn); } : undefined}
-                      onRewriteFromHere={fromUser ? () => { void rewriteFromInjection(turn); } : undefined}
-                      onEdit={canEdit ? () => beginEdit(turn) : undefined}
-                      onDeleteLine={canEdit ? () => { void deletePassage(turn, false); } : undefined}
-                      onDeleteFromHere={canEdit ? () => { void deletePassage(turn, true); } : undefined}
+                      {...toolHandlers(turn)}
                       editing={editing?.id === turn.id}
-                      onAlt={canEdit ? (index) => { void flipAlt(turn, index); } : undefined}
-                      onRewindHere={canRewindHere(turn) ? () => { void rewindHere(turn); } : undefined}
-                      onPicture={turn.role !== 'user' ? () => { void pictureThis(turn); } : undefined}
                     />
                     {(picturePlacement.after.get(turn.id) ?? []).map((picture) => (
                       <ChapterFigure key={picture.id} picture={picture} />
@@ -3166,8 +3267,8 @@ function DisplaySheet({ open, onClose, narrow }: {
 // ---------- turn row ----------
 
 function TurnTools({
-  streaming, canEdit, editing, onEdit, onRewrite, onRewriteFromHere, onDeleteLine, onDeleteFromHere,
-  alt, onAlt, onRewindHere, onPicture
+  streaming, canEdit, editing, onEdit, onRewrite, onRewriteFromHere, onDeleteBlock, onDeleteLine, onDeleteFromHere,
+  alt, onAlt, onRewindHere, onPicture, compact, menuSide
 }: {
   streaming: boolean;
   canEdit: boolean;
@@ -3175,8 +3276,13 @@ function TurnTools({
   onEdit: () => void;
   onRewrite?: () => void;
   onRewriteFromHere?: () => void;
+  /** Take out just the one line shown (the Stage shows a passage a line at a time). */
+  onDeleteBlock?: () => void;
   onDeleteLine?: () => void;
   onDeleteFromHere?: () => void;
+  /** Just the menu button, with no row around it. */
+  compact?: boolean;
+  menuSide?: 'below' | 'above';
   /** Kept versions of this reply, when there is more than one. */
   alt?: { index: number; count: number } | null;
   onAlt?: (index: number) => void;
@@ -3184,7 +3290,7 @@ function TurnTools({
   /** Draft a picture of this passage. */
   onPicture?: () => void;
 }) {
-  if (!canEdit && !onRewrite && !onRewriteFromHere && !onDeleteLine && !onDeleteFromHere && !alt && !onRewindHere && !onPicture) return null;
+  if (!canEdit && !onRewrite && !onRewriteFromHere && !onDeleteBlock && !onDeleteLine && !onDeleteFromHere && !alt && !onRewindHere && !onPicture) return null;
   // One quiet menu per passage instead of a row of six buttons; the version switcher stays out.
   const items: MenuItem[] = [
     ...(canEdit ? [{ label: editing ? 'Editing…' : 'Edit', disabled: streaming || editing, onSelect: onEdit }] : []),
@@ -3192,9 +3298,11 @@ function TurnTools({
     ...(onRewriteFromHere ? [{ label: 'Rewrite from here', disabled: streaming, onSelect: onRewriteFromHere }] : []),
     ...(onPicture ? [{ label: 'Picture this', onSelect: onPicture }] : []),
     ...(onRewindHere ? [{ label: 'Rewind to here', separated: true, disabled: streaming, onSelect: onRewindHere }] : []),
-    ...(onDeleteLine ? [{ label: 'Delete this passage', danger: true, separated: !onRewindHere, disabled: streaming, onSelect: onDeleteLine }] : []),
+    ...(onDeleteBlock ? [{ label: 'Delete this line', danger: true, separated: !onRewindHere, disabled: streaming, onSelect: onDeleteBlock }] : []),
+    ...(onDeleteLine ? [{ label: 'Delete this passage', danger: true, separated: !onRewindHere && !onDeleteBlock, disabled: streaming, onSelect: onDeleteLine }] : []),
     ...(onDeleteFromHere ? [{ label: 'Delete from here', danger: true, disabled: streaming, onSelect: onDeleteFromHere }] : [])
   ];
+  if (compact) return items.length > 0 ? <Menu label="Options for this line" items={items} side={menuSide} /> : null;
   return (
     <div className="turn-tools flex items-center justify-end gap-1 mt-1 mb-3">
       {alt && onAlt && (

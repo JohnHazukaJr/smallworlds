@@ -9,7 +9,7 @@ import { useSettings } from '../store/settings';
 import type { Character, World } from '../types';
 import { ErrorNote } from '../ui/bits';
 import { Button, confirmDialog } from '../ui/kit';
-import { characterPortraits } from '../worldOps';
+import { characterPortraits, saveCharacterPictures } from '../worldOps';
 
 /** Clips kept per character. */
 export const MAX_AVATAR_CLIPS = 4;
@@ -28,11 +28,12 @@ function statusText(s: LivingAvatarStatus | null): string {
  * which one plays in place of the still, or turn it off. Clips stay on this device.
  */
 export function LivingAvatarTools({
-  character, world, onChange
+  character, world, onSaved
 }: {
   character: Character;
   world: World;
-  onChange: (patch: { avatarClipId: string | null }) => void | Promise<void>;
+  /** Told what was saved, so an open card can show it. Must not write it again. */
+  onSaved?: (saved: { avatarClipId: string | null }) => void;
 }) {
   const providers = useSettings((s) => s.providers);
   const videoModel = useSettings((s) => s.videoModel);
@@ -49,6 +50,13 @@ export function LivingAvatarTools({
   const pick = livingAvatarModel(world, character, { providers, videoModel });
   const busy = status !== null;
   const full = clips.length >= MAX_AVATAR_CLIPS;
+
+  /** Pick the clip that plays (null: the still), on the stored row of this character. */
+  const chooseClip = async (id: string | null, opts: { onlyIfNone?: boolean } = {}) => {
+    const saved = await saveCharacterPictures(character.id, (row) =>
+      (opts.onlyIfNone && row.avatarClipId ? null : { avatarClipId: id }));
+    if (saved && saved.avatarClipId !== undefined) onSaved?.({ avatarClipId: saved.avatarClipId });
+  };
 
   useEffect(() => {
     setQuote(null);
@@ -74,7 +82,8 @@ export function LivingAvatarTools({
         id, worldId: character.worldId, characterId: character.id, blob: made.blob, model: made.model, createdAt: Date.now()
       });
       if (made.cost != null) setCost(made.cost);
-      if (!character.avatarClipId) await onChange({ avatarClipId: id });
+      // Cancelled, or the card closed, after the clip was saved: it stays in the list, unused.
+      if (!ac.signal.aborted) await chooseClip(id, { onlyIfNone: true });
     } catch (e) {
       if (!(e instanceof Error && e.name === 'AbortError')) setError(formatUserError(e));
     } finally {
@@ -90,7 +99,8 @@ export function LivingAvatarTools({
       confirmLabel: 'Delete'
     });
     if (!ok) return;
-    if (character.avatarClipId === id) await onChange({ avatarClipId: null });
+    const cleared = await saveCharacterPictures(character.id, (row) => (row.avatarClipId === id ? { avatarClipId: null } : null));
+    if (cleared) onSaved?.({ avatarClipId: null });
     await db.avatarClips.delete(id);
   };
 
@@ -133,7 +143,7 @@ export function LivingAvatarTools({
               key={c.id}
               blob={c.blob}
               inUse={character.avatarClipId === c.id}
-              onUse={() => void onChange({ avatarClipId: c.id })}
+              onUse={() => void chooseClip(c.id).catch((e) => setError(formatUserError(e)))}
               onDelete={() => void remove(c.id)}
             />
           ))}
@@ -141,7 +151,7 @@ export function LivingAvatarTools({
       )}
       {character.avatarClipId && (
         <div>
-          <Button size="sm" variant="quiet" onClick={() => void onChange({ avatarClipId: null })}>Show the still photo instead</Button>
+          <Button size="sm" variant="quiet" onClick={() => void chooseClip(null).catch((e) => setError(formatUserError(e)))}>Show the still photo instead</Button>
         </div>
       )}
     </section>

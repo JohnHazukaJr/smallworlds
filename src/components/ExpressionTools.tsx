@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { AIError } from '../ai/client';
 import { generateCharacterPortrait, imageModelAcceptsRefs } from '../ai/image';
 import { configuredImageModel } from '../ai/models';
 import type { PortraitStyle } from '../ai/portrait';
@@ -11,10 +12,15 @@ import type { Character, World } from '../types';
 import { ErrorNote } from '../ui/bits';
 import { downscaleImage } from '../ui/image';
 import { Button } from '../ui/kit';
-import { characterPortraits } from '../worldOps';
+import { characterPortraits, saveCharacterPictures } from '../worldOps';
 
 function aborted(e: unknown): boolean {
   return e instanceof Error && e.name === 'AbortError';
+}
+
+/** A key, credit or rate-limit failure: every face after it would fail the same way. */
+function endsBatch(e: unknown): boolean {
+  return e instanceof AIError && (e.status === 401 || e.status === 402 || e.status === 429);
 }
 
 /**
@@ -22,17 +28,18 @@ function aborted(e: unknown): boolean {
  * Shown beside their lines when a line reads that way. Nothing is made until asked.
  */
 export function ExpressionTools({
-  character, world, look, onChange
+  character, world, look, onSaved
 }: {
   character: Character;
   world: World | null;
   /** Realistic or comic, as picked above. */
   look: PortraitStyle;
-  onChange: (next: { expressions: Expressions }) => void | Promise<void>;
+  /** Told what was saved, so an open card can show it. Must not write it again. */
+  onSaved?: (saved: { expressions: Expressions }) => void;
 }) {
   const abortRef = useRef<AbortController | null>(null);
-  const madeRef = useRef<Expressions>(character.expressions ?? {});
-  madeRef.current = character.expressions ?? {};
+  // Closing the card stops the batch: nobody is left to see it or press Stop.
+  useEffect(() => () => abortRef.current?.abort(), []);
   const [making, setMaking] = useState<ExpressionKey | null>(null);
   const [queue, setQueue] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState('');
@@ -47,9 +54,15 @@ export function ExpressionTools({
   const missing = offered.filter((k) => !made[k]);
   const busy = making !== null;
 
-  const save = async (next: Expressions) => {
-    madeRef.current = next;
-    await onChange({ expressions: next });
+  /** Set or clear one face on the stored row, so faces landing together all stay. */
+  const save = async (key: ExpressionKey, url: string | null) => {
+    const saved = await saveCharacterPictures(character.id, (row) => {
+      const expressions: Expressions = { ...(row.expressions ?? {}) };
+      if (url) expressions[key] = url;
+      else delete expressions[key];
+      return { expressions };
+    });
+    if (saved?.expressions) onSaved?.({ expressions: saved.expressions });
   };
 
   const makeOne = async (key: ExpressionKey, signal: AbortSignal) => {
@@ -59,7 +72,9 @@ export function ExpressionTools({
       world, character, style: look, scene: expressionPrompt(key, { mature }), signal
     });
     const small = await downscaleImage(url);
-    await save({ ...madeRef.current, [key]: small });
+    // Stopped, or the card closed, while it came back: keep nothing.
+    if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+    await save(key, small);
   };
 
   const run = async (keys: ExpressionKey[]) => {
@@ -72,11 +87,25 @@ export function ExpressionTools({
     abortRef.current = controller;
     setError('');
     setQueue({ done: 0, total: keys.length });
+    // One face failing does not stop the rest; a key, credit or rate problem would fail them all.
+    const failed: ExpressionKey[] = [];
+    let lastError: unknown = null;
     try {
       for (let i = 0; i < keys.length; i++) {
         if (controller.signal.aborted) break;
-        await makeOne(keys[i], controller.signal);
+        try {
+          await makeOne(keys[i], controller.signal);
+        } catch (e) {
+          if (aborted(e) || endsBatch(e)) throw e;
+          failed.push(keys[i]);
+          lastError = e;
+        }
         setQueue({ done: i + 1, total: keys.length });
+      }
+      if (failed.length > 0) {
+        const which = failed.map((k) => EXPRESSION_LABEL[k].toLowerCase()).join(', ');
+        setError(`${failed.length === 1 ? 'One face' : `${failed.length} faces`} couldn't be made (${which}). `
+          + `${formatUserError(lastError)} Make missing faces tries them again.`);
       }
     } catch (e) {
       setError(aborted(e) ? 'Stopped. The faces already made are kept.' : formatUserError(e));
@@ -88,9 +117,7 @@ export function ExpressionTools({
   };
 
   const remove = (key: ExpressionKey) => {
-    const next = { ...madeRef.current };
-    delete next[key];
-    void Promise.resolve(save(next)).catch((e) => setError(formatUserError(e)));
+    void save(key, null).catch((e) => setError(formatUserError(e)));
   };
 
   if (!hasFace) {

@@ -8,6 +8,7 @@ import {
   clearAdultAge,
   collectSceneImageRefs,
   generateCharacterPortrait,
+  IMAGE_TIMEOUT_MESSAGE,
   imageGenerationsBodies,
   imageGenerationsUrls,
   imageModelAcceptsRefs,
@@ -471,5 +472,36 @@ describe('generateCharacterPortrait request', () => {
     });
     expect(calls[0]?.body).not.toHaveProperty('quality');
     expect(calls[0]?.body).not.toHaveProperty('response_format');
+  });
+
+  it('stops at the first timeout instead of trying every other request shape', async () => {
+    let tries = 0;
+    vi.stubGlobal('fetch', async () => {
+      tries++;
+      const late = new Error('The provider did not respond (timed out).');
+      late.name = 'ProviderTimeoutError';
+      throw late;
+    });
+    await expect(generateCharacterPortrait({
+      world: world(),
+      character: { ...char('a', 'Ada', false), appearance: 'grey coat' },
+      style: 'realistic'
+    })).rejects.toThrow(IMAGE_TIMEOUT_MESSAGE);
+    expect(tries).toBe(1);
+  });
+
+  it('still tries the next request shape after an ordinary failure', async () => {
+    let tries = 0;
+    vi.stubGlobal('fetch', async () => {
+      tries++;
+      if (tries === 1) return new Response('{"error":{"message":"bad size"}}', { status: 400 });
+      return new Response(JSON.stringify({ data: [{ b64_json: 'AAAA' }] }), { status: 200 });
+    });
+    await expect(generateCharacterPortrait({
+      world: world(),
+      character: { ...char('a', 'Ada', false), appearance: 'grey coat' },
+      style: 'realistic'
+    })).resolves.toBe('data:image/jpeg;base64,stub');
+    expect(tries).toBe(2);
   });
 });

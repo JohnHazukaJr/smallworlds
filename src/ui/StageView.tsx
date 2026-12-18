@@ -12,6 +12,8 @@ import { onStage, presenceChange, replyKey, replyStartIndex, speakerAt, stageOrd
 /** One line of the story as the Stage shows it. */
 export interface StageLine {
   key: string;
+  /** The passage this line is part of. */
+  turnId?: string;
   speakerId?: string;
   speaker?: string;
   /** The face this line reads as (an expression when one is made), else their photo. */
@@ -76,12 +78,19 @@ function LineText({ line }: { line: StageLine }) {
   );
 }
 
-function LineView({ line }: { line: StageLine }) {
-  return (
-    <p className="m-0 text-base leading-relaxed text-fg">
+function LineView({ line, tools }: { line: StageLine; tools?: ReactNode }) {
+  const text = (
+    <p className="m-0 min-w-0 flex-1 text-base leading-relaxed text-fg">
       {line.speaker && <span className="mr-2 font-ui text-xs font-semibold uppercase tracking-wide text-accent">{line.speaker}</span>}
       <LineText line={line} />
     </p>
+  );
+  if (!tools) return text;
+  return (
+    <div className="flex items-start gap-1">
+      {text}
+      <div className="shrink-0">{tools}</div>
+    </div>
   );
 }
 
@@ -91,7 +100,7 @@ function LineView({ line }: { line: StageLine }) {
  * Read and Write are untouched; this only shows what the story already holds.
  */
 export function StageView({
-  backdrop, dim, blur, stain, people, lines, history, streaming, tail, narrow, cast, mature, onEditPerson
+  backdrop, dim, blur, stain, people, lines, history, streaming, tail, narrow, cast, mature, onEditPerson, toolsFor
 }: {
   backdrop?: string;
   dim: number;
@@ -106,6 +115,8 @@ export function StageView({
   cast: Character[];
   mature: boolean;
   onEditPerson: (id: string) => void;
+  /** The menu for one line (edit, delete, rewind…). `onPicked` closes the History sheet first. */
+  toolsFor?: (line: StageLine, opts: { onPicked: () => void; above?: boolean }) => ReactNode;
 }) {
   const key = replyKey(lines.map((l) => l.key));
   const [index, setIndex] = useState(0);
@@ -195,6 +206,7 @@ export function StageView({
   const standing = onStage(shown, speaking, spotlight);
 
   const current = lines[at];
+  const closeHistory = () => setHistoryOpen(false);
   const profile = profileId ? cast.find((c) => c.id === profileId) : undefined;
 
   return (
@@ -305,6 +317,8 @@ export function StageView({
               </Button>
             )}
             <Button variant="quiet" size="sm" onClick={() => setHistoryOpen(true)}>History</Button>
+            {/* The line on screen: edit it, delete it, rewind to it. Every line is in History. */}
+            {!showAll && !streaming && current && toolsFor?.(current, { onPicked: closeHistory, above: true })}
             {!showAll && !streaming && next !== null && (
               <Button variant="secondary" size="sm" onClick={advance} aria-label="Next line">Next ▸</Button>
             )}
@@ -317,7 +331,7 @@ export function StageView({
       <Sheet open={historyOpen} onClose={() => setHistoryOpen(false)} narrow={narrow} width={560}>
         <div className="flex flex-col gap-3 p-4">
           <h2 className="m-0 text-sm font-semibold text-fg-muted">This chapter so far</h2>
-          {history.map((l) => <LineView key={l.key} line={l} />)}
+          {history.map((l) => <LineView key={l.key} line={l} tools={!streaming ? toolsFor?.(l, { onPicked: closeHistory }) : undefined} />)}
         </div>
       </Sheet>
 

@@ -2894,12 +2894,25 @@ export function chapterMemoryClearPatch(): {
   };
 }
 
-/** Delete one turn only. */
-export async function deleteTurn(turnId: string, episodeId: string): Promise<void> {
-  const turns = await db.turns.where('episodeId').equals(episodeId).toArray();
-  const hit = turns.find((t) => t.id === turnId);
-  if (!hit) return;
+/** Delete one turn only, in whichever chapter it is. Returns it, for Undo. */
+export async function deleteTurn(turnId: string): Promise<Turn | null> {
+  const hit = await db.turns.get(turnId);
+  if (!hit) return null;
   await tombstoneAndDeleteTurns([hit]);
+  await finalizeChapterMemory(hit.episodeId);
+  return hit;
+}
+
+/** Put deleted turns back as they were (Undo of a delete). */
+export async function restoreTurns(turns: Turn[]): Promise<void> {
+  if (turns.length === 0) return;
+  await guardStorage(() => db.transaction('rw', db.turns, db.tombstones, async () => {
+    await db.tombstones.bulkDelete(turns.map((turn) => `turns:${turn.id}`));
+    // A fresh stamp, so sync takes the restored line over the delete.
+    const now = Date.now();
+    await db.turns.bulkPut(turns.map((turn) => ({ ...turn, updatedAt: now })));
+  }));
+  for (const episodeId of new Set(turns.map((turn) => turn.episodeId))) await finalizeChapterMemory(episodeId);
 }
 
 /** Delete a turn and everything after it (used by regenerate / retry). */

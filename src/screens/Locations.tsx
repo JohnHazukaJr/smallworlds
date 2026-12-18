@@ -35,7 +35,8 @@ function useAutosave(draft: Location | null, onError: (msg: string) => void) {
       const row = await db.locations.get(d.id);
       if (!shouldFlushAutosave(d.id, removed.current, !!row)) return;
       if (row && row.name !== d.name) await renamePlace(row, d.name);
-      await db.locations.put({ ...d, updatedAt: Date.now() });
+      // The photo is saved straight to the row as it is made; a stale draft must not undo it.
+      await db.locations.put({ ...d, ...(row ? { portrait: row.portrait } : {}), updatedAt: Date.now() });
     }, (msg) => onErrorRef.current(msg));
   };
   const flush = (d: Parameters<typeof flushAwait>[0]) => { void flushAwait(d); };
@@ -167,6 +168,8 @@ export function Locations() {
   const { discard: discardAutosave, release: releaseAutosave, flushNow } = useAutosave(draft, setError);
 
   const patch = (p: Partial<Location>) => setDraft((d) => (d ? { ...d, ...p } : d));
+  /** For work that finishes later: lands only if that same place is still open. */
+  const patchFor = (id: string, p: Partial<Location>) => setDraft((d) => (d?.id === id ? { ...d, ...p } : d));
 
   const goHere = (placeId: string | null) => {
     if (!episode) return;
@@ -432,12 +435,13 @@ export function Locations() {
                 {!d.portrait && <span style={{ ...monoSmall, padding: '5px 8px' }}>No picture yet</span>}
               </div>
               <PlacePhotoTools
+                key={d.id}
                 location={d}
                 world={world ?? null}
                 showPreview={false}
                 onChange={async ({ portrait }) => {
                   await db.locations.update(d.id, { portrait, updatedAt: Date.now() });
-                  patch({ portrait });
+                  patchFor(d.id, { portrait });
                 }}
               />
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>

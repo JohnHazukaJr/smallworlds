@@ -18,8 +18,11 @@ export interface ConfirmOptions {
   requireText?: string;
 }
 
+/** What the person picked in a dialog with two ways forward. */
+export type Choice = 'confirm' | 'alt' | null;
+
 interface ConfirmState {
-  open: (ConfirmOptions & { resolve: (ok: boolean) => void }) | null;
+  open: (ConfirmOptions & { altLabel?: string; resolve: (choice: Choice) => void }) | null;
 }
 const useConfirmStore = create<ConfirmState>(() => ({ open: null }));
 
@@ -28,9 +31,17 @@ const useConfirmStore = create<ConfirmState>(() => ({ open: null }));
  * Replaces window.confirm: same use, `if (!(await confirmDialog({...}))) return;`.
  */
 export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
+  return choiceDialog(options).then((choice) => choice === 'confirm');
+}
+
+/**
+ * Ask with two ways forward and Cancel: resolves 'confirm' for the main button,
+ * 'alt' for the second one (`altLabel`), or null for Cancel.
+ */
+export function choiceDialog(options: ConfirmOptions & { altLabel?: string }): Promise<Choice> {
   return new Promise((resolve) => {
     // A dialog already open answers "no" before the next one takes its place.
-    useConfirmStore.getState().open?.resolve(false);
+    useConfirmStore.getState().open?.resolve(null);
     useConfirmStore.setState({ open: { ...options, resolve } });
   });
 }
@@ -48,8 +59,8 @@ export function ConfirmHost() {
     if (!open && el.open) el.close();
   }, [open]);
 
-  const finish = (ok: boolean) => {
-    open?.resolve(ok);
+  const finish = (choice: Choice) => {
+    open?.resolve(choice);
     useConfirmStore.setState({ open: null });
   };
   const blocked = !!open?.requireText && typed.trim() !== open.requireText.trim();
@@ -59,13 +70,13 @@ export function ConfirmHost() {
       ref={ref}
       className="ui-dialog"
       aria-labelledby="confirm-title"
-      onCancel={(e) => { e.preventDefault(); finish(false); }}
+      onCancel={(e) => { e.preventDefault(); finish(null); }}
     >
       {open && (
         <form
           method="dialog"
           className="flex flex-col gap-4 p-6"
-          onSubmit={(e) => { e.preventDefault(); if (!blocked) finish(true); }}
+          onSubmit={(e) => { e.preventDefault(); if (!blocked) finish('confirm'); }}
         >
           <h2 id="confirm-title" className="m-0 text-lg font-semibold text-fg">{open.title}</h2>
           {open.body && <div className="text-sm text-fg-muted">{open.body}</div>}
@@ -76,9 +87,12 @@ export function ConfirmHost() {
             </label>
           )}
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="quiet" onClick={() => finish(false)} autoFocus={!open.requireText}>
+            <Button variant="quiet" onClick={() => finish(null)} autoFocus={!open.requireText}>
               {open.cancelLabel ?? 'Cancel'}
             </Button>
+            {open.altLabel && (
+              <Button variant="secondary" onClick={() => finish('alt')}>{open.altLabel}</Button>
+            )}
             <Button type="submit" variant={open.tone === 'danger' ? 'danger' : 'primary'} disabled={blocked}>
               {open.confirmLabel}
             </Button>

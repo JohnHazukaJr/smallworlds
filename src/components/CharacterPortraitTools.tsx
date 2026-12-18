@@ -7,17 +7,19 @@ import {
 import { formatUserError } from '../errors';
 import type { Character, World } from '../types';
 import { ErrorNote } from '../ui/bits';
+import { Button } from '../ui/kit';
 import { ExpressionTools } from './ExpressionTools';
 import { LivingAvatarTools } from './LivingAvatarTools';
 import { fileToPortraitImage } from '../ui/image';
 import { ACCENT } from '../ui/theme';
-import { characterPortraits, MAX_CHARACTER_PORTRAITS, portraitsPatch, portraitStylesPatch } from '../worldOps';
+import {
+  addFigureTo, addPortraitTo, characterPortraits, MAX_CHARACTER_PORTRAITS, portraitsPatch, portraitStylesPatch,
+  saveCharacterPictures, type CharacterPicturePatch
+} from '../worldOps';
 
 function aborted(e: unknown): boolean {
   return e instanceof Error && e.name === 'AbortError';
 }
-
-type PortraitPatch = Partial<Pick<Character, 'portraits' | 'portrait' | 'figures' | 'portraitStyles' | 'expressions' | 'avatarClipId'>>;
 
 const chipStyle = (on: boolean) => ({
   fontSize: 'var(--text-xs)', padding: '6px 12px', minHeight: 36,
@@ -33,11 +35,15 @@ const chipStyle = (on: boolean) => ({
 export function CharacterPortraitTools({
   character,
   world,
-  onChange
+  onSaved
 }: {
   character: Character;
   world: World | null;
-  onChange: (next: PortraitPatch) => void | Promise<void>;
+  /**
+   * Told what was saved, so an open card can show it. The tools save to the
+   * database themselves, from the stored row: this must not write it again.
+   */
+  onSaved?: (saved: CharacterPicturePatch) => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -48,6 +54,8 @@ export function CharacterPortraitTools({
   const [generating, setGenerating] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
   const [error, setError] = useState('');
+  /** The last generate failed (not stopped): offer to run it again. */
+  const [canRetry, setCanRetry] = useState(false);
   const gallery = characterPortraits(character);
   const figures = character.figures ?? [];
   const full = gallery.length >= MAX_CHARACTER_PORTRAITS;
@@ -56,6 +64,16 @@ export function CharacterPortraitTools({
   const makesFigure = framing === 'full' || !!scene.trim();
   const targetFull = makesFigure ? figuresFull : full;
   const busy = uploadBusy || generating;
+
+  /** Save a change built from the stored row, then show it on the open card. */
+  const save = async (change: Parameters<typeof saveCharacterPictures>[1]): Promise<boolean> => {
+    const saved = await saveCharacterPictures(character.id, change);
+    if (saved) onSaved?.(saved);
+    return !!saved;
+  };
+  const saveQuietly = (change: Parameters<typeof saveCharacterPictures>[1]) => {
+    void save(change).catch((e) => setError(formatUserError(e)));
+  };
 
   const chooseStyle = (next: PortraitStyle) => {
     setStyle(next);
@@ -75,7 +93,9 @@ export function CharacterPortraitTools({
     setError('');
     try {
       const url = await fileToPortraitImage(file);
-      await onChange(portraitsPatch([...gallery, url]));
+      if (!await save((row) => addPortraitTo(row, url))) {
+        setError(`Up to ${MAX_CHARACTER_PORTRAITS} photos per character.`);
+      }
     } catch (e) {
       setError(formatUserError(e));
     } finally {
@@ -102,6 +122,7 @@ export function CharacterPortraitTools({
     abortRef.current = controller;
     setGenerating(true);
     setError('');
+    setCanRetry(false);
     try {
       const url = await generateCharacterPortrait({
         world,
@@ -111,14 +132,21 @@ export function CharacterPortraitTools({
         scene,
         signal: controller.signal
       });
-      if (makesFigure) await onChange({ figures: [...figures, url] });
-      else {
-        const next = [...gallery, url];
-        // Recorded, so later pictures in this style pick this face as their reference.
-        await onChange({ ...portraitsPatch(next), portraitStyles: portraitStylesPatch(character, next, { url, style }) });
+      // Stop was pressed while it came back: keep nothing.
+      if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+      // The style is recorded, so later pictures in this style pick this face as their reference.
+      const kept = await save((row) => (makesFigure ? addFigureTo(row, url) : addPortraitTo(row, url, style)));
+      if (!kept) {
+        setError(makesFigure
+          ? `Up to ${MAX_CHARACTER_PORTRAITS} full-body and scene pictures per character. Remove one first.`
+          : `Up to ${MAX_CHARACTER_PORTRAITS} photos per character.`);
       }
     } catch (e) {
-      setError(aborted(e) ? 'Portrait cancelled.' : formatUserError(e));
+      if (aborted(e)) setError('Portrait cancelled.');
+      else {
+        setError(formatUserError(e));
+        setCanRetry(true);
+      }
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
       setGenerating(false);
@@ -146,8 +174,10 @@ export function CharacterPortraitTools({
                 title={i === 0 ? 'Main photo' : 'Make this the main photo'}
                 onClick={() => {
                   if (i === 0 || busy) return;
-                  void Promise.resolve(onChange(portraitsPatch([url, ...gallery.filter((_, j) => j !== i)])))
-                    .catch((e) => setError(formatUserError(e)));
+                  saveQuietly((row) => {
+                    const stored = characterPortraits(row);
+                    return stored.includes(url) ? portraitsPatch([url, ...stored.filter((u) => u !== url)]) : null;
+                  });
                 }}
                 style={{
                   width: 52, height: 52, borderRadius: 10, padding: 0, cursor: i === 0 ? 'default' : 'pointer',
@@ -168,7 +198,13 @@ export function CharacterPortraitTools({
                 title="Remove photo"
                 aria-label={i === 0 ? 'Remove main photo' : 'Remove photo'}
                 disabled={busy}
-                onClick={() => void onChange(portraitsPatch(gallery.filter((_, j) => j !== i)))}
+                onClick={() => saveQuietly((row) => {
+                  const stored = characterPortraits(row);
+                  const at = stored.indexOf(url);
+                  if (at < 0) return null;
+                  const next = stored.filter((_, j) => j !== at);
+                  return { ...portraitsPatch(next), portraitStyles: portraitStylesPatch(row, next) };
+                })}
                 style={{
                   position: 'absolute', top: -6, right: -6, width: 18, height: 18, padding: 0,
                   borderRadius: '50%', fontSize: 'var(--text-xs)', lineHeight: '18px',
@@ -279,7 +315,11 @@ export function CharacterPortraitTools({
                   title="Remove picture"
                   aria-label={`Remove picture ${i + 1}`}
                   disabled={busy}
-                  onClick={() => void onChange({ figures: figures.filter((_, j) => j !== i) })}
+                  onClick={() => saveQuietly((row) => {
+                    const stored = row.figures ?? [];
+                    const at = stored.indexOf(url);
+                    return at < 0 ? null : { figures: stored.filter((_, j) => j !== at) };
+                  })}
                   style={{
                     position: 'absolute', top: -6, right: -6, width: 18, height: 18, padding: 0,
                     borderRadius: '50%', fontSize: 'var(--text-xs)', lineHeight: '18px',
@@ -292,9 +332,9 @@ export function CharacterPortraitTools({
         </div>
       )}
 
-      {world && character.worldId && <LivingAvatarTools character={character} world={world} onChange={onChange} />}
+      {world && character.worldId && <LivingAvatarTools character={character} world={world} onSaved={onSaved} />}
 
-      <ExpressionTools character={character} world={world} look={style} onChange={onChange} />
+      <ExpressionTools character={character} world={world} look={style} onSaved={onSaved} />
 
       {viewing && (
         <div
@@ -313,7 +353,12 @@ export function CharacterPortraitTools({
         </div>
       )}
 
-      {error && <ErrorNote error={error} onDismiss={() => setError('')} />}
+      {error && <ErrorNote error={error} onDismiss={() => { setError(''); setCanRetry(false); }} />}
+      {error && canRetry && !generating && (
+        <Button size="sm" variant="secondary" className="self-start" disabled={busy || targetFull} onClick={() => void generate()}>
+          Try again
+        </Button>
+      )}
     </>
   );
 }

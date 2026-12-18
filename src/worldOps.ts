@@ -686,6 +686,60 @@ export function portraitsPatch(urls: string[]): Pick<Character, 'portraits' | 'p
   return { portraits, portrait: portraits[0] ?? null };
 }
 
+/** The picture fields of a character: written only through `saveCharacterPictures`. */
+export type CharacterPicturePatch = Partial<Pick<Character, 'portraits' | 'portrait' | 'figures' | 'portraitStyles' | 'expressions' | 'avatarClipId'>>;
+
+/**
+ * Change one character's pictures from their stored row, in one transaction.
+ * A picture takes up to minutes to make: building the change from the row as it
+ * is now (not a copy from when Generate was clicked) means two pictures that land
+ * together both stay, and a picture can only ever land on the character it is for.
+ * Returns what was written, so an open card can show it; null when the row is gone.
+ */
+export async function saveCharacterPictures(
+  id: string,
+  change: (row: Character) => CharacterPicturePatch | null
+): Promise<CharacterPicturePatch | null> {
+  return guardStorage(() => db.transaction('rw', db.characters, async () => {
+    const row = await db.characters.get(id);
+    if (!row) return null;
+    const patch = change(row);
+    if (!patch) return null;
+    await db.characters.update(id, { ...patch, updatedAt: Date.now() });
+    return patch;
+  }));
+}
+
+/** The picture fields as stored, for a whole-row save that must not overwrite them. */
+export function pictureFieldsOf(row: Character): CharacterPicturePatch {
+  return {
+    portraits: row.portraits,
+    portrait: row.portrait,
+    figures: row.figures,
+    portraitStyles: row.portraitStyles,
+    expressions: row.expressions,
+    avatarClipId: row.avatarClipId
+  };
+}
+
+/** Add a head-and-shoulders photo to the gallery, with the style it was made in. */
+export function addPortraitTo(row: Character, url: string, style?: 'realistic' | 'comic'): CharacterPicturePatch | null {
+  const gallery = characterPortraits(row);
+  if (gallery.length >= MAX_CHARACTER_PORTRAITS) return null;
+  const next = [...gallery, url];
+  return {
+    ...portraitsPatch(next),
+    portraitStyles: portraitStylesPatch(row, next, style ? { url, style } : undefined)
+  };
+}
+
+/** Add a full-body or scene picture. */
+export function addFigureTo(row: Character, url: string): CharacterPicturePatch | null {
+  const figures = row.figures ?? [];
+  if (figures.length >= MAX_CHARACTER_PORTRAITS) return null;
+  return { figures: [...figures, url] };
+}
+
 export function emptyCharacter(worldId: string, patch: Partial<Character> = {}): Character {
   const now = Date.now();
   const base: Character = {

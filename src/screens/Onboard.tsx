@@ -1260,7 +1260,6 @@ export function Onboard() {
                 key={player.id}
                 character={player}
                 world={worldContext()}
-                onChange={(next) => patchPlayer(next)}
               />
               {hasAI && (
                 <div className="flex flex-wrap items-start gap-2">
@@ -1815,7 +1814,6 @@ function CastCard({ c, expanded, world, hasAI, fleshBusy, onToggle, onRemove, on
             key={c.id}
             character={c}
             world={world}
-            onChange={onPatch}
           />
           <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', alignSelf: 'flex-start' }} onClick={onToggleSelfTag}>
             {c.selfTag ? 'This is me (undo)' : 'This is me'}

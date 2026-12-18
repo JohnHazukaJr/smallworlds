@@ -18,7 +18,7 @@ import {
   type PortraitFraming,
   type PortraitStyle
 } from './portrait';
-import { isZaiProvider, providerFetch } from './providerFetch';
+import { isProviderTimeout, isZaiProvider, providerFetch } from './providerFetch';
 import { isOpenRouterHost, VENICE_ADULT_EDIT_MODEL, VENICE_ADULT_GENERATE_MODEL } from './providers';
 import { utilityCall } from './utilityCall';
 
@@ -813,6 +813,8 @@ function isAbortError(e: unknown): boolean {
   return e instanceof Error && e.name === 'AbortError';
 }
 
+export const IMAGE_TIMEOUT_MESSAGE = 'The picture service didn’t answer in time. Try again, or pick a different image model in Settings.';
+
 async function requestImage(opts: {
   provider: ProviderConfig;
   model: string;
@@ -855,6 +857,9 @@ async function requestImage(opts: {
       } catch (e) {
         if (e instanceof AIError && (e.status === 401 || e.status === 402 || e.status === 429)) throw e;
         if (isAbortError(e)) throw e;
+        // No answer in minutes is not a wrong request shape: the next variant would wait
+        // just as long, and the provider may still be making (and billing) the first.
+        if (isProviderTimeout(e)) throw new AIError(IMAGE_TIMEOUT_MESSAGE);
         lastError = e instanceof AIError
           ? e
           : new AIError(e instanceof Error ? e.message : 'Image request failed.');
@@ -974,16 +979,27 @@ async function readImagePayload(res: Response): Promise<string | null> {
  * provider that answers with an https URL is downloaded first (fetch is
  * allowed), then drawn from a blob.
  */
+const IMAGE_DOWNLOAD_TIMEOUT_MS = 60_000;
+
 async function localImageSource(src: string): Promise<{ url: string; release: () => void }> {
   if (!/^https?:/i.test(src)) return { url: src, release: () => {} };
-  let res: Response;
+  // A stalled download would leave Stop spinning with nothing to stop.
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), IMAGE_DOWNLOAD_TIMEOUT_MS);
+  let blob: Blob;
   try {
-    res = await fetch(src);
-  } catch {
-    throw new AIError('Could not download the generated image. Check your connection and try again.');
+    const res = await fetch(src, { signal: ctrl.signal });
+    if (!res.ok) throw new AIError(`Could not download the generated image (${res.status}).`);
+    blob = await res.blob();
+  } catch (e) {
+    if (e instanceof AIError) throw e;
+    throw new AIError(ctrl.signal.aborted
+      ? 'The generated image took too long to download. Try again.'
+      : 'Could not download the generated image. Check your connection and try again.');
+  } finally {
+    clearTimeout(timer);
   }
-  if (!res.ok) throw new AIError(`Could not download the generated image (${res.status}).`);
-  const url = URL.createObjectURL(await res.blob());
+  const url = URL.createObjectURL(blob);
   return { url, release: () => URL.revokeObjectURL(url) };
 }
 

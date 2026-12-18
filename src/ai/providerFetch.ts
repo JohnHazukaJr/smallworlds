@@ -47,6 +47,13 @@ function supabaseFnUrl(): string | null {
 /** A provider that has not even answered with headers by now is not going to. */
 const RESPONSE_HEADERS_TIMEOUT_MS = 150_000;
 
+/** The name of the error thrown when a provider never answered. */
+export const PROVIDER_TIMEOUT = 'ProviderTimeoutError';
+
+export function isProviderTimeout(e: unknown): boolean {
+  return e instanceof Error && e.name === PROVIDER_TIMEOUT;
+}
+
 /**
  * Fetch for model providers, with a ceiling on how long the first response
  * (headers) may take. Streaming idle limits only start once headers arrive,
@@ -65,7 +72,9 @@ export async function providerFetch(url: string, init: RequestInit): Promise<Res
     return await providerFetchInner(url, { ...init, signal: ctrl.signal });
   } catch (e) {
     if (timedOut && !outer?.aborted) {
-      throw new Error('The provider did not respond (timed out). Try again, or pick a different model in Settings.');
+      const err = new Error('The provider did not respond (timed out). Try again, or pick a different model in Settings.');
+      err.name = PROVIDER_TIMEOUT;
+      throw err;
     }
     throw e;
   } finally {

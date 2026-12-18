@@ -28,7 +28,7 @@ import type { Character, Relationship, World } from '../types';
 import { characterAvatarStyle } from '../ui/avatar';
 import { Chip, ConfirmBar, ErrorNote, Field, Mono, Spinner, Toggle, editorsStacked, phoneChrome, useViewport } from '../ui/bits';
 import { ACCENT, ACCENT_RGBA } from '../ui/theme';
-import { characterPortraits, emptyCharacter, nextSceneCastIds, deleteCharacter } from '../worldOps';
+import { characterPortraits, emptyCharacter, nextSceneCastIds, deleteCharacter, pictureFieldsOf } from '../worldOps';
 import { shouldFlushAutosave } from '../ui/autosave';
 
 type Tab = 'profile' | 'persona' | 'voice' | 'psyche' | 'secrets' | 'relations' | 'anchors' | 'memory' | 'ai';
@@ -53,12 +53,14 @@ function useAutosave(draft: Character | null, onError: (msg: string) => void) {
       if (!shouldFlushAutosave(d.id, removed.current, !!row)) return;
       // The story files these after every turn and this card never edits them,
       // so the stored row wins over a draft loaded before the latest turn.
+      // Pictures are saved straight to the row as they are made: a draft must
+      // never write them back, or a stale copy wipes a gallery.
       await db.characters.put({
         ...d,
         memories: row?.memories,
         inventory: row?.inventory,
         stats: row?.stats,
-        figures: row?.figures,
+        ...(row ? pictureFieldsOf(row) : {}),
         updatedAt: Date.now()
       });
     }, (msg) => onErrorRef.current(msg));
@@ -180,6 +182,8 @@ export function Cast() {
   const { discard: discardAutosave, release: releaseAutosave, flushNow } = useAutosave(draft, setError);
 
   const patch = (p: Partial<Character>) => setDraft((d) => (d ? { ...d, ...p } : d));
+  /** For work that finishes later: lands only if that same card is still open. */
+  const patchFor = (id: string, p: Partial<Character>) => setDraft((d) => (d?.id === id ? { ...d, ...p } : d));
 
   const toggleSelfTag = async () => {
     if (!draft) return;
@@ -420,10 +424,7 @@ export function Cast() {
                       key={d.id}
                       character={d}
                       world={world ?? null}
-                      onChange={async (next) => {
-                        await db.characters.update(d.id, { ...next, updatedAt: Date.now() });
-                        patch(next);
-                      }}
+                      onSaved={(saved) => patchFor(d.id, saved)}
                     />
                   </>
                 );

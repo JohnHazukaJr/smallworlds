@@ -18,13 +18,15 @@ export interface MenuItem {
  * focus to the button, a click outside closes.
  */
 export function Menu({
-  items, label = 'More', trigger, align = 'end', className
+  items, label = 'More', trigger, align = 'end', side = 'below', className
 }: {
   items: MenuItem[];
   label?: string;
   /** A custom trigger; defaults to a "more" icon button. */
   trigger?: (props: { open: boolean; toggle: () => void; id: string }) => ReactNode;
   align?: 'start' | 'end';
+  /** Open upward, for a button near the bottom of the screen. */
+  side?: 'below' | 'above';
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -69,7 +71,8 @@ export function Menu({
           role="menu"
           onKeyDown={onKey}
           className={cx(
-            'absolute top-full mt-1 z-50 min-w-48 py-1 bg-surface border border-line rounded-md shadow-lg animate-fade',
+            'absolute z-50 min-w-48 py-1 bg-surface border border-line rounded-md shadow-lg animate-fade',
+            side === 'above' ? 'bottom-full mb-1' : 'top-full mt-1',
             align === 'end' ? 'right-0' : 'left-0'
           )}
         >

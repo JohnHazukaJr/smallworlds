@@ -1,6 +1,36 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exactProxyHost, isZaiHost } from './proxyHosts';
-import { hostedFunctionRoot, hostedOp, isHostedFunctionUrl, isZaiProvider } from './providerFetch';
+import { hostedFunctionRoot, hostedOp, isHostedFunctionUrl, isProviderTimeout, isZaiProvider, providerFetch } from './providerFetch';
+
+describe('providerFetch timeout', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('names a provider that never answers, so callers can tell it from a refusal', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', (_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+    }));
+    const pending = providerFetch('https://example.com/v1/images', { method: 'POST' }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(150_000);
+    const err = await pending;
+    expect(isProviderTimeout(err)).toBe(true);
+  });
+
+  it('leaves a cancel by the person as an AbortError', async () => {
+    vi.stubGlobal('fetch', (_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+    }));
+    const stop = new AbortController();
+    const pending = providerFetch('https://example.com/v1/images', { method: 'POST', signal: stop.signal }).catch((e: unknown) => e);
+    stop.abort();
+    const err = await pending as Error;
+    expect(isProviderTimeout(err)).toBe(false);
+    expect(err.name).toBe('AbortError');
+  });
+});
 
 describe('hosted function urls', () => {
   const root = 'https://example.supabase.co/functions/v1/hosted-ai';
