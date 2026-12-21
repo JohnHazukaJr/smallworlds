@@ -64,12 +64,14 @@ function faceFor(c: Character, line: string): string | undefined {
   return mood ?? characterPortraits(c)[0];
 }
 
-export function MessagesPhone({ open, onClose, world, characters, narrow }: {
+export function MessagesPhone({ open, onClose, world, characters, narrow, openTo }: {
   open: boolean;
   onClose: () => void;
   world: World;
   characters: Character[];
   narrow: boolean;
+  /** Open on this chat (from a notification). */
+  openTo?: string | null;
 }) {
   const medium = mediumOf(world);
   const style = medium.style;
@@ -154,6 +156,11 @@ export function MessagesPhone({ open, onClose, world, characters, narrow }: {
     setContactOpen(false);
     setError(null);
   };
+  // Opened from a notification: straight to that chat.
+  useEffect(() => {
+    if (open && openTo) openThread(openTo);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, openTo]);
 
   /** Bring an answer in one message at a time, as someone typing would send it. */
   const bringIn = (rows: TextMessage[]) => {

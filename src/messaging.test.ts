@@ -182,6 +182,13 @@ describe('who might write first', () => {
     expect(ask({ messages: [waiting, nudged, msg('player', 'sorry!', 3, { characterId: 'l', storyDay: 14 })], today: 14 })).toBe('l');
   });
 
+  it('texts mid-scene once a chapter, apart from the ones between chapters', () => {
+    const between = [firstText('l', 1), msg('player', 'hi', 2, { characterId: 'l' }), firstText('mara', 3), msg('player', 'hi', 4)];
+    expect(ask({ messages: between })).toBeUndefined();
+    expect(ask({ messages: between, during: true })).toBe('l');
+    expect(ask({ messages: [...between, firstText('ada', 5, { first: { episodeId: 'e', during: true } })], during: true })).toBeUndefined();
+  });
+
   it('stops at two a chapter, never the same person twice', () => {
     expect(ask({ messages: [firstText('l', 1), msg('player', 'hi', 2, { characterId: 'l' })] })).toBe('mara');
     expect(ask({ messages: [firstText('l', 1), firstText('mara', 2)] })).toBeUndefined();
@@ -326,6 +333,11 @@ describe('what the character knows', () => {
     expect(unopened.messages.at(-1)?.content).toContain('delivered, not read');
     const late = buildMessagePrompt(scene, mara, [msg('them', 'drink later?', 1, { storyDay: 37 }), msg('player', 'sorry', 2, { storyDay: 40 })], DEFAULT_MEDIUM);
     expect(late.messages.at(-1)?.content).toContain('Rowan answers 3 days after');
+  });
+
+  it('writes mid-scene from their own day', () => {
+    const { messages } = buildMessagePrompt(scene, mara, [], DEFAULT_MEDIUM, { first: true, during: true });
+    expect(messages.at(-1)?.content).toContain("It is the middle of Rowan's day");
   });
 
   it('asks them whether they would write first', () => {

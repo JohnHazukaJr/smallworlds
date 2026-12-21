@@ -234,7 +234,7 @@ export function buildMessagePrompt(
   person: Character,
   thread: TextMessage[],
   medium: MessagingMedium,
-  opts: { first?: boolean; wantsPhoto?: boolean } = {}
+  opts: { first?: boolean; during?: boolean; wantsPhoto?: boolean } = {}
 ): { system: string; messages: ChatMessage[] } {
   const today = scene.episode ? episodeSceneDay(scene.episode, worldCalendar(scene.world)) : worldCalendar(scene.world).currentDay;
   const player = scene.characters.find((c) => c.isPlayer);
@@ -313,6 +313,11 @@ export function buildMessagePrompt(
       `(${ignored.seen ? `${them} read ${name}'s last message ${days} ago and never answered.` : `${name}'s last message has sat ${days} with no answer; it says delivered, not read.`} ` +
       `${name} may send one more, the way they would: a nudge, hurt, a joke, pointedly casual, or giving up on it. Short. ` +
       `If they would let it go instead, answer only [nothing].)`);
+  } else if (opts.first && opts.during) {
+    add('user',
+      `(It is the middle of ${them}'s day, and ${them} is busy with other people. ${name} texts them from their own day, ` +
+      `the way people do: something that happened, a thought, a plan, a question, missing them. Short. Not about what ${them} is doing now. ` +
+      `If they honestly would not write now, answer only [nothing].)`);
   } else if (opts.first) {
     add('user',
       `(Some time later. ${them} has not written. ${name} may write first, if something would make them: what they last went through, ` +
@@ -432,6 +437,17 @@ export async function sendMessage(world: World, characterId: string, text: strin
     id: uid(), worldId: world.id, characterId, from: 'player', text: body, createdAt: Date.now(),
     storyDay: await storyDayNow(world), read: true
   });
+  await notePhoneUse(world, characterId);
+}
+
+/** Texting with people around: the next reply may have them notice. */
+async function notePhoneUse(world: World, characterId: string): Promise<void> {
+  const fresh = (await db.worlds.get(world.id)) ?? world;
+  const { episode, here } = await presence(fresh);
+  if (!episode || here.size === 0) return;
+  const name = (await db.characters.get(characterId))?.name.trim();
+  if (!name || episode.phoneUse?.includes(name)) return;
+  await db.episodes.update(episode.id, { phoneUse: [...(episode.phoneUse ?? []), name].slice(-3) });
 }
 
 async function storyDayNow(world: World): Promise<number | undefined> {
@@ -473,7 +489,7 @@ function playerError(message: string): AIError {
 /** One reply from the model, read into messages. Asked twice at most when nothing usable came back. */
 async function askFor(
   scene: MessageScene, person: Character, thread: TextMessage[], medium: MessagingMedium,
-  opts: { first?: boolean; wantsPhoto?: boolean; signal?: AbortSignal }
+  opts: { first?: boolean; during?: boolean; wantsPhoto?: boolean; signal?: AbortSignal }
 ): Promise<{ rows: TextMessage[]; reaction?: TextReaction; silent?: boolean }> {
   const player = scene.characters.find((c) => c.isPlayer);
   const { system, messages } = buildMessagePrompt(scene, person, thread, medium, opts);
@@ -592,7 +608,8 @@ let firstInFlight = false;
  * Someone who is not with the player may write first. Quiet from end to end: it holds nothing
  * up, and nothing is sent when nobody would, or when they have joined the scene meanwhile.
  */
-export async function maybeTextFirst(worldId: string): Promise<boolean> {
+export async function maybeTextFirst(worldId: string, opts: { during?: boolean } = {}): Promise<boolean> {
+  const during = !!opts.during;
   if (firstInFlight) return false;
   firstInFlight = true;
   try {
@@ -605,7 +622,7 @@ export async function maybeTextFirst(worldId: string): Promise<boolean> {
     ]);
     const today = episodeSceneDay(episode, worldCalendar(world));
     await nudgesIgnored(world, characters, all, today, episode.id);
-    const who = whoMightText({ characters, messages: all, here, episodeId: episode.id, today });
+    const who = whoMightText({ characters, messages: all, here, episodeId: episode.id, today, during });
     if (!who) return false;
     const medium = await ensureMedium(world);
     world = (await db.worlds.get(worldId)) ?? world;
@@ -614,12 +631,12 @@ export async function maybeTextFirst(worldId: string): Promise<boolean> {
     if (!found) return false;
     const person = await ensureTextVoice(world, found, medium);
     const thread = threadWith(all, person.id);
-    const { rows } = await askFor(scene, person, thread, medium, { first: true });
+    const { rows } = await askFor(scene, person, thread, medium, { first: true, during });
     if (!rows.length) return false;
     // A chat that moved on while this was written answers itself.
     const since = threadWith(await messagesOf(worldId), person.id);
     if (since.length !== thread.length || (await peopleHere(worldId)).has(person.id)) return false;
-    rows[0].first = { episodeId: episode.id };
+    rows[0].first = { episodeId: episode.id, ...(during ? { during } : {}) };
     const ignored = unansweredRun(thread).length > 0 ? leftOnRead(thread, today) : null;
     if (ignored) rows[0].followUp = true;
     await db.messages.bulkAdd(rows);

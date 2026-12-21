@@ -210,6 +210,8 @@ export function typingPause(bubble: Pick<TextMessage, 'text' | 'photo'>): number
 
 /** Times people may write first in one chapter. */
 export const FIRST_TEXTS_MAX = 2;
+/** Texts in the middle of a scene, a chapter. */
+export const DURING_TEXTS_MAX = 1;
 
 /**
  * Who might write first: someone the player knows who is not with them, closest tie first. Nobody
@@ -223,10 +225,12 @@ export function whoMightText(opts: {
   episodeId: string;
   /** The story day now. With it, someone left unanswered a day or more may send one nudge. */
   today?: number;
+  /** In the middle of a scene: one a chapter, apart from the ones between chapters. */
+  during?: boolean;
 }): Character | null {
-  const { characters, messages, here, episodeId, today } = opts;
-  const already = messages.filter((m) => m.first?.episodeId === episodeId);
-  if (already.length >= FIRST_TEXTS_MAX) return null;
+  const { characters, messages, here, episodeId, today, during } = opts;
+  const already = messages.filter((m) => m.first?.episodeId === episodeId && !!m.first.during === !!during);
+  if (already.length >= (during ? DURING_TEXTS_MAX : FIRST_TEXTS_MAX)) return null;
   const player = characters.find((c) => c.isPlayer);
   const closeness = (c: Character) => {
     const ties = [

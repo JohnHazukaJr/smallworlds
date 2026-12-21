@@ -48,6 +48,7 @@ import { altPosition, editAltPatch } from '../turnAlts';
 import { JournalSheet } from '../components/JournalSheet';
 import { SequelSheet } from '../components/SequelSheet';
 import { MessagesPhone } from '../components/MessagesPhone';
+import { PhoneBanner } from '../components/PhoneBanner';
 import { maybeTextFirst } from '../ai/messages';
 import { undoRedraft, type RedraftUndo } from '../ai/redraft';
 import { scenePiecesOf, validBeats } from '../ai/beatProtocol';
@@ -87,6 +88,9 @@ import { StageView, type StageLine, type StagePerson } from '../ui/StageView';
 // ---------- prose rendering ----------
 
 /** The open world's look, for the parts of the page that draw with it (drop cap, ornaments). */
+/** How often, after an ordinary reply, someone elsewhere may text mid-scene (still at most once a chapter). */
+const DURING_TEXT_CHANCE = 0.25;
+
 const WorldLookContext = createContext<WorldLook | null>(null);
 
 interface ProseBlock {
@@ -1128,6 +1132,8 @@ export function Story() {
   const [sequelOpen, setSequelOpen] = useState(false);
   const messagesBeta = useSettings((s) => s.messagesBeta === true);
   const [messagesOpen, setMessagesOpen] = useState(false);
+  /** The chat to open the phone on, from a notification. */
+  const [messagesOpenTo, setMessagesOpenTo] = useState<string | null>(null);
   const messagingName = world?.messaging?.name || 'Messages';
   const unreadMessages = useLiveQuery(
     async () => (messagesBeta && currentWorldId
@@ -1142,6 +1148,15 @@ export function Story() {
     try {
       await waitForPostTurn();
       await maybeTextFirst(currentWorldId);
+    } catch { /* nobody was waiting for it */ }
+  };
+  /** Now and then, mid-scene, someone elsewhere texts. At most once a chapter (see whoMightText). */
+  const offerDuringText = async () => {
+    const s = useSettings.getState();
+    if (!currentWorldId || !s.messagesBeta || s.messagesFirst === false || Math.random() > DURING_TEXT_CHANCE) return;
+    try {
+      await waitForPostTurn();
+      await maybeTextFirst(currentWorldId, { during: true });
     } catch { /* nobody was waiting for it */ }
   };
   const offerFirstTextRef = useRef(offerFirstText);
@@ -1426,6 +1441,7 @@ export function Story() {
       setPageReveal((n) => n + 1);
       void pictureMoment(episode.id, size, castBefore);
       if (size === 'big') void offerFirstText();
+      else void offerDuringText();
       return { status: 'ok', beatsCompleted: 1, remaining: 0 };
     } catch (e) {
       setTailHasText(false);
@@ -3273,10 +3289,20 @@ export function Story() {
       {messagesBeta && (
         <MessagesPhone
           open={messagesOpen}
-          onClose={() => setMessagesOpen(false)}
+          onClose={() => { setMessagesOpen(false); setMessagesOpenTo(null); }}
           world={world}
           characters={characters}
           narrow={sheetBottom}
+          openTo={messagesOpenTo}
+        />
+      )}
+      {world && messagesBeta && (
+        <PhoneBanner
+          worldId={world.id}
+          characters={characters}
+          hidden={messagesOpen}
+          appName={messagingName}
+          onOpen={(id) => { setMessagesOpenTo(id); setMessagesOpen(true); setHudTucked(false); }}
         />
       )}
 

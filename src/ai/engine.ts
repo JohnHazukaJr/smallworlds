@@ -1959,6 +1959,8 @@ async function maybeRefreshLiveMemory(
       const storedCast = (await db.episodes.get(ctx.episode.id))?.castIds ?? ctx.episode.castIds;
       epPatch.castIds = storedCast.filter((id) => !gone.some((c) => c.id === id));
     }
+    // Texting in company was told to this reply; it is not news to the next one.
+    if (ctx.episode.phoneUse?.length) epPatch.phoneUse = undefined;
     // Numbers swapped in the scene: they are in the player's phone now.
     for (const name of numbersAsked ? result.numbers ?? [] : []) {
       const c = findPerson(inScene, name);

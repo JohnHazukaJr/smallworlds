@@ -73,6 +73,16 @@ describe('the story remembers a chat', () => {
     expect(lines).toEqual(['- A: A planned Friday by text.', '- B: B texted last chapter.']);
   });
 
+  it('tells the writer the player has been on the phone in company', async () => {
+    const { storySheet } = await import('./prompts');
+    const ctx = {
+      episode: { id: 'e2', castIds: ['you'], phoneUse: ['Lena'], plotTargets: [], directions: [] },
+      characters: [{ id: 'you', name: 'Rowan', isPlayer: true, memories: [] }],
+      world: { ai: {} }, season: {}
+    } as unknown as Parameters<typeof storySheet>[0];
+    expect(storySheet(ctx)).toContain('Rowan has been texting Lena during this scene');
+  });
+
   it('keeps what a chat filed when story turns are taken back', () => {
     expect(filedSince({ source: 'auto', createdAt: 10 }, 5)).toBe(true);
     expect(filedSince({ source: 'auto', createdAt: 10, fromChat: ['m1'] }, 5)).toBe(false);

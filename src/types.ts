@@ -331,6 +331,8 @@ export interface Episode {
    * replaced wholesale, so details that stop being true drop off.
    */
   sceneLedger?: string[];
+  /** Messages (beta): who the player has been texting in this scene, with people around, since the last reply. */
+  phoneUse?: string[];
   /**
    * Transcript char count when in-scene cast live state (goal/emotion/…) was last
    * lightly patched mid-episode. Throttles utility updates between wraps.
@@ -705,7 +707,7 @@ export interface TextMessage {
   /** What the other side reacted with. */
   reaction?: TextReaction;
   /** They wrote first, unasked, during this chapter. On the first message of the run only. */
-  first?: { episodeId: string };
+  first?: { episodeId: string; during?: boolean };
   /** A nudge after the player left them unanswered ("hello??"). At most one per unanswered run. */
   followUp?: boolean;
   /** The nudge was ignored too, and it cost a step on their tie. Once. */

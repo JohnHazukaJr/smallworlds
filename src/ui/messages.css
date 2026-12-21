@@ -909,3 +909,68 @@
   .msg-device, .msg-scrim, .msg-bubble, .msg-typing i, .msg-photo, .msg-viewer { animation: none !important; }
   .msg-photo-spin { animation-duration: 2.4s; }
 }
+
+/* A notification over the story when someone texts while the phone is shut. */
+.phone-banner {
+  --msg-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  position: fixed;
+  z-index: 880;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(400px, calc(100vw - 20px));
+  display: flex;
+  align-items: stretch;
+  border-radius: 20px;
+  font-family: var(--msg-font);
+  color: #0b0b0c;
+  background: rgba(246, 246, 248, 0.92);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+  animation: phone-banner-in 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.1) both;
+}
+@media (prefers-color-scheme: dark) {
+  .phone-banner { color: #f2f2f7; background: rgba(44, 44, 48, 0.92); }
+}
+.phone-banner-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 4px 10px 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.phone-banner-face {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  object-fit: cover;
+  display: grid;
+  place-items: center;
+  font-weight: 600;
+  background: rgba(127, 127, 135, 0.35);
+}
+.phone-banner-body { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.phone-banner-top { display: flex; align-items: baseline; gap: 8px; }
+.phone-banner-name { font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.phone-banner-app { font-size: 12px; opacity: 0.6; white-space: nowrap; }
+.phone-banner-line { font-size: 14px; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.phone-banner-close {
+  width: 40px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 22px;
+  opacity: 0.55;
+  cursor: pointer;
+}
+@keyframes phone-banner-in { from { opacity: 0; transform: translate(-50%, -16px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (prefers-reduced-motion: reduce) { .phone-banner { animation: none; } }

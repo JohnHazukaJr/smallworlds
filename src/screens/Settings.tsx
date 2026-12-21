@@ -374,7 +374,7 @@ function BetaFeatures() {
           <div className="flex flex-wrap items-center gap-3">
             <Toggle on={s.messagesFirst !== false} onClick={() => s.setMessagesFirst(s.messagesFirst === false)} label="Let people text first" />
             <span className="text-sm">Let people text first</span>
-            <span className="text-xs text-fg-muted">After a chapter ends or something big happens, at most twice a chapter. Each one uses the writing model.</span>
+            <span className="text-xs text-fg-muted">After a chapter ends or something big happens, at most twice a chapter, and now and then mid-scene, as a notification. Each one uses the writing model.</span>
           </div>
         )}
       </div>

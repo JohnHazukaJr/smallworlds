@@ -820,6 +820,11 @@ export function storySheet(ctx: PromptContext, opts: { tight?: boolean } = {}): 
   if (ledger) parts.push(ledger);
   const people = peopleNowLines(ctx);
   if (people.length > 0) parts.push(`## The people here, right now\n${people.join('\n')}`);
+  const phone = (ctx.episode.phoneUse ?? []).filter((n) => n.trim());
+  if (phone.length > 0) {
+    const player = ctx.characters.find((c) => c.isPlayer)?.name.trim() || 'The player';
+    parts.push(`## On the phone\n${player} has been texting ${phone.join(' and ')} during this scene. People here may notice, or not.`);
+  }
   const texts = byTextLines(ctx);
   if (texts.length > 0) {
     parts.push(`## By text since they last saw the player (it happened: people can bring it up, and plans made hold)\n${texts.join('\n')}`);
