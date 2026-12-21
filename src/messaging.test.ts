@@ -4,7 +4,7 @@ import { buildMessagePrompt, phoneShot, photoScene, safeReply, textVoicePrompt, 
 import { captionOnPhoto } from './components/MessagesPhoto';
 import { imageSizeCandidates, openRouterImageBody } from './ai/image';
 import {
-  DEFAULT_MEDIUM, chatIntimacy, hasTheirNumber, memoryDue, messageContacts, noNumberYet, normalizeMedium, nothingToSay, parseReply, photoAllowed, repeatedHabits, threadWith,
+  DEFAULT_MEDIUM, answeredAfter, chatIntimacy, hasTheirNumber, leftOnRead, memoryDue, messageContacts, noNumberYet, normalizeMedium, nothingToSay, parseReply, photoAllowed, repeatedHabits, threadWith,
   typingPause, whoMightText, withYouNow
 } from './messaging';
 import type { Character, ContinuityFact, Episode, Season, TextMessage, World } from './types';
@@ -173,9 +173,34 @@ describe('who might write first', () => {
     expect(ask({ messages: [firstText('l', 1, { first: { episodeId: 'old' } }), msg('player', 'hi', 2, { characterId: 'l' })] })).toBe('l');
   });
 
+  it('sends one nudge after a day unanswered, then waits', () => {
+    const waiting = msg('them', 'you around?', 1, { characterId: 'l', read: true, storyDay: 10 });
+    expect(ask({ messages: [waiting], today: 10 })).toBe('mara');
+    expect(ask({ messages: [waiting], today: 11 })).toBe('l');
+    const nudged = msg('them', 'hello??', 2, { characterId: 'l', read: true, storyDay: 11, followUp: true });
+    expect(ask({ messages: [waiting, nudged], today: 14 })).toBe('mara');
+    expect(ask({ messages: [waiting, nudged, msg('player', 'sorry!', 3, { characterId: 'l', storyDay: 14 })], today: 14 })).toBe('l');
+  });
+
   it('stops at two a chapter, never the same person twice', () => {
     expect(ask({ messages: [firstText('l', 1), msg('player', 'hi', 2, { characterId: 'l' })] })).toBe('mara');
     expect(ask({ messages: [firstText('l', 1), firstText('mara', 2)] })).toBeUndefined();
+  });
+});
+
+describe('left on read', () => {
+  it('counts story days since their last unanswered message, read or only delivered', () => {
+    const t = [msg('player', 'hi', 1, { storyDay: 3 }), msg('them', 'hey', 2, { storyDay: 3, read: true }), msg('them', 'so?', 3, { storyDay: 4, read: false })];
+    expect(leftOnRead(t, 6)).toEqual({ days: 2, seen: false });
+    expect(leftOnRead(t.map((m) => ({ ...m, read: true })), 6)).toEqual({ days: 2, seen: true });
+    expect(leftOnRead([...t, msg('player', 'sorry', 4, { storyDay: 6 })], 6)).toBeNull();
+  });
+
+  it('knows how long the player took to answer', () => {
+    const t = [msg('them', 'hey', 1, { storyDay: 3 }), msg('player', 'sorry, busy', 2, { storyDay: 5 })];
+    expect(answeredAfter(t)).toBe(2);
+    expect(answeredAfter([msg('them', 'hey', 1, { storyDay: 3 }), msg('player', 'hi', 2, { storyDay: 3 })])).toBe(0);
+    expect(answeredAfter([msg('them', 'hey', 1, { storyDay: 3 })])).toBe(0);
   });
 });
 
@@ -292,6 +317,15 @@ describe('what the character knows', () => {
     expect(messages.map((m) => m.content).join('\n')).toContain('[photo: the flooded mill] look');
     expect(messages.map((m) => m.content).join('\n')).toContain('(Rowan reacted to the photo: wow.)');
     expect(messages.map((m) => m.content).join('\n')).toContain('[react: laugh]');
+  });
+
+  it('tells them they were left on read, or answered late', () => {
+    const left = buildMessagePrompt(scene, mara, [msg('them', 'drink later?', 1, { storyDay: 38, read: true })], DEFAULT_MEDIUM, { first: true });
+    expect(left.messages.at(-1)?.content).toContain('Rowan read Mara Vell\'s last message 2 days ago and never answered');
+    const unopened = buildMessagePrompt(scene, mara, [msg('them', 'drink later?', 1, { storyDay: 39 })], DEFAULT_MEDIUM, { first: true });
+    expect(unopened.messages.at(-1)?.content).toContain('delivered, not read');
+    const late = buildMessagePrompt(scene, mara, [msg('them', 'drink later?', 1, { storyDay: 37 }), msg('player', 'sorry', 2, { storyDay: 40 })], DEFAULT_MEDIUM);
+    expect(late.messages.at(-1)?.content).toContain('Rowan answers 3 days after');
   });
 
   it('asks them whether they would write first', () => {

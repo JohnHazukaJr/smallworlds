@@ -706,6 +706,10 @@ export interface TextMessage {
   reaction?: TextReaction;
   /** They wrote first, unasked, during this chapter. On the first message of the run only. */
   first?: { episodeId: string };
+  /** A nudge after the player left them unanswered ("hello??"). At most one per unanswered run. */
+  followUp?: boolean;
+  /** The nudge was ignored too, and it cost a step on their tie. Once. */
+  stung?: boolean;
   /** What the story took from the chat up to here (plans, promises), shown once under this message. */
   filed?: string[];
 }

@@ -221,8 +221,10 @@ export function whoMightText(opts: {
   /** In the room with the player (see withYouNow). */
   here: Set<string>;
   episodeId: string;
+  /** The story day now. With it, someone left unanswered a day or more may send one nudge. */
+  today?: number;
 }): Character | null {
-  const { characters, messages, here, episodeId } = opts;
+  const { characters, messages, here, episodeId, today } = opts;
   const already = messages.filter((m) => m.first?.episodeId === episodeId);
   if (already.length >= FIRST_TEXTS_MAX) return null;
   const player = characters.find((c) => c.isPlayer);
@@ -237,11 +239,44 @@ export function whoMightText(opts: {
     .filter((c) => {
       if (here.has(c.id) || already.some((m) => m.characterId === c.id)) return false;
       const thread = threadWith(messages, c.id);
-      if (thread.some((m) => m.from === 'them' && !m.read)) return false;
+      const waiting = unansweredRun(thread);
+      // Left unanswered: one nudge after a day, then they wait for the player.
+      if (waiting.length) return today != null && !waiting.some((m) => m.followUp) && (leftOnRead(thread, today)?.days ?? 0) >= 1;
       const lastFirst = thread.map((m) => !!m.first).lastIndexOf(true);
       return lastFirst < 0 || thread.slice(lastFirst).some((m) => m.from === 'player');
     })
     .sort((a, b) => closeness(b) - closeness(a) || a.name.localeCompare(b.name))[0] ?? null;
+}
+
+/** Their messages since the player last wrote, oldest first. */
+export function unansweredRun(thread: TextMessage[]): TextMessage[] {
+  const out: TextMessage[] = [];
+  for (let i = thread.length - 1; i >= 0 && thread[i].from === 'them'; i--) out.unshift(thread[i]);
+  return out;
+}
+
+/**
+ * How long their last message has gone unanswered, in story days, and whether the player opened
+ * it ("read") or never did ("delivered"). Null when the player wrote last or nothing is dated.
+ */
+export function leftOnRead(thread: TextMessage[], today: number): { days: number; seen: boolean } | null {
+  const waiting = unansweredRun(thread);
+  const last = waiting[waiting.length - 1];
+  if (!last || last.storyDay == null) return null;
+  return { days: Math.max(0, today - last.storyDay), seen: waiting.every((m) => m.read) };
+}
+
+/**
+ * How long the player took to answer, when they have just written after a gap: their last
+ * message before the player's newest run, in story days. Zero when it was the same day.
+ */
+export function answeredAfter(thread: TextMessage[]): number {
+  let i = thread.length - 1;
+  while (i >= 0 && thread[i].from === 'player') i--;
+  const theirs = thread[i];
+  const mine = thread[thread.length - 1];
+  if (!theirs || theirs.from !== 'them' || mine?.from !== 'player' || theirs.storyDay == null || mine.storyDay == null) return 0;
+  return Math.max(0, mine.storyDay - theirs.storyDay);
 }
 
 /** Pictographs, and the joiners and variation marks inside them. */

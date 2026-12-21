@@ -13,7 +13,7 @@ import { db, uid } from '../db';
 import { figureText } from '../looks';
 import {
   DEFAULT_MEDIUM, REACTION_WORD, REACTIONS, STYLE_NOTES, bothAdults, chatIntimacy, memoryDue, normalizeMedium,
-  namedIn, nothingToSay, parseReply, photoAllowed, photoHasMinor, repeatedHabits, threadWith, trackFiling, whoMightText, withYouNow
+  answeredAfter, leftOnRead, namedIn, nothingToSay, parseReply, unansweredRun, photoAllowed, photoHasMinor, repeatedHabits, threadWith, trackFiling, whoMightText, withYouNow
 } from '../messaging';
 import { addMemories } from '../npcMemory';
 import type {
@@ -236,6 +236,7 @@ export function buildMessagePrompt(
   medium: MessagingMedium,
   opts: { first?: boolean; wantsPhoto?: boolean } = {}
 ): { system: string; messages: ChatMessage[] } {
+  const today = scene.episode ? episodeSceneDay(scene.episode, worldCalendar(scene.world)) : worldCalendar(scene.world).currentDay;
   const player = scene.characters.find((c) => c.isPlayer);
   const playerName = player?.name.trim() || '';
   const name = person.name.trim();
@@ -304,12 +305,23 @@ export function buildMessagePrompt(
     else add('user', `(${them} reacted to ${m.photo ? 'the photo' : `"${clip(m.text, 60)}"`}: ${REACTION_WORD[m.reaction]}.)`);
   }
   if (messages[0]?.role === 'assistant') messages.unshift({ role: 'user', content: `(${them} opens the chat.)` });
-  if (opts.first) {
+  const ignored = leftOnRead(thread, today);
+  const late = answeredAfter(thread);
+  if (opts.first && ignored) {
+    const days = ignored.days === 1 ? 'a day' : `${ignored.days} days`;
+    add('user',
+      `(${ignored.seen ? `${them} read ${name}'s last message ${days} ago and never answered.` : `${name}'s last message has sat ${days} with no answer; it says delivered, not read.`} ` +
+      `${name} may send one more, the way they would: a nudge, hurt, a joke, pointedly casual, or giving up on it. Short. ` +
+      `If they would let it go instead, answer only [nothing].)`);
+  } else if (opts.first) {
     add('user',
       `(Some time later. ${them} has not written. ${name} may write first, if something would make them: what they last went through, ` +
       `how things stand between them, a thing in their own day, someone they miss. Not a summary, and not a question about what ${them} is up to ` +
       `in the story. If they honestly would not write now, answer only [nothing].)`);
-  } else if (opts.wantsPhoto) add('user', `(${them} is asking for a photo.)`);
+  } else {
+    if (late >= 1) add('user', `(${them} answers ${late === 1 ? 'a day' : `${late} days`} after ${name}'s last message. ${name} noticed.)`);
+    if (opts.wantsPhoto) add('user', `(${them} is asking for a photo.)`);
+  }
   if (messages[messages.length - 1]?.role !== 'user') messages.push({ role: 'user', content: `(${them} waits for a reply.)` });
   return { system, messages };
 }
@@ -533,6 +545,47 @@ export async function replyAsMessage(opts: {
   return rows;
 }
 
+/**
+ * Read and not answered for a day or more. A memory the story can see when they nudge; when the
+ * nudge is ignored too (`stings`), a step down on a tracked tie as well.
+ */
+async function feelIgnored(world: World, person: Character, days: number, episodeId: string, stings: boolean): Promise<void> {
+  const [fresh, player] = await Promise.all([
+    db.characters.get(person.id),
+    db.characters.where('worldId').equals(world.id).filter((c) => c.isPlayer).first()
+  ]);
+  if (!fresh || !player) return;
+  const now = Date.now();
+  const them = player.name.trim() || 'the player';
+  const memories = addMemories(fresh.memories, [{
+    text: stings
+      ? `${them} ignored ${fresh.name.trim()}'s messages again, even the follow-up.`
+      : `${them} left ${fresh.name.trim()}'s message on read for ${days === 1 ? 'a day' : `${days} days`}.`,
+    feeling: stings ? 'hurt' : 'ignored', salience: stings ? 2 : 1, via: 'text'
+  }], { episodeId, now, makeId: uid });
+  const [change] = !stings ? [] : applyTrackedShifts({
+    people: [fresh, player],
+    bonds: [{ name: fresh.name, shift: -1, reason: 'left on read twice' }],
+    worldPace: worldBondPace(world.ai),
+    stance: storyStanceOf(world),
+    moment: false
+  });
+  await db.characters.update(fresh.id, { memories, ...(change?.relationships ? { relationships: change.relationships } : {}), updatedAt: now });
+}
+
+/** A nudge read and left a day or more: it stings, once. */
+async function nudgesIgnored(world: World, characters: Character[], all: TextMessage[], today: number, episodeId: string): Promise<void> {
+  for (const c of characters) {
+    if (c.isPlayer) continue;
+    const run = unansweredRun(threadWith(all, c.id));
+    const nudge = run.find((m) => m.followUp);
+    if (!nudge || nudge.stung || !nudge.read || nudge.storyDay == null || today - nudge.storyDay < 1) continue;
+    await db.messages.update(nudge.id, { stung: true });
+    nudge.stung = true;
+    await feelIgnored(world, c, today - nudge.storyDay, episodeId, true);
+  }
+}
+
 let firstInFlight = false;
 
 /**
@@ -550,7 +603,9 @@ export async function maybeTextFirst(worldId: string): Promise<boolean> {
     const [characters, all] = await Promise.all([
       db.characters.where('worldId').equals(worldId).toArray(), messagesOf(worldId)
     ]);
-    const who = whoMightText({ characters, messages: all, here, episodeId: episode.id });
+    const today = episodeSceneDay(episode, worldCalendar(world));
+    await nudgesIgnored(world, characters, all, today, episode.id);
+    const who = whoMightText({ characters, messages: all, here, episodeId: episode.id, today });
     if (!who) return false;
     const medium = await ensureMedium(world);
     world = (await db.worlds.get(worldId)) ?? world;
@@ -565,7 +620,10 @@ export async function maybeTextFirst(worldId: string): Promise<boolean> {
     const since = threadWith(await messagesOf(worldId), person.id);
     if (since.length !== thread.length || (await peopleHere(worldId)).has(person.id)) return false;
     rows[0].first = { episodeId: episode.id };
+    const ignored = unansweredRun(thread).length > 0 ? leftOnRead(thread, today) : null;
+    if (ignored) rows[0].followUp = true;
     await db.messages.bulkAdd(rows);
+    if (ignored?.seen) await feelIgnored(world, person, ignored.days, episode.id, false);
     return true;
   } finally {
     firstInFlight = false;
