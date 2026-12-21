@@ -138,7 +138,7 @@ describe('evaluateWorldWriteReady', () => {
     expect(result.warnings.some((w) => /atmosphere/i.test(w))).toBe(true);
     expect(result.warnings.some((w) => /generic place rule/i.test(w))).toBe(true);
     expect(result.warnings.some((w) => /appearance or desires/i.test(w))).toBe(true);
-    expect(result.warnings.some((w) => /mannerisms/i.test(w))).toBe(true);
+    expect(result.warnings.some((w) => /mannerisms/i.test(w))).toBe(false);
   });
 });
 

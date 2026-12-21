@@ -487,7 +487,22 @@ export function exampleLineFor(lines: string[] | undefined): string | undefined 
   return said.find((line) => asksIn(`"${line.replace(/^["“”]+|["“”]+$/g, '')}"`).length === 0) ?? said[0];
 }
 
-export function sceneVoiceFromCharacter(c: Character, room: Character[], recallQuery = '', cast: Character[] = room): SceneVoice {
+/**
+ * People this chapter's pages have not shown yet. A habit on the card at every reply gets written
+ * into every reply, so it is there for their first appearance and then left alone.
+ */
+export function notYetSeen(people: Character[], turns: Turn[], episodeId: string): Set<string> {
+  const pages = ` ${turns.filter((t) => t.episodeId === episodeId && t.role !== 'user').map((t) => t.text).join(' ').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
+  const spoke = new Set(turns.filter((t) => t.episodeId === episodeId).map((t) => t.characterId));
+  return new Set(people.filter((c) => {
+    const first = c.name.trim().split(/\s+/)[0]?.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() ?? '';
+    return !spoke.has(c.id) && !(first && pages.includes(` ${first} `));
+  }).map((c) => c.id));
+}
+
+export function sceneVoiceFromCharacter(
+  c: Character, room: Character[], recallQuery = '', cast: Character[] = room, opts: { habit?: boolean } = {}
+): SceneVoice {
   const emotion = liveCardNote(c.state?.emotion);
   const condition = liveCardNote(c.state?.condition);
   const ties = tiesFor(c, room, cast);
@@ -498,7 +513,7 @@ export function sceneVoiceFromCharacter(c: Character, room: Character[], recallQ
     c.traits?.trim(),
     c.flaws?.trim() && `Flaws: ${c.flaws.trim()}`,
     c.fears?.trim() && `Fears: ${c.fears.trim()}`,
-    c.mannerisms?.trim() && `Habits: ${c.mannerisms.trim()}`
+    opts.habit && c.mannerisms?.trim() && `Habit: ${c.mannerisms.trim()}`
   ].filter(Boolean).join('. ');
   const brief = c.summary?.trim();
   const notes = c.customInstructions?.trim();
@@ -559,10 +574,11 @@ function orderedRoomVoices(
   firstIds: string[],
   tieWith: Character[] = characters,
   recallQuery = '',
-  cast: Character[] = tieWith
+  cast: Character[] = tieWith,
+  unseen: Set<string> = new Set()
 ): SceneVoice[] {
   const voices: SceneVoice[] = [
-    ...characters.flatMap((c) => (c.name.trim() && !c.isPlayer ? [sceneVoiceFromCharacter(c, tieWith, recallQuery, cast)] : [])),
+    ...characters.flatMap((c) => (c.name.trim() && !c.isPlayer ? [sceneVoiceFromCharacter(c, tieWith, recallQuery, cast, { habit: unseen.has(c.id) })] : [])),
     ...guests.flatMap((g) => {
       const name = g.name.trim();
       if (!name) return [];
@@ -889,7 +905,8 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       withPlayer(inScene, ctx.characters),
       // Memories are recalled by what is happening now: this move and the last beat.
       [plainMove, ctx.turns.filter((t) => t.role === 'narrator').at(-1)?.text.slice(-600) ?? '', placeName].join(' '),
-      ctx.characters
+      ctx.characters,
+      notYetSeen(inScene, ctx.turns, ctx.episode.id)
     );
   const roomSpeakers = injectionReply
     ? (hands && !hands.isPlayer ? roomSceneSpeakers([hands], []) : [])
@@ -1296,7 +1313,10 @@ async function regenerateBeatInner(opts: {
     ? guest
       ? [{ id: guest.id, name: guest.name, kind: 'guest', brief: guest.brief, voice: guest.voice }]
       : [sceneVoiceFromCharacter(speaking!, tieRoom, opts.turn.text, ctx.characters)]
-    : orderedRoomVoices(inScene, guestsHere, [], tieRoom, opts.turn.text, ctx.characters);
+    : orderedRoomVoices(
+      inScene, guestsHere, [], tieRoom, opts.turn.text, ctx.characters,
+      notYetSeen(inScene, replaceAt < 0 ? ctx.turns : ctx.turns.slice(0, replaceAt), ctx.episode.id)
+    );
   const sceneSpeakers: SceneSpeaker[] = characterReroll
     ? voices.map((voice) => ({
       id: voice.id,

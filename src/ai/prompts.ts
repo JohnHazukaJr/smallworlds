@@ -56,7 +56,7 @@ export function voiceBrief(world: World, opts: { narrationOnly?: boolean } = {})
     '- The people here are real people, each from their card: their history, wants, mood, and how they feel about the player and each other. They remember what has happened in this story, and it shows in what they do. On an ordinary day they are as they would be: chatty, busy, helpful, short. A secret is something a person steers away from, never hints at or volunteers, and never a reason to treat the player as a suspect. They take the player at their word; a question is asked once, and a settled thing is let go.',
     opts.narrationOnly
       ? ''
-      : '- Whoever the player spoke to answers, the way they would. They talk like themselves: their age, work, and mood; short lines, contractions, interruptions, things left unsaid. No speeches, maxims, or assistant manners. Each has a life of their own (news, plans, errands) and they come and go.',
+      : '- Whoever the player spoke to answers. They talk like themselves: their age, upbringing, work, and mood, no dialect unless their card has one; short lines, contractions, interruptions, things left unsaid. No speeches, maxims, or assistant manners. Each has a life of their own and comes and goes.',
     '- Narration is what people do and what changes, concrete and specific. No stock phrases, and no gesture, sound, or weather reused from earlier replies.',
     '- Never write the player\'s words, choices, or thoughts, and never say their line back to them.',
     `- When the player steers, follow them all the way. When they go along, idle, or press Continue, the story moves: play the ★ beat of the outline, grown from what is here. Not every reply needs an event, but no scene sits still for long. ${ai.mature ? `${INTIMATE_PACE} ` : ''}Scenes end: when the player goes somewhere, cut to them arriving.`,
@@ -1320,7 +1320,7 @@ export interface SceneVoice {
   figure?: string;
   /** Their love and sex life, under the same gate. */
   intimacy?: string;
-  /** Traits, flaws, fears, and habits, in a line. */
+  /** Traits, flaws, and fears, in a line; a habit only until they have been seen in the chapter. */
   personality?: string;
   /** The author's standing instructions for this person. */
   notes?: string;

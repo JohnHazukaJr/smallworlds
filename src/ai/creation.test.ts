@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Character, ProviderConfig, World } from '../types';
+import type { Character, ProviderConfig, Turn, World } from '../types';
 
 const streamChat = vi.fn();
 vi.mock('./client', async (original) => ({
@@ -15,7 +15,7 @@ vi.mock('./models', async (original) => ({
 }));
 
 import { emptyCharacter, emptyLocation, DEFAULT_AI } from '../worldOps';
-import { draftCharacter, draftLocation, fleshOutCharacter, fleshOutLocation, fleshOutNarratorRules, fleshOutPremise, fleshOutRelationships, fleshOutWorldLore, missingDepth, planWorld } from './engine';
+import { draftCharacter, draftLocation, fleshOutCharacter, fleshOutLocation, fleshOutNarratorRules, fleshOutPremise, fleshOutRelationships, fleshOutWorldLore, missingDepth, notYetSeen, planWorld, sceneVoiceFromCharacter } from './engine';
 import { characterIntimacyLine } from './prompts';
 import { authorWords, stockNamed } from './names';
 
@@ -111,6 +111,18 @@ describe('sheets', () => {
     reply({ ...FULL, age: '34' });
     await fleshOutCharacter(world(true), person(), [person({ name: 'Cole Baker', exampleLines: ['Bro, no way.'] })], { opening: '' });
     expect(streamChat.mock.calls[0][0].messages[0].content).toContain('Bro, no way.');
+  });
+});
+
+describe('a habit in play', () => {
+  it('is on the card only until they have been seen in the chapter', () => {
+    const c = person({ mannerisms: 'Snaps her gum.' });
+    const turn = (episodeId: string, text: string, role = 'narrator') => ({ id: text, episodeId, role, text }) as unknown as Turn;
+    const before = [turn('old', 'Dana waves.'), turn('now', 'Dana?', 'user'), turn('now', 'The bar is empty.')];
+    expect(notYetSeen([c], before, 'now').has(c.id)).toBe(true);
+    expect(notYetSeen([c], [...before, turn('now', 'Dana looks up.')], 'now').has(c.id)).toBe(false);
+    expect(sceneVoiceFromCharacter(c, [], '', [], { habit: true }).personality).toContain('Snaps her gum');
+    expect(sceneVoiceFromCharacter(c, []).personality ?? '').not.toContain('gum');
   });
 });
 

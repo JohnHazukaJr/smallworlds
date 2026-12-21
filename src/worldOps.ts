@@ -853,9 +853,6 @@ export function evaluateWorldWriteReady(opts: {
     if (isVagueSpeechStyle(readyNpc.speechStyle)) {
       warnings.push('This NPC’s voice is vague — replace “normal/casual” with rhythm, diction, or tic');
     }
-    if (!readyNpc.mannerisms.trim()) {
-      warnings.push('This NPC has no mannerisms — one recurring tic makes bodies feel real');
-    }
   }
 
   const epNum = episode?.number ?? 1;
