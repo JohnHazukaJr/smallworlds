@@ -242,7 +242,9 @@ export function buildMessagePrompt(
   const card = sceneSpeakerCard({
     ...sceneVoiceFromCharacter(person, player ? [person, player] : [person], recall, scene.characters),
     ...(looks ? { looks } : {}),
-    ...(figure ? { figure } : {})
+    ...(figure ? { figure } : {}),
+    // chatIntimacy already checked that both of them are adults.
+    ...(intimate && person.intimacy?.trim() ? { intimacy: person.intimacy.trim() } : {})
   }, undefined, { forPerson: true });
   const now = [
     scene.episode && scene.season ? whenSection({ world: scene.world, episode: scene.episode, calendarEvents: scene.calendarEvents }) : '',

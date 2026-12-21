@@ -594,6 +594,8 @@ export interface Character {
    * The small things they bring up. Missing on older cards means none yet.
    */
   lifeNow?: string;
+  /** Their love and sex life, for an adult in an adult world only (intimateAllowed). Never sent or shown for anyone else. */
+  intimacy?: string;
   fears: string;
   flaws: string;
   // secrets & knowledge

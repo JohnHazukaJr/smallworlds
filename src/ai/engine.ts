@@ -32,13 +32,16 @@ import {
 import { AIError, streamChat, isPromptPackRetryError, type ChatMessage } from './client';
 import { contextWindowFor, imageModelFor, proseModelFor, utilityModelFor } from './models';
 import { ARCHIVIST_TOOL, KEEPER_TOOL, utilityCall, type ToolSpec } from './utilityCall';
-import { BIBLE_SECTIONS, bibleFor, composeBible, isSectionedBible, missingSections, parseBible, type BibleSectionKey } from './worldBible';
+import { BIBLE_SECTIONS, bibleFor, bibleNotes, composeBible, isSectionedBible, missingSections, parseBible, type BibleSectionKey } from './worldBible';
 import { characterTexts, placeTexts, seasonTexts, stampAiWrite, stampDrafted, withCharacterMarks, withPlaceMarks, worldTexts } from '../provenance';
 import { auditWorld, repairPatches, reviewWorld } from './worldCheck';
 import { suggestWorldLook } from './worldLook';
 import { promptCharBudget } from './contextBudget';
-import { paddedMaxTokens, proseCompletionTokens } from './modelProfile';
+import { proseCompletionTokens } from './modelProfile';
 import { applyDeliveryTone, deliveryPhrase, parseDeliveryTone } from './deliveryTone';
+import { characterSheetShape, SHEET_RULE } from './characterSheet';
+import { creationBrief } from './creationBrief';
+import { authorWords, stockNamed } from './names';
 import { stancePlaybook } from './storyStance';
 import { narrationNeedsContinue, normalizePlayText, normalizeSpeakText } from './dialogueFormat';
 import { clearMustNotKnowClause, redactWallLeak, speakLeaksMustNotKnow } from './knowledgeWall';
@@ -96,6 +99,7 @@ import {
   announceSceneMove, ensurePlacesMigrated, placesAround, placeWhereLine, planSceneMove, resolveScenePlace, setScenePlace
 } from '../places';
 import { intimateAllowed } from './portrait';
+import { sceneNamesMinor } from './ageRead';
 import {
   NPC_MEMORY_PER_PASS, addMemories, fadeForNewSeason, forgetFiledSince, recallMemories, memoryCardLine, type MemoryDraft
 } from '../npcMemory';
@@ -238,8 +242,6 @@ const CREATE_TIMEOUT_MS = 120_000;
 export interface CreateCall {
   signal?: AbortSignal;
   timeoutMs?: number;
-  /** Bulk drafting: leave optional detail (looks) for a later, smaller call. */
-  lean?: boolean;
   /** The rest of the world being built: the draft must fit it and may name what it names. */
   context?: string;
   /** Redraft: what the author asks of the new draft ("darker", "make her older"). */
@@ -3012,12 +3014,13 @@ async function utilityJson<T>(
   return utilityCall<T>({ world, system, user, maxTokens, signal, timeoutMs, job, tool });
 }
 
-/** The JSON tasks that build a world: more room, and the writing model as a second pair of hands (see utilityCall). */
+/** Every step that builds a world: the creation brief, more room, and a second model to ask (see utilityCall). */
 async function createJson<T>(
-  world: World | null, system: string, user: string, maxTokens: number, call: CreateCall = {}
+  world: World | null, system: string, user: string, maxTokens: number, call: CreateCall = {}, create: 'write' | 'assist' = 'write'
 ): Promise<T> {
   return utilityCall<T>({
-    world, system, user, maxTokens, signal: call.signal, timeoutMs: call.timeoutMs ?? CREATE_TIMEOUT_MS, create: true
+    world, system: `${system}\n\n${creationBrief(world)}`, user, maxTokens,
+    signal: call.signal, timeoutMs: call.timeoutMs ?? CREATE_TIMEOUT_MS, create
   });
 }
 
@@ -3399,42 +3402,25 @@ export async function draftCharacter(
   description: string,
   call: CreateCall = {}
 ): Promise<Partial<Character>> {
+  /** Described as a child or teenager: the adult parts are not even asked for. */
+  const young = sceneNamesMinor(description);
   const result = await createJson<{
     name: string; role: string; age: string; pronouns?: string; appearance: string; mannerisms: string;
     backstory: string; summary: string;
     speechStyle: string; exampleLines: string[]; traits: string; desires: string; lifeNow?: string;
     fears: string; flaws: string; secrets: string; mustNotKnow?: string; anchors: string[];
     importance?: string;
+    intimacy?: string;
     looks?: Record<string, unknown>;
     state?: { goal?: string; emotion?: string; location?: string; condition?: string };
   }>(
     world,
-    'You design deep NPC character sheets for longform interactive fiction. Call return_json with this shape:\n' +
-    '{"name": string, "role": "<role · relationship to protagonist>", "age": string, "pronouns": "<e.g. she/her>", "appearance": "<overall impression, one sentence>", ' +
-    (call.lean ? '' :
-      '"looks":{"face":"<features and expression>","hair":"<color, length, style>","body":"<build, height, how they move>",' +
-      '"clothing":"<their usual outfit>","details":"<scars, tattoos, jewellery, glasses, or empty>","senses":"<voice timbre and scent, or empty>"' +
-      // Filled only for an adult aged 18 or over; the code drops them for anyone else (intimateAllowed).
-      (world?.ai.mature ? adultLooksShape().replace(/>"/g, ', only for an adult aged 18 or over, else empty>"') : '') + '}, ') +
-    (call.lean ? '' : '"mannerisms": "<2-3 recurring physical habits or tics, concrete and observable>", ' +
-    '"backstory": "<the history that shaped them, 2-3 sentences>", ') +
-    '"summary": "<who they are, 2-4 sentences of prose>", ' +
-    '"speechStyle": "<how they sound when heard: sentence length, contractions, the words they reach for, 1-2 sentences>", ' +
-    '"exampleLines": [<2-3 lines they would actually say aloud, mostly statements, not narration>], ' +
-    '"traits": string, "desires": string, ' +
-    '"lifeNow": "<2-3 small things going on in their life lately that they would bring up: work, a worry, news they heard, a hobby>", ' +
-    (call.lean ? '' : '"fears": string, "flaws": string, "secrets": "<something they keep to themselves, or empty: most people have nothing dramatic to hide>", ' +
-    '"mustNotKnow": "<facts they must not know yet, or empty>", ' +
-    '"anchors": [<3-4 hard behavioural rules they never break, e.g. "Never lies in writing">], ') +
-    '"importance": "lead|regular|occasional|background", ' +
-    '"state":{"goal":"<what they want right now>","emotion":"<mood>","location":"<where they are>","condition":"<physical/social condition>"}}\n' +
-    'Make them specific, contradictory in believable ways, never generic. ' +
-    'speechStyle is how they sound when heard. exampleLines are lines they would actually say, not narration. ' +
-    'importance is how often they belong: lead carries the story, regular when the place fits, occasional when the moment needs them, background unless called on. Default regular.',
+    `You write the sheet of one person in a story. ${SHEET_RULE}\nCall return_json with this shape:\n` +
+    characterSheetShape({ adult: !world?.ai.mature || young ? 'no' : 'if-adult', importance: true }),
     `${world ? `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'character', 2600)}\n\n` : ''}` +
     `${call.context ? `The rest of the world (fit it; use its names; do not contradict it):\n${call.context}\n\n` : ''}` +
     `Character to create: ${description}`,
-    call.lean ? 900 : 2000,
+    2000,
     call
   );
   const state: CharacterState | undefined = result.state
@@ -3445,10 +3431,10 @@ export async function draftCharacter(
         condition: sheetText(result.state.condition)
       }
     : undefined;
-  const { state: _s, importance: rawImportance, looks: rawLooks, ...raw } = result;
+  const { state: _s, importance: rawImportance, looks: rawLooks, intimacy, ...raw } = result;
   const rest = normalizeSheetFields(raw as Record<string, unknown>);
-  // The intimate section is kept only for an adult in an adult world.
-  const allowIntimate = intimateAllowed(world, {
+  // The intimate parts are kept only for an adult in an adult world.
+  const allowIntimate = !young && intimateAllowed(world, {
     age: result.age ?? '', appearance: result.appearance, role: result.role,
     looks: rawLooks as Character['looks']
   });
@@ -3456,6 +3442,7 @@ export async function draftCharacter(
   return {
     ...rest,
     ...(looks ? { looks } : {}),
+    ...(allowIntimate && sheetText(intimacy) ? { intimacy: sheetText(intimacy) } : {}),
     importance: parseCharacterImportance(rawImportance) ?? 'regular',
     mustNotKnow: sheetText(result.mustNotKnow),
     ...(state ? { state } : {})
@@ -3491,11 +3478,11 @@ export function normalizeSheetFields(raw: Record<string, unknown>): Partial<Char
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const strList = (v: unknown) => (Array.isArray(v) ? v.map(str).filter(Boolean) : []);
 
-/** Sheet fields a lean draft leaves for later. */
-function missingDepth(c: Character): string[] {
+/** What every sheet needs. A habit, a fear, or a secret may be empty: not everyone has one. */
+export function missingDepth(c: Character): string[] {
   const out: string[] = [];
   if (!hasLooks(c.looks)) out.push('looks');
-  for (const k of ['mannerisms', 'backstory', 'lifeNow', 'fears', 'flaws', 'secrets'] as const) {
+  for (const k of ['backstory', 'lifeNow'] as const) {
     if (!sheetText(c[k])) out.push(k);
   }
   // One anchor can be the stand-in the write-ready repair adds; real ones come in threes.
@@ -3504,7 +3491,7 @@ function missingDepth(c: Character): string[] {
 }
 
 /**
- * The rest of a lean draft: looks, history, fears, flaws, secrets, hard rules.
+ * What a cut-short draft left out: looks, history, life lately, hard rules.
  * Runs after the world is usable. Fills only what is still empty, so edits made
  * meanwhile are kept; a failure leaves the sheet as it was.
  */
@@ -3521,11 +3508,10 @@ export async function fillCharacterDepth(world: World, characterIds: string[]): 
         '{"looks":{"face":"<features and expression>","hair":"<color, length, style>","body":"<build, height, how they move>",' +
         '"clothing":"<their usual outfit>","details":"<scars, tattoos, jewellery, glasses, or empty>","senses":"<voice timbre and scent, or empty>"' +
         (adult ? adultLooksShape() : '') + '}, ' +
-        '"mannerisms":"<2-3 recurring physical habits, concrete and observable>","backstory":"<the history that shaped them, 2-3 sentences>",' +
-        '"lifeNow":"<2-3 small things going on in their life lately that they would bring up: work, a worry, news they heard, a hobby>",' +
-        '"fears":string,"flaws":string,"secrets":"<something they keep to themselves, or empty: most people have nothing dramatic to hide>",' +
-        '"anchors":[<3-4 hard behavioural rules they never break>]}. ' +
-        'Stay consistent with the sheet. Concrete and specific, never generic.',
+        '"backstory":"<where they come from, 1-3 plain sentences>",' +
+        '"lifeNow":"<2-3 small things going on lately that they would bring up: work, school, a worry, news they heard, a hobby>",' +
+        '"anchors":[<2-3 things they would never do, or always do>]}. ' +
+        'Stay consistent with the sheet.',
         `World: ${world.title} — ${world.line}\n${bibleFor(world.bible, 'character', 1600)}\n\n` +
         `Character: ${character.name} — ${character.role}. Age: ${character.age || 'unknown'}.\n` +
         `Appearance: ${character.appearance}\nSummary: ${character.summary.slice(0, 500)}\n` +
@@ -3540,7 +3526,7 @@ export async function fillCharacterDepth(world: World, characterIds: string[]): 
         const looks = mergeLooks(fresh.looks, result.looks as Character['looks'], intimateAllowed(world, fresh));
         if (looks) patch.looks = looks;
       }
-      for (const k of ['mannerisms', 'backstory', 'lifeNow', 'fears', 'flaws', 'secrets'] as const) {
+      for (const k of ['backstory', 'lifeNow'] as const) {
         if (!sheetText(fresh[k]) && sheetText(result[k])) patch[k] = sheetText(result[k]);
       }
       const anchors = strList(result.anchors);
@@ -3645,7 +3631,7 @@ export async function draftLocation(
   const result = await createJson<PlaceDraftModel>(
     world,
     'You design deep location sheets for longform interactive fiction. Call return_json with this shape:\n' +
-    `${PLACE_SHEET_SHAPE}\nMake it specific and concrete, never generic. ` +
+    `${PLACE_SHEET_SHAPE}\n` +
     'inside names an existing place this one is within (a room inside a building, a building inside a district), or stays empty.' +
     (world ? ` ${stancePlaybook(storyStanceOf(world))}` : ''),
     `${world ? `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'place', 2200)}\n\n` : ''}` +
@@ -3702,7 +3688,7 @@ const RELATIONSHIP_POV_RULES =
   'Never treat the Subject as the player/reader unless Subject.isPlayer is true. ' +
   'When the target is the player protagonist (isPlayer true, often named "you"), refer to them as ' +
   '"the protagonist" or by their role — not as if the Subject were the reader. ' +
-  'Prefer 2-5 concrete links. When other NPCs are on the roster, include peer NPC links, not only Subject↔protagonist.';
+  'Two or three links are plenty. When other NPCs are on the roster, include peer NPC links, not only Subject↔protagonist.';
 
 function worldFleshPreamble(world: World | null, opts: { subjectIsPlayer?: boolean; opening?: string } = {}): string {
   if (!world) return '';
@@ -3736,7 +3722,8 @@ function castRosterEntry(c: Character, summaryLen = 200) {
       ? `player protagonist (${(c.role.match(/first|second|third/)?.[0] ?? 'second')} person in story — do not confuse with Subject)`
       : 'npc',
     summary: c.summary.slice(0, summaryLen),
-    traits: c.traits.slice(0, 120)
+    traits: c.traits.slice(0, 120),
+    says: c.exampleLines.find((l) => l.trim())?.trim().slice(0, 160) ?? ''
   };
 }
 
@@ -3815,6 +3802,8 @@ export async function fleshOutCharacter(
       'Keep everything those say about them (name, situation, past, what they want, who they know) and invent only what they leave open; ' +
       'the sheet must read as the same person the opening describes.'
     : 'SUBJECT is this NPC — not the player. Do not rewrite them as the reader or address them as "you".';
+  // What the player's own character is like in bed is theirs to say.
+  const adult = !character.isPlayer && intimateAllowed(world, character);
   const current = {
     isPlayer: !!character.isPlayer,
     name: character.name, role: character.role, age: character.age, pronouns: character.pronouns ?? '', appearance: character.appearance,
@@ -3824,6 +3813,8 @@ export async function fleshOutCharacter(
     desires: character.desires, lifeNow: character.lifeNow ?? '', fears: character.fears, flaws: character.flaws, secrets: character.secrets,
     mustNotKnow: character.mustNotKnow,
     anchors: character.anchors,
+    ...(adult ? { intimacy: character.intimacy ?? '' } : {}),
+    ...(character.customInstructions.trim() ? { authorNotes: character.customInstructions.trim() } : {}),
     state: character.state,
     relationships: character.relationships.map((r) => {
       const target = others.find((c) => c.id === r.targetId);
@@ -3838,18 +3829,13 @@ export async function fleshOutCharacter(
     speechStyle: string; exampleLines: string[]; traits: string; desires: string; lifeNow?: string;
     fears: string; flaws: string; secrets: string; mustNotKnow?: string; anchors: string[];
     looks?: Record<string, unknown>;
+    intimacy?: string;
     state?: { goal?: string; emotion?: string; location?: string; condition?: string };
     relationships?: { targetName?: string; kind?: string; note?: string }[];
   }>(
     world,
-    `You flesh out character sheets for longform interactive fiction. ${subjectFrame} ${NON_DESTRUCTIVE_RULE}\n` +
-    `Call return_json with this shape: {"name": string, "role": string, "age": string, "pronouns": string, "appearance": string, ` +
-    `"looks": {"face": string, "hair": string, "body": string, "clothing": "<usual outfit>", "details": string, "senses": "<voice timbre and scent>"` +
-    `${intimateAllowed(world, character) ? adultLooksShape() : ''}}, "mannerisms": string, ` +
-    `"backstory": string, "summary": string, "speechStyle": string, "exampleLines": string[], "traits": string, ` +
-    `"desires": string, "lifeNow": "<2-3 small things going on in their life lately that they would bring up: work, a worry, news they heard, a hobby>", "fears": string, "flaws": string, "secrets": string, "mustNotKnow": string, "anchors": string[], ` +
-    `"state":{"goal":string,"emotion":string,"location":string,"condition":string}, ` +
-    `"relationships":[{"targetName":"<exact name from Other cast>","kind":"ally|rival|lover|debt|family|…","note":"<one-line history>"}]}\n` +
+    `You write the sheet of one person in a story. ${subjectFrame} ${NON_DESTRUCTIVE_RULE} ${SHEET_RULE}\n` +
+    `Call return_json with this shape:\n${characterSheetShape({ adult: adult ? (character.age.trim() ? 'yes' : 'if-adult') : 'no', ties: true })}\n` +
     `Only link to names listed in Other cast. Prefer unlinked cast first. If Other cast is empty, return relationships: []. ` +
     `state is live opening condition (goal/emotion/where/condition), separate from enduring voice fields. ${RELATIONSHIP_POV_RULES}`,
     worldFleshPreamble(world, { subjectIsPlayer: !!character.isPlayer, opening: await openingFor(world, call) }) +
@@ -3874,22 +3860,26 @@ export async function fleshOutCharacter(
     condition: keepIfBlank(character.state.condition, stateIncoming.condition)
   };
 
+  const allowIntimate = intimateAllowed(world, {
+    age: keepIfBlank(character.age, result.age), appearance: keepIfBlank(character.appearance, result.appearance),
+    role: keepIfBlank(character.role, result.role),
+    looks: { ...(character.looks ?? {}), ...((result.looks ?? {}) as Character['looks']) }
+  });
+
   return {
     name: keepIfBlank(character.name, result.name),
     role: keepIfBlank(character.role, result.role),
     age: keepIfBlank(character.age, result.age),
     pronouns: keepIfBlank(character.pronouns ?? '', result.pronouns),
     appearance: keepIfBlank(character.appearance, result.appearance),
-    looks: mergeLooks(character.looks, result.looks as Character['looks'], intimateAllowed(world, {
-      age: keepIfBlank(character.age, result.age), appearance: character.appearance, role: character.role,
-      looks: { ...(character.looks ?? {}), ...((result.looks ?? {}) as Character['looks']) }
-    })),
+    looks: mergeLooks(character.looks, result.looks as Character['looks'], allowIntimate),
     mannerisms: keepIfBlank(character.mannerisms, result.mannerisms),
     backstory: keepIfBlank(character.backstory, result.backstory),
     summary: keepIfBlank(character.summary, result.summary),
     speechStyle: keepIfBlank(character.speechStyle, result.speechStyle),
     exampleLines: mergeLines(character.exampleLines, result.exampleLines ?? []),
     traits: keepIfBlank(character.traits, result.traits),
+    ...(allowIntimate && !character.isPlayer ? { intimacy: keepIfBlank(character.intimacy ?? '', result.intimacy) } : {}),
     desires: keepIfBlank(character.desires, result.desires),
     lifeNow: keepIfBlank(character.lifeNow ?? '', result.lifeNow),
     fears: keepIfBlank(character.fears, result.fears),
@@ -3945,7 +3935,7 @@ export async function fleshOutRelationships(
   }>(
     world,
     `You design relationship links between cast members for longform interactive fiction. ${NON_DESTRUCTIVE_RULE}\n` +
-    `Call return_json with this shape: {"relationships":[{"targetName":"<exact name from roster>","kind":"ally|rival|lover|debt|family|mentor|…","note":"<concrete one-line history or tension>"}]}\n` +
+    `Call return_json with this shape: {"relationships":[{"targetName":"<exact name from roster>","kind":"friend|ex|family|coworker|rival|…","note":"<one line: how they know each other and how it is between them>"}]}\n` +
     `${RELATIONSHIP_POV_RULES} Prefer roster members the Subject is not yet linked to. Never invent cast names not in the roster.`,
     worldFleshPreamble(world) +
     (call.context ? `The rest of the world (fit it; use its names):\n${call.context}\n\n` : '') +
@@ -4130,7 +4120,8 @@ export async function askWorldQuestions(world: World, hints: WorldSeedHints = {}
     (hints.shape ? `Story shape: ${hints.shape}\n` : '') +
     `Notes:\n${world.bible.trim() || '(none yet)'}`,
     600,
-    call
+    call,
+    'assist'
   );
   return rowList<{ question?: string; suggestion?: string }>(result.questions, 'question')
     .map((q) => ({ question: (q.question ?? '').trim(), suggestion: (q.suggestion ?? '').trim() }))
@@ -4246,25 +4237,14 @@ export function lorePatch(world: World, lore: WorldLoreResult): Partial<World> {
 
 /** AI-assisted flesh-out of the season premise (the plot). */
 export async function fleshOutPremise(world: World, season: Season, call: CreateCall = {}): Promise<string> {
-  const { provider, model } = utilityModelFor(world);
-  const timed = withTimeoutSignal(call.signal, call.timeoutMs ?? CREATE_TIMEOUT_MS);
-  const { text: premise } = await streamChat({
-    signal: timed.signal,
-    job: 'utility',
-    provider, model,
-    system: `You flesh out season premises for longform interactive fiction. ${playbookFor(world)} ${NON_DESTRUCTIVE_RULE} If the premise is blank, write one from the world context. One paragraph, 2-5 sentences, present tense, concrete situation. Return only the premise.`,
-    messages: [{
-      role: 'user',
-      content: `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'premise', 3200)}\n\nSeason ${season.number} current premise (may be blank):\n${season.premise || '(blank)'}` + draftNoteLine(call.note)
-    }],
-    maxTokens: paddedMaxTokens(model, 500), temperature: 0.7
-  }).catch((e) => {
-    if ((e as Error).name === 'AbortError' && !call.signal?.aborted) {
-      throw new AIError(`Utility model timed out after ${(call.timeoutMs ?? CREATE_TIMEOUT_MS) / 1000}s.`);
-    }
-    throw e;
-  }).finally(timed.cancel);
-  return keepIfBlank(season.premise, premise.trim());
+  const { premise } = await createJson<{ premise?: string }>(
+    world,
+    `You flesh out season premises for longform interactive fiction. ${playbookFor(world)} ${NON_DESTRUCTIVE_RULE} If the premise is blank, write one from the world context: one paragraph, 2-5 sentences, present tense, a concrete situation. Call return_json with this shape: {"premise": string}`,
+    `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'premise', 3200)}\n\nSeason ${season.number} current premise (may be blank):\n${season.premise || '(blank)'}` + draftNoteLine(call.note),
+    900,
+    call
+  );
+  return keepIfBlank(season.premise, premise);
 }
 
 /** AI-assisted flesh-out of the narrator's hard rules. */
@@ -4292,12 +4272,16 @@ export function isEmptyRosterProposal(
 
 export interface PlannedPerson {
   name: string;
+  /** In years, as text. */
+  age: string;
   role: string;
   /** Who they are and what they are doing as the story opens. */
   description: string;
-  faction: string;
+  /** One line they would say, so the cast is written to sound different from each other. */
+  line: string;
   want: string;
-  secret: string;
+  /** What the author's notes say about them, word for word. */
+  fromAuthor: string;
   /** Where they are usually found: a planned or existing place name. */
   place: string;
 }
@@ -4351,7 +4335,8 @@ export function normalizeWorldPlan(
     if (name && taken.has(name.toLowerCase())) continue;
     if (name) taken.add(name.toLowerCase());
     characters.push({
-      name, description, role: planStr(row.role), faction: planStr(row.faction), want: planStr(row.want), secret: planStr(row.secret), place: planStr(row.place)
+      name, description, age: planStr(row.age) || (typeof row.age === 'number' ? String(row.age) : ''), role: planStr(row.role),
+      line: planStr(row.line).replace(/^["“”]+|["“”]+$/g, ''), want: planStr(row.want), fromAuthor: planStr(row.fromAuthor), place: planStr(row.place)
     });
     if (characters.length >= counts.characters) break;
   }
@@ -4388,8 +4373,8 @@ export function normalizeWorldPlan(
 /** The plan as text, for each sheet drafted from it. */
 export function worldPlanContext(plan: WorldPlan, premise: string): string {
   const people = plan.characters.map((c) =>
-    `- ${c.name}${c.role ? ` (${c.role})` : ''}: ${c.description}` +
-    `${c.faction ? ` Faction: ${c.faction}.` : ''}${c.place ? ` Usually at: ${c.place}.` : ''}`
+    `- ${c.name}${c.age || c.role ? ` (${[c.age, c.role].filter(Boolean).join(', ')})` : ''}: ${c.description}` +
+    `${c.line ? ` Says things like: "${c.line}"` : ''}${c.place ? ` Usually at: ${c.place}.` : ''}`
   );
   const places = plan.locations.map((l) =>
     `- ${l.name}${l.inside ? ` (inside ${l.inside})` : ''}: ${l.description}${l.people.length ? ` People: ${l.people.join(', ')}.` : ''}`
@@ -4428,28 +4413,26 @@ export async function planWorld(
   const pull = async (note = '') => {
     const raw = await createJson<unknown>(
     world,
-    `You plan the opening people and places of a story world so that every part connects. ${playbookFor(world, shape)}\n` +
+    `You plan who is in a story and where it happens, all together, before anyone is written in full. ${playbookFor(world, shape)}\n` +
     'Call return_json with this shape:\n' +
     '{"fromNotes":["<every person the author\'s notes or answers name or describe, other than the protagonist>"],' +
-    '"characters":[{"name":"<full name that fits this world>","role":"<role · what they are to the protagonist>",' +
-    '"description":"<two sentences: who they are, and what they are doing as the story opens>",' +
-    '"faction":"<a group from the bible they belong to, or empty: most people belong to none>","want":"<what they are working toward in their own life>","secret":"<what they hide, or empty>",' +
+    '"characters":[{"name":"<the full name someone of their age from there would really have>","age":"<in years>","role":"<what they do · who they are to the protagonist>",' +
+    '"fromAuthor":"<what the author\'s notes or answers say about this person, copied word for word, or empty>",' +
+    '"description":"<two plain sentences: what they are like, and how things stand between them and the protagonist>",' +
+    '"line":"<something they would say on an ordinary day>","want":"<what they want in their own life>",' +
     '"place":"<exact name of a place below or already in the world where they are usually found>"}],' +
-    '"locations":[{"name":"<name>","description":"<two sentences: what it is, and why the story goes there>",' +
+    '"locations":[{"name":"<name>","description":"<two plain sentences: what it is, and why the story goes there>",' +
     '"inside":"<exact name of a place it sits within, or empty>","people":["<names who live or work here>"]}],' +
-    '"links":[{"from":"<name>","to":"<name>","kind":"ally|rival|debt|family|lover|mentor|employer|…","note":"<one concrete line of shared history or tension>"}],' +
+    '"links":[{"from":"<name>","to":"<name>","kind":"friend|ex|family|coworker|boss|rival|…","note":"<one line: how they know each other and how it is between them>"}],' +
     '"openingLocationIndex":<0-based index into locations where the story opens>}\n' +
     `Exactly ${nChars} new character(s) and ${nPlaces} new place(s); empty arrays when 0. No player or protagonist among them.\n` +
     'Rules:\n' +
-    '- The author\'s notes are canon. Each person in fromNotes who is not already in the world is one of the new characters, as the notes describe them: their name, role, and what they are to the protagonist. Invent only the rest.\n' +
-    '- Fit the world the notes describe: its era, its tone, how light or dark it is. An everyday world gets everyday people with ordinary lives.\n' +
-    '- Use the bible by name: its places, customs, groups, and tensions. Nothing generic.\n' +
-    `- Every new character has at least ${Math.max(1, minLinks)} links to other people (new or existing), and a want of their own (a secret only when the notes call for one).\n` +
-    '- At least one new character is close to the protagonist.\n' +
-    '- Every place has someone in it and a reason to go there.' +
+    '- Each person in fromNotes who is not already in the world is one of the new characters, as the notes describe them. Invent only the rest.\n' +
+    '- The people differ in temper, humour, and what they care about. Read their lines together: with the names covered, each should be easy to tell apart.\n' +
+    `- Every new character knows at least ${Math.max(1, minLinks)} other(s) (new or existing), and at least one is close to the protagonist.\n` +
+    '- Every place has someone in it.' +
     (nPlaces > 1 ? ' The first is the broad setting (a town, ship, school, district); the rest sit inside or near it.' : '') + '\n' +
-    '- No two people share a first name or a surname, and none reuses a name already taken.\n' +
-    '- Links name only people in this plan or already in the world.',
+    '- No two people share a first name, and a surname only when they are family. None reuses a name already taken. Links name only people in this plan or already in the world.',
     `World: ${world.title} — ${world.line}\nBible:\n${bibleFor(world.bible, 'plan', 4200)}\n\n` +
     `Opening premise: ${premise.trim() || '(not written yet)'}\nStory shape: ${shape}\n\n` +
     `Already in the world:\n${cast || '(nobody yet)'}\n` +
@@ -4466,16 +4449,24 @@ export async function planWorld(
   let { plan, fromNotes } = await pull();
   if (isEmptyRosterProposal(plan, { characters: nChars, locations: nPlaces })) ({ plan, fromNotes } = await pull());
   if (isEmptyRosterProposal(plan, { characters: nChars, locations: nPlaces })) throw new AIError(EMPTY_WORLD_DRAFT);
-  // The people the author described come first: a plan that left any out is asked for once more.
+  // The people the author described come first, and nobody gets a name every AI story uses: a plan
+  // that misses either is asked for once more.
+  const authorText = [bibleNotes(world.bible), premise, call.note ?? '', ...known.people].join('\n');
   const left = notesPeopleLeftOut(fromNotes, plan, known.people);
-  if (left.length > 0 && nChars > 0) {
-    const again = await pull(`\n\nThe author's notes describe these people, and the plan must include them as described: ${left.join(', ')}.`).catch(() => null);
-    if (again && !isEmptyRosterProposal(again.plan, { characters: nChars, locations: nPlaces }) &&
-      notesPeopleLeftOut(fromNotes, again.plan, known.people).length < left.length) {
-      plan = again.plan;
+  const stock = stockNamed(plan.characters.map((c) => c.name), authorText);
+  if ((left.length > 0 || stock.length > 0) && nChars > 0) {
+    const again = await pull(
+      (left.length ? `\n\nThe author's notes describe these people, and the plan must include them as described: ${left.join(', ')}.` : '') +
+      (stock.length ? `\n\nThese names are worn out in AI stories. Give those people names someone of their age from that place would really have: ${stock.join(', ')}.` : '')
+    ).catch(() => null);
+    if (again && !isEmptyRosterProposal(again.plan, { characters: nChars, locations: nPlaces })) {
+      const stillLeft = notesPeopleLeftOut(fromNotes, again.plan, known.people).length;
+      const stillStock = stockNamed(again.plan.characters.map((c) => c.name), authorText).length;
+      if (stillLeft < left.length || (stillLeft === left.length && stillStock < stock.length)) plan = again.plan;
     }
   }
-  return plan;
+  // Only words the author really wrote are kept as theirs.
+  return { ...plan, characters: plan.characters.map((c) => ({ ...c, fromAuthor: authorWords(c.fromAuthor, authorText) })) };
 }
 
 /** People the author's notes describe who are neither already in the world nor in the plan. Matched by any shared name word. */
@@ -4496,10 +4487,11 @@ const NAME_TITLES = new Set(['the', 'old', 'mrs', 'mr.', 'mrs.', 'miss', 'mister
 function plannedBrief(p: PlannedPerson): string {
   return [
     p.name ? `${p.name}${p.role ? `, ${p.role}` : ''}.` : p.role,
+    /^\d+$/.test(p.age) ? `${p.age} years old.` : p.age ? `Age: ${p.age}.` : '',
+    p.fromAuthor ? `The author says: "${p.fromAuthor}" All of it stays true.` : '',
     p.description,
-    p.faction ? `Faction: ${p.faction}.` : '',
-    p.want ? `Working toward: ${p.want}.` : '',
-    p.secret ? `Hides: ${p.secret}.` : '',
+    p.line ? `Says things like: "${p.line}"` : '',
+    p.want ? `Wants: ${p.want}.` : '',
     p.place ? `Usually found at: ${p.place}.` : '',
     p.name ? `(Their name is ${p.name}; keep it exactly.)` : ''
   ].filter(Boolean).join(' ');
@@ -4611,7 +4603,7 @@ export async function seedOpeningMemory(
     '{"facts":[<2-4 durable facts already true as the story opens>],' +
     '"threads":[<2-4 unresolved tensions or live situations already true as the story opens>]}\n' +
     'Facts are things that will still be true next episode (debts, alliances, injuries, public rules). ' +
-    'Threads are unresolved tensions or live situations, not resolved. Be concrete and rooted in THIS world — no generic filler.',
+    'Threads are unresolved tensions or live situations, not resolved.',
     `World: ${world.title} — ${world.line}\nBible:\n${bibleFor(world.bible, 'memory', 2400)}\n\n` +
     `Season ${season.number} premise:\n${season.premise || '(blank)'}\n\n` +
     `Opening location: ${episode.location || '(unset)'}\n` +
@@ -4667,7 +4659,7 @@ export async function draftColdOpenNarration(
     system:
       `You write the opening narrator beat for longform interactive fiction. ${playbookFor(world)} ` +
       `POV: ${world.ai.pov}. Tense: ${world.ai.tense}. ` +
-      `80–150 words. Second-person when POV is second. No dialogue. Establish place and situation; do not resolve anything. Return only the prose.`,
+      `80–150 words. Second-person when POV is second. No dialogue. Establish place and situation; do not resolve anything. Return only the prose.\n\n${creationBrief(world)}`,
     messages: [{
       role: 'user',
       content:
@@ -4887,7 +4879,13 @@ export async function fleshOutWorldEverything(
   const castJob = Promise.all(people.map((p, planIndex) => soft(`a character (${p.name || p.description.slice(0, 48)})`, async () => {
     stopIfCancelled();
     const draft = await draftCharacter(live, plannedBrief(p), { ...call, context });
-    const c = emptyCharacter(live.id, { ...draft, isPlayer: false, updatedAt: Date.now() });
+    const c = emptyCharacter(live.id, { ...draft, isPlayer: false, customInstructions: p.fromAuthor, updatedAt: Date.now() });
+    if (p.age) c.age = p.age;
+    // The planned age decides, whatever the draft said.
+    if (!intimateAllowed(live, c)) {
+      c.looks = mergeLooks(undefined, c.looks, false);
+      delete c.intimacy;
+    }
     if (p.name) c.name = p.name;
     if (!c.name.trim()) c.name = p.description.slice(0, 40);
     c.aiDraft = stampDrafted(undefined, characterTexts(c));

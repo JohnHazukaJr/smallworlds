@@ -6,6 +6,7 @@ import { RedraftButton } from '../ui/kit/RedraftButton';
 import { redraftCharacter, redraftTies } from '../ai/redraft';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { characterImportance } from '../ai/characterWeight';
+import { intimateAllowed } from '../ai/portrait';
 import { withCharacterMarks } from '../provenance';
 import { draftBondMeanings, draftCharacter, draftGoalMeanings, draftPlayerGoals, fleshOutCharacter, fleshOutRelationships } from '../ai/engine';
 import { BondTrackBlock, PlayerGoalsEditor } from '../components/BondScores';
@@ -658,6 +659,11 @@ export function Cast() {
                   <Field label="Flaws" note="believable contradiction beats likability">
                     <textarea rows={2} value={d.flaws} onChange={(e) => patch({ flaws: e.target.value })} />
                   </Field>
+                  {!d.isPlayer && world && intimateAllowed(world, d) && (
+                    <Field label="Love and sex" note="who they're drawn to, how they flirt, what they like. Adults in adult worlds only">
+                      <textarea rows={3} value={d.intimacy ?? ''} onChange={(e) => patch({ intimacy: e.target.value })} placeholder="Flirts by arguing. Likes to be chased, hates being rushed. Has been single for two years and says it suits her." />
+                    </Field>
+                  )}
                 </>
               )}
 

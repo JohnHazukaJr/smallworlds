@@ -76,7 +76,7 @@ export async function suggestWorldLook(world: World, signal?: AbortSignal, note?
     signal,
     timeoutMs: 60_000,
     job: 'utility',
-    create: true
+    create: 'assist'
   });
   return sanitizeLook(raw, fallback);
 }

@@ -18,6 +18,8 @@ import {
   stampDrafted, worldTexts, type CharacterTextField, type Origin, type PlaceTextField
 } from '../provenance';
 import { emptyCharacter, emptyLocation, removeCharacterRows } from '../worldOps';
+import { creationBrief } from './creationBrief';
+import { intimateAllowed } from './portrait';
 import { patchPlace } from '../places';
 import { normalizeRelationships } from '../relationships';
 import { BIBLE_SECTIONS, bibleFor, bibleNotes, composeBible, parseBible, sectionBody, withNotes, withSection, type BibleSectionKey } from './worldBible';
@@ -187,7 +189,8 @@ function sheetFor(c: Character, snap: WorldSnapshot): Record<string, unknown> {
     role: c.role, age: c.age, pronouns: c.pronouns ?? '',
     summary: clip(c.summary, 500), backstory: clip(c.backstory, 400), traits: clip(c.traits, 200),
     desires: clip(c.desires, 200), fears: clip(c.fears, 160), flaws: clip(c.flaws, 160), secrets: clip(c.secrets, 240),
-    speechStyle: clip(c.speechStyle, 200), mannerisms: clip(c.mannerisms, 160), anchors: c.anchors.filter(Boolean).slice(0, 5),
+    lifeNow: clip(c.lifeNow ?? '', 200), speechStyle: clip(c.speechStyle, 200), exampleLines: c.exampleLines.filter(Boolean).slice(0, 4), mannerisms: clip(c.mannerisms, 160), anchors: c.anchors.filter(Boolean).slice(0, 5),
+    ...(c.intimacy?.trim() && intimateAllowed(snap.world, c) ? { intimacy: clip(c.intimacy, 300) } : {}),
     ties: c.relationships.map((r) => `${snap.characters.find((x) => x.id === r.targetId)?.name ?? '?'}: ${r.kind}${r.note ? `, ${clip(r.note, 100)}` : ''}`),
     authorWrote: author
   };
@@ -252,13 +255,13 @@ export async function proposeWorldEdit(opts: {
       'in either direction; a link may name a new person. Never write ties as a field on a sheet.\n' +
       '- "notes" is the author\'s own notes at the top of the bible; change them only when the request is about something they say.\n' +
       '- Bible section keys: ' + BIBLE_SECTIONS.map((d) => `${d.key} (${d.title})`).join(', ') + '.\n' +
-      '- Character fields: ' + CHARACTER_TEXT_FIELDS.filter((f) => f !== 'name').join(', ') + '. Place fields: ' + PLACE_TEXT_FIELDS.filter((f) => f !== 'name').join(', ') + '.\n' +
+      '- Character fields: ' + CHARACTER_TEXT_FIELDS.filter((f) => f !== 'name' && (f !== 'intimacy' || world.ai.mature)).join(', ') + (world.ai.mature ? ' (intimacy is the love and sex life of someone aged 18 or over, and of nobody else)' : '') + '. Place fields: ' + PLACE_TEXT_FIELDS.filter((f) => f !== 'name').join(', ') + '.\n' +
       (snap.played
         ? '- The story has been played. Established facts are what happened. If the request contradicts one, list it under conflicts with both versions: ' +
           '"retcon" rewrites the fact as if it had always been so; "forward" keeps it true and adds what changed since. The author chooses. ' +
           'Changes to sheets must not settle that choice: write them so they hold under the forward version (what is true now), and let the conflict carry the history.\n'
         : '- The story has not been played yet: conflicts stays empty.\n') +
-      '- Names stay consistent with the world. Be concrete, never generic.',
+      '- Names stay consistent with the world.\n\n' + creationBrief(world),
     user:
       `${scopeLine}\n\nWorld: ${world.title}\nLogline: ${world.line}\n` +
       `Narrator rules:\n${world.ai.narratorRules.filter(Boolean).map((r) => `- ${r}`).join('\n') || '(none)'}\n\n` +
@@ -273,7 +276,8 @@ export async function proposeWorldEdit(opts: {
     maxTokens: 4000,
     signal: opts.signal,
     timeoutMs: 150_000,
-    job: 'utility'
+    job: 'utility',
+    create: 'write'
   });
   const request = opts.previous ? `${opts.previous.request} — ${opts.request}` : opts.request;
   return normalizeWorldEdit(raw, snap, request);
@@ -361,6 +365,7 @@ export function normalizeWorldEdit(raw: unknown, snap: WorldSnapshot, request: s
       const c = findByName(snap.characters, ref);
       const f = charField(field);
       if (!c || !f || !text) { dropped.push(target); continue; }
+      if (f === 'intimacy' && !intimateAllowed(world, c)) { dropped.push(target); continue; }
       const before = characterTexts(c)[f];
       push({ kind: 'character', targetId: c.id, name: c.name, field: f, label: `${c.name} · ${f}`, before, after: text, why, origin: originOf(c.aiDraft, f, before) });
     } else if (kind === 'place') {

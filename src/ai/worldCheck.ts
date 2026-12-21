@@ -10,6 +10,7 @@
 import type { Character, Location, Season, World } from '../types';
 import { aiMayRewrite, characterTexts, placeTexts, stampAiWrite, seasonTexts, worldTexts, type DraftMarks } from '../provenance';
 import { BIBLE_SECTIONS, bibleFor, fillerIn, missingSections, parseBible, sectionBody, withSection, type BibleSectionKey } from './worldBible';
+import { creationBrief } from './creationBrief';
 import { utilityCall } from './utilityCall';
 import { rowList } from './modelShape';
 
@@ -214,7 +215,7 @@ export async function reviewWorld(opts: {
       'Look for, first: anything that drops, renames, or changes a person, place, or detail the author\'s notes or answers give, or that does not fit their era and tone. Then: contradictions between parts; generic or interchangeable text; a want, secret, or tension that touches nobody else; ' +
       'people or places disconnected from the bible\'s factions, laws, and places; and the listed audit issues.\n' +
       'Rules: at most 8 problems, worst first. Only targets and fields listed as rewritable. A replacement keeps every concrete fact that is not the problem, ' +
-      'fits everything else, and is about as long as the original. Report nothing when the world is sound.',
+      'fits everything else, and is about as long as the original. Report nothing when the world is sound.\n\n' + creationBrief(world),
     user:
       `World: ${world.title} — ${world.line}\nBible:\n${bibleFor(world.bible, 'review', 6000)}\n\n` +
       `Premise: ${season.premise || '(none)'}\n\n` +
@@ -225,7 +226,7 @@ export async function reviewWorld(opts: {
     signal: opts.signal,
     timeoutMs: opts.timeoutMs ?? 120_000,
     job: 'utility',
-    create: true
+    create: 'write'
   });
 
   const repairs: WorldRepair[] = [];

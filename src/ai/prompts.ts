@@ -1318,6 +1318,8 @@ export interface SceneVoice {
   looks?: string;
   /** Figure and intimate details, for an adult in an adult world. On its own line so a long look never cuts it. */
   figure?: string;
+  /** Their love and sex life, under the same gate. */
+  intimacy?: string;
   /** Traits, flaws, fears, and habits, in a line. */
   personality?: string;
   /** The author's standing instructions for this person. */
@@ -1381,6 +1383,11 @@ export function characterFigureLine(world: World, c: Character): string {
   return intimateAllowed(world, c) ? figureText(c) : '';
 }
 
+/** Their love and sex life, only for an adult in an adult world. The player's is the player's to say. */
+export function characterIntimacyLine(world: World, c: Character): string {
+  return !c.isPlayer && intimateAllowed(world, c) ? c.intimacy?.trim() ?? '' : '';
+}
+
 /**
  * A person's card. The narrator's card says what they must not know; a person's own card does
  * not, because saying it tells them. Code holds that wall for them (sceneWallLeak).
@@ -1397,6 +1404,7 @@ export function sceneSpeakerCard(voice: SceneVoice, tag?: string, opts: { forPer
     voice.personality && `Personality: ${clipText(voice.personality, 300)}`,
     voice.looks && `Looks (keep consistent; mention only what the moment notices): ${clipText(voice.looks, 420)}`,
     voice.figure && `Figure and intimate details (for when the scene is close enough to notice): ${clipText(voice.figure, 480)}`,
+    voice.intimacy && `Love and sex (it shows when things go that way, not before): ${clipText(voice.intimacy, 360)}`,
     voice.voice && `Voice: ${clipText(voice.voice, 240)}`,
     voice.want && `Wants (they work toward it themselves; it is not a question to keep putting to the player): ${clipText(voice.want, 160)}`,
     voice.emotion && `Now: ${clipText(voice.emotion, 120)}`,
@@ -1576,7 +1584,8 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
     const c = ctx.characters.find((x) => x.id === voice.id);
     const looks = c ? characterLooksLine(c) : '';
     const figure = c ? characterFigureLine(ctx.world, c) : '';
-    return { ...voice, ...(looks ? { looks } : {}), ...(figure ? { figure } : {}) };
+    const intimacy = c ? characterIntimacyLine(ctx.world, c) : '';
+    return { ...voice, ...(looks ? { looks } : {}), ...(figure ? { figure } : {}), ...(intimacy ? { intimacy } : {}) };
   });
   const tags = cardTags(cardVoices);
   const cards = cardVoices.map((voice) => sceneSpeakerCard(voice, tags.get(voice.id))).filter(Boolean);

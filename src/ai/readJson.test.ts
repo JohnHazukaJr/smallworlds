@@ -68,7 +68,7 @@ describe('readJson', () => {
 });
 
 describe('utilityCall when building a world', () => {
-  const call = (over = {}) => utilityCall<Record<string, unknown>>({ world: null, system: 's', user: 'Plan a harbour town.', maxTokens: 2800, create: true, ...over });
+  const call = (over = {}) => utilityCall<Record<string, unknown>>({ world: null, system: 's', user: 'Plan a harbour town.', maxTokens: 2800, create: 'write', ...over });
   const replies = (...texts: string[]) => { for (const text of texts) streamChat.mockResolvedValueOnce({ text }); };
   const asked = () => streamChat.mock.calls.map(([r]) => r.model);
   beforeEach(() => { streamChat.mockReset(); hosted = false; });
@@ -87,21 +87,34 @@ describe('utilityCall when building a world', () => {
     expect(streamChat.mock.calls[1][0].maxTokens).toBeGreaterThan(5600);
   });
 
-  it('asks the writing model when the helper answers in words', async () => {
+  it('has the writing model write, and the helper step in when it answers in words', async () => {
     replies('I can\'t help with that.', '{"a":1}');
     expect(await call()).toEqual({ a: 1 });
+    expect(asked()).toEqual(['test/writer', 'test/helper']);
+  });
+
+  it('starts small jobs on the helper, with the writing model to step in', async () => {
+    replies('I can\'t help with that.', '{"a":1}');
+    await call({ create: 'assist' });
     expect(asked()).toEqual(['test/helper', 'test/writer']);
+  });
+
+  it('writes on the helper alone on the hosted service', async () => {
+    hosted = true;
+    replies('no', '{"a":1}');
+    await call();
+    expect(asked()).toEqual(['test/helper', 'test/helper']);
   });
 
   it('never takes sexual text with a minor in it to a second model', async () => {
     replies('I can\'t help with that.', 'I can\'t help with that.');
     await expect(call({ user: 'A nude 15 year old girl.' })).rejects.toThrow(/did not return JSON/);
-    expect(asked()).toEqual(['test/helper', 'test/helper']);
+    expect(asked()).toEqual(['test/writer', 'test/writer']);
   });
 
   it('stays on the helper outside world building', async () => {
     replies('no', 'no');
-    await expect(call({ create: false })).rejects.toThrow(/did not return JSON/);
+    await expect(call({ create: undefined })).rejects.toThrow(/did not return JSON/);
     expect(asked()).toEqual(['test/helper', 'test/helper']);
   });
 });

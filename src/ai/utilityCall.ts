@@ -152,13 +152,14 @@ export async function utilityCall<T>(opts: {
   tool?: ToolSpec;
   /**
    * Building a world: nothing works until this lands. It gets more room, keeps what a cut-off
-   * answer finished, and when the helper model can't give a usable one, the writing model is asked.
+   * answer finished, and asks a second model when the first can't give a usable one.
+   * 'write' is text people read, so the writing model goes first; 'assist' starts on the helper.
    */
-  create?: boolean;
+  create?: 'write' | 'assist';
 }): Promise<T> {
   const job = opts.job ?? 'utility';
-  const helper = utilityModelFor(opts.world);
-  const { provider, model } = helper;
+  const { first, second } = modelsFor(opts.world, opts.create);
+  const { provider, model } = first;
   const hosted = isHostedProvider(provider);
   const structuredTool = toolHasProperties(opts.tool) ? opts.tool : undefined;
   // The limit is a ceiling, not a target. The hosted service prices a call by it, so there it stays.
@@ -171,7 +172,7 @@ export async function utilityCall<T>(opts: {
   const bumpTokens = Math.max(maxTokens + 2000, Math.floor(maxTokens * 1.5));
 
   const run = async (
-    useTool: boolean, tokens: number, who: { provider: ProviderConfig; model: string } = helper, again = false
+    useTool: boolean, tokens: number, who: ModelPick = first, again = false
   ): Promise<T> => {
     const { signal: timed, activity, cancel } = withStallSignal(opts.signal, timeoutMs);
     try {
@@ -182,7 +183,7 @@ export async function utilityCall<T>(opts: {
         system: jsonInstruction(opts.system, useTool ? structuredTool?.name : undefined),
         messages: [{ role: 'user', content: again ? `${opts.user}${AGAIN}` : opts.user }],
         maxTokens: tokens,
-        temperature: 0.4,
+        temperature: opts.create === 'write' ? 0.85 : 0.4,
         signal: timed,
         job,
         jsonMode: !useTool && modelProfile(who.model).supportsJsonObject,
@@ -212,22 +213,21 @@ export async function utilityCall<T>(opts: {
     if (!isRetryableUtilityFail(e, hosted)) throw e;
     failed = e;
   }
-  const writer = opts.create && !hosted ? otherWriter(opts.world, helper) : null;
   const declined = saidNoJson(failed);
   // Sexual text with a minor in it is never taken to a second model, however the first one failed.
-  const mayAskWriter = !!writer && !(textLooksSexual(opts.user) && sceneNamesMinor(opts.user));
-  // Words instead of an answer usually means the helper won't: asking it again is a wasted call.
-  if (!(declined && mayAskWriter)) {
+  const maySecond = !!second && !(textLooksSexual(opts.user) && sceneNamesMinor(opts.user));
+  // Words instead of an answer usually means the model won't: asking it again is a wasted call.
+  if (!(declined && maySecond)) {
     try {
-      return await run(false, bumpTokens, helper, true);
+      return await run(false, bumpTokens, first, true);
     } catch (e) {
       const kept = opts.create ? partialOf<T>(e) ?? partialOf<T>(failed) : null;
       if (kept) return kept;
-      if (!mayAskWriter || (e as Error).name === 'AbortError' || !isRetryableUtilityFail(e, hosted)) throw e;
+      if (!maySecond || (e as Error).name === 'AbortError' || !isRetryableUtilityFail(e, hosted)) throw e;
     }
   }
   try {
-    return await run(false, paddedMaxTokens(writer!.model, room), writer!, true);
+    return await run(false, paddedMaxTokens(second!.model, room), second!, true);
   } catch (e) {
     const kept = partialOf<T>(e);
     if (kept) return kept;
@@ -246,11 +246,21 @@ function partialOf<T>(e: unknown): T | null {
   return e instanceof CutOffError && !jsonValueIsEmpty(e.partial) ? e.partial as T : null;
 }
 
-/** The writing model, when it is a different one from the helper. */
-function otherWriter(world: World | null, helper: { provider: ProviderConfig; model: string }) {
-  if (!hasWritingModel(world)) return null;
+interface ModelPick { provider: ProviderConfig; model: string }
+
+/**
+ * Who does this task, and who is asked when they can't. The hosted service prices the writing
+ * model four times the helper, so there the helper writes and nobody else is asked.
+ */
+function modelsFor(world: World | null, create?: 'write' | 'assist'): { first: ModelPick; second: ModelPick | null } {
+  const helper = utilityModelFor(world);
+  if (!create || !hasWritingModel(world)) return { first: helper, second: null };
   const writer = proseModelFor(world);
-  return isHostedProvider(writer.provider) || (writer.provider.id === helper.provider.id && writer.model === helper.model) ? null : writer;
+  if (isHostedProvider(writer.provider)) return { first: helper, second: null };
+  const same = writer.provider.id === helper.provider.id && writer.model === helper.model;
+  const spare = (m: ModelPick) => (same || isHostedProvider(m.provider) ? null : m);
+  if (create === 'write') return { first: writer, second: spare(helper) };
+  return { first: helper, second: isHostedProvider(helper.provider) ? null : spare(writer) };
 }
 
 /** Every key the after-turn passes may return. The keeper and the archivist each take a part. */
