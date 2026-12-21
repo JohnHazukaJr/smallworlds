@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readAge } from './ageRead';
+import { readAge, sceneNamesMinor } from './ageRead';
 import { buildCharacterPortraitPrompt, minorRefusalMessage, subjectAgeReading } from './portrait';
 import { clearAdultAge, veniceGenerateRequest } from './image';
 
@@ -52,6 +52,22 @@ describe('readAge', () => {
   });
 });
 
+describe('sceneNamesMinor', () => {
+  it('finds a child or teenager written into a scene', () => {
+    for (const scene of [
+      'with a schoolgirl', 'beside a 15-year-old', 'a sixteen year old boy', 'Mara, aged 14, at the well', 'her teenage son',
+      'a little girl on the swing', 'holding a child', 'looks 12', 'an underage guest', 'a baby in her arms'
+    ]) expect(sceneNamesMinor(scene), scene).toBe(true);
+  });
+
+  it('leaves ordinary scenes alone', () => {
+    for (const scene of [
+      'one hand on the rail, two candles lit', 'come here, baby', 'a 34-year-old captain', 'a 12-year-old whisky on the table',
+      'a minor noble in silk', 'kid gloves', 'at 3 in the morning', 'aged oak beams', 'the third floor'
+    ]) expect(sceneNamesMinor(scene), scene).toBe(false);
+  });
+});
+
 describe('subjectAgeReading', () => {
   it('lets a stated age decide, so "looks young for her age" at 18 is an adult', () => {
     expect(subjectAgeReading({ age: '18', appearance: 'Looks young for her age, petite.' })).toEqual({ minor: false, adult: true });
@@ -74,7 +90,7 @@ describe('portrait prompt reads the description when the age is blank', () => {
   it('refuses a sexual description of someone described as a teen', () => {
     const built = buildCharacterPortraitPrompt({
       name: 'Mina', age: '', appearance: 'A teen, nude.', role: '',
-      contentNotes: '', mature: true, style: 'realistic'
+      contentNotes: '', style: 'realistic'
     });
     expect(built.ok).toBe(false);
   });
@@ -82,7 +98,7 @@ describe('portrait prompt reads the description when the age is blank', () => {
   it('follows an adult description as written in an adult world', () => {
     const built = buildCharacterPortraitPrompt({
       name: 'Mina', age: '', appearance: 'Looks young for her age, nude.', role: '',
-      contentNotes: '', mature: true, style: 'realistic'
+      contentNotes: '', style: 'realistic'
     });
     expect(built.ok && built.prompt).toMatch(/Adult subject/);
   });

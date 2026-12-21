@@ -27,36 +27,28 @@ export function clearlyAdult(c: AgeSubject): boolean {
 }
 
 /**
- * Which faces this person can have. Flirty needs a clearly adult person.
- * Heated (a sex face) also needs an adult world.
+ * Which faces this person can have. Flirty and heated (a sex face) are only for an adult.
  */
-export function expressionsOffered(c: AgeSubject, opts: { mature: boolean }): ExpressionKey[] {
+export function expressionsOffered(c: AgeSubject): ExpressionKey[] {
   const adult = clearlyAdult(c);
-  return EXPRESSION_KEYS.filter((key) => {
-    if (key === 'flirty') return adult;
-    if (key === 'aroused') return adult && opts.mature;
-    return true;
-  });
+  return EXPRESSION_KEYS.filter((key) => adult || (key !== 'flirty' && key !== 'aroused'));
 }
 
 /** Why a face is missing from the offer, or '' when every face is offered. */
-export function expressionsWithheldNote(c: AgeSubject, opts: { mature: boolean }): string {
+export function expressionsWithheldNote(c: AgeSubject): string {
   if (!clearlyAdult(c)) return 'Flirty and heated faces are not made for someone who reads as under 18.';
-  if (!opts.mature) return 'The heated face is only for adult worlds.';
   return '';
 }
 
 /** What the picture asks for. Face and shoulders, the expression only. */
-export function expressionPrompt(key: ExpressionKey, opts: { mature: boolean }): string {
+export function expressionPrompt(key: ExpressionKey): string {
   const face: Record<ExpressionKey, string> = {
     happy: 'a warm, genuine smile, eyes bright and creased with joy',
     sad: 'a sad expression, eyes glistening, mouth turned down',
     angry: 'an angry expression, brows drawn down hard, jaw tight, a glare',
     worried: 'a worried expression, brow creased, lips pressed together, uneasy eyes',
     surprised: 'a surprised expression, eyes wide, brows raised, lips parted',
-    flirty: opts.mature
-      ? 'a seductive, flirtatious look: a slow sultry smile, heavy-lidded eyes on the viewer'
-      : 'a flirtatious, playful look: a slow knowing smile, one brow raised, eyes on the viewer',
+    flirty: 'a seductive, flirtatious look: a slow sultry smile, heavy-lidded eyes on the viewer',
     aroused: 'an aroused expression in the middle of sex: flushed cheeks, lips parted, eyes half-closed, breathless'
   };
   return `${face[key]}. Head and shoulders, close on the face, same face, hair and look as their main photo`;
@@ -178,18 +170,17 @@ const FALLBACK: Partial<Record<ExpressionKey, ExpressionKey>> = { aroused: 'flir
 
 /**
  * The picture to show for a face, or undefined to use the main portrait.
- * A face this person may not have here (heated outside an adult world, flirty
+ * A face this person may not have here (heated or flirty
  * for someone not clearly adult) is never shown, even if one was made earlier,
  * and nothing stands in for it.
  */
 export function expressionPicture(
   c: AgeSubject & Pick<Character, 'expressions'>,
-  key: ExpressionKey | null,
-  opts: { mature: boolean }
+  key: ExpressionKey | null
 ): string | undefined {
   const made = c.expressions;
   if (!key || !made) return undefined;
-  const allowed = new Set(expressionsOffered(c, opts));
+  const allowed = new Set(expressionsOffered(c));
   // A face they may not have here shows nothing special, not a milder one.
   if (!allowed.has(key)) return undefined;
   let at: ExpressionKey | undefined = key;

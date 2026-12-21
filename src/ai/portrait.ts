@@ -13,7 +13,6 @@ export interface PortraitPromptInput {
   appearance: string;
   role: string;
   contentNotes: string;
-  mature: boolean;
   style: PortraitStyle;
   /** Head and shoulders unless asked for the whole figure. */
   framing?: PortraitFraming;
@@ -21,8 +20,10 @@ export interface PortraitPromptInput {
   faceRef?: boolean;
   /** Face, hair, body, clothing, and the rest. */
   looks?: CharacterLooks;
-  /** "she/her", "he/him", … Used only to frame the figure in a mature world. */
+  /** "she/her", "he/him", … Used only to frame an adult's figure. */
   pronouns?: string;
+  /** False leaves the adult parts of the card out. */
+  figure?: boolean;
 }
 
 /** A woman, by her pronouns or a bust written on her card. */
@@ -34,8 +35,15 @@ export type PortraitPromptResult =
   | { ok: true; prompt: string }
   | { ok: false; error: string };
 
-const SEXUAL_VISUAL =
-  /\b(nude|naked|nudity|topless|bottomless|nsfw|explicit|erotic|erotica|lingerie|genitals|genital|breasts|nipples|penis|vagina|orgasm|undressed|sex|sexual)\b/i;
+const SEXUAL_VISUAL = new RegExp(`\\b(${[
+  'nudes?', 'naked', 'nudity', 'topless', 'bottomless', 'nsfw', 'explicit', 'erotic\\w*', 'porn\\w*', 'lingerie', 'panties', 'thong',
+  'genitals?', 'breasts', 'boobs', 'tits', 'nipples?', 'penis', 'cock', 'erection', 'vagina', 'vulva', 'pussy', 'clit\\w*',
+  'orgasm\\w*', 'undress(?:es|ed|ing)?', 'sex', 'sexual\\w*', 'intercourse', 'mak(?:es?|ing) love', 'made love',
+  'masturbat\\w*', 'blowjob', 'handjob', 'fuck\\w*'
+].join('|')})\\b`, 'i');
+
+/** Not explicit, but never a way to picture someone who reads as under 18. */
+const SUGGESTIVE_VISUAL = /\b(sexy|sexiest|seductive(ly)?|sultry|sensual(ly)?|aroused|provocative(ly)?|cleavage|in (her|his|their) underwear|stripping|striptease)\b/i;
 
 export const PORTRAIT_STYLE_KEY = 'sw-portrait-style';
 export const PORTRAIT_FRAMING_KEY = 'sw-portrait-framing';
@@ -78,12 +86,13 @@ export function visualLooks(
 }
 
 /**
- * The one adult gate for the story, pictures, and clips: an adult world, and nothing
- * on the card (a stated age under 18, or a description that reads young) marks the
- * person as a minor. An unset age is fine unless the card reads young.
+ * The one gate for pictures, faces, and clips, in every world: nothing on the card (a stated
+ * age under 18, or a description that reads young) marks the person as a minor. An unset age
+ * is fine unless the card reads young. The story's text also follows the world's setting
+ * (intimateAllowed).
  */
-export function adultLooksAllowed(mature: boolean, c: { age: string; appearance?: string; role?: string; looks?: CharacterLooks }): boolean {
-  return mature && !subjectAgeReading(c).minor;
+export function adultPicturesAllowed(c: { age: string; appearance?: string; role?: string; looks?: CharacterLooks }): boolean {
+  return !subjectAgeReading(c).minor;
 }
 
 function clipLook(text: string, max: number): string {
@@ -129,6 +138,11 @@ export function rememberPortraitStyle(style: PortraitStyle) {
 
 export function textLooksSexual(text: string): boolean {
   return SEXUAL_VISUAL.test(text);
+}
+
+/** Wider than textLooksSexual: anything that may not be sent with a minor in the picture. */
+export function unfitForMinor(text: string): boolean {
+  return SEXUAL_VISUAL.test(text) || SUGGESTIVE_VISUAL.test(text);
 }
 
 /** How much of the written look a portrait prompt carries. */
@@ -179,20 +193,20 @@ export function subjectAgeReading(c: {
 }
 
 /**
- * The message for a refused picture. When the only signal is a teen word with
- * no age written down, say how to settle it: 18 and 19 are teens too.
- */
-/**
- * The intimate appearance section is used only in adult worlds, for characters
- * who do not read as under 18.
+ * The intimate appearance section reaches the story's text only in adult worlds, for
+ * characters who do not read as under 18.
  */
 export function intimateAllowed(
   world: { ai: { mature?: boolean } } | null | undefined,
   c: { age: string; appearance?: string; role?: string; looks?: CharacterLooks }
 ): boolean {
-  return adultLooksAllowed(!!world?.ai.mature, c);
+  return !!world?.ai.mature && adultPicturesAllowed(c);
 }
 
+/**
+ * The message for a refused picture. When the only signal is a teen word with
+ * no age written down, say how to settle it: 18 and 19 are teens too.
+ */
 export function minorRefusalMessage(subjects: Array<{
   name?: string; age: string; appearance?: string; role?: string; looks?: CharacterLooks;
 }>): string {
@@ -207,13 +221,13 @@ export function minorRefusalMessage(subjects: Array<{
 /**
  * Portrait prompt from how the character looks.
  * Secrets, backstory, and example lines are not inputs.
- * Adult depiction is included only when the world allows it and the character is not a minor.
+ * An adult is sent as their card describes them, in every world. A minor is always clothed.
  */
 export function buildCharacterPortraitPrompt(input: PortraitPromptInput): PortraitPromptResult {
   const reading = subjectAgeReading(input);
   const minor = reading.minor;
-  // The intimate section is sent only for an adult in an adult world. Voice and scent are not visual.
-  const adult = adultLooksAllowed(input.mature, input);
+  // The intimate section is sent only for an adult. Voice and scent are not visual.
+  const adult = !minor && input.figure !== false;
   const appearance = clipLook(
     visualLooks(input, { adult }).replace(/\.$/, ''),
     adult ? ADULT_LOOK_MAX : PORTRAIT_LOOK_CHARS
@@ -223,7 +237,7 @@ export function buildCharacterPortraitPrompt(input: PortraitPromptInput): Portra
     return { ok: false, error: 'Add an appearance or role before generating a portrait.' };
   }
   const visual = [allLooksText(input), input.role].join('\n');
-  if (minor && SEXUAL_VISUAL.test(visual)) {
+  if (minor && unfitForMinor(visual)) {
     return {
       ok: false,
       error: reading.unclear
@@ -231,14 +245,14 @@ export function buildCharacterPortraitPrompt(input: PortraitPromptInput): Portra
         : 'This character reads as under 18. A sexual description can’t be sent for a portrait.'
     };
   }
-  const audience = minor || !input.mature
+  const audience = minor
     ? 'Fully clothed, non-sexual, no nudity, no suggestive pose'
     : 'Adult subject. Follow the appearance as written';
   const who = input.name.trim() || 'one person';
   const frame = input.framing === 'full'
     ? `Full-body portrait of ${who}, the whole figure visible from head to feet, outfit fully shown, one person only`
     : `Portrait of ${who} from the waist up: the whole head with space above it, shoulders, chest, and upper body in frame, nothing cropped at the top, one person only`;
-  // In a mature world a woman's figure is part of the portrait, never cropped out.
+  // A woman's figure is part of the portrait, never cropped out.
   const figure = adult && readsAsWoman(input)
     ? 'Her bust is in frame and on display as her card describes it, in a low or open neckline that shows cleavage; her figure is shown, not hidden'
     : '';

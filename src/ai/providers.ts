@@ -161,7 +161,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     baseUrl: 'https://api.venice.ai/api/v1',
     keyUrl: 'https://venice.ai/settings/api',
     suggestedModels: [],
-    note: 'Adult pictures and portraits in adult worlds: keeps the face from an existing portrait, or draws from the description when there is none. This key does not write the story.'
+    note: 'Adult pictures and portraits: keeps the face from an existing portrait, or draws from the description when there is none. This key does not write the story.'
   },
   {
     id: 'ollama',
@@ -189,21 +189,23 @@ export interface ImagePreset {
   label: string;
   model: string;
   note: string;
-  /** Also turn on Venice for adult pictures in adult worlds, when a Venice key is set. */
+  /** Also turn on Venice for adult pictures, when a Venice key is set. */
   adult?: boolean;
-  /** With no Venice key, the adult preset uses this more permissive model for every picture. */
-  withoutVenice?: { model: string; note: string };
+}
+
+/** Stands in when the chosen picture model declines. */
+export const BACKUP_IMAGE_MODEL = 'bytedance-seed/seedream-5-5';
+
+/** Providers whose terms rule out sexual pictures, so asking them first is a wasted request. */
+export function declinesMaturePictures(model: string): boolean {
+  return /^(openai|google)\//i.test(model);
 }
 
 export const IMAGE_PRESETS: ImagePreset[] = [
-  { id: 'quality', label: 'Best quality', model: 'openai/gpt-image-2.5-sunburst', note: 'Top of the picture arenas; keeps faces from portraits.' },
+  { id: 'quality', label: 'Best quality', model: 'openai/gpt-image-2.5-sunburst', note: 'Top of the picture arenas; keeps faces from portraits. It declines mature pictures: those go to the backup model.' },
   {
-    id: 'adult', label: 'Mature', model: 'openai/gpt-image-2.5-sunburst', adult: true,
-    note: 'Best quality, plus Venice for adult pictures of adults in adult worlds.',
-    withoutVenice: {
-      model: 'bytedance-seed/seedream-5-5',
-      note: 'Seedream 5.5, the most permissive of the top picture models, for every picture. A Venice key (Adult pictures, below) is the surest route for explicit ones.'
-    }
+    id: 'adult', label: 'Mature', model: BACKUP_IMAGE_MODEL, adult: true,
+    note: 'Seedream 5.5, the most permissive of the top picture models, for every picture.'
   },
   { id: 'budget', label: 'Budget', model: 'openai/gpt-image-2', note: 'About a cent a picture; still keeps faces.' }
 ];

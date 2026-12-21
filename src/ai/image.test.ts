@@ -15,13 +15,15 @@ import {
   imageModelUsesChatFallback,
   imageSizeCandidates,
   isPictureDeclined,
+  UPLOADED_PHOTO_NOTE,
+  generateChapterPicture,
   planAdultFaceEdit,
   prepareChapterPicture,
   sceneImagePrompt,
   veniceFaceEditRequest
 } from './image';
 import type { Character, Location, ProviderConfig, World } from '../types';
-import { DEFAULT_AI } from '../worldOps';
+import { DEFAULT_AI, portraitKey } from '../worldOps';
 import { formatUserError } from '../errors';
 
 const zai: ProviderConfig = {
@@ -97,7 +99,6 @@ describe('scene image refs', () => {
       userPrompt: 'Marisol Vey at the window, the manifest in her hand.',
       style: 'realistic',
       contentNotes: '',
-      mature: true,
       provider: or,
       model: 'black-forest-labs/flux-1.1-pro'
     });
@@ -128,7 +129,6 @@ describe('scene image refs', () => {
       userPrompt: 'Marisol Vey at the window.',
       style: 'comic',
       contentNotes: '',
-      mature: true,
       provider: zai,
       model: 'glm-image'
     });
@@ -144,7 +144,6 @@ describe('scene image refs', () => {
       userPrompt: 'Mina, nude, in the long room.',
       style: 'realistic',
       contentNotes: '',
-      mature: true,
       provider: or,
       model: 'black-forest-labs/flux-1.1-pro'
     });
@@ -155,7 +154,6 @@ describe('scene image refs', () => {
       userPrompt: 'Mina, nude, in the long room.',
       style: 'realistic',
       contentNotes: '',
-      mature: true,
       provider: or,
       model: 'black-forest-labs/flux-1.1-pro'
     });
@@ -165,7 +163,6 @@ describe('scene image refs', () => {
 
   it('keeps a comic picture off the photoreal adult route, but still refuses a minor', () => {
     expect(planAdultFaceEdit({
-      mature: true,
       userPrompt: 'Marisol, nude, in the long room.',
       subjects: [{ name: 'Marisol', age: '34' }],
       faceCount: 1,
@@ -173,7 +170,6 @@ describe('scene image refs', () => {
       style: 'comic'
     })).toEqual({ action: 'current' });
     expect(planAdultFaceEdit({
-      mature: true,
       userPrompt: 'Pip, nude.',
       subjects: [{ name: 'Pip', age: '15' }],
       faceCount: 1,
@@ -184,7 +180,6 @@ describe('scene image refs', () => {
 
   it('keeps a non-sexual picture on the current image model', () => {
     expect(planAdultFaceEdit({
-      mature: true,
       userPrompt: 'Marisol at the window.',
       subjects: [{ age: '34' }],
       faceCount: 1,
@@ -200,7 +195,6 @@ describe('scene image refs', () => {
     expect(clearAdultAge('unknown')).toBe(false);
     expect(clearAdultAge('16')).toBe(false);
     expect(planAdultFaceEdit({
-      mature: true,
       userPrompt: 'Marisol, nude, in the long room.',
       subjects: [{ age: '34' }],
       faceCount: 1,
@@ -212,7 +206,6 @@ describe('scene image refs', () => {
     const sexual = 'Mina, nude, in the long room.';
     // No age given and nothing reads young: adult route.
     expect(planAdultFaceEdit({
-      mature: true,
       userPrompt: sexual,
       subjects: [{ age: '', appearance: 'Tall, freckled, looks young for her age.' }],
       faceCount: 1,
@@ -220,14 +213,12 @@ describe('scene image refs', () => {
     })).toEqual({ action: 'edit' });
     // No age given but described as a teen: refused.
     expect(planAdultFaceEdit({
-      mature: true,
       userPrompt: sexual,
       subjects: [{ age: '', appearance: 'A teen in a school uniform.' }],
       faceCount: 1,
       veniceConfigured: true
     }).action).toBe('refuse');
     expect(planAdultFaceEdit({
-      mature: true,
       userPrompt: sexual,
       subjects: [{ age: '16' }],
       faceCount: 1,
@@ -235,7 +226,6 @@ describe('scene image refs', () => {
     }).action).toBe('refuse');
     // A stated adult age wins over a youthful look.
     expect(planAdultFaceEdit({
-      mature: true,
       userPrompt: sexual,
       subjects: [{ age: '18', appearance: 'Looks young for her age.' }],
       faceCount: 1,
@@ -244,7 +234,6 @@ describe('scene image refs', () => {
     // No portrait: drawn from the description instead of refused.
     expect(ADULT_PORTRAIT_ERROR).toBeTruthy();
     expect(planAdultFaceEdit({
-      mature: true,
       userPrompt: sexual,
       subjects: [{ age: '34' }],
       faceCount: 0,
@@ -252,22 +241,19 @@ describe('scene image refs', () => {
     })).toEqual({ action: 'generate' });
     // A neutral prompt about an explicitly described adult still takes the adult route.
     expect(planAdultFaceEdit({
-      mature: true,
       userPrompt: 'Mina at the window.',
       subjects: [{ age: '30', appearance: 'nude, silver hair' }],
       faceCount: 1,
       veniceConfigured: true
     })).toEqual({ action: 'edit' });
-    // A general-audience world never takes it.
+    // A minor nearby keeps an ordinary picture on the ordinary model.
     expect(planAdultFaceEdit({
-      mature: false,
-      userPrompt: sexual,
-      subjects: [{ age: '34' }],
+      userPrompt: 'Mina at the window.',
+      subjects: [{ age: '30', appearance: 'nude, silver hair' }, { age: '9' }],
       faceCount: 1,
       veniceConfigured: true
     })).toEqual({ action: 'current' });
     expect(planAdultFaceEdit({
-      mature: true,
       userPrompt: sexual,
       subjects: [{ age: '34' }],
       faceCount: 1,
@@ -409,6 +395,7 @@ describe('generateCharacterPortrait request', () => {
       utilityModel: null,
       imageModel: { providerId: or.id, model: 'black-forest-labs/flux.2-pro' },
       matureImageModel: null,
+      backupImageModel: null,
       matureDefault: true,
       defaultVisibility: 'private',
       vaultPersistError: ''
@@ -451,6 +438,7 @@ describe('generateCharacterPortrait request', () => {
       utilityModel: null,
       imageModel: null,
       matureImageModel: null,
+      backupImageModel: null,
       matureDefault: true,
       defaultVisibility: 'private',
       vaultPersistError: ''
@@ -549,10 +537,112 @@ describe('generateCharacterPortrait request', () => {
   });
 
   it('asks once when the picture is declined, and does not blame the key', async () => {
+    useSettings.setState({ backupImageModel: 'off' });
     answers(fails(403, 'Request blocked', { code: 'moderation_blocked' }));
     const err = await make().catch((e: unknown) => e);
     expect(isPictureDeclined(err)).toBe(true);
     expect(formatUserError(err)).toMatch(/declined this picture/);
     expect(calls).toHaveLength(1);
+  });
+
+  const seedream = 'bytedance-seed/seedream-5-5';
+  const declined = fails(400, 'Your request was rejected by the safety system', { code: 'moderation_blocked' });
+  const models = () => calls.map((c) => c.body.model);
+  /** A general-audience world: pictures do not follow that setting. */
+  const plainWorld = () => ({ ...world(), ai: { ...DEFAULT_AI, mature: false } });
+  const chapter = (userPrompt: string, over: Partial<Parameters<typeof generateChapterPicture>[0]> = {}) => generateChapterPicture({
+    world: plainWorld(), characters: [{ ...char('a', 'Ada', false), age: '34' }], castIds: ['a'],
+    userPrompt, style: 'realistic', ...over
+  });
+
+  it('gives a declined picture one try on the backup model, and says which made it', async () => {
+    useSettings.setState({ imageModel: { providerId: or.id, model: sunburst } });
+    answers(declined, picture);
+    const notes: string[] = [];
+    await chapter('Ada at the window.', { onNote: (n) => notes.push(n) });
+    expect(models()).toEqual([sunburst, seedream]);
+    expect(notes.join()).toContain(seedream);
+  });
+
+  it('names the backup when both decline, after two requests', async () => {
+    useSettings.setState({ imageModel: { providerId: or.id, model: sunburst } });
+    answers(declined);
+    const err = await chapter('Ada at the window.').catch((e: unknown) => e);
+    expect(formatUserError(err)).toMatch(/seedream-5-5 declined this picture/);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('sends a mature picture of adults straight to the backup, in any world, with nothing added to tone it down', async () => {
+    useSettings.setState({ imageModel: { providerId: or.id, model: sunburst } });
+    await chapter('Ada, nude, in the long room.');
+    expect(models()).toEqual([seedream]);
+    expect(String(calls[0].body.prompt)).not.toMatch(/clothed|non-sexual/);
+  });
+
+  it('asks a picked model that may take it first, and no backup when it is off', async () => {
+    useSettings.setState({ imageModel: { providerId: or.id, model: 'x-ai/grok-imagine-image-2.0' } });
+    await chapter('Ada, nude, in the long room.');
+    expect(models()).toEqual(['x-ai/grok-imagine-image-2.0']);
+    calls.length = 0;
+    useSettings.setState({ imageModel: { providerId: or.id, model: sunburst }, backupImageModel: 'off' });
+    answers(declined);
+    await expect(chapter('Ada at the window.')).rejects.toThrow(/declined/);
+    expect(models()).toEqual([sunburst]);
+  });
+
+  it('does not use the backup for a timeout, the balance, or a server error', async () => {
+    useSettings.setState({ imageModel: { providerId: or.id, model: sunburst } });
+    for (const status of [402, 429, 500]) {
+      calls.length = 0;
+      answers(fails(status, 'no'));
+      await expect(chapter('Ada at the window.')).rejects.toThrow();
+      expect(models()).toEqual([sunburst]);
+    }
+  });
+
+  it('refuses anything sexual with someone under 18 in it, before any request, in every world', async () => {
+    useSettings.setState({ imageModel: { providerId: or.id, model: sunburst } });
+    const pip = { ...char('k', 'Pip', false), age: '15' };
+    const walkOn = { id: 'g', name: 'Tam', brief: 'a 12-year-old stable boy' };
+    for (const w of [plainWorld(), world()]) {
+      await expect(chapter('Pip, nude.', { world: w, characters: [pip], castIds: ['k'] })).rejects.toThrow(/under 18/);
+      await expect(chapter('Ada, nude, beside a 15-year-old girl.', { world: w })).rejects.toThrow(/under 18/);
+      await expect(chapter('Ada, topless, with a schoolgirl.', { world: w })).rejects.toThrow(/under 18/);
+      await expect(chapter('Tam, naked, in the hay.', { world: w, guests: [walkOn] })).rejects.toThrow(/under 18/);
+      await expect(chapter('Everyone undressed by the fire.', { world: w, guests: [walkOn] })).rejects.toThrow(/under 18/);
+      await expect(chapter('Pip in a seductive pose.', { world: w, characters: [pip], castIds: ['k'] })).rejects.toThrow(/under 18/);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it('keeps an ordinary picture with a minor clothed, without anyone\'s adult details or the backup', async () => {
+    useSettings.setState({ imageModel: { providerId: or.id, model: sunburst } });
+    answers(declined);
+    const ada = { ...char('a', 'Ada', false), age: '34', looks: { bust: 'Full breasts' } };
+    const pip = { ...char('k', 'Pip', false), age: '9' };
+    await expect(chapter('Ada and Pip on the quay.', { characters: [ada, pip], castIds: ['a', 'k'] })).rejects.toThrow(/declined/);
+    expect(models()).toEqual([sunburst]);
+    expect(String(calls[0].body.prompt)).toMatch(/Fully clothed, non-sexual/);
+    expect(String(calls[0].body.prompt)).not.toMatch(/breasts/);
+  });
+
+  it('an ordinary scene full of numbers is not mistaken for a child', async () => {
+    await chapter('Ada, nude, one hand on the rail, two candles lit, at 3 in the morning.');
+    expect(calls).toHaveLength(1);
+  });
+
+  it('an explicit picture uses only a face this app drew, and says when it left a photo out', async () => {
+    const face = 'data:image/jpeg;base64,face';
+    const uploaded = { ...char('a', 'Ada', false, face), age: '34' };
+    const drawn = { ...uploaded, portraitStyles: { [portraitKey(face)]: 'realistic' as const } };
+    const notes: string[] = [];
+    await chapter('Ada, nude, in the long room.', { characters: [uploaded], onNote: (n) => notes.push(n) });
+    expect(calls[0].body).not.toHaveProperty('input_references');
+    expect(notes).toContain(UPLOADED_PHOTO_NOTE);
+    await chapter('Ada, nude, in the long room.', { characters: [drawn] });
+    expect(calls[1].body).toHaveProperty('input_references');
+    // An ordinary picture keeps the uploaded photo.
+    await chapter('Ada at the window.', { characters: [uploaded] });
+    expect(calls[2].body).toHaveProperty('input_references');
   });
 });

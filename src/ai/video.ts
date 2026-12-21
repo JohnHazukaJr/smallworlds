@@ -4,17 +4,17 @@
  * Two routes, both asynchronous (submit, poll, download):
  * - OpenRouter `POST /videos`, with the portrait pinned as the first frame and, where the
  *   model takes it, the last frame too, so the clip ends where it began.
- * - Venice `POST /video/queue`, image-to-video from the portrait. Adult worlds go here
+ * - Venice `POST /video/queue`, image-to-video from the portrait. Adults go here
  *   for adult characters, on Venice's adult-capable model.
  *
  * The player fades back to the portrait still at the end of every pass, so a clip loops
  * without a seam on either route.
  */
-import { characterLookLine, intimateAllowed } from './portrait';
+import { adultPicturesAllowed, characterLookLine } from './portrait';
 import { AIError } from './client';
 import { isHostedProvider, isOpenRouterHost } from './providers';
 import { useSettings } from '../store/settings';
-import type { Character, ModelRef, ProviderConfig, World } from '../types';
+import type { Character, ModelRef, ProviderConfig } from '../types';
 
 export type VideoRoute = 'openrouter' | 'venice';
 
@@ -34,7 +34,7 @@ export const OPENROUTER_VIDEO_CHOICES: Array<{ id: string; note: string }> = [
 ];
 export const OPENROUTER_VIDEO_MODELS = OPENROUTER_VIDEO_CHOICES.map((c) => c.id);
 export const VENICE_VIDEO_MODEL = 'wan-2.5-preview-image-to-video';
-/** Venice's adult-capable image-to-video model. Used only for adults in adult worlds. */
+/** Venice's adult-capable image-to-video model. Used only for adults. */
 export const VENICE_ADULT_VIDEO_MODEL = 'wan-2-7-enhanced-image-to-video';
 
 const POLL_MS = 5_000;
@@ -62,18 +62,17 @@ export interface LivingAvatarModel {
 }
 
 /**
- * Which model makes this character's clip. An adult in an adult world goes to Venice's
+ * Which model makes this character's clip. An adult goes to Venice's
  * adult-capable model when a Venice key is set, since the other video models refuse
  * adult portraits. Everyone else uses the picked video model, or a sensible default
  * from whichever key is set.
  */
 export function livingAvatarModel(
-  world: World | null,
   character: Pick<Character, 'age' | 'appearance' | 'role' | 'looks'>,
   settings: { providers: ProviderConfig[]; videoModel?: ModelRef | null } = useSettings.getState()
 ): LivingAvatarModel | null {
   const venice = settings.providers.find((p) => videoRouteFor(p) === 'venice');
-  if (venice && intimateAllowed(world, character)) {
+  if (venice && adultPicturesAllowed(character)) {
     return { provider: venice, model: VENICE_ADULT_VIDEO_MODEL, route: 'venice' };
   }
   const picked = settings.videoModel
@@ -405,19 +404,19 @@ async function viaVenice(
 
 /** Make a looping clip from a character's portrait. The portrait must already exist. */
 export async function makeLivingAvatar(opts: {
-  world: World | null;
   character: Character;
   portrait: string;
   signal?: AbortSignal;
   onStatus?: (s: LivingAvatarStatus) => void;
 }): Promise<LivingAvatarResult> {
-  const pick = livingAvatarModel(opts.world, opts.character);
+  const pick = livingAvatarModel(opts.character);
   if (!pick) throw new AIError('Living avatars need an OpenRouter or Venice key. Add one in Settings.');
   const onStatus = opts.onStatus ?? (() => undefined);
   onStatus({ stage: 'sending' });
-  const { downscaleForVideo } = await import('./image');
+  const { downscaleForVideo, madeHere } = await import('./image');
   const frame = await downscaleForVideo(opts.portrait);
-  const adult = intimateAllowed(opts.world, opts.character);
+  // An uploaded photo may be of a real person: it moves, with none of the card's adult details.
+  const adult = adultPicturesAllowed(opts.character) && madeHere(opts.character, opts.portrait);
   const prompt = livingAvatarPrompt(opts.character, { adult });
   return pick.route === 'openrouter'
     ? viaOpenRouter(pick, prompt, frame, opts.signal, onStatus)

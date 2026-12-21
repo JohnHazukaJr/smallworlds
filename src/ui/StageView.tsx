@@ -100,7 +100,7 @@ function LineView({ line, tools }: { line: StageLine; tools?: ReactNode }) {
  * Read and Write are untouched; this only shows what the story already holds.
  */
 export function StageView({
-  backdrop, dim, blur, stain, people, lines, history, streaming, tail, narrow, cast, mature, onEditPerson, toolsFor
+  backdrop, dim, blur, stain, people, lines, history, streaming, tail, narrow, cast, onEditPerson, toolsFor
 }: {
   backdrop?: string;
   dim: number;
@@ -113,7 +113,6 @@ export function StageView({
   tail?: ReactNode;
   narrow: boolean;
   cast: Character[];
-  mature: boolean;
   onEditPerson: (id: string) => void;
   /** The menu for one line (edit, delete, rewind…). `onPicked` closes the History sheet first. */
   toolsFor?: (line: StageLine, opts: { onPicked: () => void; above?: boolean }) => ReactNode;
@@ -345,7 +344,7 @@ export function StageView({
                 {profile.state.emotion.trim() && <p className="m-0 text-xs text-fg-muted">{profile.state.emotion}</p>}
               </div>
             </div>
-            <CharacterProfile c={profile} cast={cast} mature={mature} onEdit={() => onEditPerson(profile.id)} />
+            <CharacterProfile c={profile} cast={cast} onEdit={() => onEditPerson(profile.id)} />
           </div>
         )}
       </Sheet>

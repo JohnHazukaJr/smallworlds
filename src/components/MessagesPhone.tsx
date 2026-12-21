@@ -46,8 +46,8 @@ function Avatar({ c, size, portrait }: { c: Character; size: 30 | 46 | 56; portr
 }
 
 /** Their face for a run of messages: the living clip wins, then a mood face for the line, then the portrait. */
-function faceFor(c: Character, line: string, mature: boolean): string | undefined {
-  const mood = expressionPicture(c, expressionFor(line, { mood: c.state?.emotion, latest: true }), { mature });
+function faceFor(c: Character, line: string): string | undefined {
+  const mood = expressionPicture(c, expressionFor(line, { mood: c.state?.emotion, latest: true }));
   return mood ?? characterPortraits(c)[0];
 }
 
@@ -303,7 +303,6 @@ function Thread({ world, person, thread, replying, busyElsewhere, onBack, onSend
   const medium = mediumOf(world);
   const style = medium.style;
   const cal = worldCalendar(world);
-  const mature = !!world.ai.mature;
   const [draft, setDraft] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -353,7 +352,7 @@ function Thread({ world, person, thread, replying, busyElsewhere, onBack, onSend
       <div key={m.id} className={`msg-line ${mine ? 'msg-mine' : 'msg-theirs'}${endOfRun ? ' msg-end' : ''}${startOfRun ? ' msg-start' : ''}`}>
         {!mine && (
           <span className="msg-face">
-            {endOfRun && <Avatar c={person} size={30} portrait={faceFor(person, m.text, mature)} />}
+            {endOfRun && <Avatar c={person} size={30} portrait={faceFor(person, m.text)} />}
           </span>
         )}
         <div className="msg-stack">

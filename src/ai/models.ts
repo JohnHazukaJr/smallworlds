@@ -1,6 +1,7 @@
 import { resolveModel, useSettings } from '../store/settings';
-import type { ModelRef, World } from '../types';
+import type { ModelRef, ProviderConfig, World } from '../types';
 import { AIError } from './client';
+import { BACKUP_IMAGE_MODEL, isOpenRouterHost } from './providers';
 
 function requireModel(ref: ModelRef | null, label: string) {
   const resolved = resolveModel(ref);
@@ -53,6 +54,21 @@ export function configuredImageModel(world: World | null) {
 export function configuredMatureImageModel() {
   const s = useSettings.getState();
   return resolveModel(s.matureImageModel ?? null);
+}
+
+/**
+ * The picture model to use when the chosen one declines. Unset picks the most permissive of the
+ * suggested ones on the OpenRouter key; 'off' means none. Never the model that just declined.
+ */
+export function configuredBackupImageModel(main: { provider: ProviderConfig; model: string }) {
+  const s = useSettings.getState();
+  if (s.backupImageModel === 'off') return null;
+  const openrouter = s.providers.find((p) => isOpenRouterHost(p.baseUrl));
+  const backup = s.backupImageModel
+    ? resolveModel(s.backupImageModel)
+    : openrouter ? { provider: openrouter, model: BACKUP_IMAGE_MODEL } : null;
+  if (!backup || backup.provider.kind !== 'openai') return null;
+  return backup.provider.id === main.provider.id && backup.model === main.model ? null : backup;
 }
 
 /** True when a writing or utility model can actually be resolved (provider + id). */

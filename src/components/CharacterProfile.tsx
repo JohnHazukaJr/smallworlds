@@ -36,12 +36,10 @@ function Part({ title, origin, onEdit, children, empty }: {
  * A person at a glance: who they are, how they sound, what is going on with them, what ties them
  * to the player, and what they remember and keep. Read-only; each part opens its editor tab.
  */
-export function CharacterProfile({ c, cast, onEdit, mature = false }: {
+export function CharacterProfile({ c, cast, onEdit }: {
   c: Character;
   cast: Character[];
   onEdit: (tab: ProfileJump) => void;
-  /** An adult world: the heated face may show. */
-  mature?: boolean;
 }) {
   const nameOf = (id: string) => cast.find((x) => x.id === id)?.name.trim() || '';
   const player = cast.find((x) => x.isPlayer);
@@ -49,7 +47,7 @@ export function CharacterProfile({ c, cast, onEdit, mature = false }: {
   const others = c.relationships.filter((r) => r.targetId !== player?.id && nameOf(r.targetId)).slice(0, 4);
   const example = c.exampleLines.map((l) => l.trim().replace(/^["“”]+|["“”]+$/g, '')).find(Boolean);
   const memories = topMemories(c);
-  const faces = expressionsOffered(c, { mature }).flatMap((k) => (c.expressions?.[k] ? [{ key: k, url: c.expressions[k]! }] : []));
+  const faces = expressionsOffered(c).flatMap((k) => (c.expressions?.[k] ? [{ key: k, url: c.expressions[k]! }] : []));
   const wants = [c.desires.trim(), c.state.goal.trim() && `Right now: ${c.state.goal.trim()}`].filter(Boolean);
 
   const photo = characterPortraits(c)[0];

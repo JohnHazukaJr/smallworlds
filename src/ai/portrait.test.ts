@@ -13,7 +13,6 @@ const base = {
   appearance: 'Silver streak in black hair, a scar through the left brow.',
   role: 'harbour registrar',
   contentNotes: '',
-  mature: true,
   style: 'realistic' as const
 };
 
@@ -23,30 +22,30 @@ describe('pictures and clips read the whole card', () => {
     clothing: 'Oilskin coat over a wool dress', details: 'Anchor tattoo on her wrist', senses: 'Husky voice, smells of tar',
     figure: 'Hourglass', bust: 'Full breasts', hips: 'Wide hips', skin: 'Freckled', intimate: 'A birthmark on her hip'
   };
-  const card = { ...base, appearance: 'Weathered and quick to smile', looks };
+  const card: typeof base & { looks: CharacterLooks; figure?: boolean } = { ...base, appearance: 'Weathered and quick to smile', looks };
   const prompt = (over: Partial<typeof card>) => {
     const built = buildCharacterPortraitPrompt({ ...card, ...over });
     return built.ok ? built.prompt : built.error;
   };
 
   it('sends face, hair, body, clothing, and details, but never voice or scent', () => {
-    const p = prompt({ mature: false });
+    const p = prompt({});
     for (const bit of ['Round face', 'Copper curls', 'Short and strong', 'Oilskin coat', 'Anchor tattoo']) expect(p).toContain(bit);
     expect(p).not.toMatch(/Husky|tar/);
   });
 
-  it('adds the adult figure and intimate details in an adult world, unless they read as a minor', () => {
+  it('adds the adult figure and intimate details in every world, unless they read as a minor', () => {
     expect(prompt({})).toMatch(/Figure: Hourglass.*Bust: Full breasts.*Hips: Wide hips.*Skin: Freckled.*Intimate: A birthmark/);
     expect(prompt({ age: '' })).toMatch(/Figure: Hourglass/);
-    expect(prompt({ mature: false })).not.toMatch(/Hourglass|Full breasts|birthmark/);
+    expect(prompt({ figure: false })).not.toMatch(/Hourglass|Full breasts|birthmark/);
     expect(prompt({ age: '16' })).not.toMatch(/Hourglass|Full breasts|birthmark/);
   });
 
   it('does the same for chapter pictures', () => {
     const c = { ...card, id: 'm' } as unknown as Character;
-    expect(chapterPictureLooks([c], true)[0].look).toMatch(/Copper curls.*Oilskin coat.*Figure: Hourglass/);
-    expect(chapterPictureLooks([{ ...c, age: '' }], true)[0].look).toMatch(/Hourglass/);
-    expect(chapterPictureLooks([{ ...c, age: '15' }], true)[0].look).not.toMatch(/Hourglass/);
+    expect(chapterPictureLooks([c])[0].look).toMatch(/Copper curls.*Oilskin coat.*Figure: Hourglass/);
+    expect(chapterPictureLooks([{ ...c, age: '' }])[0].look).toMatch(/Hourglass/);
+    expect(chapterPictureLooks([{ ...c, age: '15' }])[0].look).not.toMatch(/Hourglass/);
     expect(characterLookLine(c)).not.toMatch(/Husky/);
   });
 
@@ -73,15 +72,14 @@ describe('portrait framing', () => {
     expect(p).not.toMatch(/head and shoulders/);
   });
 
-  it('keeps a woman\'s bust in frame and on display in a mature world', () => {
+  it('keeps a woman\'s bust in frame and on display', () => {
     expect(text({})).toMatch(/Her bust is in frame and on display/);
     expect(text({ looks: {} })).toMatch(/Her bust is in frame/); // pronouns alone are enough
     expect(text({ pronouns: '' })).toMatch(/Her bust is in frame/); // a bust on the card is enough
   });
 
-  it('never for a man without a bust, outside a mature world, or for anyone who reads as under 18', () => {
+  it('never for a man without a bust, or for anyone who reads as under 18', () => {
     expect(text({ pronouns: 'he/him', looks: {} })).not.toMatch(/bust/i);
-    expect(text({ mature: false })).not.toMatch(/Her bust/);
     expect(text({ age: '16' })).not.toMatch(/Her bust/);
   });
 });
@@ -105,12 +103,7 @@ describe('buildCharacterPortraitPrompt', () => {
     expect(built.prompt).not.toMatch(/must not know/i);
   });
 
-  it('asks for a clothed portrait when the world is general audience', () => {
-    const built = buildCharacterPortraitPrompt({ ...base, mature: false, appearance: 'nude on the dock' });
-    expect(built.ok && built.prompt).toMatch(/Fully clothed, non-sexual/);
-  });
-
-  it('sends an adult appearance as written when the world is adult', () => {
+  it('sends an adult appearance as written, in every world', () => {
     const built = buildCharacterPortraitPrompt({ ...base, appearance: 'nude on the dock, silver streak' });
     expect(built.ok).toBe(true);
     if (!built.ok) return;
@@ -128,7 +121,14 @@ describe('buildCharacterPortraitPrompt', () => {
     });
   });
 
-  it('keeps a minor portrait non-sexual even in an adult world', () => {
+  it('refuses suggestive words for a minor, not only explicit ones', () => {
+    for (const word of ['seductive smile', 'sultry', 'low cleavage']) {
+      expect(buildCharacterPortraitPrompt({ ...base, age: '16', appearance: word }).ok).toBe(false);
+      expect(buildCharacterPortraitPrompt({ ...base, appearance: word }).ok).toBe(true);
+    }
+  });
+
+  it('keeps a minor portrait clothed and non-sexual', () => {
     const built = buildCharacterPortraitPrompt({
       ...base,
       age: '15',

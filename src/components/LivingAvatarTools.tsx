@@ -6,7 +6,7 @@ import {
   livingAvatarModel, makeLivingAvatar, quoteLivingAvatar, type LivingAvatarStatus
 } from '../ai/video';
 import { useSettings } from '../store/settings';
-import type { Character, World } from '../types';
+import type { Character } from '../types';
 import { ErrorNote } from '../ui/bits';
 import { Button, confirmDialog } from '../ui/kit';
 import { characterPortraits, saveCharacterPictures } from '../worldOps';
@@ -28,10 +28,9 @@ function statusText(s: LivingAvatarStatus | null): string {
  * which one plays in place of the still, or turn it off. Clips stay on this device.
  */
 export function LivingAvatarTools({
-  character, world, onSaved
+  character, onSaved
 }: {
   character: Character;
-  world: World;
   /** Told what was saved, so an open card can show it. Must not write it again. */
   onSaved?: (saved: { avatarClipId: string | null }) => void;
 }) {
@@ -47,7 +46,7 @@ export function LivingAvatarTools({
   const [cost, setCost] = useState<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const portrait = characterPortraits(character)[0];
-  const pick = livingAvatarModel(world, character, { providers, videoModel });
+  const pick = livingAvatarModel(character, { providers, videoModel });
   const busy = status !== null;
   const full = clips.length >= MAX_AVATAR_CLIPS;
 
@@ -76,7 +75,7 @@ export function LivingAvatarTools({
     setCost(null);
     setStatus({ stage: 'sending' });
     try {
-      const made = await makeLivingAvatar({ world, character, portrait, signal: ac.signal, onStatus: setStatus });
+      const made = await makeLivingAvatar({ character, portrait, signal: ac.signal, onStatus: setStatus });
       const id = uid();
       await db.avatarClips.add({
         id, worldId: character.worldId, characterId: character.id, blob: made.blob, model: made.model, createdAt: Date.now()

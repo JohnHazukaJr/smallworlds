@@ -4,7 +4,7 @@ import { useId, useRef, useState } from 'react';
 import { testConnection } from '../ai/client';
 import { OPENROUTER_VIDEO_CHOICES, VENICE_VIDEO_MODEL, videoRouteFor } from '../ai/video';
 import {
-  BYOK_PRESETS, IMAGE_PRESETS, hostedBaseUrl, isHostedProvider, listModels, type ModelRole, presetFor, suggestedModelsFor, VENICE_ADULT_EDIT_MODEL, VENICE_ADULT_GENERATE_MODEL,
+  BACKUP_IMAGE_MODEL, BYOK_PRESETS, declinesMaturePictures, IMAGE_PRESETS, hostedBaseUrl, isHostedProvider, listModels, type ModelRole, presetFor, suggestedModelsFor, VENICE_ADULT_EDIT_MODEL, VENICE_ADULT_GENERATE_MODEL,
   type ModelCatalogKind, type ProviderPreset
 } from '../ai/providers';
 import { COST_BEAT, COST_IMAGE, COST_UTILITY, HOSTED_IMAGE_MODEL, HOSTED_PROSE_MODEL, HOSTED_UTILITY_MODEL } from '../billing/plans';
@@ -116,6 +116,7 @@ export function Settings() {
             </div>
             <ModelPicker value={s.imageModel ?? null} onChange={s.setImageModel} kind="image" />
             <ImagePresets />
+            <BackupPictureModel />
             <div className="flex flex-col gap-2 pt-2">
               <div className="text-sm font-semibold text-fg">Picture big moments</div>
               <div className="text-xs text-fg-muted">
@@ -227,8 +228,8 @@ function AdultPictures() {
     <Section title="Adult pictures" note="optional">
       <div className="craft-row" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' }}>
-          In an adult world, explicit pictures and portraits of adult characters go through Venice.
-          With a portrait it keeps that face; without one it draws from the character's description.
+          With a Venice key, explicit pictures and portraits of adult characters go through Venice instead of the
+          backup picture model. A portrait made here keeps that face; otherwise it draws from the character's description.
           Anyone who reads as under 18 is never sent. Everything else keeps using the image model above.
           {venicePreset?.keyUrl && (
             <> Get a key at <a href={venicePreset.keyUrl} target="_blank" rel="noreferrer">{venicePreset.keyUrl.replace('https://', '')}</a>.</>
@@ -276,10 +277,8 @@ function ImagePresets() {
   const venice = s.providers.find((p) => presetFor(p)?.id === 'venice');
   if (!openrouter) return null;
   const veniceOn = !!venice && s.matureImageModel?.providerId === venice.id;
-  const modelFor = (p: (typeof IMAGE_PRESETS)[number]) => (p.adult && !venice && p.withoutVenice ? p.withoutVenice.model : p.model);
-  const noteFor = (p: (typeof IMAGE_PRESETS)[number]) => (p.adult && !venice && p.withoutVenice ? p.withoutVenice.note : p.note);
   const current = IMAGE_PRESETS.find((p) =>
-    s.imageModel?.providerId === openrouter.id && s.imageModel.model === modelFor(p) && (!venice || !!p.adult === veniceOn));
+    s.imageModel?.providerId === openrouter.id && s.imageModel.model === p.model && (!venice || !!p.adult === veniceOn));
   return (
     <div className="flex flex-col gap-2 pt-1">
       <div className="flex flex-wrap gap-2" role="group" aria-label="Picture presets">
@@ -289,16 +288,42 @@ function ImagePresets() {
             type="button"
             className={current?.id === p.id ? 'btn-primary' : 'btn-ghost'}
             aria-pressed={current?.id === p.id}
-            title={noteFor(p)}
+            title={p.note}
             onClick={() => {
-              s.setImageModel({ providerId: openrouter.id, model: modelFor(p) });
+              s.setImageModel({ providerId: openrouter.id, model: p.model });
               if (venice) s.setMatureImageModel(p.adult ? { providerId: venice.id, model: VENICE_ADULT_EDIT_MODEL } : null);
             }}
           >{p.label}</button>
         ))}
       </div>
-      <div className="text-xs text-fg-muted">{current ? noteFor(current) : 'Quick setups on OpenRouter.'}</div>
+      <div className="text-xs text-fg-muted">{current ? current.note : 'Quick setups on OpenRouter.'}</div>
     </div>
+  );
+}
+
+/** The model that stands in when the picture model declines. */
+function BackupPictureModel() {
+  const s = useSettings();
+  const openrouter = s.providers.find((p) => presetFor(p)?.id === 'openrouter');
+  if (!openrouter) return null;
+  const choices = suggestedModelsFor(presetFor(openrouter), 'image').filter((m) => !declinesMaturePictures(m));
+  const picked = s.backupImageModel;
+  const value = picked === 'off' ? 'off' : picked ? picked.model : '';
+  return (
+    <Field label="Backup picture model" note="used when the picture model declines">
+      <select
+        value={value}
+        onChange={(e) => {
+          const model = e.target.value;
+          s.setBackupImageModel(model === 'off' ? 'off' : model ? { providerId: openrouter.id, model } : null);
+        }}
+      >
+        <option value="">Automatic ({BACKUP_IMAGE_MODEL})</option>
+        {choices.map((m) => <option key={m} value={m}>{m}</option>)}
+        {value && value !== 'off' && !choices.includes(value) && <option value={value}>{value}</option>}
+        <option value="off">Off</option>
+      </select>
+    </Field>
   );
 }
 
@@ -336,7 +361,7 @@ function LivingAvatars() {
         <p className="m-0 text-xs leading-relaxed text-fg-muted">
           A character's portrait can become a short looping clip that plays in place of the still on the Stage and
           in the cast. Make one from the character's photos. Clips need an OpenRouter or Venice key, stay on this
-          device, and go into world files you download. In an adult world, clips of adult characters go through
+          device, and go into world files you download. Clips of adult characters go through
           Venice when its key is set. With reduced motion on, the still shows.
         </p>
         <div className="flex flex-wrap items-center gap-3">
@@ -926,7 +951,7 @@ function WorldSettings({ world }: { world: World }) {
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <Toggle on={world.ai.mature} onClick={() => patchAI({ mature: !world.ai.mature })} />
               <span style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                {world.ai.mature ? 'adult world · unrestricted' : 'general audience'}
+                {world.ai.mature ? 'adult world · unrestricted' : 'general audience writing'}
               </span>
             </div>
           </Field>

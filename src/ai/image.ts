@@ -1,25 +1,25 @@
-import type { Character, Location, ProviderConfig, World } from '../types';
+import type { Character, EpisodeGuest, Location, ProviderConfig, World } from '../types';
 import { PORTRAIT_JPEG_QUALITY, PORTRAIT_MAX_PX } from '../ui/image';
-import { faceRefFor } from '../worldOps';
+import { characterPortraits, faceRefFor, portraitKey } from '../worldOps';
 import { AIError, providerTagFor } from './client';
 import { allLooksText } from '../looks';
-import { readAge } from './ageRead';
-import { configuredImageModel, configuredMatureImageModel } from './models';
+import { readAge, sceneNamesMinor } from './ageRead';
+import { configuredBackupImageModel, configuredImageModel, configuredMatureImageModel } from './models';
 import {
   buildCharacterPortraitPrompt,
-  adultLooksAllowed,
   characterLookLine,
   minorRefusalMessage,
   portraitStyleLine,
   refIdentityLine,
   subjectAgeReading,
   textLooksSexual,
+  unfitForMinor,
   wantsFullBody,
   type PortraitFraming,
   type PortraitStyle
 } from './portrait';
 import { isProviderTimeout, isZaiProvider, providerFetch } from './providerFetch';
-import { isOpenRouterHost, VENICE_ADULT_EDIT_MODEL, VENICE_ADULT_GENERATE_MODEL } from './providers';
+import { declinesMaturePictures, isOpenRouterHost, VENICE_ADULT_EDIT_MODEL, VENICE_ADULT_GENERATE_MODEL } from './providers';
 import { utilityCall } from './utilityCall';
 
 export interface SceneImageRef {
@@ -144,6 +144,23 @@ export function chapterPictureSubjects(opts: {
   return [...inScene.filter((c) => c.isPlayer), ...inScene.filter((c) => !c.isPlayer)];
 }
 
+/** A picture this app drew, not a photo someone uploaded. */
+export function madeHere(c: Pick<Character, 'portraitStyles'>, url: string): boolean {
+  return !!c.portraitStyles?.[portraitKey(url)];
+}
+
+/**
+ * The face for an explicit picture: only one this app drew. An uploaded photo may be of a real
+ * person, so it is left out and the person is drawn from their written look instead.
+ */
+export function drawnFaceFor(
+  c: Pick<Character, 'portrait' | 'portraits' | 'portraitStyles'>,
+  style?: PortraitStyle
+): string | undefined {
+  const drawn = characterPortraits(c).filter((url) => madeHere(c, url));
+  return faceRefFor({ portrait: null, portraits: drawn, portraitStyles: c.portraitStyles }, style);
+}
+
 /** Main photos for the picture, at most three, in subject order. */
 export function chapterPictureFaces(opts: {
   characters: Character[];
@@ -151,9 +168,10 @@ export function chapterPictureFaces(opts: {
   prompt: string;
   style?: PortraitStyle;
 }): SceneImageRef[] {
+  const explicit = textLooksSexual(opts.prompt);
   const faces: SceneImageRef[] = [];
   for (const character of chapterPictureSubjects(opts)) {
-    const face = faceRefFor(character, opts.style);
+    const face = explicit ? drawnFaceFor(character, opts.style) : faceRefFor(character, opts.style);
     if (!face) continue;
     faces.push({ name: character.name.trim() || 'someone', dataUrl: face, kind: 'face' });
     if (faces.length >= FACE_REF_CAP) break;
@@ -176,7 +194,7 @@ export function chapterPicturePrompt(opts: {
   refs: SceneImageRef[];
   style: PortraitStyle;
   contentNotes: string;
-  mature: boolean;
+  /** Someone in the picture reads as under 18. */
   minor: boolean;
   /** How each subject looks. A photo keeps the face; this keeps the body, build, and clothes. */
   looks?: PictureLook[];
@@ -186,7 +204,7 @@ export function chapterPicturePrompt(opts: {
   const identity = opts.refs
     .map((ref, i) => refIdentityLine(opts.style, i + 1, ref.name, ref.kind === 'place' ? 'place' : 'face'))
     .join('. ');
-  const audience = opts.minor || !opts.mature
+  const audience = opts.minor
     ? 'Fully clothed, non-sexual, no nudity, no suggestive pose'
     : '';
   const looks = (opts.looks ?? []).filter((l) => l.look.trim());
@@ -224,20 +242,35 @@ export function chapterPicturePrompt(opts: {
 
 export type ChapterPicturePlan =
   | { ok: false; error: string }
-  | { ok: true; prompt: string; refs: SceneImageRef[] };
+  | {
+    ok: true;
+    prompt: string;
+    refs: SceneImageRef[];
+    /** The scene, or a card detail sent with it, is sexual. Never true with a minor in it. */
+    explicit: boolean;
+    /** Nobody in the picture reads as under 18. */
+    adults: boolean;
+  };
 
 /**
  * Subjects' written looks, in the same order (and cap) as their photos.
- * The intimate section rides along only for an adult in an adult world.
+ * The adult parts ride along for adults, unless `figure` says not for this person.
  */
-export function chapterPictureLooks(subjects: Character[], mature = false): PictureLook[] {
+export function chapterPictureLooks(subjects: Character[], figure: (c: Character) => boolean = () => true): PictureLook[] {
   return subjects
     .slice(0, FACE_REF_CAP)
     .map((c) => ({
       name: c.name.trim() || 'someone',
-      look: characterLookLine(c, undefined, { adult: adultLooksAllowed(mature, c) })
+      look: characterLookLine(c, undefined, { adult: !subjectAgeReading(c).minor && figure(c) })
     }))
     .filter((l) => l.look);
+}
+
+/** Walk-on people the picture is about: those the prompt names, or all of them when it names nobody. */
+function guestsInPicture(guests: EpisodeGuest[], characters: Character[], prompt: string): EpisodeGuest[] {
+  const named = guests.filter((g) => nameInPrompt(g.name, prompt));
+  if (named.length > 0) return named;
+  return characters.some((c) => nameInPrompt(c.name, prompt)) ? [] : guests;
 }
 
 /**
@@ -247,10 +280,11 @@ export function chapterPictureLooks(subjects: Character[], mature = false): Pict
 export function prepareChapterPicture(opts: {
   characters: Character[];
   castIds: string[];
+  /** Walk-on people in this chapter. They have no card, only a line about them. */
+  guests?: EpisodeGuest[];
   userPrompt: string;
   style: PortraitStyle;
   contentNotes: string;
-  mature: boolean;
   provider: ProviderConfig | null;
   model: string | null;
   /** Ask for the whole figure even when the prompt does not say so. */
@@ -268,8 +302,16 @@ export function prepareChapterPicture(opts: {
     castIds: opts.castIds,
     prompt: userPrompt
   });
-  if (textLooksSexual(userPrompt) && subjects.some((c) => subjectAgeReading(c).minor)) {
-    return { ok: false, error: minorRefusalMessage(subjects) };
+  // Pictures are open in every world, so this is the check that holds: nothing sexual with
+  // anyone in it who reads as under 18, whoever says so (a card, a walk-on, or the prompt).
+  const guests = guestsInPicture(opts.guests ?? [], opts.characters, userPrompt)
+    .map((g) => ({ name: g.name, age: '', appearance: g.brief }));
+  const people = [...subjects, ...guests];
+  const minor = people.some((c) => subjectAgeReading(c).minor) || sceneNamesMinor(userPrompt);
+  const youngCard = people.some((c) => subjectAgeReading(c).minor
+    && unfitForMinor([allLooksText(c), 'role' in c ? c.role : ''].join('\n')));
+  if (minor && (unfitForMinor(userPrompt) || youngCard)) {
+    return { ok: false, error: minorRefusalMessage(people) };
   }
   const refs = chapterPictureFaces({
     characters: opts.characters,
@@ -287,17 +329,24 @@ export function prepareChapterPicture(opts: {
   if (takesRefs && opts.place?.portrait) {
     refs.push({ name: opts.place.name.trim() || 'this place', dataUrl: opts.place.portrait, kind: 'place' });
   }
+  // Nobody's adult details with a minor in frame, and none beside an uploaded photo.
+  const looks = chapterPictureLooks(subjects, (c) => {
+    const face = faceRefFor(c, opts.style);
+    const sent = !!face && refs.some((r) => r.kind === 'face' && r.dataUrl === face);
+    return !minor && (!sent || madeHere(c, face));
+  });
   return {
     ok: true,
     refs,
+    adults: !minor,
+    explicit: !minor && (textLooksSexual(userPrompt) || looks.some((l) => textLooksSexual(l.look))),
     prompt: chapterPicturePrompt({
       userPrompt,
       refs,
       style: opts.style,
       contentNotes: opts.contentNotes,
-      mature: opts.mature,
-      minor: subjects.some((c) => subjectAgeReading(c).minor),
-      looks: chapterPictureLooks(subjects, opts.mature),
+      minor,
+      looks,
       fullBody: !!opts.fullBody
     })
   };
@@ -474,13 +523,22 @@ export async function generateCharacterPortrait(opts: {
   framing?: PortraitFraming;
   /** A scene or pose to put them in. */
   scene?: string;
+  /** The picture is only worth making with their own face (a mood face). */
+  keepFace?: boolean;
   signal?: AbortSignal;
+  /** Told, in words for the player, when the picture was made another way than they would expect. */
+  onNote?: (note: string) => void;
 }): Promise<string> {
   const framing = opts.framing ?? 'head';
   const scene = opts.scene?.trim() ?? '';
   if (scene) {
     // A scene is a one-person chapter picture: same face photo, same safety checks.
     const who = opts.character.name.trim();
+    if (opts.keepFace && textLooksSexual(scene) && !drawnFaceFor(opts.character, opts.style)) {
+      const err = new AIError(ADULT_PORTRAIT_ERROR);
+      err.userFacing = true;
+      throw err;
+    }
     return generateChapterPicture({
       world: opts.world,
       characters: [opts.character],
@@ -488,15 +546,23 @@ export async function generateCharacterPortrait(opts: {
       userPrompt: who && !scene.toLowerCase().includes(who.toLowerCase()) ? `${who}, ${scene}` : scene,
       style: opts.style,
       fullBody: framing === 'full',
-      signal: opts.signal
+      signal: opts.signal,
+      onNote: opts.onNote
     });
   }
   const resolvedFirst = configuredImageModel(opts.world);
-  const face = framing === 'full' ? faceRefFor(opts.character, opts.style) : undefined;
+  const reading = subjectAgeReading(opts.character);
+  // Explicit in the overall line or the role: every picture of them is, so only a drawn face goes.
+  const plainlyExplicit = textLooksSexual([opts.character.appearance, opts.character.role].join('\n'));
+  const face = framing !== 'full' ? undefined
+    : plainlyExplicit ? drawnFaceFor(opts.character, opts.style) : faceRefFor(opts.character, opts.style);
   const useFace = !!face && !!resolvedFirst && imageModelAcceptsRefs(resolvedFirst.provider, resolvedFirst.model);
+  // An uploaded photo may be of a real person: the card's adult parts are never sent beside one.
+  const figure = !face || madeHere(opts.character, face);
   const built = buildCharacterPortraitPrompt({
     framing,
     faceRef: useFace,
+    figure,
     name: opts.character.name,
     age: opts.character.age,
     appearance: opts.character.appearance,
@@ -504,26 +570,24 @@ export async function generateCharacterPortrait(opts: {
     pronouns: opts.character.pronouns,
     role: opts.character.role,
     contentNotes: opts.world.ai.contentNotes ?? '',
-    mature: !!opts.world.ai.mature,
     style: opts.style
   });
   if (!built.ok) throw new AIError(built.error);
 
-  // An adult, explicitly described character in an adult world goes to the adult
-  // image route, the same as a chapter picture would. Anyone under 18 never does.
+  // An explicitly described adult goes to the adult image route, the same as a chapter
+  // picture would. Anyone under 18 never does.
   const venice = veniceAdultProvider();
-  const reading = subjectAgeReading(opts.character);
-  const described = [allLooksText(opts.character), opts.character.role].join('\n');
+  const explicit = !reading.minor && figure && textLooksSexual([allLooksText(opts.character), opts.character.role].join('\n'));
   // The adult route is photoreal. A comic portrait stays on the configured model unless there is none.
   const comicOnConfigured = opts.style === 'comic' && !!resolvedFirst && resolvedFirst.provider.kind === 'openai';
-  if (venice && !comicOnConfigured && opts.world.ai.mature && !reading.minor && textLooksSexual(described)) {
+  if (venice && !comicOnConfigured && explicit) {
     if (framing === 'full' && face) {
       const kept = buildCharacterPortraitPrompt({
         framing, faceRef: true,
         name: opts.character.name, age: opts.character.age, appearance: opts.character.appearance,
         looks: opts.character.looks, pronouns: opts.character.pronouns,
         role: opts.character.role,
-        contentNotes: opts.world.ai.contentNotes ?? '', mature: true, style: opts.style
+        contentNotes: opts.world.ai.contentNotes ?? '', style: opts.style
       });
       if (!kept.ok) throw new AIError(kept.error);
       const refs = await prepareSceneImageRefs([{ name: opts.character.name.trim() || 'them', dataUrl: face, kind: 'face' }]);
@@ -554,14 +618,15 @@ export async function generateCharacterPortrait(opts: {
   const refs = useFace && face
     ? await prepareSceneImageRefs([{ name: opts.character.name.trim() || 'them', dataUrl: face, kind: 'face' }])
     : [];
-  const url = await requestImage({
-    provider: resolved.provider,
-    model: resolved.model,
+  const url = await requestWithBackup({
+    main: resolved,
+    explicit,
     prompt: built.prompt,
     refs,
     signal: opts.signal,
     adults: !reading.minor,
-    shape: framing === 'full' ? 'tall' : 'portrait'
+    shape: framing === 'full' ? 'tall' : 'portrait',
+    onNote: opts.onNote
   });
   return framing === 'full'
     ? urlToJpegDataUrl(url, 1280, 0.8)
@@ -569,6 +634,8 @@ export async function generateCharacterPortrait(opts: {
 }
 
 export const ADULT_PORTRAIT_ERROR = 'Generate a portrait first. This picture keeps that face.';
+
+export const UPLOADED_PHOTO_NOTE = 'Drawn from their written look: uploaded photos are not used for explicit pictures. A portrait generated here keeps its face.';
 
 /**
  * True when the age line states an adult age (a number, a decade like
@@ -592,7 +659,6 @@ export type AdultFaceEditPlan =
  * on the image model already configured.
  */
 export function planAdultFaceEdit(opts: {
-  mature: boolean;
   userPrompt: string;
   subjects: { name?: string; age: string; appearance?: string; role?: string; looks?: Character['looks'] }[];
   faceCount: number;
@@ -601,13 +667,19 @@ export function planAdultFaceEdit(opts: {
   style?: PortraitStyle;
 }): AdultFaceEditPlan {
   // Sexual when the prompt says so, or when the people in it are described that way.
-  const sexual = textLooksSexual(opts.userPrompt)
+  const asked = textLooksSexual(opts.userPrompt);
+  const sexual = asked
     || opts.subjects.some((subject) => textLooksSexual([allLooksText(subject), subject.role ?? ''].join('\n')));
-  if (!opts.mature || !sexual || !opts.veniceConfigured) {
+  if (!sexual || !opts.veniceConfigured) {
     return { action: 'current' };
   }
   const readings = opts.subjects.map((subject) => subjectAgeReading(subject));
   if (readings.some((r) => r.minor)) {
+    // An ordinary picture of an adult with a child nearby is ordinary, however the adult's card
+    // reads: it stays on the picture model, which gets nobody's adult details.
+    const youngCard = opts.subjects.some((s, i) => readings[i].minor
+      && textLooksSexual([allLooksText(s), s.role ?? ''].join('\n')));
+    if (!asked && !youngCard) return { action: 'current' };
     return { action: 'refuse', error: minorRefusalMessage(opts.subjects) };
   }
   if (opts.style === 'comic') return { action: 'current' };
@@ -691,6 +763,8 @@ export async function generateChapterPicture(opts: {
   world: World;
   characters: Character[];
   castIds: string[];
+  /** Walk-on people in this chapter. */
+  guests?: EpisodeGuest[];
   userPrompt: string;
   style: PortraitStyle;
   /** Ask for the whole figure even when the prompt does not say so. */
@@ -698,6 +772,8 @@ export async function generateChapterPicture(opts: {
   /** Where the chapter is. Its photo keeps the setting consistent. */
   place?: Location | null;
   signal?: AbortSignal;
+  /** Told, in words for the player, when the picture was made another way than they would expect. */
+  onNote?: (note: string) => void;
 }): Promise<string> {
   const fullBody = !!opts.fullBody || wantsFullBody(opts.userPrompt);
   const subjects = chapterPictureSubjects({
@@ -708,11 +784,11 @@ export async function generateChapterPicture(opts: {
   const faces = chapterPictureFaces({
     characters: opts.characters,
     castIds: opts.castIds,
-    prompt: opts.userPrompt
+    prompt: opts.userPrompt,
+    style: opts.style
   });
   const venice = veniceAdultProvider();
   const adult = planAdultFaceEdit({
-    mature: !!opts.world.ai.mature,
     userPrompt: opts.userPrompt,
     subjects,
     faceCount: faces.length,
@@ -720,14 +796,17 @@ export async function generateChapterPicture(opts: {
     style: opts.style
   });
   if (adult.action === 'refuse') throw new AIError(adult.error);
+  if (textLooksSexual(opts.userPrompt) && subjects.some((c) => faceRefFor(c) && !drawnFaceFor(c))) {
+    opts.onNote?.(UPLOADED_PHOTO_NOTE);
+  }
   if (adult.action === 'generate' && venice) {
     const plan = prepareChapterPicture({
       characters: opts.characters,
       castIds: opts.castIds,
+      guests: opts.guests,
       userPrompt: opts.userPrompt,
       style: opts.style,
       contentNotes: opts.world.ai.contentNotes ?? '',
-      mature: true,
       provider: venice.provider,
       model: VENICE_ADULT_GENERATE_MODEL,
       fullBody
@@ -747,10 +826,10 @@ export async function generateChapterPicture(opts: {
     const plan = prepareChapterPicture({
       characters: opts.characters,
       castIds: opts.castIds,
+      guests: opts.guests,
       userPrompt: opts.userPrompt,
       style: opts.style,
       contentNotes: opts.world.ai.contentNotes ?? '',
-      mature: true,
       provider: venice.provider,
       model: VENICE_ADULT_EDIT_MODEL,
       fullBody
@@ -770,10 +849,10 @@ export async function generateChapterPicture(opts: {
   const plan = prepareChapterPicture({
     characters: opts.characters,
     castIds: opts.castIds,
+    guests: opts.guests,
     userPrompt: opts.userPrompt,
     style: opts.style,
     contentNotes: opts.world.ai.contentNotes ?? '',
-    mature: !!opts.world.ai.mature,
     provider: resolved?.provider ?? null,
     model: resolved?.model ?? null,
     fullBody,
@@ -785,14 +864,15 @@ export async function generateChapterPicture(opts: {
     throw new AIError('Pictures need an OpenAI-compatible provider (OpenRouter or Z.ai).');
   }
   const refs = await prepareSceneImageRefs(plan.refs);
-  const url = await requestImage({
-    provider: resolved.provider,
-    model: resolved.model,
+  const url = await requestWithBackup({
+    main: resolved,
+    explicit: plan.explicit,
     prompt: plan.prompt,
     refs,
     signal: opts.signal,
-    adults: !subjects.some((c) => subjectAgeReading(c).minor),
-    shape: fullBody ? 'tall' : 'square'
+    adults: plan.adults,
+    shape: fullBody ? 'tall' : 'square',
+    onNote: opts.onNote
   });
   return urlToJpegDataUrl(url, 1280, 0.8);
 }
@@ -892,6 +972,37 @@ function isAbortError(e: unknown): boolean {
 }
 
 export const IMAGE_TIMEOUT_MESSAGE = 'The picture service didn’t answer in time. Try again, or pick a different image model in Settings.';
+
+/**
+ * A picture from the chosen model, or the backup one when the chosen model declines it. An
+ * explicit picture goes straight to the backup when the chosen model's provider does not allow
+ * them: asking first only costs time. A picture with a minor in it never uses the backup.
+ */
+async function requestWithBackup(opts: {
+  main: { provider: ProviderConfig; model: string };
+  explicit: boolean;
+  prompt: string;
+  refs: SceneImageRef[];
+  signal?: AbortSignal;
+  shape?: ImageSizeKind;
+  adults: boolean;
+  onNote?: (note: string) => void;
+}): Promise<string> {
+  const { main, explicit, onNote, ...request } = opts;
+  const spare = opts.adults ? configuredBackupImageModel(main) : null;
+  const backup = spare && (opts.refs.length === 0 || imageModelAcceptsRefs(spare.provider, spare.model)) ? spare : null;
+  if (!backup) return requestImage({ ...request, ...main });
+  if (!explicit || !declinesMaturePictures(main.model)) {
+    try {
+      return await requestImage({ ...request, ...main });
+    } catch (e) {
+      if (!isPictureDeclined(e)) throw e;
+    }
+  }
+  const url = await requestImage({ ...request, ...backup });
+  onNote?.(`Your picture model does not take this one, so ${backup.model} made it.`);
+  return url;
+}
 
 async function requestImage(opts: {
   provider: ProviderConfig;

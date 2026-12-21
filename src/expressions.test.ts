@@ -68,53 +68,50 @@ describe('mood', () => {
 });
 
 describe('who may have which face', () => {
-  it('flirty unless they read as a minor; heated also needs an adult world', () => {
-    expect(expressionsOffered(adult, { mature: false })).toContain('flirty');
-    expect(expressionsOffered(adult, { mature: false })).not.toContain('aroused');
-    expect(expressionsOffered(adult, { mature: true })).toContain('aroused');
+  it('flirty and heated, in every world, unless they read as a minor', () => {
+    expect(expressionsOffered(adult)).toContain('flirty');
+    expect(expressionsOffered(adult)).toContain('aroused');
     // No age written and nothing that reads young: treated as an adult.
-    expect(expressionsOffered(unknown, { mature: true })).toContain('aroused');
-    const offered = expressionsOffered(teen, { mature: true });
+    expect(expressionsOffered(unknown)).toContain('aroused');
+    const offered = expressionsOffered(teen);
     expect(offered).not.toContain('flirty');
     expect(offered).not.toContain('aroused');
     expect(offered).toContain('happy');
   });
 
   it('a stated adult age that reads as a child is not adult', () => {
-    expect(expressionsOffered({ age: '19', appearance: 'looks 12', role: '' }, { mature: true })).not.toContain('flirty');
+    expect(expressionsOffered({ age: '19', appearance: 'looks 12', role: '' })).not.toContain('flirty');
   });
 
   it('says why a face is missing', () => {
-    expect(expressionsWithheldNote(teen, { mature: true })).toMatch(/under 18/);
-    expect(expressionsWithheldNote(unknown, { mature: true })).toBe('');
-    expect(expressionsWithheldNote(adult, { mature: false })).toMatch(/adult worlds/);
-    expect(expressionsWithheldNote(adult, { mature: true })).toBe('');
+    expect(expressionsWithheldNote(teen)).toMatch(/under 18/);
+    expect(expressionsWithheldNote(unknown)).toBe('');
+    expect(expressionsWithheldNote(adult)).toBe('');
   });
 
   it('never shows a face that is not allowed here, even if made earlier', () => {
     const made = { happy: 'H', flirty: 'F', aroused: 'A' };
-    expect(expressionPicture({ ...adult, expressions: made }, 'aroused', { mature: true })).toBe('A');
-    expect(expressionPicture({ ...adult, expressions: made }, 'aroused', { mature: false })).toBeUndefined();
-    expect(expressionPicture({ ...teen, expressions: made }, 'aroused', { mature: true })).toBeUndefined();
-    expect(expressionPicture({ ...teen, expressions: made }, 'happy', { mature: true })).toBe('H');
-    expect(expressionPicture({ ...teen, expressions: made }, 'flirty', { mature: true })).toBeUndefined();
+    expect(expressionPicture({ ...adult, expressions: made }, 'aroused')).toBe('A');
+    expect(expressionPicture({ ...teen, expressions: made }, 'aroused')).toBeUndefined();
+    expect(expressionPicture({ ...teen, expressions: made }, 'happy')).toBe('H');
+    expect(expressionPicture({ ...teen, expressions: made }, 'flirty')).toBeUndefined();
   });
 
   it('falls back heated to flirty, flirty to happy, then the portrait', () => {
-    expect(expressionPicture({ ...adult, expressions: { happy: 'H' } }, 'aroused', { mature: true })).toBe('H');
-    expect(expressionPicture({ ...adult, expressions: { happy: 'H' } }, 'flirty', { mature: false })).toBe('H');
-    expect(expressionPicture({ ...adult, expressions: { sad: 'S' } }, 'flirty', { mature: false })).toBeUndefined();
-    expect(expressionPicture({ ...adult }, 'happy', { mature: false })).toBeUndefined();
-    expect(expressionPicture({ ...adult, expressions: { happy: 'H' } }, null, { mature: false })).toBeUndefined();
+    expect(expressionPicture({ ...adult, expressions: { happy: 'H' } }, 'aroused')).toBe('H');
+    expect(expressionPicture({ ...adult, expressions: { happy: 'H' } }, 'flirty')).toBe('H');
+    expect(expressionPicture({ ...adult, expressions: { sad: 'S' } }, 'flirty')).toBeUndefined();
+    expect(expressionPicture({ ...adult }, 'happy')).toBeUndefined();
+    expect(expressionPicture({ ...adult, expressions: { happy: 'H' } }, null)).toBeUndefined();
   });
 });
 
 describe('the picture prompt', () => {
-  it('flirty stays tasteful outside adult worlds; heated takes the adult route', () => {
-    expect(textLooksSexual(expressionPrompt('flirty', { mature: false }))).toBe(false);
-    expect(textLooksSexual(expressionPrompt('happy', { mature: true }))).toBe(false);
-    expect(textLooksSexual(expressionPrompt('aroused', { mature: true }))).toBe(true);
-    expect(expressionPrompt('sad', { mature: false })).toMatch(/Head and shoulders/);
+  it('heated takes the adult route; the others do not', () => {
+    expect(textLooksSexual(expressionPrompt('flirty'))).toBe(false);
+    expect(textLooksSexual(expressionPrompt('happy'))).toBe(false);
+    expect(textLooksSexual(expressionPrompt('aroused'))).toBe(true);
+    expect(expressionPrompt('sad')).toMatch(/Head and shoulders/);
   });
 
   it('fingerprint changes with the faces', () => {

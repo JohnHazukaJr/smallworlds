@@ -461,7 +461,7 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <Toggle on={world.ai.mature} onClick={() => patchAI({ mature: !world.ai.mature })} />
               <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                {world.ai.mature ? 'Adult world — unrestricted' : 'General audience'}
+                {world.ai.mature ? 'Adult world — unrestricted' : 'General audience writing'}
               </div>
             </div>
 

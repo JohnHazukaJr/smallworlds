@@ -44,9 +44,8 @@ export function ExpressionTools({
   const [queue, setQueue] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState('');
 
-  const mature = !!world?.ai.mature;
-  const offered = expressionsOffered(character, { mature });
-  const withheld = expressionsWithheldNote(character, { mature });
+  const offered = expressionsOffered(character);
+  const withheld = expressionsWithheldNote(character);
   const made = character.expressions ?? {};
   const hasFace = characterPortraits(character).length > 0;
   const model = configuredImageModel(world);
@@ -69,7 +68,7 @@ export function ExpressionTools({
     if (!world) throw new Error('Open a world before making faces.');
     setMaking(key);
     const url = await generateCharacterPortrait({
-      world, character, style: look, scene: expressionPrompt(key, { mature }), signal
+      world, character, style: look, scene: expressionPrompt(key), keepFace: true, signal
     });
     const small = await downscaleImage(url);
     // Stopped, or the card closed, while it came back: keep nothing.

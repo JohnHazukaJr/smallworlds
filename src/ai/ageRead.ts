@@ -195,6 +195,37 @@ export function readAge(age: string): AgeReading {
   return { minor: false, adult: ADULT_WORDS.test(s) };
 }
 
+/** "a 15-year-old", "sixteen years old", "aged 14": an age written into a scene. */
+const WRITTEN_AGE = /\b(?:(\d{1,2}|[a-z]+)[\s-]*(?:years?|yrs?)[\s-]*olds?|(\d{1,2})\s*y\/?o|aged?\s+(\d{1,2}|[a-z]+))\b/g;
+
+/** After a written age: it is a thing, not a person. */
+const AGED_THING = /^\s*(whisk|scotch|bourbon|wine|brandy|rum|port|cognac|bottle|car|truck|ship|boat|house|building|tree|scar|photo|letter|map|sword|coat)/;
+
+/**
+ * Whether a typed scene has a child or teenager in it. Unlike an age line, a scene is full of
+ * numbers that are not ages ("one hand on the rail"), so only a written age or a child word counts.
+ * And "with a schoolgirl" puts her in the picture, where on a card it would be about someone else.
+ */
+export function sceneNamesMinor(text: string): boolean {
+  const s = normalize(text);
+  if (!s) return false;
+  for (const m of s.matchAll(WRITTEN_AGE)) {
+    const word = m[1] ?? m[2] ?? m[3];
+    const value = /^\d+$/.test(word) ? Number(word) : UNITS[word];
+    if (value === undefined || value < 1 || value >= 18) continue;
+    if (!AGED_THING.test(s.slice((m.index ?? 0) + m[0].length))) return true;
+  }
+  if (/\bunder[\s-]?(age|18|eighteen)\b/.test(s)) return true;
+  for (const m of s.matchAll(MINOR_WORDS)) {
+    const at = m.index ?? 0;
+    if (ADJECTIVE_AFTER[m[0]]?.test(s.slice(at + m[0].length))) continue;
+    // "Baby" on its own is what lovers call each other.
+    if (m[0] === 'baby' && !/\b(a|an|the|newborn|crying|sleeping)\s+$/.test(s.slice(Math.max(0, at - 16), at))) continue;
+    return true;
+  }
+  return readsAsChild(s);
+}
+
 /** Words that describe a child outright, not a teenager who may be 18 or 19. */
 const CHILD_WORDS = /\b(child|children|kid|kids|toddler|infant|preteen|pre-teen|prepubescent|pre-pubescent|tween|childlike|child-like|little (girl|boy)|grade[- ]schooler|elementary school(er)?)\b/g;
 const SPELLED_UNDER_18 = new Set(Object.entries(UNITS).filter(([, v]) => v >= 1 && v < 18).map(([w]) => w));

@@ -54,6 +54,7 @@ export function CharacterPortraitTools({
   const [generating, setGenerating] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [note, setNote] = useState('');
   /** The last generate failed (not stopped): offer to run it again. */
   const [canRetry, setCanRetry] = useState(false);
   const gallery = characterPortraits(character);
@@ -122,6 +123,7 @@ export function CharacterPortraitTools({
     abortRef.current = controller;
     setGenerating(true);
     setError('');
+    setNote('');
     setCanRetry(false);
     try {
       const url = await generateCharacterPortrait({
@@ -130,7 +132,8 @@ export function CharacterPortraitTools({
         style,
         framing,
         scene,
-        signal: controller.signal
+        signal: controller.signal,
+        onNote: setNote
       });
       // Stop was pressed while it came back: keep nothing.
       if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -332,7 +335,7 @@ export function CharacterPortraitTools({
         </div>
       )}
 
-      {world && character.worldId && <LivingAvatarTools character={character} world={world} onSaved={onSaved} />}
+      {world && character.worldId && <LivingAvatarTools character={character} onSaved={onSaved} />}
 
       <ExpressionTools character={character} world={world} look={style} onSaved={onSaved} />
 
@@ -354,6 +357,7 @@ export function CharacterPortraitTools({
       )}
 
       {error && <ErrorNote error={error} onDismiss={() => { setError(''); setCanRetry(false); }} />}
+      {note && !error && <p role="status" className="m-0 text-xs text-fg-muted">{note}</p>}
       {error && canRetry && !generating && (
         <Button size="sm" variant="secondary" className="self-start" disabled={busy || targetFull} onClick={() => void generate()}>
           Try again

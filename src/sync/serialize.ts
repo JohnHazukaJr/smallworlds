@@ -115,6 +115,7 @@ export async function importDevice(data: DeviceExport): Promise<string[]> {
     utilityModel: data.settings.utilityModel,
     imageModel: data.settings.imageModel ?? null,
     matureImageModel: data.settings.matureImageModel ?? null,
+    backupImageModel: data.settings.backupImageModel ?? null,
     matureDefault: data.settings.matureDefault,
     defaultVisibility: data.settings.defaultVisibility,
     contextWindowTokens: data.settings.contextWindowTokens ?? null

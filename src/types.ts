@@ -939,8 +939,10 @@ export interface AppSettings {
   utilityModel: ModelRef | null;
   /** global default for scene image generation */
   imageModel: ModelRef | null;
-  /** Adult chapter pictures. Null keeps every picture on imageModel. */
+  /** Adult pictures on Venice. Null keeps every picture on imageModel and its backup. */
   matureImageModel: ModelRef | null;
+  /** Tried once when the picture model declines. Unset picks one on the OpenRouter key; 'off' is none. */
+  backupImageModel?: ModelRef | 'off' | null;
   matureDefault: boolean;
   defaultVisibility: Visibility;
   /**

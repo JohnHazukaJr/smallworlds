@@ -574,7 +574,7 @@ export function Cast() {
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-              {tab === 'profile' && <CharacterProfile c={d} cast={cast} onEdit={setTab} mature={!!world?.ai.mature} />}
+              {tab === 'profile' && <CharacterProfile c={d} cast={cast} onEdit={setTab} />}
               {tab === 'persona' && (
                 <>
                   <Field label="Who they are" note="prose, not bullet points — this is the core of the sheet">

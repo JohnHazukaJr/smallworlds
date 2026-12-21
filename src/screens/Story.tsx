@@ -191,15 +191,15 @@ function speakersOnPage(characters: Character[], guests: EpisodeGuest[]): SceneS
   ];
 }
 
-/** What picks a face beside a line: whether this world is adult, and whether this is the latest reply. */
-interface FaceContext { mature: boolean; latest: boolean }
+/** What picks a face beside a line: whether this is the latest reply. */
+interface FaceContext { latest: boolean }
 
 /** Their main photo, or the face their line reads as when they have one made. */
 function lineAvatar(who: Character, text: string, face?: FaceContext): string | null {
   const base = characterPortraits(who)[0] ?? null;
   if (!face || !who.expressions) return base;
   const key = expressionFor(text, { mood: who.state?.emotion, latest: face.latest });
-  return expressionPicture(who, key, { mature: face.mature }) ?? base;
+  return expressionPicture(who, key) ?? base;
 }
 
 /** The line's face. A living avatar always wins over mood faces, which are optional. */
@@ -737,12 +737,12 @@ function lineAddress(opts: {
 }
 
 /** Identity for parsed blocks. Speaker name, hue, and portrait change the markup. */
-function castParseKey(characters: Character[], guests: EpisodeGuest[], mature = false): string {
+function castParseKey(characters: Character[], guests: EpisodeGuest[]): string {
   const cast = characters.map((c) =>
     `${c.id}\t${c.isPlayer ? 1 : 0}\t${c.name}\t${c.role ?? ''}\t${(c.aliases ?? []).join('|')}\t${c.hue}\t${c.portrait ?? ''}\t${(c.portraits ?? []).length}\t${expressionsKey(c)}\t${c.age}\t${c.avatarClipId ?? ''}`
   ).join('\n');
   const guest = guests.map((g) => `${g.id}\t${g.name}`).join('\n');
-  return `${mature ? 'adult' : ''}\n${cast}\n--\n${guest}`;
+  return `${cast}\n--\n${guest}`;
 }
 
 /**
@@ -1333,7 +1333,8 @@ export function Story() {
       })).trim();
       if (!prompt) return;
       const dataUrl = await generateChapterPicture({
-        world, characters: people, castIds: fresh.castIds, userPrompt: prompt, style: pictureStyle, place: place ?? null
+        world, characters: people, castIds: fresh.castIds, guests: fresh.guests,
+        userPrompt: prompt, style: pictureStyle, place: place ?? null
       });
       // Read again: the chapter may have changed while the picture was made.
       const latest = await db.episodes.get(episodeId);
@@ -1698,10 +1699,12 @@ export function Story() {
         world,
         characters,
         castIds: episode.castIds,
+        guests: episode.guests,
         userPrompt: text,
         style: pictureStyle,
         place: activeLocation ?? null,
-        signal: controller.signal
+        signal: controller.signal,
+        onNote: setNotice
       });
       if (controller.signal.aborted) return;
       const illustration: ChapterIllustration = {
@@ -1881,9 +1884,8 @@ export function Story() {
     key: '',
     map: new Map()
   });
-  const mature = !!world?.ai.mature;
   const manuscript = useMemo(() => {
-    const key = castParseKey(characters, [], mature);
+    const key = castParseKey(characters, []);
     if (blockCache.current.key !== key) {
       blockCache.current = { key, map: new Map() };
     }
@@ -1906,13 +1908,13 @@ export function Story() {
         out.push({ episode: entry.episode, turn: t, blocks: hit.blocks });
         continue;
       }
-      const parsed = parseTurn(t, characters, guestList, { mature, latest });
+      const parsed = parseTurn(t, characters, guestList, { latest });
       cache.set(t.id, { text: textKey, blocks: parsed });
       out.push({ episode: entry.episode, turn: t, blocks: parsed });
     }
     for (const id of cache.keys()) if (!seen.has(id)) cache.delete(id);
     return out;
-  }, [bookEntries, characters, mature]);
+  }, [bookEntries, characters]);
 
   const recoverPad: CSSProperties = {
     padding: narrow ? '40px 20px' : '80px 60px',
@@ -2100,7 +2102,7 @@ export function Story() {
     });
     const people: StagePerson[] = [
       ...stageCast.filter((c) => !c.isPlayer).map((c) => {
-        const mood = expressionPicture(c, expressionFromMood(c.state.emotion), { mature });
+        const mood = expressionPicture(c, expressionFromMood(c.state.emotion));
         const still = characterPortraits(c)[0];
         return {
         id: c.id,
@@ -2160,7 +2162,6 @@ export function Story() {
         streaming={streaming}
         narrow={narrow}
         cast={characters}
-        mature={mature}
         onEditPerson={(id) => openCast(id)}
         tail={(
           <StreamTail

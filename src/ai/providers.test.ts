@@ -3,6 +3,7 @@ import { HOSTED_IMAGE_MODEL, HOSTED_PROSE_MODEL, HOSTED_UTILITY_MODEL } from '..
 import type { ProviderConfig } from '../types';
 import {
   catalogModelIds,
+  declinesMaturePictures,
   IMAGE_PRESETS,
   isOpenRouterHost,
   listModels,
@@ -93,9 +94,10 @@ describe('picture presets', () => {
     const or = PROVIDER_PRESETS.find((p) => p.id === 'openrouter');
     for (const p of IMAGE_PRESETS) expect(suggestedModelsFor(or, 'image')).toContain(p.model);
     expect(IMAGE_PRESETS.filter((p) => p.adult).map((p) => p.id)).toEqual(['adult']);
-    // Mature still works with no Venice key, on a suggested model.
+    // Mature needs no Venice key: its model is not one whose provider rules mature pictures out.
     const adult = IMAGE_PRESETS.find((p) => p.id === 'adult');
-    expect(suggestedModelsFor(or, 'image')).toContain(adult?.withoutVenice?.model);
+    expect(declinesMaturePictures(adult!.model)).toBe(false);
+    expect(declinesMaturePictures('openai/gpt-image-2.5-sunburst')).toBe(true);
   });
 
   it('suggest current direct models, not retired ones', () => {

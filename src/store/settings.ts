@@ -38,6 +38,7 @@ interface SettingsStore extends AppSettings {
   setDefaultVisibility: (v: AppSettings['defaultVisibility']) => void;
   setContextWindowTokens: (n: number | null) => void;
   setMomentPictures: (n: number) => void;
+  setBackupImageModel: (m: ModelRef | 'off' | null) => void;
   setVideoModel: (m: ModelRef | null) => void;
   setLivingAvatars: (on: boolean) => void;
   setMessagesBeta: (on: boolean) => void;
@@ -53,6 +54,7 @@ export const useSettings = create<SettingsStore>()(
       utilityModel: null,
       imageModel: null,
       matureImageModel: null,
+      backupImageModel: null,
       matureDefault: true,
       defaultVisibility: 'private',
       contextWindowTokens: null,
@@ -102,6 +104,7 @@ export const useSettings = create<SettingsStore>()(
           utilityModel: s.utilityModel?.providerId === id ? null : s.utilityModel,
           imageModel: s.imageModel?.providerId === id ? null : s.imageModel,
           matureImageModel: s.matureImageModel?.providerId === id ? null : s.matureImageModel,
+          backupImageModel: s.backupImageModel !== 'off' && s.backupImageModel?.providerId === id ? null : s.backupImageModel,
           videoModel: s.videoModel?.providerId === id ? null : s.videoModel
         }));
         void syncVaultSafe(set);
@@ -110,6 +113,7 @@ export const useSettings = create<SettingsStore>()(
       setUtilityModel: (utilityModel) => set({ utilityModel }),
       setImageModel: (imageModel) => set({ imageModel }),
       setMatureImageModel: (matureImageModel) => set({ matureImageModel }),
+      setBackupImageModel: (backupImageModel) => set({ backupImageModel }),
       setMatureDefault: (matureDefault) => set({ matureDefault }),
       setDefaultVisibility: (defaultVisibility) => set({ defaultVisibility }),
       setContextWindowTokens: (n) => set({
@@ -125,6 +129,7 @@ export const useSettings = create<SettingsStore>()(
         utilityModel: s.utilityModel,
         imageModel: s.imageModel ?? null,
         matureImageModel: s.matureImageModel ?? null,
+        backupImageModel: s.backupImageModel ?? null,
         matureDefault: s.matureDefault,
         defaultVisibility: s.defaultVisibility,
         contextWindowTokens: s.contextWindowTokens ?? null,
@@ -144,6 +149,7 @@ export const useSettings = create<SettingsStore>()(
         utilityModel: s.utilityModel,
         imageModel: s.imageModel,
         matureImageModel: s.matureImageModel ?? null,
+        backupImageModel: s.backupImageModel ?? null,
         matureDefault: s.matureDefault,
         defaultVisibility: s.defaultVisibility,
         contextWindowTokens: s.contextWindowTokens ?? null,
@@ -174,6 +180,7 @@ export function settingsSnapshot(): AppSettings {
     utilityModel: s.utilityModel,
     imageModel: s.imageModel ?? null,
     matureImageModel: s.matureImageModel ?? null,
+    backupImageModel: s.backupImageModel ?? null,
     matureDefault: s.matureDefault,
     defaultVisibility: s.defaultVisibility,
     contextWindowTokens: s.contextWindowTokens ?? null,

@@ -23,7 +23,7 @@ const portraitBase = {
   name: 'Marisol', age: '34',
   appearance: 'Silver streak in black hair, a scar through the left brow.',
   mannerisms: 'Keeps one hand on the ledger.', role: 'harbour registrar',
-  contentNotes: '', mature: true, style: 'realistic' as const
+  contentNotes: '', style: 'realistic' as const
 };
 
 describe('characterLookLine', () => {
@@ -60,7 +60,7 @@ describe('portrait framing', () => {
   });
 
   it('stays clothed for a general-audience world in full body too', () => {
-    const built = buildCharacterPortraitPrompt({ ...portraitBase, framing: 'full', mature: false });
+    const built = buildCharacterPortraitPrompt({ ...portraitBase, framing: 'full', age: '15' });
     expect(built.ok && built.prompt).toMatch(/Fully clothed, non-sexual/);
   });
 
@@ -80,7 +80,7 @@ describe('chapter pictures carry the written look', () => {
       characters: [person('a', 'Ada', { portraits: ['data:image/jpeg;base64,ada'] }), person('b', 'Ben', { appearance: 'Stocky, red beard, oilskin jacket.' })],
       castIds: ['a', 'b'],
       userPrompt: 'Ada and Ben arguing on the quay.',
-      style: 'realistic', contentNotes: '', mature: true, provider: or, model: 'flux'
+      style: 'realistic', contentNotes: '', provider: or, model: 'flux'
     });
     expect(plan.ok).toBe(true);
     if (!plan.ok) return;
@@ -94,7 +94,7 @@ describe('chapter pictures carry the written look', () => {
   it('asks for the whole figure when told to', () => {
     const plan = prepareChapterPicture({
       characters: [person('a', 'Ada')], castIds: ['a'], userPrompt: 'Ada at the docks',
-      style: 'realistic', contentNotes: '', mature: true, provider: or, model: 'flux', fullBody: true
+      style: 'realistic', contentNotes: '', provider: or, model: 'flux', fullBody: true
     });
     expect(plan.ok && plan.prompt).toMatch(/Show the whole figure, head to feet/);
   });
@@ -102,7 +102,7 @@ describe('chapter pictures carry the written look', () => {
   it('shortens the looks before it ever cuts the user\'s own words', () => {
     const userPrompt = `Ada on the quay at dusk. ${'Lanterns sway on the masts. '.repeat(30)}THE END`;
     const prompt = chapterPicturePrompt({
-      userPrompt, refs: [], style: 'realistic', contentNotes: '', mature: true, minor: false,
+      userPrompt, refs: [], style: 'realistic', contentNotes: '', minor: false,
       looks: chapterPictureLooks([person('a', 'Ada', { appearance: 'y'.repeat(300) })])
     });
     expect(prompt.length).toBeLessThanOrEqual(1600);
@@ -112,7 +112,7 @@ describe('chapter pictures carry the written look', () => {
   it('still refuses a sexual scene for someone who reads as under 18', () => {
     const plan = prepareChapterPicture({
       characters: [person('k', 'Mina', { age: '16' })], castIds: ['k'], userPrompt: 'Mina, nude, full body',
-      style: 'realistic', contentNotes: '', mature: true, provider: or, model: 'flux', fullBody: true
+      style: 'realistic', contentNotes: '', provider: or, model: 'flux', fullBody: true
     });
     expect(plan.ok).toBe(false);
   });
@@ -121,8 +121,8 @@ describe('chapter pictures carry the written look', () => {
 describe('chosen style leads every picture prompt', () => {
   it('puts the style first in a chapter picture, before the photos and the request', () => {
     const refs = [{ name: 'Ada', dataUrl: 'data:image/jpeg;base64,x', kind: 'face' as const }];
-    const realistic = chapterPicturePrompt({ userPrompt: 'Ada at the window', refs, style: 'realistic', contentNotes: '', mature: false, minor: false });
-    const comic = chapterPicturePrompt({ userPrompt: 'Ada at the window', refs, style: 'comic', contentNotes: '', mature: false, minor: false });
+    const realistic = chapterPicturePrompt({ userPrompt: 'Ada at the window', refs, style: 'realistic', contentNotes: '', minor: false });
+    const comic = chapterPicturePrompt({ userPrompt: 'Ada at the window', refs, style: 'comic', contentNotes: '', minor: false });
     expect(realistic).toMatch(/^Photorealistic photograph/);
     expect(comic).toMatch(/^Comic book illustration/);
     expect(realistic).toMatch(/show it as a real photograph even if the image is drawn/);
@@ -131,7 +131,7 @@ describe('chosen style leads every picture prompt', () => {
 
   it('keeps the style when a long request fills the prompt', () => {
     const long = 'Ada at the window, rain, '.repeat(120);
-    const prompt = chapterPicturePrompt({ userPrompt: long, refs: [], style: 'comic', contentNotes: '', mature: false, minor: false });
+    const prompt = chapterPicturePrompt({ userPrompt: long, refs: [], style: 'comic', contentNotes: '', minor: false });
     expect(prompt).toMatch(/^Comic book illustration/);
   });
 });
