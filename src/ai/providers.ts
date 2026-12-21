@@ -196,6 +196,12 @@ export interface ImagePreset {
 /** Stands in when the chosen picture model declines. */
 export const BACKUP_IMAGE_MODEL = 'bytedance-seed/seedream-5-5';
 
+/**
+ * Tried after the backup for adults-only pictures. Its maker documents a strictness setting
+ * (safety_tolerance) that the request sets for adults.
+ */
+export const EXTRA_IMAGE_MODEL = 'black-forest-labs/flux.2-pro';
+
 /** Providers whose terms rule out sexual pictures, so asking them first is a wasted request. */
 export function declinesMaturePictures(model: string): boolean {
   return /^(openai|google)\//i.test(model);

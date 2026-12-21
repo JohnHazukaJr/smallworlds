@@ -646,7 +646,26 @@ export function openPhoto(opts: {
   return run;
 }
 
-async function makePhoto({ world, messageId, signal, onNote }: Parameters<typeof openPhoto>[0]): Promise<string> {
+/**
+ * Plainly tamer versions of a photo, in order, for when every picture model declines the one
+ * they sent. Each says what it shows; none dresses the request up as something else. Only the
+ * last, an ordinary photo of them, is there when the chat is not intimate.
+ */
+export function tamerPhotos(person: Character, shows: string, intimate: boolean): string[] {
+  const name = person.name.trim();
+  if (phoneShot(person, shows) === 'snapshot') return [];
+  const mirror = phoneShot(person, shows) === 'mirror' ? ' in the mirror' : '';
+  const ordinary = `${name}${mirror}, an ordinary photo of them as they are right now`;
+  if (!intimate || !textLooksSexual(shows)) return [ordinary];
+  return [
+    `${name}${mirror}, nude, posed so that nothing explicit shows: an arm, a sheet, the angle or shadow covers it`,
+    `${name}${mirror} in underwear or lingerie, a sensual pose`,
+    `${name}${mirror} in a flirty, revealing outfit, a playful pose`,
+    ordinary
+  ];
+}
+
+async function makePhoto({ world, messageId, signal }: Parameters<typeof openPhoto>[0]): Promise<string> {
   const kept = await db.messagePhotos.get(messageId);
   if (kept) return kept.dataUrl;
   const message = await db.messages.get(messageId);
@@ -667,6 +686,8 @@ async function makePhoto({ world, messageId, signal, onNote }: Parameters<typeof
   const place = at
     ? (await db.locations.where('worldId').equals(world.id).toArray()).find((l) => l.name.trim().toLowerCase() === at)
     : undefined;
+  const tamer = tamerPhotos(person, shows, chatIntimacy(person, player));
+  let made = -1;
   const dataUrl = await generateChapterPicture({
     world,
     // Only who is in the photo: "Ada's kitchen" as the place must not put Ada in it.
@@ -679,11 +700,18 @@ async function makePhoto({ world, messageId, signal, onNote }: Parameters<typeof
     shape: style === 'phone' ? 'story' : 'portrait',
     place: place ?? null,
     signal,
-    onNote
+    // Quiet, as a phone is: whichever version comes back is simply the photo.
+    tamer: tamer.map((t) => photoScene(person, t, style)),
+    onMade: (i) => { made = i; }
   });
   // The message may have been deleted while the picture was made.
   if (await db.messages.get(messageId)) {
     await db.messagePhotos.put({ id: messageId, worldId: world.id, characterId: person.id, dataUrl, createdAt: Date.now() });
+    // What they remember sending is what the picture shows.
+    if (made >= 0 && tamer[made]) {
+      const sent = tamer[made];
+      await db.messages.update(messageId, { photo: { shows: sent, ...(textLooksSexual(sent) ? { explicit: true } : {}) } });
+    }
   }
   return dataUrl;
 }

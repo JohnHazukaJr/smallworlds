@@ -976,6 +976,8 @@ export interface AppSettings {
   matureImageModel: ModelRef | null;
   /** Tried once when the picture model declines. Unset picks one on the OpenRouter key; 'off' is none. */
   backupImageModel?: ModelRef | 'off' | null;
+  /** Tried after the backup for adult pictures, before a tamer picture is asked for. Unset picks one on the OpenRouter key; 'off' is none. */
+  extraImageModel?: ModelRef | 'off' | null;
   matureDefault: boolean;
   defaultVisibility: Visibility;
   /**

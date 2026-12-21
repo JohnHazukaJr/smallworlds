@@ -1,7 +1,7 @@
 import { resolveModel, useSettings } from '../store/settings';
 import type { ModelRef, ProviderConfig, World } from '../types';
 import { AIError } from './client';
-import { BACKUP_IMAGE_MODEL, isOpenRouterHost } from './providers';
+import { BACKUP_IMAGE_MODEL, EXTRA_IMAGE_MODEL, isOpenRouterHost } from './providers';
 
 function requireModel(ref: ModelRef | null, label: string) {
   const resolved = resolveModel(ref);
@@ -69,6 +69,20 @@ export function configuredBackupImageModel(main: { provider: ProviderConfig; mod
     : openrouter ? { provider: openrouter, model: BACKUP_IMAGE_MODEL } : null;
   if (!backup || backup.provider.kind !== 'openai') return null;
   return backup.provider.id === main.provider.id && backup.model === main.model ? null : backup;
+}
+
+/**
+ * The third picture model, tried for adult pictures after the backup. Unset picks
+ * EXTRA_IMAGE_MODEL on the OpenRouter key; 'off' means none.
+ */
+export function configuredExtraImageModel(): { provider: ProviderConfig; model: string } | null {
+  const s = useSettings.getState();
+  if (s.extraImageModel === 'off') return null;
+  const openrouter = s.providers.find((p) => isOpenRouterHost(p.baseUrl));
+  const extra = s.extraImageModel
+    ? resolveModel(s.extraImageModel)
+    : openrouter ? { provider: openrouter, model: EXTRA_IMAGE_MODEL } : null;
+  return extra && extra.provider.kind === 'openai' ? extra : null;
 }
 
 /** True when a writing or utility model can actually be resolved (provider + id). */

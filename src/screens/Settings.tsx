@@ -4,7 +4,7 @@ import { useId, useRef, useState } from 'react';
 import { testConnection } from '../ai/client';
 import { OPENROUTER_VIDEO_CHOICES, VENICE_VIDEO_MODEL, videoRouteFor } from '../ai/video';
 import {
-  BACKUP_IMAGE_MODEL, BYOK_PRESETS, declinesMaturePictures, IMAGE_PRESETS, hostedBaseUrl, isHostedProvider, listModels, type ModelRole, presetFor, suggestedModelsFor, VENICE_ADULT_EDIT_MODEL, VENICE_ADULT_GENERATE_MODEL,
+  BACKUP_IMAGE_MODEL, BYOK_PRESETS, EXTRA_IMAGE_MODEL, declinesMaturePictures, IMAGE_PRESETS, hostedBaseUrl, isHostedProvider, listModels, type ModelRole, presetFor, suggestedModelsFor, VENICE_ADULT_EDIT_MODEL, VENICE_ADULT_GENERATE_MODEL,
   type ModelCatalogKind, type ProviderPreset
 } from '../ai/providers';
 import { COST_BEAT, COST_IMAGE, COST_UTILITY, HOSTED_IMAGE_MODEL, HOSTED_PROSE_MODEL, HOSTED_UTILITY_MODEL } from '../billing/plans';
@@ -117,6 +117,7 @@ export function Settings() {
             <ModelPicker value={s.imageModel ?? null} onChange={s.setImageModel} kind="image" />
             <ImagePresets />
             <BackupPictureModel />
+            <ExtraPictureModel />
             <div className="flex flex-col gap-2 pt-2">
               <div className="text-sm font-semibold text-fg">Picture big moments</div>
               <div className="text-xs text-fg-muted">
@@ -319,6 +320,32 @@ function BackupPictureModel() {
         }}
       >
         <option value="">Automatic ({BACKUP_IMAGE_MODEL})</option>
+        {choices.map((m) => <option key={m} value={m}>{m}</option>)}
+        {value && value !== 'off' && !choices.includes(value) && <option value={value}>{value}</option>}
+        <option value="off">Off</option>
+      </select>
+    </Field>
+  );
+}
+
+/** Tried after the backup for adult pictures, before a tamer one is asked for. */
+function ExtraPictureModel() {
+  const s = useSettings();
+  const openrouter = s.providers.find((p) => presetFor(p)?.id === 'openrouter');
+  if (!openrouter) return null;
+  const choices = suggestedModelsFor(presetFor(openrouter), 'image').filter((m) => !declinesMaturePictures(m));
+  const picked = s.extraImageModel;
+  const value = picked === 'off' ? 'off' : picked ? picked.model : '';
+  return (
+    <Field label="Also try for adult pictures" note="after the backup, before a tamer picture is made">
+      <select
+        value={value}
+        onChange={(e) => {
+          const model = e.target.value;
+          s.setExtraImageModel(model === 'off' ? 'off' : model ? { providerId: openrouter.id, model } : null);
+        }}
+      >
+        <option value="">Automatic ({EXTRA_IMAGE_MODEL})</option>
         {choices.map((m) => <option key={m} value={m}>{m}</option>)}
         {value && value !== 'off' && !choices.includes(value) && <option value={value}>{value}</option>}
         <option value="off">Off</option>

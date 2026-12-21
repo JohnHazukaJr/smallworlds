@@ -456,7 +456,9 @@ describe('generateCharacterPortrait request', () => {
     expect(calls[0]?.body).toEqual({
       model: 'black-forest-labs/flux.2-pro',
       prompt: expect.stringMatching(/Portrait of Ada/),
-      aspect_ratio: '3:4'
+      aspect_ratio: '3:4',
+      // An adult in frame: FLUX's own most tolerant screening.
+      provider: { options: { 'black-forest-labs': { safety_tolerance: 6 } } }
     });
     expect(calls[0]?.body).not.toHaveProperty('quality');
     expect(calls[0]?.body).not.toHaveProperty('response_format');
@@ -564,12 +566,12 @@ describe('generateCharacterPortrait request', () => {
     expect(notes.join()).toContain(seedream);
   });
 
-  it('names the backup when both decline, after two requests', async () => {
+  it('names the last model when every one declines, after one request each', async () => {
     useSettings.setState({ imageModel: { providerId: or.id, model: sunburst } });
     answers(declined);
     const err = await chapter('Ada at the window.').catch((e: unknown) => e);
-    expect(formatUserError(err)).toMatch(/seedream-5-5 declined this picture/);
-    expect(calls).toHaveLength(2);
+    expect(formatUserError(err)).toMatch(/flux\.2-pro declined this picture/);
+    expect(models()).toEqual([sunburst, seedream, 'black-forest-labs/flux.2-pro']);
   });
 
   it('sends a mature picture of adults straight to the backup, in any world, with nothing added to tone it down', async () => {
@@ -584,10 +586,14 @@ describe('generateCharacterPortrait request', () => {
     await chapter('Ada, nude, in the long room.');
     expect(models()).toEqual(['x-ai/grok-imagine-image-2.0']);
     calls.length = 0;
-    useSettings.setState({ imageModel: { providerId: or.id, model: sunburst }, backupImageModel: 'off' });
+    useSettings.setState({ imageModel: { providerId: or.id, model: sunburst }, backupImageModel: 'off', extraImageModel: 'off' });
     answers(declined);
     await expect(chapter('Ada at the window.')).rejects.toThrow(/declined/);
     expect(models()).toEqual([sunburst]);
+    calls.length = 0;
+    useSettings.setState({ extraImageModel: null });
+    await expect(chapter('Ada at the window.')).rejects.toThrow(/declined/);
+    expect(models()).toEqual([sunburst, 'black-forest-labs/flux.2-pro']);
   });
 
   it('does not use the backup for a timeout, the balance, or a server error', async () => {

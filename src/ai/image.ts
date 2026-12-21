@@ -4,7 +4,7 @@ import { characterPortraits, faceRefFor, portraitKey } from '../worldOps';
 import { AIError, providerTagFor } from './client';
 import { allLooksText } from '../looks';
 import { readAge, sceneNamesMinor } from './ageRead';
-import { configuredBackupImageModel, configuredImageModel, configuredMatureImageModel } from './models';
+import { configuredBackupImageModel, configuredExtraImageModel, configuredImageModel, configuredMatureImageModel } from './models';
 import {
   buildCharacterPortraitPrompt,
   characterLookLine,
@@ -390,8 +390,13 @@ export function openRouterImageBody(opts: {
   prompt: string;
   refs?: SceneImageRef[];
   shape?: ImageSizeKind;
-  /** Everyone in frame is an adult: ask OpenAI's picture models for their less strict screening. */
+  /**
+   * Everyone in frame is an adult: ask for each maker's own documented, less strict screening
+   * (OpenAI's moderation "low", Black Forest Labs' safety_tolerance).
+   */
   adults?: boolean;
+  /** A lower safety_tolerance, when a FLUX model refused the highest. */
+  tolerance?: number;
   plain?: boolean;
 }): Record<string, unknown> {
   const refs = opts.refs ?? [];
@@ -399,6 +404,9 @@ export function openRouterImageBody(opts: {
     ...(opts.shape ? { aspect_ratio: ASPECT_RATIO[opts.shape] } : {}),
     ...(opts.adults && /^openai\//i.test(opts.model)
       ? { provider: { options: { openai: { moderation: 'low' } } } }
+      : {}),
+    ...(opts.adults && isFluxModel(opts.model)
+      ? { provider: { options: { 'black-forest-labs': { safety_tolerance: opts.tolerance ?? FLUX_MOST_TOLERANT } } } }
       : {})
   };
   return {
@@ -409,6 +417,15 @@ export function openRouterImageBody(opts: {
       : {}),
     ...optional
   };
+}
+
+/** Black Forest Labs' range is 0 (strictest) to 6; some FLUX edit models stop lower. */
+const FLUX_MOST_TOLERANT = 6;
+/** Their default, which every FLUX model takes. */
+const FLUX_DEFAULT_TOLERANCE = 2;
+
+export function isFluxModel(model: string): boolean {
+  return /^black-forest-labs\/|flux/i.test(model);
 }
 
 /** OpenRouter serves every picture model at `/images` and nowhere else; other hosts use `/images/generations`. */
@@ -619,11 +636,9 @@ export async function generateCharacterPortrait(opts: {
   const refs = useFace && face
     ? await prepareSceneImageRefs([{ name: opts.character.name.trim() || 'them', dataUrl: face, kind: 'face' }])
     : [];
-  const url = await requestWithBackup({
+  const { url } = await requestWithBackup({
     main: resolved,
-    explicit,
-    prompt: built.prompt,
-    refs,
+    levels: [{ prompt: built.prompt, explicit, refs }],
     signal: opts.signal,
     adults: !reading.minor,
     shape: framing === 'full' ? 'tall' : 'portrait',
@@ -777,6 +792,13 @@ export async function generateChapterPicture(opts: {
   signal?: AbortSignal;
   /** Told, in words for the player, when the picture was made another way than they would expect. */
   onNote?: (note: string) => void;
+  /**
+   * Plainly tamer versions of the picture, in order, for when every model declines the one asked
+   * for. Adults only: with anyone under 18 in frame none is tried.
+   */
+  tamer?: string[];
+  /** Which version was made: -1 for the one asked for, else its index in `tamer`. */
+  onMade?: (tamer: number) => void;
 }): Promise<string> {
   const fullBody = !!opts.fullBody || wantsFullBody(opts.userPrompt);
   const subjects = chapterPictureSubjects({
@@ -866,19 +888,35 @@ export async function generateChapterPicture(opts: {
   if (resolved.provider.kind !== 'openai') {
     throw new AIError('Pictures need an OpenAI-compatible provider (OpenRouter or Z.ai).');
   }
-  const refs = await prepareSceneImageRefs(plan.refs);
-  const url = await requestWithBackup({
+  const levels: PictureLevel[] = [{ prompt: plan.prompt, explicit: plan.explicit, refs: await prepareSceneImageRefs(plan.refs) }];
+  for (const userPrompt of plan.adults ? opts.tamer ?? [] : []) {
+    const tamer = prepareChapterPicture({
+      characters: opts.characters,
+      castIds: opts.castIds,
+      guests: opts.guests,
+      userPrompt,
+      style: opts.style,
+      contentNotes: opts.world.ai.contentNotes ?? '',
+      provider: resolved.provider,
+      model: resolved.model,
+      fullBody,
+      place: opts.place
+    });
+    if (tamer.ok && tamer.adults) {
+      levels.push({ prompt: tamer.prompt, explicit: tamer.explicit, refs: await prepareSceneImageRefs(tamer.refs) });
+    }
+  }
+  const made = await requestWithBackup({
     main: resolved,
-    explicit: plan.explicit,
-    prompt: plan.prompt,
-    refs,
+    levels,
     signal: opts.signal,
     adults: plan.adults,
     // A phone photo stays a phone screen, whole figure or not.
     shape: opts.shape === 'story' ? 'story' : fullBody ? 'tall' : opts.shape ?? 'square',
     onNote: opts.onNote
   });
-  return urlToJpegDataUrl(url, 1280, 0.8);
+  opts.onMade?.(made.level - 1);
+  return urlToJpegDataUrl(made.url, 1280, 0.8);
 }
 
 async function requestVeniceFaceEdit(opts: {
@@ -977,35 +1015,100 @@ function isAbortError(e: unknown): boolean {
 
 export const IMAGE_TIMEOUT_MESSAGE = 'The picture service didn’t answer in time. Try again, or pick a different image model in Settings.';
 
+export interface PictureModel {
+  provider: ProviderConfig;
+  model: string;
+}
+
+/** One version of the picture: the one asked for first, then plainly tamer ones. */
+export interface PictureLevel {
+  prompt: string;
+  /** Sexual: models whose makers rule those out are not asked. */
+  explicit: boolean;
+  refs: SceneImageRef[];
+}
+
+/** Most picture requests for one picture, every model and version together. */
+export const PICTURE_TRIES_MAX = 8;
+
 /**
- * A picture from the chosen model, or the backup one when the chosen model declines it. An
- * explicit picture goes straight to the backup when the chosen model's provider does not allow
- * them: asking first only costs time. A picture with a minor in it never uses the backup.
+ * The models a picture may go to, in order: the chosen one, the backup, then the third one.
+ * A picture with someone under 18 in it only ever goes to the chosen model.
+ */
+export function pictureChain(main: PictureModel, adults: boolean): PictureModel[] {
+  if (!adults) return [main];
+  const out: PictureModel[] = [main];
+  for (const m of [configuredBackupImageModel(main), configuredExtraImageModel()]) {
+    if (m && !out.some((o) => o.provider.id === m.provider.id && o.model === m.model)) out.push(m);
+  }
+  return out;
+}
+
+/**
+ * The first version any model will make. Each version goes to every model before a tamer one is
+ * asked for. A declined request only moves on. A failure on the first model (a timeout, the
+ * balance, a server error) ends it there, as it would without a chain; another model that fails
+ * rather than declines is left out after that. An explicit version skips models that never make
+ * one, while another can.
+ */
+export async function requestDownTheLadder(opts: {
+  chain: PictureModel[];
+  levels: PictureLevel[];
+  request: (model: PictureModel, level: PictureLevel) => Promise<string>;
+  max?: number;
+}): Promise<{ url: string; level: number; model: PictureModel }> {
+  const max = opts.max ?? PICTURE_TRIES_MAX;
+  const open = opts.chain.filter((m) => !declinesMaturePictures(m.model));
+  const broken = new Set<PictureModel>();
+  let tries = 0;
+  let failure: unknown = null;
+  let declined: unknown = null;
+  for (const [i, level] of opts.levels.entries()) {
+    for (const model of opts.chain) {
+      if (broken.has(model)) continue;
+      if (level.explicit && declinesMaturePictures(model.model) && open.some((m) => !broken.has(m))) continue;
+      if (level.refs.length > 0 && !imageModelAcceptsRefs(model.provider, model.model)) continue;
+      if (tries >= max) throw declined ?? failure ?? new AIError('No picture model made this one.');
+      tries++;
+      try {
+        return { url: await opts.request(model, level), level: i, model };
+      } catch (e) {
+        if (isAbortError(e) || (e instanceof AIError && (e.status === 401 || e.status === 402))) throw e;
+        if (isPictureDeclined(e)) {
+          declined = e;
+        } else if (model === opts.chain[0]) {
+          throw e;
+        } else {
+          broken.add(model);
+          failure ??= e;
+        }
+      }
+    }
+  }
+  throw declined ?? failure ?? new AIError('No picture model made this one.');
+}
+
+/**
+ * A picture from the chosen model, or the backup or third one when it declines; then, for
+ * adults only, the tamer versions in `levels`, each on every model. Says so only when another
+ * model made the picture as asked.
  */
 async function requestWithBackup(opts: {
-  main: { provider: ProviderConfig; model: string };
-  explicit: boolean;
-  prompt: string;
-  refs: SceneImageRef[];
+  main: PictureModel;
+  levels: PictureLevel[];
   signal?: AbortSignal;
   shape?: ImageSizeKind;
   adults: boolean;
   onNote?: (note: string) => void;
-}): Promise<string> {
-  const { main, explicit, onNote, ...request } = opts;
-  const spare = opts.adults ? configuredBackupImageModel(main) : null;
-  const backup = spare && (opts.refs.length === 0 || imageModelAcceptsRefs(spare.provider, spare.model)) ? spare : null;
-  if (!backup) return requestImage({ ...request, ...main });
-  if (!explicit || !declinesMaturePictures(main.model)) {
-    try {
-      return await requestImage({ ...request, ...main });
-    } catch (e) {
-      if (!isPictureDeclined(e)) throw e;
-    }
-  }
-  const url = await requestImage({ ...request, ...backup });
-  onNote?.(`Your picture model does not take this one, so ${backup.model} made it.`);
-  return url;
+}): Promise<{ url: string; level: number }> {
+  const { main, levels, onNote, adults, ...request } = opts;
+  const made = await requestDownTheLadder({
+    chain: pictureChain(main, adults),
+    levels: adults ? levels : levels.slice(0, 1),
+    request: (model, level) => requestImage({ ...request, ...model, adults, prompt: level.prompt, refs: level.refs })
+  });
+  if (made.level === 0 && made.model !== main) onNote?.(`Your picture model does not take this one, so ${made.model.model} made it.`);
+  return { url: made.url, level: made.level };
 }
 
 async function requestImage(opts: {
@@ -1032,7 +1135,7 @@ async function requestImage(opts: {
 /** A 400 about a field the model does not take, which a plainer request can fix. */
 function wantsPlainerRequest(e: AIError): boolean {
   return e.status === 400 && !isPictureDeclined(e)
-    && /param|aspect|ratio|size|support|provider\.options|passthrough|unrecognized|unknown field/i.test(e.message);
+    && /param|aspect|ratio|size|support|provider\.options|passthrough|unrecognized|unknown field|tolerance/i.test(e.message);
 }
 
 /**
@@ -1048,13 +1151,13 @@ async function requestOpenRouterImage(opts: {
   shape?: ImageSizeKind;
   adults?: boolean;
 }): Promise<string> {
-  const send = async (plain: boolean): Promise<string> => {
+  const send = async (plain: boolean, tolerance?: number): Promise<string> => {
     if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const res = await providerFetch(imageGenerationsUrls(opts.provider.baseUrl)[0], {
       method: 'POST',
       headers: imageHeaders(opts.provider),
       signal: opts.signal,
-      body: JSON.stringify(openRouterImageBody({ ...opts, plain }))
+      body: JSON.stringify(openRouterImageBody({ ...opts, plain, tolerance }))
     });
     if (!res.ok) throw await imageHttpError(res, opts.provider);
     const picture = await readImagePayload(res);
@@ -1064,8 +1167,16 @@ async function requestOpenRouterImage(opts: {
   try {
     return await send(false);
   } catch (e) {
-    if (e instanceof AIError && wantsPlainerRequest(e)) return send(true);
-    throw e;
+    if (!(e instanceof AIError) || !wantsPlainerRequest(e)) throw e;
+    // A model that stops below the highest strictness setting gets the default one before none.
+    if (opts.adults && isFluxModel(opts.model) && /tolerance/i.test(e.message)) {
+      try {
+        return await send(false, FLUX_DEFAULT_TOLERANCE);
+      } catch (again) {
+        if (!(again instanceof AIError) || !wantsPlainerRequest(again)) throw again;
+      }
+    }
+    return send(true);
   }
 }
 
