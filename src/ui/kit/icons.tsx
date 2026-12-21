@@ -40,6 +40,9 @@ export const DraftIcon = (p: IconProps) => <Icon {...p}><path d="M12 4l1.8 5.2L1
 export const BookIcon = (p: IconProps) => (
   <Icon {...p}><path d="M5 4h10a3 3 0 013 3v13H8a3 3 0 01-3-3V4z" /><path d="M5 17a3 3 0 013-3h10" /></Icon>
 );
+export const MessageIcon = (p: IconProps) => (
+  <Icon {...p}><rect x="6" y="2.5" width="12" height="19" rx="2.5" /><path d="M10.5 5h3M11 18.5h2" /></Icon>
+);
 export const JournalIcon = (p: IconProps) => (
   <Icon {...p}><path d="M6 3h11a1 1 0 011 1v16a1 1 0 01-1 1H6z" /><path d="M9 3v18M12 8h3M12 12h3" /></Icon>
 );

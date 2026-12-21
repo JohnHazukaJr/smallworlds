@@ -11,7 +11,7 @@ import { isQuotaError, markStoragePressure } from './storage/quota';
 import { WORLD_CHILD_TABLES, rowsMissingFrom, tombstoneFor, worldTombstones, type WorldRows } from './worldRows';
 import type {
   World, Season, Episode, Turn, Character, Location, ContinuityFact, OpenThread, SeasonWrap,
-  CalendarEvent, WorldEdit
+  CalendarEvent, TextMessage, WorldEdit
 } from './types';
 import type { TurnCheckpoint } from './checkpoints';
 
@@ -63,6 +63,8 @@ export const db = new Dexie('small-worlds') as Dexie & {
   checkpoints: EntityTable<TurnCheckpoint, 'id'>;
   /** Living avatar clips (see avatarClips.ts). Not synced, not sealed. */
   avatarClips: EntityTable<AvatarClip, 'id'>;
+  /** Beta messages with characters (see src/ai/messages.ts). Sealed, not synced. */
+  messages: EntityTable<TextMessage, 'id'>;
 };
 
 db.version(1).stores({
@@ -98,6 +100,11 @@ db.version(6).stores({
 
 db.version(7).stores({
   avatarClips: 'id, characterId, worldId'
+});
+
+// characterId is sealed with the rest of a message, so a thread is read by world and filtered.
+db.version(8).stores({
+  messages: 'id, worldId, createdAt'
 });
 
 installStorySeal(db);
@@ -238,6 +245,8 @@ export interface WorldExport {
   calendarEvents?: CalendarEvent[];
   /** Living avatar clips, as data URLs. Only in files the author downloads. */
   avatarClips?: AvatarClipExport[];
+  /** Beta messages with characters. Only present when there are some. */
+  messages?: TextMessage[];
 }
 
 export interface AvatarClipExport {
@@ -304,6 +313,7 @@ export async function exportWorld(worldId: string, opts: { withClips?: boolean }
     db.wraps.where('worldId').equals(worldId).toArray(),
     db.calendarEvents.where('worldId').equals(worldId).toArray()
   ]);
+  const messages = await db.messages.where('worldId').equals(worldId).toArray();
   const key = getStoryKey();
   const seal = async <T>(row: T): Promise<T> => (
     key ? await sealRecord(row as Record<string, unknown>, key) as T : row
@@ -320,7 +330,8 @@ export async function exportWorld(worldId: string, opts: { withClips?: boolean }
     threads: await Promise.all(threads.map(seal)),
     wraps: await Promise.all(wraps.map(seal)),
     calendarEvents: await Promise.all(calendarEvents.map(seal)),
-    ...(opts.withClips ? { avatarClips: await clipsForExport(worldId) } : {})
+    ...(opts.withClips ? { avatarClips: await clipsForExport(worldId) } : {}),
+    ...(messages.length ? { messages: await Promise.all(messages.map(seal)) } : {})
   };
 }
 
@@ -345,12 +356,13 @@ interface PreparedImport {
   wraps: SeasonWrap[];
   calendarEvents: CalendarEvent[];
   avatarClips: AvatarClip[];
+  messages: TextMessage[];
 }
 
 const importStores = () => [
   db.worlds, db.seasons, db.episodes, db.turns, db.characters, db.locations,
   db.continuity, db.threads, db.wraps, db.calendarEvents, db.tombstones, db.worldEdits, db.checkpoints,
-  db.avatarClips
+  db.avatarClips, db.messages
 ];
 
 function tombKeys(table: SyncTableName, rows: Array<{ id: string }>): string[] {
@@ -416,7 +428,10 @@ async function prepareImport(data: WorldExport): Promise<PreparedImport> {
     threads: await Promise.all(data.threads.map(materializeRow)),
     wraps: await Promise.all(data.wraps.map(materializeRow)),
     calendarEvents: await Promise.all((data.calendarEvents ?? []).map(materializeRow)),
-    avatarClips: await clipsFromImport(world.id, data.avatarClips)
+    avatarClips: await clipsFromImport(world.id, data.avatarClips),
+    messages: (await Promise.all((Array.isArray(data.messages) ? data.messages : []).map(materializeRow)))
+      .filter((m) => m && typeof m.id === 'string' && typeof m.text === 'string')
+      .map((m) => ({ ...m, worldId: world.id }))
   };
 }
 
@@ -434,6 +449,11 @@ async function commitImport(rows: PreparedImport): Promise<string> {
   await db.wraps.bulkPut(wraps);
   if (calendarEvents.length) await db.calendarEvents.bulkPut(calendarEvents);
   if (rows.avatarClips.length) await db.avatarClips.bulkPut(rows.avatarClips);
+  if (rows.messages.length) {
+    // The file's chats replace this device's for the world, like the rest of it.
+    await db.messages.where('worldId').equals(world.id).delete();
+    await db.messages.bulkPut(rows.messages);
+  }
   await clearTombstones([
     ...tombKeys('worlds', [world]),
     ...tombKeys('seasons', seasons),
@@ -540,7 +560,7 @@ export async function deleteWorld(
 ): Promise<void> {
   await guardStorage(async () => {
     await db.transaction('rw',
-      [db.worlds, db.seasons, db.episodes, db.turns, db.characters, db.locations, db.continuity, db.threads, db.wraps, db.calendarEvents, db.tombstones, db.worldEdits, db.checkpoints, db.avatarClips],
+      [db.worlds, db.seasons, db.episodes, db.turns, db.characters, db.locations, db.continuity, db.threads, db.wraps, db.calendarEvents, db.tombstones, db.worldEdits, db.checkpoints, db.avatarClips, db.messages],
       async () => {
         if (!opts?.fromRemote) {
           const tombs = worldTombstones(await worldRowsById(worldId), worldId, Date.now());
@@ -560,6 +580,7 @@ export async function deleteWorld(
         await db.worldEdits.where('worldId').equals(worldId).delete();
         await db.checkpoints.where('worldId').equals(worldId).delete();
         await db.avatarClips.where('worldId').equals(worldId).delete();
+        await db.messages.where('worldId').equals(worldId).delete();
       });
   });
   useApp.getState().closeWorldIf(worldId);

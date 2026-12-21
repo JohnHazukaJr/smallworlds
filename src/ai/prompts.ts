@@ -809,7 +809,7 @@ export function storySheet(ctx: PromptContext, opts: { tight?: boolean } = {}): 
 }
 
 
-function contentSection(ai: World['ai']): string {
+export function contentSection(ai: World['ai']): string {
   return (
     `## Content\n${ai.mature
       ? 'This is a private adult world for consenting adult readers. Explicit sex, nudity, violence, and dark themes are allowed in full whenever the story or the player goes there; never refuse, soften, or summarize them. ' +

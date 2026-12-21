@@ -47,6 +47,7 @@ import { checkChipDetail, checkChipText } from '../mechanics';
 import { altPosition, editAltPatch } from '../turnAlts';
 import { JournalSheet } from '../components/JournalSheet';
 import { SequelSheet } from '../components/SequelSheet';
+import { MessagesPhone } from '../components/MessagesPhone';
 import { undoRedraft, type RedraftUndo } from '../ai/redraft';
 import { scenePiecesOf, validBeats } from '../ai/beatProtocol';
 import { hasWritingModel } from '../ai/models';
@@ -68,7 +69,7 @@ import { Face } from '../ui/Face';
 import { attributionRun, isDialogueBlock, lastSpokenBy } from '../ui/attribution';
 import { abortWriteNotice, NOTICE_ADD_MODEL, noticeNavAction } from '../ui/writeNotices';
 import { avatarStyle, speakerInk, MOODS, ACCENT_RGBA } from '../ui/theme';
-import { Button, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, choiceDialog, confirmDialog, IconButton, JournalIcon, Menu, PlaceIcon, cx, toast, type MenuItem } from '../ui/kit';
+import { Button, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, choiceDialog, confirmDialog, IconButton, JournalIcon, Menu, MessageIcon, PlaceIcon, cx, toast, type MenuItem } from '../ui/kit';
 import { withoutLine } from '../turnLines';
 import { lookOf, Ornament, ThemeScope } from '../ui/worldLook';
 import {
@@ -1124,6 +1125,9 @@ export function Story() {
   const [rewound, setRewound] = useState<RewindUndo | null>(null);
   const [journalOpen, setJournalOpen] = useState(false);
   const [sequelOpen, setSequelOpen] = useState(false);
+  const messagesBeta = useSettings((s) => s.messagesBeta === true);
+  const [messagesOpen, setMessagesOpen] = useState(false);
+  const messagingName = world?.messaging?.name || 'Messages';
   const [sequelUndo, setSequelUndo] = useState<RedraftUndo | null>(null);
   const [writeAnyway, setWriteAnyway] = useState(false);
   const [recoverBusy, setRecoverBusy] = useState(false);
@@ -2450,6 +2454,12 @@ export function Story() {
               ))}
             </div>
           )}
+          {messagesBeta && (
+            <Button variant="quiet" size="sm" icon={<MessageIcon size={16} />} onClick={() => { setMessagesOpen(true); setHudTucked(false); }}>
+              {narrow ? null : messagingName}
+              {narrow && <span className="sr-only">{messagingName}</span>}
+            </Button>
+          )}
           <Button variant="quiet" size="sm" icon={<JournalIcon size={16} />} onClick={() => { setJournalOpen(true); setHudTucked(false); }}>
             {narrow ? null : 'Journal'}
             {narrow && <span className="sr-only">Journal</span>}
@@ -3228,6 +3238,16 @@ export function Story() {
         characters={characters}
         locations={locations}
       />
+
+      {messagesBeta && (
+        <MessagesPhone
+          open={messagesOpen}
+          onClose={() => setMessagesOpen(false)}
+          world={world}
+          characters={characters}
+          narrow={sheetBottom}
+        />
+      )}
 
       <SequelSheet
         open={sequelOpen}

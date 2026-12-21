@@ -110,6 +110,8 @@ export interface World {
    * Not a character's appearance, which is Character.looks.
    */
   look?: WorldLook;
+  /** Beta: how people send word to each other in this world (see src/ai/messages.ts). */
+  messaging?: MessagingMedium;
   /** When the build's final check last passed. A press that finds nothing new and nothing edited since skips it. */
   checkedAt?: number;
   /** Fingerprints of the fields the AI wrote. A field whose text no longer matches was edited by a person (see provenance.ts). */
@@ -635,6 +637,40 @@ export interface NpcMemory {
   createdAt: number;
 }
 
+// ---------- Messages (beta) ----------
+
+/** How messages look and read in a world. */
+export type MessagingStyle = 'phone' | 'letter' | 'telegram' | 'stone' | 'terminal';
+
+export interface MessagingMedium {
+  /** What the player sees: "Messages", "Letters", "Sending stone". */
+  name: string;
+  /** The verb: "text", "write to", "speak through the stone to". */
+  verb: string;
+  style: MessagingStyle;
+  /** How a message reads in this medium, for the character: "short, casual texts". */
+  note: string;
+}
+
+/**
+ * One message between the player and a character, on the side of the story. Never a turn:
+ * the story only learns of a chat through the small memory it leaves the character.
+ */
+export interface TextMessage {
+  id: string;
+  worldId: string;
+  characterId: string;
+  from: 'player' | 'them';
+  text: string;
+  createdAt: number;
+  /** The story day it was sent, for the time line in the thread. */
+  storyDay?: number;
+  /** The player has seen it (their messages are always read). */
+  read?: boolean;
+  /** Already folded into the character's memory of the chat. */
+  remembered?: boolean;
+}
+
 // ---------- Locations ----------
 
 export interface Location {
@@ -918,6 +954,8 @@ export interface AppSettings {
   videoModel?: ModelRef | null;
   /** Play living avatars. Unset means on; reduced motion always shows the still. */
   livingAvatars?: boolean;
+  /** Beta: message characters on the side (see src/ai/messages.ts). Unset means off. */
+  messagesBeta?: boolean;
 }
 
 /** One row an applied change touched, and how to put it back. */

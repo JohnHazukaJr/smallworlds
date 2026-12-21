@@ -535,6 +535,7 @@ export async function deleteCharacter(worldId: string, id: string): Promise<void
     if (row) await db.tombstones.put(tombstoneFor('characters', row, worldId, Date.now()));
   }));
   await db.avatarClips.where('characterId').equals(id).delete().catch(() => undefined);
+  await db.messages.where('worldId').equals(worldId).filter((m) => m.characterId === id).delete().catch(() => undefined);
 }
 
 /** Replace a generated Shape: line; leave author-written instructions alone. */

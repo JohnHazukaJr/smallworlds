@@ -66,7 +66,7 @@ export function speakLeaksMustNotKnow(text: string, wall: string): boolean {
 
 const SENTENCE = /[^.!?…]+(?:[.!?…]+|$)/g;
 
-function dropLeakingSentences(text: string, wall: string): string {
+export function dropLeakingSentences(text: string, wall: string): string {
   const sentences = text.match(SENTENCE) ?? [text];
   return sentences.filter((s) => !speakLeaksMustNotKnow(s, wall)).join('').replace(/\s{2,}/g, ' ').trim();
 }

@@ -485,7 +485,7 @@ export function exampleLineFor(lines: string[] | undefined): string | undefined 
   return said.find((line) => asksIn(`"${line.replace(/^["“”]+|["“”]+$/g, '')}"`).length === 0) ?? said[0];
 }
 
-function sceneVoiceFromCharacter(c: Character, room: Character[], recallQuery = '', cast: Character[] = room): SceneVoice {
+export function sceneVoiceFromCharacter(c: Character, room: Character[], recallQuery = '', cast: Character[] = room): SceneVoice {
   const emotion = liveCardNote(c.state?.emotion);
   const condition = liveCardNote(c.state?.condition);
   const ties = tiesFor(c, room, cast);

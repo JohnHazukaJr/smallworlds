@@ -168,6 +168,8 @@ export function Settings() {
 
       <LivingAvatars />
 
+      <BetaFeatures />
+
       {/* world AI settings */}
       {world && <WorldSettings world={world} />}
 
@@ -297,6 +299,25 @@ function ImagePresets() {
       </div>
       <div className="text-xs text-fg-muted">{current ? noteFor(current) : 'Quick setups on OpenRouter.'}</div>
     </div>
+  );
+}
+
+function BetaFeatures() {
+  const s = useSettings();
+  return (
+    <Section title="Beta" note="early features, off until you turn them on">
+      <div className="craft-row flex flex-col gap-3 p-4">
+        <p className="m-0 text-xs leading-relaxed text-fg-muted">
+          Messages: write to the people your character knows, on a phone (or a letter, or whatever fits the world),
+          from the Story header. They answer in their own voice and know the story so far. A chat never becomes part
+          of the story; each one leaves the character a small memory of it. Chats stay on this device.
+        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <Toggle on={s.messagesBeta === true} onClick={() => s.setMessagesBeta(s.messagesBeta !== true)} label="Messages (beta)" />
+          <span className="text-sm">Messages (beta)</span>
+        </div>
+      </div>
+    </Section>
   );
 }
 

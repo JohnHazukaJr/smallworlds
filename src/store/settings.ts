@@ -40,6 +40,7 @@ interface SettingsStore extends AppSettings {
   setMomentPictures: (n: number) => void;
   setVideoModel: (m: ModelRef | null) => void;
   setLivingAvatars: (on: boolean) => void;
+  setMessagesBeta: (on: boolean) => void;
   /** Replace settings from a device restore (does not touch vault ciphertext). */
   hydrateFromBackup: (s: AppSettings) => void;
 }
@@ -58,6 +59,7 @@ export const useSettings = create<SettingsStore>()(
       momentPictures: 0,
       videoModel: null,
       livingAvatars: true,
+      messagesBeta: false,
       vaultPersistError: '',
       clearVaultPersistError: () => set({ vaultPersistError: '' }),
       addProvider: (p) => {
@@ -116,6 +118,7 @@ export const useSettings = create<SettingsStore>()(
       setMomentPictures: (n) => set({ momentPictures: n > 0 ? Math.min(3, Math.round(n)) : 0 }),
       setVideoModel: (videoModel) => set({ videoModel }),
       setLivingAvatars: (livingAvatars) => set({ livingAvatars }),
+      setMessagesBeta: (messagesBeta) => set({ messagesBeta }),
       hydrateFromBackup: (s) => set({
         providers: s.providers,
         proseModel: s.proseModel,
@@ -127,7 +130,8 @@ export const useSettings = create<SettingsStore>()(
         contextWindowTokens: s.contextWindowTokens ?? null,
         momentPictures: s.momentPictures ?? 0,
         videoModel: s.videoModel ?? null,
-        livingAvatars: s.livingAvatars ?? true
+        livingAvatars: s.livingAvatars ?? true,
+        messagesBeta: s.messagesBeta ?? false
       })
     }),
     {
@@ -145,7 +149,8 @@ export const useSettings = create<SettingsStore>()(
         contextWindowTokens: s.contextWindowTokens ?? null,
         momentPictures: s.momentPictures ?? 0,
         videoModel: s.videoModel ?? null,
-        livingAvatars: s.livingAvatars ?? true
+        livingAvatars: s.livingAvatars ?? true,
+        messagesBeta: s.messagesBeta ?? false
         // vaultPersistError is session-only — not persisted
       })
     }
@@ -173,6 +178,7 @@ export function settingsSnapshot(): AppSettings {
     defaultVisibility: s.defaultVisibility,
     contextWindowTokens: s.contextWindowTokens ?? null,
     videoModel: s.videoModel ?? null,
-    livingAvatars: s.livingAvatars ?? true
+    livingAvatars: s.livingAvatars ?? true,
+    messagesBeta: s.messagesBeta ?? false
   };
 }
