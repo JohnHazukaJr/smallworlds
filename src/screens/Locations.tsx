@@ -435,7 +435,7 @@ export function Locations() {
                 {!d.portrait && <span style={{ ...monoSmall, padding: '5px 8px' }}>No picture yet</span>}
               </div>
               <PlacePhotoTools
-                key={d.id}
+                key={`photo-${d.id}`}
                 location={d}
                 world={world ?? null}
                 showPreview={false}
@@ -466,7 +466,7 @@ export function Locations() {
                 )}
                 {world && (
                   <RedraftButton
-                    key={d.id}
+                    key={`redraft-${d.id}`}
                     worldId={world.id}
                     what={d.name.trim() ? `${d.name.trim()}’s sheet` : 'this sheet'}
                     disabled={fleshBusy}
@@ -480,7 +480,7 @@ export function Locations() {
               {fleshError && <ErrorNote error={fleshError} onDismiss={() => setFleshError('')} />}
               {world && (
                 <WorldChangeBox
-                  key={d.id}
+                  key={`change-${d.id}`}
                   worldId={world.id}
                   scope={{ kind: 'place', id: d.id }}
                   title={`Suggest a change to ${d.name.trim() || 'this place'}`}
