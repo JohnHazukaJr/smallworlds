@@ -25,6 +25,7 @@ import {
 } from '../relationships';
 import { useApp } from '../store/app';
 import { resolveModel, useSettings } from '../store/settings';
+import { hasTheirNumber } from '../messaging';
 import type { Character, Relationship, World } from '../types';
 import { characterAvatarStyle } from '../ui/avatar';
 import { Chip, ConfirmBar, ErrorNote, Field, Mono, Spinner, Toggle, editorsStacked, phoneChrome, useViewport } from '../ui/bits';
@@ -183,6 +184,7 @@ export function Cast() {
   const { discard: discardAutosave, release: releaseAutosave, flushNow } = useAutosave(draft, setError);
 
   const patch = (p: Partial<Character>) => setDraft((d) => (d ? { ...d, ...p } : d));
+  const messagesBeta = useSettings((s) => s.messagesBeta === true);
   /** For work that finishes later: lands only if that same card is still open. */
   const patchFor = (id: string, p: Partial<Character>) => setDraft((d) => (d?.id === id ? { ...d, ...p } : d));
 
@@ -684,6 +686,17 @@ export function Cast() {
                 </>
               )}
 
+              {tab === 'relations' && messagesBeta && !d.isPlayer && (
+                <div className="craft-row flex items-center gap-2.5 px-4 py-3">
+                  <Toggle
+                    on={hasTheirNumber(d, cast.find((c) => c.isPlayer))}
+                    label="In your phone"
+                    onClick={() => patch({ inPhone: !hasTheirNumber(d, cast.find((c) => c.isPlayer)) })}
+                  />
+                  <span className="text-sm">In your phone</span>
+                  <span className="text-xs text-fg-muted">You can text them. Swapping numbers in the story turns this on.</span>
+                </div>
+              )}
               {tab === 'relations' && (
                 <RelationsEditor
                   character={d}

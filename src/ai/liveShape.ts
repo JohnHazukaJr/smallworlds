@@ -28,6 +28,8 @@ export interface LiveMemoryResult {
   movedTo?: { place?: string; newPlace?: string } | null;
   /** In-scene people who left the scene in the newest beats. */
   left?: string[];
+  /** In-scene people who swapped phone numbers with the player in the newest beats (Messages). */
+  numbers?: string[];
   knowledge?: Array<{ name?: string; nowKnows?: string }>;
   memories?: MemoryDraft[];
   inventory?: InventoryChange[];
@@ -46,7 +48,7 @@ export interface LiveMemoryResult {
 }
 
 const ROW_FIELDS = ['updates', 'ties', 'knowledge', 'memories', 'inventory', 'bonds', 'goals', 'currents'] as const;
-const TEXT_LIST_FIELDS = ['scene', 'facts', 'threads', 'suggestions', 'left'] as const;
+const TEXT_LIST_FIELDS = ['scene', 'facts', 'threads', 'suggestions', 'left', 'numbers'] as const;
 const OBJECT_FIELDS = ['place', 'movedTo'] as const;
 /** Numbers into a list the prompt showed, counted from 1. */
 const NUMBER_LIST_FIELDS = ['directionsDone', 'threadsDone', 'threadsRepeated'] as const;

@@ -539,6 +539,8 @@ export interface Character {
   importance?: CharacterImportance;
   /** Messages (beta): explicit texts and photos with this person. Off unless turned on, adults only (chatIntimacy). */
   sexting?: boolean;
+  /** Messages (beta): the player has their number. Missing goes by the tie (hasTheirNumber). */
+  inPhone?: boolean;
   /** Messages (beta): how they type, in a line or two ("all lowercase, no full stops, sends three in a row"). Drafted at the first chat; editable. */
   textVoice?: string;
   /** Nicknames and forms of address. Missing on older cards means none. */

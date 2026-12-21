@@ -1,4 +1,5 @@
-import { filingSettled } from '../messaging';
+import { filingSettled, hasTheirNumber } from '../messaging';
+import { useSettings } from '../store/settings';
 import { db, guardStorage, recordTombstones, tombstoneAndDeleteTurns, uid } from '../db';
 import { rewindStory, saveCheckpoint, undoRewindStory, type RewindEffects } from '../checkpoints';
 import { planLeft, stanceFromFeel, withNewPeople, withPerson, YOU, type WorldCreation } from '../castDraft';
@@ -1725,6 +1726,9 @@ async function maybeRefreshLiveMemory(
     : '';
 
   if (textStillFiled && !(await textStillFiled())) return;
+  // Only asked while texting is on, and only about people not yet in the phone.
+  const numbersAsked = useSettings.getState().messagesBeta === true
+    && inScene.some((c) => !c.isPlayer && !hasTheirNumber(c, playerHere ?? ctx.characters.find((p) => p.isPlayer)));
 
   try {
     progress('updating the room…');
@@ -1753,6 +1757,7 @@ async function maybeRefreshLiveMemory(
         'movedTo: only when the Newest beats end with the scene in a different place than Place (the player walked, rode, or was taken there). ' +
         'Use place with the exact name from Saved places when it is one of them, else newPlace with a short name. Omit when they are still in the same place, only talk about going, or step briefly aside.\n' +
         'left: exact names from In-scene cast who leave the scene in the Newest beats and do not come back in them (walked out, went home, were sent away). Not someone who only steps aside or says they will go. Omit if nobody left.\n' +
+        (numbersAsked ? 'numbers: exact names from In-scene cast who give the player their number, or take the player\'s, in the Newest beats. Omit if none.\n' : '') +
         'inventory and the outline come only from Newest beats. Recent beats are context.\n' +
         'Omit any key that has nothing new.',
       `World: ${world.title}. Episode ${ctx.episode.number}.\n` +
@@ -1953,6 +1958,14 @@ async function maybeRefreshLiveMemory(
     if (gone.length > 0) {
       const storedCast = (await db.episodes.get(ctx.episode.id))?.castIds ?? ctx.episode.castIds;
       epPatch.castIds = storedCast.filter((id) => !gone.some((c) => c.id === id));
+    }
+    // Numbers swapped in the scene: they are in the player's phone now.
+    for (const name of numbersAsked ? result.numbers ?? [] : []) {
+      const c = findPerson(inScene, name);
+      if (c && !c.isPlayer && c.inPhone !== true) {
+        await db.characters.update(c.id, { inPhone: true, updatedAt: now });
+        c.inPhone = true;
+      }
     }
     const ideas = suggestRules ? cleanSuggestions(result.suggestions) : [];
     if (ideas.length > 0 && latestTurn) epPatch.suggestions = { afterTurnId: latestTurn.id, items: ideas };

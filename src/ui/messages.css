@@ -271,6 +271,14 @@
   overflow: hidden;
 }
 
+.msg-nonumber {
+  margin: 18px 20px 24px;
+  font-size: 13px;
+  color: var(--msg-muted);
+}
+.msg-nonumber summary { cursor: pointer; text-align: center; }
+.msg-nonumber p { margin: 8px 0 0; text-align: center; line-height: 1.4; }
+
 .msg-empty {
   margin: 24px 28px;
   text-align: center;

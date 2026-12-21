@@ -409,6 +409,11 @@ export const KEEPER_TOOL: ToolSpec = pickTool(
   'Update who feels and wants what, the room, where the scene is, who left, what the player carries, the outline, directions, and next-move ideas.',
   ['updates', 'scene', 'movedTo', 'left', 'inventory', 'suggestions', 'currents'],
   {
+    numbers: {
+      type: 'array',
+      description: 'Exact names of in-scene cast who swapped phone numbers or contact details with the player in the newest beats.',
+      items: { type: 'string' }
+    },
     directionsDone: {
       type: 'array',
       description: 'Numbers of listed Directions in force that have fully played out.',

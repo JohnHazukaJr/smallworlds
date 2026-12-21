@@ -28,7 +28,8 @@ export const STYLE_NOTES: Record<MessagingStyle, string> = {
 };
 
 /** People the player can write to: they share a tie, either way, and are still in the story. */
-export function messageContacts(characters: Character[]): Character[] {
+/** People the player knows: a tie either way, still in the story. */
+export function knownPeople(characters: Character[]): Character[] {
   const player = characters.find((c) => c.isPlayer);
   if (!player) return [];
   const knows = new Set(player.relationships.map((r) => r.targetId));
@@ -36,6 +37,36 @@ export function messageContacts(characters: Character[]): Character[] {
     && c.name.trim()
     && !isDeparted(c)
     && (knows.has(c.id) || c.relationships.some((r) => r.targetId === player.id)));
+}
+
+/** Ties where people would have each other's number already. */
+const CLOSE_TIE = /\b(family|mother|mom|mum|father|dad|parent|sister|brother|sibling|son|daughter|child|kid|aunt|uncle|cousin|niece|nephew|grand\w*|step\w*|wife|husband|spouse|partner|girlfriend|boyfriend|lover|fianc\w*|ex|friends?|bff|roommate|flatmate|housemate|co-?worker|colleague|workmate|boss|employer|employee|manager|classmate|teammate|neighbou?r|dating|date)\b/i;
+
+/**
+ * Whether the player has their number. Set by the story when they swap numbers, or by hand;
+ * otherwise yes for close ties (family, partners, friends, workmates, classmates, neighbours)
+ * and for anyone they have already been writing to.
+ */
+export function hasTheirNumber(person: Character, player: Character | undefined, messages: TextMessage[] = []): boolean {
+  if (person.inPhone != null) return person.inPhone;
+  if (messages.some((m) => m.characterId === person.id)) return true;
+  const ties = [
+    ...person.relationships.filter((r) => r.targetId === player?.id),
+    ...(player?.relationships ?? []).filter((r) => r.targetId === person.id)
+  ];
+  return ties.some((r) => CLOSE_TIE.test(`${r.kind} ${r.note ?? ''}`));
+}
+
+/** Who the player can write to: people they know and whose number they have. */
+export function messageContacts(characters: Character[], messages: TextMessage[] = []): Character[] {
+  const player = characters.find((c) => c.isPlayer);
+  return knownPeople(characters).filter((c) => hasTheirNumber(c, player, messages));
+}
+
+/** People the player knows but has no number for. */
+export function noNumberYet(characters: Character[], messages: TextMessage[] = []): Character[] {
+  const player = characters.find((c) => c.isPlayer);
+  return knownPeople(characters).filter((c) => !hasTheirNumber(c, player, messages));
 }
 
 /**
@@ -202,7 +233,7 @@ export function whoMightText(opts: {
     ];
     return Math.max(0, ...ties.map((r) => bondScore(r)));
   };
-  return messageContacts(characters)
+  return messageContacts(characters, messages)
     .filter((c) => {
       if (here.has(c.id) || already.some((m) => m.characterId === c.id)) return false;
       const thread = threadWith(messages, c.id);

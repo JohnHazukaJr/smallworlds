@@ -11,7 +11,7 @@ import {
   deleteMessage, ensureMedium, markRead, peopleHere, reactTo, fileChat, replyAsMessage, sendMessage, setMedium, takeBackReply
 } from '../ai/messages';
 import { expressionFor, expressionPicture } from '../expressions';
-import { MESSAGING_STYLES, mediumOf, messageContacts, threadWith, typingPause } from '../messaging';
+import { MESSAGING_STYLES, mediumOf, messageContacts, noNumberYet, threadWith, typingPause } from '../messaging';
 import type { Character, MessagingStyle, TextMessage, World } from '../types';
 import { Face } from '../ui/Face';
 import { characterPortraits, formatStoryDateShort, worldCalendar } from '../worldOps';
@@ -85,7 +85,8 @@ export function MessagesPhone({ open, onClose, world, characters, narrow }: {
   const [editing, setEditing] = useState(false);
   const ctrl = useRef<AbortController | null>(null);
   const messages = useLiveQuery(() => (open ? db.messages.where('worldId').equals(world.id).sortBy('createdAt') : []), [open, world.id]) ?? [];
-  const contacts = useMemo(() => messageContacts(characters), [characters]);
+  const contacts = useMemo(() => messageContacts(characters, messages), [characters, messages]);
+  const noNumber = useMemo(() => noNumberYet(characters, messages), [characters, messages]);
   const person = contacts.find((c) => c.id === threadId) ?? null;
   const player = characters.find((c) => c.isPlayer);
   const here = useLiveQuery(() => (open ? peopleHere(world.id) : NOBODY), [open, world.id]) ?? NOBODY;
@@ -247,6 +248,7 @@ export function MessagesPhone({ open, onClose, world, characters, narrow }: {
           <Inbox
             world={world}
             contacts={contacts}
+            noNumber={noNumber}
             here={here}
             messages={messages}
             editing={editing}
@@ -294,9 +296,11 @@ function lastLine(m: TextMessage, style: MessagingStyle): string {
   return `${m.from === 'player' ? 'You: ' : ''}${[photo, m.text].filter(Boolean).join(': ')}`;
 }
 
-function Inbox({ world, contacts, here, messages, editing, setEditing, onOpen, onClose }: {
+function Inbox({ world, contacts, noNumber, here, messages, editing, setEditing, onOpen, onClose }: {
   world: World;
   contacts: Character[];
+  /** People the player knows but has no number for. */
+  noNumber: Character[];
   here: Set<string>;
   messages: TextMessage[];
   editing: boolean;
@@ -383,7 +387,14 @@ function Inbox({ world, contacts, here, messages, editing, setEditing, onOpen, o
         )}
       </div>
       {rows.length === 0 && (
-        <p className="msg-empty">No one to write to yet. People your character knows show up here.</p>
+        <p className="msg-empty">No one to write to yet. People show up here once you have their number.</p>
+      )}
+      {noNumber.length > 0 && (
+        <details className="msg-nonumber">
+          <summary>No number yet ({noNumber.length})</summary>
+          <p>{noNumber.map((c) => c.name.trim()).join(', ')}</p>
+          <p>Swap numbers with them in the story, or turn on “In your phone” on their card in Characters.</p>
+        </details>
       )}
     </div>
   );

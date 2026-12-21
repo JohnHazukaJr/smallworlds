@@ -4,7 +4,7 @@ import { buildMessagePrompt, phoneShot, photoScene, safeReply, textVoicePrompt, 
 import { captionOnPhoto } from './components/MessagesPhoto';
 import { imageSizeCandidates, openRouterImageBody } from './ai/image';
 import {
-  DEFAULT_MEDIUM, chatIntimacy, memoryDue, messageContacts, normalizeMedium, nothingToSay, parseReply, photoAllowed, repeatedHabits, threadWith,
+  DEFAULT_MEDIUM, chatIntimacy, hasTheirNumber, memoryDue, messageContacts, noNumberYet, normalizeMedium, nothingToSay, parseReply, photoAllowed, repeatedHabits, threadWith,
   typingPause, whoMightText, withYouNow
 } from './messaging';
 import type { Character, ContinuityFact, Episode, Season, TextMessage, World } from './types';
@@ -28,8 +28,20 @@ const msg = (from: TextMessage['from'], text: string, at: number, over: Partial<
 });
 
 describe('who the player can write to', () => {
-  it('is anyone sharing a tie either way, still in the story', () => {
-    expect(messageContacts([rowan, mara, ada, stranger, gone]).map((c) => c.id)).toEqual(['mara', 'ada']);
+  it('is anyone they know and have a number for, still in the story', () => {
+    expect(messageContacts([rowan, mara, ada, stranger, gone]).map((c) => c.id)).toEqual(['mara']);
+    expect(noNumberYet([rowan, mara, ada, stranger, gone]).map((c) => c.id)).toEqual(['ada']);
+  });
+
+  it('has the number of close ties, anyone already written to, and whoever the story or the author says', () => {
+    expect(hasTheirNumber(mara, rowan)).toBe(true);
+    expect(hasTheirNumber(ada, rowan)).toBe(false);
+    expect(hasTheirNumber(ada, rowan, [msg('player', 'hi', 1, { characterId: 'ada' })])).toBe(true);
+    expect(hasTheirNumber({ ...ada, inPhone: true } as Character, rowan)).toBe(true);
+    expect(hasTheirNumber({ ...mara, inPhone: false } as Character, rowan)).toBe(false);
+    const tie = (kind: string) => person({ id: 'z', relationships: [{ targetId: 'you', kind, note: '' }] as Character['relationships'] });
+    for (const kind of ['older sister', 'Coworker', 'ex-girlfriend', 'next-door neighbor', 'classmate']) expect(hasTheirNumber(tie(kind), rowan)).toBe(true);
+    for (const kind of ['rival', 'acquaintance', 'stranger at the bar', 'creditor']) expect(hasTheirNumber(tie(kind), rowan)).toBe(false);
   });
 
   it('is nobody without a player character', () => {
