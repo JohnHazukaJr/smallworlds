@@ -148,8 +148,6 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
     if (open && threadId) void markRead(world.id, threadId, incoming);
   }, [open, threadId, world.id, messages.length, incoming]);
 
-  if (!open) return null;
-
   const openThread = (id: string | null) => {
     if (threadId && threadId !== id) leave(threadId);
     landAll();
@@ -210,6 +208,9 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
     await takeBackReply(world.id, person.id);
     await askReply(person.id);
   };
+
+  // Every hook is above: closing must not change how many run.
+  if (!open) return null;
 
   // On the body, so no stacking context in the story (or the tab bar) can sit over it.
   return createPortal(
