@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_AI, emptyCharacter } from './worldOps';
 import { ADULT_LOOK_KEYS, LOOK_SECTIONS, allLooksText, hasLooks, looksText, mergeLooks, wearingNow, withPick } from './looks';
 import { intimateAllowed, subjectAgeReading } from './ai/portrait';
-import { buildSceneReply, characterLooksLine, type PromptContext } from './ai/prompts';
+import { buildSceneReply, characterFigureLine, characterLooksLine, type PromptContext } from './ai/prompts';
 import type { Character, World } from './types';
 
 /** Everything the writer reads: the system prompt, the transcript, and the scene block with the cue. */
@@ -151,6 +151,28 @@ describe('the story sees how people look', () => {
     });
     expect(promptText(built)).toMatch(/How Rowan looks \(keep consistent\): Hair: Shaved/);
     expect(promptText(built)).toMatch(/Intimate: adult detail/);
-    expect(characterLooksLine(world(false), player)).not.toMatch(/Intimate/);
+    expect(characterLooksLine(player)).not.toMatch(/Intimate/);
+    expect(characterFigureLine(world(false), player)).toBe('');
+  });
+
+  it('a long look never cuts the figure off the card, and a minor never has one', () => {
+    const long = 'Weathered and quick to smile, with a story for every scar. '.repeat(12);
+    const scene = (age: string) => promptText(buildSceneReply({
+      ctx: ctx(true, [ada({ age, appearance: long, looks: { figure: 'Broad-shouldered', intimate: 'adult detail' } })]),
+      mode: 'speak', playerText: 'Hello', length: 'beat',
+      speakers: [{ id: 'c1', name: 'Ada', kind: 'cast' }], present: [{ name: 'Ada' }]
+    }));
+    expect(scene('34')).toMatch(/Figure and intimate details .*Figure: Broad-shouldered\. Intimate: adult detail/);
+    expect(scene('16')).not.toMatch(/Broad-shouldered|adult detail/);
+  });
+
+  it('names who is under 18 in the content rules of an adult world', () => {
+    const text = (people: Character[]) => promptText(buildSceneReply({
+      ctx: ctx(true, people), mode: 'speak', playerText: 'Hello', length: 'beat',
+      speakers: [{ id: 'c1', name: 'Ada', kind: 'cast' }], present: [{ name: 'Ada' }]
+    }));
+    const pip = emptyCharacter('w', { id: 'k', name: 'Pip', age: '12' });
+    expect(text([ada(), pip])).toMatch(/Nobody who reads as under 18 is ever part of sexual content: here that is Pip\./);
+    expect(text([ada()])).toMatch(/Nobody who reads as under 18 is ever part of sexual content\./);
   });
 });

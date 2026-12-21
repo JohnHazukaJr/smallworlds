@@ -18,7 +18,7 @@ import { sceneVoiceFromCharacter } from './engine';
 import { dropLeakingSentences, speakLeaksMustNotKnow } from './knowledgeWall';
 import { proseModelFor } from './models';
 import {
-  contentSection, episodeSceneDay, sceneSpeakerCard, seasonBibleSection, selectFactsPinnedFirst, whenSection, worldSection
+  contentSection, episodeSceneDay, sceneSpeakerCard, seasonBibleSection, selectFactsPinnedFirst, whenSection, worldSection, youngNames
 } from './prompts';
 import { utilityCall } from './utilityCall';
 import { sectionBody } from './worldBible';
@@ -117,8 +117,8 @@ function storySoFar(scene: MessageScene): string[] {
   return out;
 }
 
-function rulesOf(world: World): string[] {
-  const out: string[] = [contentSection(world.ai)];
+function rulesOf(world: World, people: Character[]): string[] {
+  const out: string[] = [contentSection(world.ai, youngNames(people))];
   const custom = world.ai.customInstructions?.trim();
   if (custom && !isGeneratedShapeTag(custom)) out.push(`## Author's instructions (follow verbatim)\n${custom}`);
   const rules = (world.ai.narratorRules ?? []).map((r) => r.trim()).filter(Boolean);
@@ -165,7 +165,7 @@ export function buildMessagePrompt(
       `${name} does not know what happened where they were not, unless word would have reached them.\n` +
       `- They call ${them} what they would call them${playerName ? ` (${playerName}, or a name of their own for them)` : ''}. ` +
       `"The player" is only how these instructions say it.`,
-    ...rulesOf(scene.world),
+    ...rulesOf(scene.world, scene.characters),
     ...storySoFar(scene),
     `## ${name}\n${card}`,
     now.length ? `## Right now\n${now.join('\n')}` : ''

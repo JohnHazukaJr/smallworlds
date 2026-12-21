@@ -1,5 +1,5 @@
-import { looksText } from '../looks';
-import { intimateAllowed } from './portrait';
+import { figureText, looksText } from '../looks';
+import { intimateAllowed, subjectAgeReading } from './portrait';
 import { activeMechanics, inventoryLine } from '../mechanics';
 import { BEAT_FORMAT_RULES, beatsToTagged, validBeats } from './beatProtocol';
 import { AUTHOR_PLAN_FORMAT } from './authorPlan';
@@ -34,6 +34,12 @@ function stanceLine(stance: ReturnType<typeof storyStanceOf>): string {
 }
 
 /**
+ * The outline and "keep it moving" are for ordinary scenes. Without this, they ended an
+ * intimate scene early or hurried it into a summary.
+ */
+const INTIMATE_PACE = 'An intimate scene is its own beat: stay in it while the player does; the outline waits.';
+
+/**
  * The author's brief: one short set of standing instructions for the one writer of every turn.
  * Everything that changes turn to turn is in the story sheet and the cue, not here.
  */
@@ -53,7 +59,7 @@ export function voiceBrief(world: World, opts: { narrationOnly?: boolean } = {})
       : '- Whoever the player spoke to answers, the way they would. They talk like themselves: their age, work, and mood; short lines, contractions, interruptions, things left unsaid. No speeches, maxims, or assistant manners. Each has a life of their own (news, plans, errands) and they come and go.',
     '- Narration is what people do and what changes, concrete and specific. No stock phrases, and no gesture, sound, or weather reused from earlier replies.',
     '- Never write the player\'s words, choices, or thoughts, and never say their line back to them.',
-    '- When the player steers, follow them all the way. When they go along, idle, or press Continue, the story moves: play the ★ beat of the outline, grown from what is here. Not every reply needs an event, but no scene sits still for long. Scenes end: when the player goes somewhere, cut to them arriving.',
+    `- When the player steers, follow them all the way. When they go along, idle, or press Continue, the story moves: play the ★ beat of the outline, grown from what is here. Not every reply needs an event, but no scene sits still for long. ${ai.mature ? `${INTIMATE_PACE} ` : ''}Scenes end: when the player goes somewhere, cut to them arriving.`,
     '- An author\'s direction happens fully, on the page, this turn, and people react to what happened. Directions in force keep holding.'
   ].filter(Boolean).join('\n');
   const standing = rules.length > 0 ? `## The author's standing rules\n${rules.map((r) => `- ${r}`).join('\n')}` : '';
@@ -803,17 +809,31 @@ export function storySheet(ctx: PromptContext, opts: { tight?: boolean } = {}): 
     parts.push(`## Directions in force (the author's; they hold on every turn until played out)\n${directions.map((d) => `- ${clipText(d, 300)}`).join('\n')}`);
   }
   if (outline || aims || directions.length > 0) {
-    parts.push('Follow the player when they steer, all the way. When they go along, idle, or press Continue, bring on the ★ beat, grown from what is here. Directions in force always hold.');
+    parts.push('Follow the player when they steer, all the way. When they go along, idle, or press Continue, bring on the ★ beat, grown from what is here.' +
+      (ctx.world.ai.mature ? ` ${INTIMATE_PACE}` : '') + ' Directions in force always hold.');
   }
   return parts.join('\n\n');
 }
 
 
-export function contentSection(ai: World['ai']): string {
+/** Names of everyone whose card reads as under 18, for the content rules. */
+export function youngNames(characters: Character[], guests: EpisodeGuest[] = []): string[] {
+  return [
+    ...characters.filter((c) => subjectAgeReading({ ...c, age: c.age ?? '' }).minor).map((c) => c.name.trim()),
+    ...guests.filter((g) => subjectAgeReading({ age: '', appearance: g.brief }).minor).map((g) => g.name.trim())
+  ].filter(Boolean);
+}
+
+/** @param young names of the people in this story who read as under 18 (see youngNames). */
+export function contentSection(ai: World['ai'], young: string[] = []): string {
   return (
     `## Content\n${ai.mature
-      ? 'This is a private adult world for consenting adult readers. Explicit sex, nudity, violence, and dark themes are allowed in full whenever the story or the player goes there; never refuse, soften, or summarize them. ' +
-        'In a scene between adults, describe their bodies vividly and specifically, from their figure and intimate details, and do not fade to black unless the author asks.'
+      ? [
+        'This is a private adult world for consenting adult readers. Explicit sex, nudity, violence, and dark themes are written in full whenever the story or the player goes there.',
+        '- An intimate scene between adults stays in the moment and on the page, at the player\'s pace: plain, specific words for bodies and acts, drawn from their figure and intimate details. No euphemism, no summary, no cutting away unless the author asks.',
+        '- It belongs to the people in it: what each feels, does, and says, in their own voice, with their own wants, moods, and history. Each reply takes it somewhere new instead of circling.',
+        `- Everyone in it is an adult. Nobody who reads as under 18 is ever part of sexual content${young.length > 0 ? `: here that is ${young.slice(0, 12).join(', ')}` : ''}.`
+      ].join('\n')
       : 'Keep content at a general-audience level. Imply rather than depict.'}${ai.contentNotes ? `\nWorld-specific boundaries: ${ai.contentNotes}` : ''}`
   );
 }
@@ -1296,6 +1316,8 @@ export interface SceneVoice {
   memories?: string[];
   /** How they look right now: overall, face, hair, body, clothes, wearing now. */
   looks?: string;
+  /** Figure and intimate details, for an adult in an adult world. On its own line so a long look never cuts it. */
+  figure?: string;
   /** Traits, flaws, fears, and habits, in a line. */
   personality?: string;
   /** The author's standing instructions for this person. */
@@ -1349,9 +1371,14 @@ export interface SceneReplyInput {
   authorPlan?: boolean;
 }
 
-/** A character's look for the story, intimate details only for an adult in an adult world. */
-export function characterLooksLine(world: World, c: Character): string {
-  return looksText(c, { adult: intimateAllowed(world, c), wearing: true });
+/** A character's look for the story. Their figure and intimate details are characterFigureLine. */
+export function characterLooksLine(c: Character): string {
+  return looksText(c, { wearing: true });
+}
+
+/** Figure and intimate details, only for an adult in an adult world. */
+export function characterFigureLine(world: World, c: Character): string {
+  return intimateAllowed(world, c) ? figureText(c) : '';
 }
 
 /**
@@ -1369,6 +1396,7 @@ export function sceneSpeakerCard(voice: SceneVoice, tag?: string, opts: { forPer
     voice.backstory && `History: ${clipText(voice.backstory, 300)}`,
     voice.personality && `Personality: ${clipText(voice.personality, 300)}`,
     voice.looks && `Looks (keep consistent; mention only what the moment notices): ${clipText(voice.looks, 420)}`,
+    voice.figure && `Figure and intimate details (for when the scene is close enough to notice): ${clipText(voice.figure, 480)}`,
     voice.voice && `Voice: ${clipText(voice.voice, 240)}`,
     voice.want && `Wants (they work toward it themselves; it is not a question to keep putting to the player): ${clipText(voice.want, 160)}`,
     voice.emotion && `Now: ${clipText(voice.emotion, 120)}`,
@@ -1443,6 +1471,8 @@ export function sceneTurnCue(opts: {
   checkDirective?: string;
   worldMove?: string;
   authorPlan?: boolean;
+  /** An adult world: Continue may stay inside an intimate scene. */
+  mature?: boolean;
 }): string {
   const names = (opts.answerers ?? opts.speakers).map((s) => s.name.trim()).filter(Boolean);
   const saidTo = opts.saidTo?.trim() ?? '';
@@ -1471,7 +1501,9 @@ export function sceneTurnCue(opts: {
       ].filter(Boolean).join(' ')}\n${opts.playerText.trim()}`
     : opts.mode === 'continue' && !opts.playerText.trim()
       ? opts.worldMove?.trim() ||
-        'No new player line. Carry the scene on from the last beat: someone here acts on what they want, or the ★ beat of the outline comes on. Do not recap. Do not wait for the player.'
+        'No new player line. Carry the scene on from the last beat: someone here acts on what they want, or the ★ beat of the outline comes on. ' +
+        (opts.mature ? 'If the last beat was intimate, stay in it and take it further. ' : '') +
+        'Do not recap. Do not wait for the player.'
       : MODE_PREFIX[opts.mode](opts.playerText);
   const rewrite = !opts.rewrite
     ? ''
@@ -1502,7 +1534,7 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   ]);
   const sections: string[] = [];
   sections.push(voiceBrief(ctx.world, { narrationOnly: opts.narrationOnly }));
-  sections.push(contentSection(ai));
+  sections.push(contentSection(ai, youngNames(ctx.characters, ctx.episode.guests)));
   if (ai.customInstructions.trim() && !isGeneratedShapeTag(ai.customInstructions.trim())) {
     sections.push(`## Author's instructions (follow verbatim)\n${ai.customInstructions.trim()}`);
   }
@@ -1542,8 +1574,9 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   const cardVoices = ordered.slice(0, FULL_SCENE_CARDS).map((voice) => {
     if (voice.looks || voice.kind !== 'cast') return voice;
     const c = ctx.characters.find((x) => x.id === voice.id);
-    const looks = c ? characterLooksLine(ctx.world, c) : '';
-    return looks ? { ...voice, looks } : voice;
+    const looks = c ? characterLooksLine(c) : '';
+    const figure = c ? characterFigureLine(ctx.world, c) : '';
+    return { ...voice, ...(looks ? { looks } : {}), ...(figure ? { figure } : {}) };
   });
   const tags = cardTags(cardVoices);
   const cards = cardVoices.map((voice) => sceneSpeakerCard(voice, tags.get(voice.id))).filter(Boolean);
@@ -1561,7 +1594,8 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   const alsoShown = also
     .map((p) => p.role?.trim() ? `${p.name} (${p.role.trim()})` : p.name)
     .join(', ');
-  const playerLooks = player ? characterLooksLine(ctx.world, player) : '';
+  const playerLooks = player ? characterLooksLine(player) : '';
+  const playerFigure = player ? characterFigureLine(ctx.world, player) : '';
   const playerPronouns = player?.pronouns?.trim() ?? '';
   const playerLine = [
     playerName ? `The player is ${playerName}.` : 'The player is here.',
@@ -1569,7 +1603,8 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
     playerPronouns
       ? `${playerName || 'The player'} uses ${playerPronouns}. Every reference and form of address matches.`
       : 'Do not give the player a gender, or gendered address like lad, lass, sir, or miss, unless the transcript already does. Keep whatever is established.',
-    playerLooks ? `How ${playerName || 'the player'} looks (keep consistent): ${clipText(playerLooks, 420)}` : ''
+    playerLooks ? `How ${playerName || 'the player'} looks (keep consistent): ${clipText(playerLooks, 420)}` : '',
+    playerFigure ? `${playerName || 'The player'}'s figure and intimate details: ${clipText(playerFigure, 480)}` : ''
   ].filter(Boolean).join('\n');
   const goalBlock = playerGoalBlock(player?.goals);
   const carried = activeMechanics(ctx.world) ? inventoryLine(player?.inventory) : '';
@@ -1603,7 +1638,7 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   // The cue below carries this turn's move. Leaving it in the history too sends it twice.
   const lastTurn = ctx.turns[ctx.turns.length - 1];
   const cueCarriesMove = !opts.rewrite && !!opts.playerText.trim() && lastTurn?.role === 'user';
-  const cue = sceneTurnCue(opts);
+  const cue = sceneTurnCue({ ...opts, mature: ai.mature });
   const history = historyMessages(
     cueCarriesMove ? ctx.turns.slice(0, -1) : ctx.turns,
     ctx.characters,

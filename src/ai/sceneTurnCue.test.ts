@@ -53,6 +53,15 @@ describe('sceneTurnCue by kind of turn', () => {
     expect(cue).not.toContain('answers the player');
   });
 
+  it('Continue may stay inside an intimate scene, only in an adult world', () => {
+    const cue = (mature: boolean) => sceneTurnCue({ ...base, mode: 'continue', playerText: '', mature });
+    expect(cue(true)).toContain('stay in it and take it further');
+    expect(cue(false)).not.toContain('intimate');
+    const brief = (mature: boolean) => voiceBrief({ title: 'Harbour', ai: { ...DEFAULT_AI, mature } } as World);
+    expect(brief(true)).toContain('An intimate scene is its own beat');
+    expect(brief(false)).not.toContain('An intimate scene');
+  });
+
   it('the standing rules do not claim the player just spoke on every turn', () => {
     expect(BRIEF).toContain('Each turn the player speaks or acts, presses Continue, lets time pass');
     expect(BRIEF).toContain('When they go along, idle, or press Continue, the story moves');

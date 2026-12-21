@@ -109,6 +109,18 @@ export function looksText(c: LooksSource, opts: { adult?: boolean; wearing?: boo
   return parts.length > 0 ? `${parts.join('. ')}.` : '';
 }
 
+/** Only the adult parts, on one line. The caller checks that this person may have them. */
+export function figureText(c: Pick<LooksSource, 'looks'>): string {
+  return LOOK_SECTIONS
+    .filter((section) => section.adultOnly)
+    .map((section) => {
+      const text = clean(c.looks?.[section.key]).replace(/[.;,\s]+$/, '');
+      return text ? `${section.promptLabel}: ${text}.` : '';
+    })
+    .filter(Boolean)
+    .join(' ');
+}
+
 /** Every part, intimate included. For safety checks only, never for a prompt. */
 export function allLooksText(c: LooksSource): string {
   return looksText(c, { adult: true, wearing: true });
