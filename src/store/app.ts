@@ -106,6 +106,8 @@ interface AppStore {
   mood: MoodId;
   backdrop: BackdropId;
   display: DisplayPrefs;
+  /** The unfinished world open on the creation screen (not persisted: it reopens from the shelf). */
+  creatingWorldId: string | null;
   /** One-shot: Cast selects this id when the screen opens (not persisted). */
   pendingCharacterId: string | null;
   /** One-shot: Locations selects this id when the screen opens (not persisted). */
@@ -118,6 +120,8 @@ interface AppStore {
   clearPendingCharacter: () => void;
   clearPendingLocation: () => void;
   openWorld: (worldId: string) => void;
+  /** Reopen a world that is still being made, where its author left off. */
+  resumeCreation: (worldId: string) => void;
   /** Drop the open-world pointer (deleted, discarded, or missing on disk). */
   closeWorld: () => void;
   /** Clear only if this id is the one currently open. */
@@ -137,10 +141,11 @@ export const useApp = create<AppStore>()(
       mood: 'ember',
       backdrop: 'scene',
       display: DEFAULT_DISPLAY,
+      creatingWorldId: null,
       pendingCharacterId: null,
       pendingLocationId: null,
       go: (screen) => set(screen === 'onboard'
-        ? { screen, currentWorldId: null }
+        ? { screen, currentWorldId: null, creatingWorldId: null }
         : { screen }),
       goCast: (characterId) => set({
         screen: 'cast',
@@ -153,6 +158,7 @@ export const useApp = create<AppStore>()(
       clearPendingCharacter: () => set({ pendingCharacterId: null }),
       clearPendingLocation: () => set({ pendingLocationId: null }),
       openWorld: (currentWorldId) => set({ currentWorldId, screen: 'story' }),
+      resumeCreation: (creatingWorldId) => set({ creatingWorldId, currentWorldId: null, screen: 'onboard' }),
       closeWorld: () => set({ currentWorldId: null }),
       closeWorldIf: (worldId) => set((s) => (
         s.currentWorldId === worldId ? { currentWorldId: null } : s

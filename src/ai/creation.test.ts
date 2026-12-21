@@ -15,7 +15,9 @@ vi.mock('./models', async (original) => ({
 }));
 
 import { emptyCharacter, emptyLocation, DEFAULT_AI } from '../worldOps';
-import { draftCharacter, draftLocation, fleshOutCharacter, fleshOutLocation, fleshOutNarratorRules, fleshOutPremise, fleshOutRelationships, fleshOutWorldLore, missingDepth, notYetSeen, planWorld, sceneVoiceFromCharacter } from './engine';
+import { draftCharacter, draftLocation, fleshOutCharacter, fleshOutLocation, fleshOutNarratorRules, fleshOutPremise, fleshOutRelationships, fleshOutWorldLore, missingDepth, notYetSeen, planWorld, repitch, repitchCast, sceneVoiceFromCharacter } from './engine';
+import type { PlannedPerson, WorldPlan } from './engine';
+import { planLeft, planToBuild, tieToYou, withoutPerson, type WorldCreation } from '../castDraft';
 import { characterIntimacyLine } from './prompts';
 import { authorWords, stockNamed } from './names';
 
@@ -26,6 +28,17 @@ const reply = (o: unknown) => streamChat.mockResolvedValueOnce({ text: JSON.stri
 const systems = () => streamChat.mock.calls.map(([r]) => r.system as string);
 const FULL = { name: 'X', role: 'r', appearance: 'Tall.', looks: { face: 'long', figure: 'curvy', intimate: 'details' }, summary: 's', intimacy: 'Flirts by arguing.', exampleLines: ['Hey.'] };
 
+const card = (name: string, over: Partial<PlannedPerson> = {}): PlannedPerson =>
+  ({ name, age: '30', role: 'cook', description: `${name} cooks.`, line: 'Hey.', want: 'sleep', fromAuthor: '', place: 'Bar', ...over });
+const creationOf = (...characters: PlannedPerson[]): WorldCreation & { plan: WorldPlan } => ({
+  step: 'cast',
+  plan: {
+    you: { name: 'Sam', age: '29', role: 'barback', description: 'You are new here.' }, feel: 'longform', characters, openingLocationIndex: 0,
+    locations: [{ name: 'Bar', description: 'A bar.', inside: '', people: characters.map((c) => c.name) }],
+    links: characters.map((c) => ({ from: c.name, to: 'you', kind: 'coworker', note: 'work together' }))
+  }
+});
+
 beforeEach(() => streamChat.mockReset());
 
 describe('every step that writes a world', () => {
@@ -33,7 +46,10 @@ describe('every step that writes a world', () => {
     ['world text', (w) => fleshOutWorldLore(w)],
     ['opening', (w) => fleshOutPremise(w, { number: 1, premise: '' } as never)],
     ['rules', (w) => fleshOutNarratorRules(w)],
-    ['plan', (w) => planWorld(w, '', '', { characters: 1, locations: 0 }, { characters: [], locations: [] })],
+    ['plan', (w) => planWorld(w, '', { characters: 1, locations: 0 }, { characters: [], locations: [] })],
+    ['first cards', (w) => planWorld(w, '', 'fit', { characters: [], locations: [] })],
+    ['one card', (w) => repitch(w, creationOf(card('Cole')), { kind: 'swap', index: 0 })],
+    ['new people', (w) => repitchCast(w, creationOf(card('Cole')))],
     ['new person', (w) => draftCharacter(w, 'a bartender')],
     ['sheet', (w) => fleshOutCharacter(w, person(), [], { opening: '' })],
     ['ties', (w) => fleshOutRelationships(w, person(), [person({ name: 'Cole' })])],
@@ -43,7 +59,7 @@ describe('every step that writes a world', () => {
   it.each(steps)('%s: the writing model, with the brief and the world\'s content setting', async (_name, run) => {
     for (const mature of [true, false]) {
       streamChat.mockReset();
-      streamChat.mockResolvedValue({ text: '{"name":"Dana","setting":"Hot.","premise":"p","rules":["r"],"characters":[{"name":"Dana","description":"d"}]}' });
+      streamChat.mockResolvedValue({ text: '{"name":"Dana","setting":"Hot.","premise":"p","rules":["r"],"characters":[{"name":"Dana","description":"d"}],"person":{"name":"Dana","description":"d"}}' });
       await run(world(mature));
       const [req] = streamChat.mock.calls[0];
       expect(req.model).toBe('test/writer');
@@ -128,7 +144,7 @@ describe('a habit in play', () => {
 
 describe('the cast plan', () => {
   const plan = (...names: string[]) => ({ characters: names.map((name) => ({ name, age: '30', description: 'd', line: 'l' })) });
-  const run = (bible?: string) => planWorld(world(true, bible), '', '', { characters: 1, locations: 0 }, { characters: [], locations: [] });
+  const run = (bible?: string) => planWorld(world(true, bible), '', { characters: 1, locations: 0 }, { characters: [], locations: [] });
 
   it('asks once more for a worn-out name', async () => {
     reply(plan('Kael Voss'));
@@ -151,5 +167,88 @@ describe('the cast plan', () => {
     expect(c.fromAuthor).toBe('My ex Cody tends bar at the Rusty Hook.');
     expect(c.age).toBe('31');
     expect(authorWords('Totally made up line.', notes)).toBe('');
+  });
+});
+
+describe('meeting the cast', () => {
+  it('plans you and as many people as the idea needs, with you as "you" in the ties', async () => {
+    reply({
+      feel: 'person', you: { name: 'Sam', age: 29, role: 'barback', description: 'You are new here.' },
+      characters: [{ name: 'Dana Pruitt', age: '34', description: 'd' }, { name: '', description: 'nameless' }],
+      locations: [{ name: 'Bar', description: 'A bar.' }],
+      links: [{ from: 'Dana Pruitt', to: 'Sam', kind: 'boss', note: 'hired you' }, { from: 'the protagonist', to: 'Dana Pruitt', kind: 'boss', note: 'owes her' }]
+    });
+    const plan = await planWorld(world(true), '', 'fit', { characters: [], locations: [] });
+    expect(plan.you?.age).toBe('29');
+    expect(plan.feel).toBe('intimate');
+    expect(plan.characters.map((c) => c.name)).toEqual(['Dana Pruitt']);
+    expect(plan.links.map((l) => [l.from, l.to])).toEqual([['Dana Pruitt', 'you'], ['you', 'Dana Pruitt']]);
+    expect(tieToYou(plan, plan.characters[0])).toBe('hired you');
+    expect(planToBuild(plan).links[0].to).toBe('Sam');
+  });
+
+  it('swaps one card for someone new, never the person passed on', async () => {
+    const creation = creationOf(card('Cole'), card('Dana'));
+    reply({ person: { name: 'Cole', description: 'again' } });
+    reply({ person: { name: 'Rick', description: 'Loud.', place: 'Bar' }, links: [{ from: 'Rick', to: 'Sam', kind: 'boss', note: 'hired you' }] });
+    const plan = await repitch(world(true), creation, { kind: 'swap', index: 0 });
+    expect(plan.characters.map((c) => c.name)).toEqual(['Rick', 'Dana']);
+    expect(plan.locations[0].people).toEqual(['Rick', 'Dana']);
+    expect(plan.links.some((l) => l.from === 'Cole' || l.to === 'Cole')).toBe(false);
+    expect(tieToYou(plan, plan.characters[0])).toBe('hired you');
+  });
+
+  it('changes a card as asked, remembers the request, and keeps the person', async () => {
+    reply({ person: { name: 'Cole', description: 'Your ex.' }, links: [{ from: 'Cole', to: 'you', kind: 'ex', note: 'two years together' }] });
+    const plan = await repitch(world(true), creationOf(card('Cole', { fromAuthor: 'Cole cooks.' })), { kind: 'change', index: 0, ask: 'he is my ex' });
+    expect(streamChat.mock.calls[0][0].messages[0].content).toContain('he is my ex');
+    expect(plan.characters[0]).toMatchObject({ kept: true, asked: ['he is my ex'], fromAuthor: 'Cole cooks.' });
+    expect(plan.links).toEqual([{ from: 'Cole', to: 'you', kind: 'ex', note: 'two years together' }]);
+  });
+
+  it('adds someone in the author\'s words, and changes you', async () => {
+    reply({ person: { name: 'Tyler', age: '15', description: 'Your brother.' } });
+    const added = await repitch(world(true), creationOf(card('Cole')), { kind: 'add', ask: 'My little brother, 15, always broke' });
+    expect(added.characters[1]).toMatchObject({ name: 'Tyler', kept: true, fromAuthor: 'My little brother, 15, always broke' });
+    reply({ you: { name: 'Jo', age: '24', role: 'nurse', description: 'You just moved.' } });
+    expect((await repitch(world(true), creationOf(card('Cole')), { kind: 'you', ask: 'I am Jo, a nurse' })).you?.name).toBe('Jo');
+  });
+
+  it('replaces everyone but the people kept', async () => {
+    const creation = creationOf(card('Cole', { kept: true }), card('Dana'));
+    reply({ characters: [{ name: 'Dana', description: 'again' }, { name: 'Rick', description: 'Loud.' }], links: [{ from: 'Rick', to: 'Cole', kind: 'friend', note: 'fish together' }] });
+    const plan = await repitchCast(world(true), creation);
+    expect(plan.characters.map((c) => c.name)).toEqual(['Cole', 'Rick']);
+    expect(plan.links.map((l) => [l.from, l.to])).toEqual([['Cole', 'you'], ['Rick', 'Cole']]);
+  });
+
+  it('leaves only what is not built yet when a build is picked up again', () => {
+    const { plan } = creationOf(card('Cole'), card('Dana'));
+    expect(withoutPerson(plan, 0).locations[0].people).toEqual(['Dana']);
+    const left = planLeft(plan, { people: ['Cole'], places: ['Bar'] });
+    expect(left.characters.map((c) => c.name)).toEqual(['Dana']);
+    expect(left.locations).toEqual([]);
+  });
+});
+
+describe('a draft over a sheet that has a name and an age', () => {
+  const draft = (over: Partial<Character>, name: string, age: string) => {
+    reply({ ...FULL, name, age });
+    return fleshOutCharacter(world(true), person(over), [], { opening: '' });
+  };
+
+  it('never changes the age, so nothing adult opens up for a teenager', async () => {
+    const teen = await draft({ age: '17' }, 'Dana Pruitt', '19');
+    expect(teen.age).toBe('17');
+    expect(teen.intimacy).toBeUndefined();
+    expect(teen.looks?.intimate).toBeUndefined();
+    expect((await draft({ age: '' }, 'Dana Pruitt', '31')).age).toBe('31');
+  });
+
+  it('completes a name but never replaces it, except a stand-in', async () => {
+    expect((await draft({}, 'Mara Quill', '34')).name).toBe('Dana Pruitt');
+    expect((await draft({ name: 'Dana' }, 'Dana Pruitt', '34')).name).toBe('Dana Pruitt');
+    expect((await draft({ name: 'you', isPlayer: true }, 'Jo', '34')).name).toBe('Jo');
+    expect((await draft({ name: 'a tired bartender', summary: 'a tired bartender' }, 'Dana', '34')).name).toBe('Dana');
   });
 });

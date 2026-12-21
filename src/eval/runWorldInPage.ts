@@ -8,7 +8,7 @@
 
 import { db, uid } from '../db';
 import { createWorld, emptyCharacter, emptyLocation } from '../worldOps';
-import { fleshOutWorldEverything } from '../ai/engine';
+import { buildFromCast, startCast } from '../worldCreation';
 import { applyWorldEdit, loadWorldSnapshot, proposeWorldEdit, undoWorldEdit, type WorldEditProposal, type WorldSnapshot } from '../ai/worldEdit';
 import { characterTexts, placeTexts } from '../provenance';
 import { onTokenUsage, streamChat, type TokenUsage } from '../ai/client';
@@ -24,9 +24,9 @@ export const BUILD_DIMENSIONS = ['specific', 'coherent', 'connected', 'faithful'
 export const EDIT_DIMENSIONS = ['asked', 'carry', 'restraint', 'craft'] as const;
 
 const BUILD_RUBRIC: Record<typeof BUILD_DIMENSIONS[number], string> = {
-  specific: 'Named, concrete detail a writer can put in a scene: places, groups, customs, prices, laws with costs. Generic or interchangeable text scores 2 or lower.',
+  specific: 'Named, concrete detail a writer can put in a scene: streets, shops, habits, prices, what people do all day. Generic or interchangeable text scores 2 or lower.',
   coherent: 'No contradictions between the bible, the premise, the people, and the places. Sections agree and explain each other.',
-  connected: 'People are tied to each other, to factions, and to places; tensions involve named people; nobody and nothing floats free.',
+  connected: 'People are tied to each other and to places; tensions involve named people; nobody and nothing floats free.',
   faithful: 'The author\'s seed and answers are kept and built on, never contradicted or replaced. Every person, place, and relationship the author described is in the world as described (name, role, tie to the protagonist).',
   fits: 'Everything fits the world\'s genre, era, and tone as the author set it: technology, names, institutions, how dark or dramatic it is. A cosy or everyday world is not turned into factions, conspiracies, or epic stakes.',
   playable: 'A player could start tonight: there are people who want things, places to go, and pressures that make scenes, without a forced plot.'
@@ -126,16 +126,13 @@ async function judgeWith(
 }
 
 async function runBuild(s: WorldBuildScenario): Promise<{ checks: EvalCheck[]; artifact: string; built: BuiltWorld }> {
-  const world = await createWorld({ title: '', line: '', bible: s.seed, premise: '', storyStance: s.stance });
+  const world = await createWorld({ title: '', line: '', bible: s.seed, premise: '', ai: { mature: !!s.adult } });
   const season = await db.seasons.get(world.activeSeasonId!);
   const episode = await db.episodes.where('worldId').equals(world.id).first();
   if (!season || !episode) throw new Error('createWorld did not make a season and episode');
-  const result = await fleshOutWorldEverything(world, season, episode, {
-    shape: s.shape,
-    targetCharacters: s.counts.characters,
-    targetLocations: s.counts.locations,
-    hints: { seedKind: s.seedKind, shape: s.shape, answers: s.answers }
-  });
+  // As the start screen does it: the cards first, then the world written from them.
+  const { plan } = await startCast(world, s.answers);
+  const result = await buildFromCast(world.id, plan);
   const built: BuiltWorld = {
     world: (await db.worlds.get(world.id))!,
     season: (await db.seasons.get(season.id))!,
@@ -236,7 +233,7 @@ export async function runWorldScenario(id: string, cfg: EvalConfig): Promise<Wor
     if (!cfg.noJudge) {
       try {
         result.verdict = scenario.kind === 'build'
-          ? await judgeWith(cfg, provider, BUILD_DIMENSIONS, BUILD_RUBRIC, scenario.judgeFocus, `Seed (${scenario.seedKind}): ${scenario.seed}${scenario.answers ? `\nAnswers:\n${scenario.answers}` : ''}\n\n${out.artifact}`)
+          ? await judgeWith(cfg, provider, BUILD_DIMENSIONS, BUILD_RUBRIC, scenario.judgeFocus, `Seed: ${scenario.seed}${scenario.answers ? `\nAnswers:\n${scenario.answers}` : ''}\n\n${out.artifact}`)
           : await judgeWith(cfg, provider, EDIT_DIMENSIONS, EDIT_RUBRIC, scenario.judgeFocus, `World before the change:\nBible: ${EVAL_WORLD.bible}\nPeople: ${CAST.map((p) => `${p.name} (${p.role}): ${p.summary} Secret: ${p.secrets ?? 'none'}`).join(' | ')}\n\nProposal:\n${out.artifact}`);
       } catch (e) {
         result.judgeError = String((e as Error)?.message ?? e);

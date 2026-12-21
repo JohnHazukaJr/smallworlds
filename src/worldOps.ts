@@ -408,15 +408,7 @@ export const STORY_STANCES: Array<{ id: StoryStance; label: string; line: string
   { id: 'sandbox', label: 'I want to see what happens', line: 'Start blank. Decide later.' }
 ];
 
-export function shapeTagFor(stance: StoryStance): string {
-  const row = STORY_STANCES.find((s) => s.id === stance) ?? STORY_STANCES[0];
-  return `Shape: ${row.label} — ${row.line}`;
-}
-
-export function stanceFromShapeIndex(index: number): StoryStance {
-  return STORY_STANCES[index]?.id ?? 'longform';
-}
-
+/** Older worlds kept how the story feels as a "Shape: …" line in the author's instructions. It is read, never written. */
 export function isGeneratedShapeTag(custom: string): boolean {
   const t = custom.trim();
   return STORY_STANCES.some((s) => t === `Shape: ${s.label} — ${s.line}` || t.startsWith(`Shape: ${s.label}`));
@@ -539,12 +531,9 @@ export async function deleteCharacter(worldId: string, id: string): Promise<void
   await db.messagePhotos.where('worldId').equals(worldId).filter((p) => p.characterId === id).delete().catch(() => undefined);
 }
 
-/** Replace a generated Shape: line; leave author-written instructions alone. */
-export function applyStanceToAi(ai: WorldAISettings, stance: StoryStance): WorldAISettings {
-  const tag = shapeTagFor(stance);
-  const cur = (ai.customInstructions ?? '').trim();
-  if (!cur || isGeneratedShapeTag(cur)) return { ...ai, customInstructions: tag };
-  return ai;
+/** Clear an old generated Shape: line, now that the world's own setting says it; the author's instructions are left alone. */
+export function withoutShapeTag(ai: WorldAISettings): WorldAISettings {
+  return isGeneratedShapeTag(ai.customInstructions ?? '') ? { ...ai, customInstructions: '' } : ai;
 }
 
 export interface NewWorldInput {
@@ -574,7 +563,7 @@ export async function createWorld(input: NewWorldInput): Promise<World> {
     bible: input.bible,
     hue: input.hue ?? Math.floor(Math.random() * 360),
     visibility: s.defaultVisibility,
-    ai: applyStanceToAi(mergedAi, storyStance),
+    ai: withoutShapeTag(mergedAi),
     storyStance,
     proseModel: null,
     utilityModel: null,

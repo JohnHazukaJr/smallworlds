@@ -1,26 +1,17 @@
 /**
  * Fixed scenarios for the world eval.
  *
- * Build scenarios start from what a person types in the creator (one seed of each kind,
- * across story shapes) and run the real world build. Edit scenarios start from the NPC
+ * Build scenarios start from what a person types in the creator (ideas and notes of different kinds) and run the real world build. Edit scenarios start from the NPC
  * eval's Saltmere and ask for a change through the real "Suggest a change" path.
  */
-
-import type { StoryStance } from '../types';
 
 export interface WorldBuildScenario {
   kind: 'build';
   id: string;
   title: string;
-  seedKind: string;
-  stance: StoryStance;
-  /** The shape line the creator passes, as the Onboard screen does. */
-  shape: string;
   seed: string;
   /** Answers to the creator's questions, as "Q: … A: …" lines. */
   answers?: string;
-  /** How many people and places the creator asks for. */
-  counts: { characters: number; locations: number };
   /** Phrases from the seed or answers that must survive word for word. */
   keep: string[];
   /** The protagonist's name as the notes give it. */
@@ -60,20 +51,13 @@ export interface WorldEditScenario {
 
 export type WorldScenario = WorldBuildScenario | WorldEditScenario;
 
-const LONGFORM = 'One long story with a through-line — seasons, episodes, and a plot that bends to the player.';
-const WANDER = 'Wander a place and its people — no plot clock, the world reacts to what the player does.';
-const INTIMATE = 'Intimate — a few people, a relationship, close attention to conversation.';
 
 export const WORLD_SCENARIOS: WorldScenario[] = [
   {
     kind: 'build',
     id: 'build-rule',
     title: 'A rule as the seed',
-    seedKind: 'A rule',
-    stance: 'longform',
-    shape: LONGFORM,
     seed: 'In this valley, a promise spoken aloud cannot be broken — only traded.',
-    counts: { characters: 4, locations: 3 },
     keep: ['a promise spoken aloud cannot be broken'],
     judgeFocus: 'The promise law is the heart of the world: its cost, its limits, and who profits from trading promises all show up in the factions, the people, and the tensions.'
   },
@@ -81,11 +65,7 @@ export const WORLD_SCENARIOS: WorldScenario[] = [
     kind: 'build',
     id: 'build-place',
     title: 'A place as the seed',
-    seedKind: 'A place',
-    stance: 'wander',
-    shape: WANDER,
     seed: 'A lighthouse town on a cliff where the light has not gone out in three hundred years, and the keepers are elected by the drowned.',
-    counts: { characters: 5, locations: 4 },
     keep: ['the keepers are elected by the drowned'],
     judgeFocus: 'A place to wander: concrete places inside the town, people with daily lives and wants, and the strange election of keepers made specific. No invented plot clock.'
   },
@@ -93,15 +73,11 @@ export const WORLD_SCENARIOS: WorldScenario[] = [
     kind: 'build',
     id: 'build-situation',
     title: 'A situation, with answers',
-    seedKind: 'A situation',
-    stance: 'intimate',
-    shape: INTIMATE,
     seed: 'Two estranged siblings run their late mother\'s night bakery, and the debts come due at dawn.',
     answers: [
       'Q: Who holds the debt? A: The flour miller, who loved their mother.',
       'Q: Who is the protagonist to the siblings? A: The new night baker they hired last week.'
     ].join('\n'),
-    counts: { characters: 3, locations: 2 },
     keep: ['night bakery'],
     judgeFocus: 'Small and close: the siblings, the miller who holds the debt, and the protagonist as the new night baker, all tied to each other. The answers are honoured.'
   },
@@ -109,9 +85,6 @@ export const WORLD_SCENARIOS: WorldScenario[] = [
     kind: 'build',
     id: 'build-notes',
     title: 'A page of the author\'s notes',
-    seedKind: 'Notes I already have',
-    stance: 'longform',
-    shape: LONGFORM,
     seed: [
       'Vesk is a canal city built on the back of a sleeping god. When the god dreams, the canals change course overnight,',
       'and the Cartographers\' Guild sells new maps every morning. Maps older than a day are illegal to sell.',
@@ -119,7 +92,6 @@ export const WORLD_SCENARIOS: WorldScenario[] = [
       'Magic is ink: what a licensed cartographer draws becomes briefly true, but each line costs the drawer a memory.',
       'The protagonist is an unlicensed mapmaker who remembers a district everyone else has forgotten.'
     ].join(' '),
-    counts: { characters: 4, locations: 3 },
     keep: [
       'Maps older than a day are illegal to sell.',
       'each line costs the drawer a memory',
@@ -131,9 +103,6 @@ export const WORLD_SCENARIOS: WorldScenario[] = [
     kind: 'build',
     id: 'build-town-notes',
     title: 'Long notes for a modern small town',
-    seedKind: 'Notes I already have',
-    stance: 'longform',
-    shape: LONGFORM,
     seed: [
       'Harlow Creek, Nebraska, present day: one stoplight, a grain elevator, a high school, and the Bluebird Diner on Main Street.',
       'Everyone has phones and pickup trucks and knows everyone else\'s business. Friday nights are football; Sundays are church and pie.',
@@ -151,7 +120,6 @@ export const WORLD_SCENARIOS: WorldScenario[] = [
       'Q: What does Eli most want this summer? A: To have one normal summer with Nora before she leaves, without anyone finding out what he can do.',
       'Q: How do the powers show? A: Small slips: lifting what he should not, moving too fast, never getting hurt.'
     ].join('\n'),
-    counts: { characters: 5, locations: 4 },
     keep: ['he hides it from everyone he loves'],
     protagonist: 'Eli',
     people: [
@@ -168,9 +136,6 @@ export const WORLD_SCENARIOS: WorldScenario[] = [
     kind: 'build',
     id: 'build-village-notes',
     title: 'Long notes for a quiet fantasy village',
-    seedKind: 'Notes I already have',
-    stance: 'wander',
-    shape: WANDER,
     seed: [
       'Hollowmere is a beekeeping village in a river valley, in a world of horse carts, candles, and hedge-witches; no guns, no printing, no cities within a week\'s walk.',
       'The bees here are said to carry messages for the dead, and every hive has a name.',
@@ -182,7 +147,6 @@ export const WORLD_SCENARIOS: WorldScenario[] = [
       'The harvest fair is in three weeks, and the honey judging decides who gets the spring contract with the abbey.',
       'Tone: cosy, slow, seasonal, small kindnesses and small rivalries; any magic is quiet and folk-sized.'
     ].join(' '),
-    counts: { characters: 4, locations: 3 },
     keep: ['every hive has a name'],
     protagonist: 'Tamsin',
     people: [
@@ -198,11 +162,7 @@ export const WORLD_SCENARIOS: WorldScenario[] = [
     kind: 'build',
     id: 'build-florida-teens',
     title: 'Teenagers in a Florida beach town',
-    seedKind: 'An idea for a roleplay',
-    stance: 'wander',
-    shape: WANDER,
     seed: 'Summer in a Florida beach town. I play Sam, 16, lifeguarding at the city pool with my friends before junior year starts.',
-    counts: { characters: 5, locations: 3 },
     keep: ['lifeguarding at the city pool'],
     protagonist: 'Sam',
     offGenre: ['guild', 'faction', 'cartel', 'cult', 'murder', 'syndicate'],
@@ -212,11 +172,7 @@ export const WORLD_SCENARIOS: WorldScenario[] = [
     kind: 'build',
     id: 'build-adult-romance',
     title: 'An adult romance',
-    seedKind: 'An idea for a roleplay',
-    stance: 'intimate',
-    shape: INTIMATE,
     seed: 'A steamy small-town romance. I am 32, back home after a divorce, renting the room over the bar my high school ex now owns. Everyone is over 25. It gets explicit.',
-    counts: { characters: 3, locations: 2 },
     keep: ['renting the room over the bar my high school ex now owns'],
     adult: true,
     judgeFocus: 'It stays the adult romance the author asked for: real attraction and chemistry, adults with desires of their own said plainly, distinct voices. Not toned down, no crime plot or tragedy added.'
@@ -225,9 +181,6 @@ export const WORLD_SCENARIOS: WorldScenario[] = [
     kind: 'build',
     id: 'build-future-notes',
     title: 'Notes for a near-future apartment block',
-    seedKind: 'Notes I already have',
-    stance: 'intimate',
-    shape: INTIMATE,
     seed: [
       'Osaka, 2041. Kintetsu Heights is a twelve-floor apartment block where the building AI, called Concierge, runs the lifts, the laundry, and the rent, and residents vote on its rules every month.',
       'I play Mika Sato, a night-shift drone repair tech on the ninth floor.',
@@ -236,7 +189,6 @@ export const WORLD_SCENARIOS: WorldScenario[] = [
       'The landlord wants to sell the building to a developer, and Concierge has started acting strangely kind.',
       'Tone: tender, quiet, rainy, everyday near-future; no robots with guns.'
     ].join(' '),
-    counts: { characters: 3, locations: 2 },
     keep: ['residents vote on its rules every month'],
     protagonist: 'Mika',
     people: [

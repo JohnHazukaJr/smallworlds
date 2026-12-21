@@ -9,7 +9,7 @@
  * (snapshotWorld), and undoRedraft puts back exactly what changed since.
  */
 import { db, guardStorage } from '../db';
-import { deleteCharacter, pictureFieldsOf, shapeTagFor, storyStanceOf } from '../worldOps';
+import { deleteCharacter, pictureFieldsOf } from '../worldOps';
 import { removePlace } from '../places';
 import { normalizeRelationships } from '../relationships';
 import { tombstoneFor } from '../worldRows';
@@ -467,7 +467,6 @@ async function replaceRoster(
   const freshEpisode = episode ? await db.episodes.get(episode.id) : undefined;
   if (!freshEpisode) return false;
   const built = await fleshOutWorldEverything(world, freshSeason, freshEpisode, {
-    shape: shapeTagFor(storyStanceOf(world)),
     targetCharacters: npcs.length,
     targetLocations: places.length,
     signal: opts.signal,

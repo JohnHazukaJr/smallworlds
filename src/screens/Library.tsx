@@ -12,6 +12,7 @@ import { decryptDeviceExport } from '../sync/serialize';
 import { seedStarterWorld } from '../data/seed';
 import { useApp } from '../store/app';
 import type { World } from '../types';
+import { stillBeingMade } from '../worldCreation';
 import { ErrorNote } from '../ui/bits';
 import { Button, confirmDialog, EmptyState, Menu, PageHeader, PlusIcon, toast } from '../ui/kit';
 import { Cover, deriveLook, lookOf } from '../ui/worldLook';
@@ -29,6 +30,7 @@ function plural(n: number, one: string, many = `${one}s`) {
 
 export function Library() {
   const openWorld = useApp((s) => s.openWorld);
+  const resumeCreation = useApp((s) => s.resumeCreation);
   const go = useApp((s) => s.go);
   const [error, setError] = useState('');
   const [seeding, setSeeding] = useState(false);
@@ -46,6 +48,11 @@ export function Library() {
     }
     return out;
   }, []);
+
+  const open = async (w: World) => {
+    if (await stillBeingMade(w)) resumeCreation(w.id);
+    else openWorld(w.id);
+  };
 
   const onSeed = async () => {
     setSeeding(true);
@@ -156,7 +163,7 @@ export function Library() {
               <li key={w.id} className="flex flex-col gap-3 min-w-0">
                 <button
                   type="button"
-                  onClick={() => openWorld(w.id)}
+                  onClick={() => void open(w)}
                   aria-label={`Open ${w.title}`}
                   className="shelf-book block w-full p-0 border-0 bg-transparent cursor-pointer text-left disabled:cursor-default"
                 >
@@ -166,7 +173,7 @@ export function Library() {
                   <div className="flex flex-col min-w-0">
                     <span className="text-sm font-medium text-fg truncate">{w.title}</span>
                     <span className="text-xs text-fg-muted truncate">
-                      {st
+                      {w.creation ? 'Not finished yet' : st
                         ? [plural(st.episodes, 'chapter'), st.cast > 1 ? plural(st.cast - 1, 'person', 'people') : ''].filter(Boolean).join(' · ')
                         : ' '}
                     </span>
@@ -174,7 +181,7 @@ export function Library() {
                   <Menu
                     label={`More for ${w.title}`}
                     items={[
-                      { label: 'Open', onSelect: () => openWorld(w.id) },
+                      { label: 'Open', onSelect: () => void open(w) },
                       { label: 'Export', onSelect: () => setPendingExport({ worldId: w.id, title: w.title }) },
                       { label: 'Delete', danger: true, separated: true, onSelect: () => void runDelete(w) }
                     ]}

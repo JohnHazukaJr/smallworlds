@@ -126,7 +126,7 @@
     "arbitrary": 0
   },
   "src/screens/Onboard.tsx": {
-    "inline": 95,
+    "inline": 59,
     "colors": 0,
     "fontSize": 0,
     "arbitrary": 0
@@ -137,12 +137,6 @@
     "fontSize": 0,
     "arbitrary": 0
   },
-  "src/screens/Sequel.tsx": {
-    "inline": 91,
-    "colors": 0,
-    "fontSize": 0,
-    "arbitrary": 0
-  },
   "src/screens/Settings.tsx": {
     "inline": 110,
     "colors": 0,
@@ -150,7 +144,7 @@
     "arbitrary": 0
   },
   "src/screens/Story.tsx": {
-    "inline": 173,
+    "inline": 171,
     "colors": 0,
     "fontSize": 1,
     "arbitrary": 0

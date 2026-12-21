@@ -22,7 +22,7 @@ import { useSettings } from '../store/settings';
 import { LegalLinks } from './Legal';
 import type { ModelRef, ProviderConfig, StoryStance, World, WorldAISettings } from '../types';
 import { Bar, Chip, ErrorNote, Field, Mono, Toggle, phoneChrome, useViewport } from '../ui/bits';
-import { applyStanceToAi, STORY_STANCES, storyStanceOf } from '../worldOps';
+import { STORY_STANCES, storyStanceOf, withoutShapeTag } from '../worldOps';
 
 export function Settings() {
   const { band } = useViewport();
@@ -931,7 +931,7 @@ function WorldSettings({ world }: { world: World }) {
       if (!row) return;
       await db.worlds.update(world.id, {
         storyStance: stance,
-        ai: applyStanceToAi(row.ai, stance),
+        ai: withoutShapeTag(row.ai),
         updatedAt: Date.now()
       });
     }, setSaveError));

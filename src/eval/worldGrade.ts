@@ -52,8 +52,8 @@ export function gradeBuild(scenario: WorldBuildScenario, built: BuiltWorld): Eva
 
   add('premise', season.premise.trim() ? 'pass' : 'fail', season.premise.trim() ? `${wordCount(season.premise)} words` : 'no premise');
 
-  const short = npcs.length < scenario.counts.characters || locations.length < scenario.counts.locations;
-  add('counts', short ? 'warn' : 'pass', `${npcs.length}/${scenario.counts.characters} people, ${locations.length}/${scenario.counts.locations} places`);
+  const off = npcs.length < 1 || npcs.length > 6 || locations.length < 1;
+  add('counts', off ? 'warn' : 'pass', `${npcs.length} people, ${locations.length} places`);
 
   const thin = npcs.filter((c) =>
     !c.summary.trim() || !c.speechStyle.trim() || !c.desires.trim() ||

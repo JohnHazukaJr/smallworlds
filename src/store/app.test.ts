@@ -26,7 +26,10 @@ describe('closeWorldIf', () => {
 
   it('opening a new world drops the previous one', () => {
     useApp.setState({ currentWorldId: 'world-a', screen: 'story' });
+    useApp.getState().resumeCreation('half-made');
+    expect(useApp.getState()).toMatchObject({ screen: 'onboard', creatingWorldId: 'half-made' });
     useApp.getState().go('onboard');
+    expect(useApp.getState().creatingWorldId).toBeNull();
     expect(useApp.getState().screen).toBe('onboard');
     expect(useApp.getState().currentWorldId).toBeNull();
   });

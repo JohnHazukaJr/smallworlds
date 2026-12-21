@@ -1,3 +1,4 @@
+import type { WorldCreation } from './castDraft';
 import type { Expressions } from './expressions';
 
 // ---------- Core story records (persisted in IndexedDB) ----------
@@ -110,6 +111,8 @@ export interface World {
    * Not a character's appearance, which is Character.looks.
    */
   look?: WorldLook;
+  /** Set while the world is still being made, and cleared when its first chapter opens. */
+  creation?: WorldCreation;
   /** Beta: how people send word to each other in this world (see src/ai/messages.ts). */
   messaging?: MessagingMedium;
   /** When the build's final check last passed. A press that finds nothing new and nothing edited since skips it. */

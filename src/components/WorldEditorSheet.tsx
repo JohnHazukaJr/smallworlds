@@ -26,7 +26,7 @@ import { Bar, Chip, ErrorNote, Field, Mono, Sheet, Spinner, Toggle } from '../ui
 import { characterAvatarStyle } from '../ui/avatar';
 import { avatarStyle } from '../ui/theme';
 import {
-  applyStanceToAi, calendarPatch, emptyCharacter,
+  calendarPatch, emptyCharacter, withoutShapeTag,
   formatEpisodeDateRange, formatStoryDate, formatStoryDateShort, PLOT_TARGET_CAP,
   STORY_STANCES, storyStanceOf, worldCalendar
 } from '../worldOps';
@@ -87,7 +87,7 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
       if (!row) return;
       await db.worlds.update(world.id, {
         storyStance: stance,
-        ai: applyStanceToAi(row.ai, stance),
+        ai: withoutShapeTag(row.ai),
         updatedAt: Date.now()
       });
     }, onSaveFail));
