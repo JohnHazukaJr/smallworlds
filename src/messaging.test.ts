@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { DEPARTED_LOCATION } from './ai/characterWeight';
-import { buildMessagePrompt, safeReply, type MessageScene } from './ai/messages';
-import { DEFAULT_MEDIUM, memoryDue, messageContacts, normalizeMedium, replyBubbles, threadWith } from './messaging';
+import { buildMessagePrompt, photoScene, safeReply, type MessageScene } from './ai/messages';
+import {
+  DEFAULT_MEDIUM, chatIntimacy, memoryDue, messageContacts, normalizeMedium, nothingToSay, parseReply, photoAllowed, threadWith,
+  typingPause, whoMightText, withYouNow
+} from './messaging';
 import type { Character, ContinuityFact, Episode, Season, TextMessage, World } from './types';
 
 const person = (over: Partial<Character>): Character => ({
@@ -32,17 +35,133 @@ describe('who the player can write to', () => {
   });
 });
 
+const said = (text: string, style: Parameters<typeof parseReply>[1] = 'phone') => parseReply(text, style, 'Mara Vell').bubbles.map((b) => b.text);
+
 describe('a reply as messages', () => {
   it('splits on blank lines and drops name tags and wrapping quotes', () => {
-    expect(replyBubbles('Mara: "you up?"\n\nthe mill flooded again', 'phone', 'Mara Vell')).toEqual(['you up?', 'the mill flooded again']);
+    expect(said('Mara: "you up?"\n\nthe mill flooded again')).toEqual(['you up?', 'the mill flooded again']);
   });
 
   it('keeps a letter whole', () => {
-    expect(replyBubbles('Dear Rowan,\n\nThe river is high.\n\nYours, M.', 'letter', 'Mara')).toEqual(['Dear Rowan,\n\nThe river is high.\n\nYours, M.']);
+    expect(said('Dear Rowan,\n\nThe river is high.\n\nYours, M.', 'letter')).toEqual(['Dear Rowan,\n\nThe river is high.\n\nYours, M.']);
   });
 
   it('sends at most four messages', () => {
-    expect(replyBubbles('a\n\nb\n\nc\n\nd\n\ne\n\nf', 'phone', 'Mara')).toEqual(['a', 'b', 'c', 'd\ne\nf']);
+    expect(said('a\n\nb\n\nc\n\nd\n\ne\n\nf')).toEqual(['a', 'b', 'c', 'd\ne\nf']);
+  });
+
+  it('reads a photo, with the rest of its paragraph as the caption', () => {
+    expect(parseReply('hang on\n\n[photo: Mara on the mill steps, wet hair, grinning] told you it flooded', 'phone', 'Mara').bubbles).toEqual([
+      { text: 'hang on' },
+      { text: 'told you it flooded', photo: 'Mara on the mill steps, wet hair, grinning' }
+    ]);
+    expect(parseReply('[Sends a selfie: Mara in bed, sleepy]', 'phone', 'Mara').bubbles).toEqual([{ text: '', photo: 'Mara in bed, sleepy' }]);
+  });
+
+  it('sends one photo at most, none by telegram, and encloses it with a letter', () => {
+    expect(parseReply('[photo: one]\n\n[photo: two]\n\nok', 'phone', 'Mara').bubbles).toEqual([{ text: '', photo: 'one' }, { text: 'ok' }]);
+    expect(parseReply('ARRIVED STOP [photo: the station]', 'telegram', 'Mara').bubbles).toEqual([{ text: 'ARRIVED STOP' }]);
+    expect(parseReply('Dear Rowan,\n\n[sketch: the harbour at dawn]\n\nM.', 'letter', 'Mara').bubbles[1]).toEqual({ text: '', photo: 'the harbour at dawn' });
+  });
+
+  it('never shows a broken tag', () => {
+    for (const raw of ['ok [photo]', 'ok [photo: ]', 'ok [react: ]', 'ok [react: banana]', 'ok [photo: Mara by the wa']) {
+      expect(said(raw).join(' '), raw).not.toMatch(/\[|photo|react/i);
+    }
+    // Cut off by the length limit, it is still a photo, and what follows is still said.
+    expect(parseReply('[photo: Mara by the water\n\nso yeah', 'phone', 'Mara').bubbles).toEqual([{ text: '', photo: 'Mara by the water' }, { text: 'so yeah' }]);
+  });
+
+  it('reads a reaction, alone or with words, and leaves other brackets be', () => {
+    expect(parseReply('[react: thumbs up]', 'phone', 'Mara')).toEqual({ bubbles: [], reaction: 'thumbs' });
+    expect(parseReply('[react: heart]\n\nyou idiot', 'phone', 'Mara')).toEqual({ bubbles: [{ text: 'you idiot' }], reaction: 'heart' });
+    expect(said('it says [closed] on the door')).toEqual(['it says [closed] on the door']);
+  });
+
+  it('knows a person with nothing to say from one who says nothing much', () => {
+    expect(nothingToSay('[nothing]')).toBe(true);
+    expect(nothingToSay('nothing much, you?')).toBe(false);
+    expect(said('Nothing.')).toEqual(['Nothing.']);
+  });
+
+  it('takes longer to type more, within reason', () => {
+    expect(typingPause({ text: 'k' })).toBeLessThan(typingPause({ text: 'the mill flooded again' }));
+    expect(typingPause({ text: 'x'.repeat(900) })).toBeLessThanOrEqual(2800);
+  });
+});
+
+describe('who is in the room', () => {
+  const scene = { status: 'active', castIds: ['you', 'mara'], storyDay: 5 } as const;
+  const at = (over: object = {}) => withYouNow({ episode: { ...scene, castIds: [...scene.castIds] }, begun: true, playerId: 'you', ...over });
+
+  it('is everyone in the scene but the player', () => {
+    expect([...at()]).toEqual(['mara']);
+  });
+
+  it('is nobody once they leave, or the chapter is over', () => {
+    expect(at({ episode: { ...scene, castIds: ['you'] } }).size).toBe(0);
+    expect(at({ episode: { ...scene, castIds: ['you', 'mara'], status: 'ended' } }).size).toBe(0);
+    expect(at({ episode: null }).size).toBe(0);
+  });
+
+  it('is nobody when days pass between chapters, until the new scene begins', () => {
+    const previous = { storyDay: 3, storyDayEnd: 4 };
+    expect(at({ previous, begun: false }).size).toBe(0);
+    expect(at({ previous, begun: true }).size).toBe(1);
+    // A chapter that closes on its own goes straight on in the same room.
+    expect(at({ previous: { storyDay: 3, storyDayEnd: 5 }, begun: false }).size).toBe(1);
+  });
+});
+
+describe('what a chat may hold', () => {
+  const adult = person({ id: 'm', name: 'Mara', age: '34', sexting: true });
+  const you = person({ id: 'you', name: 'Rowan', age: '30', isPlayer: true });
+  const teen = person({ id: 'p', name: 'Pip Marsh', age: '15', sexting: true });
+
+  it('is explicit only when switched on, between adults', () => {
+    expect(chatIntimacy(adult, you)).toBe(true);
+    expect(chatIntimacy({ ...adult, sexting: undefined }, you)).toBe(false);
+    expect(chatIntimacy(teen, you)).toBe(false);
+    expect(chatIntimacy(adult, { ...you, age: '16' })).toBe(false);
+  });
+
+  it('holds photos to the same rule', () => {
+    expect(photoAllowed('Mara, topless in the mirror', adult, you)).toBe(true);
+    expect(photoAllowed('Mara, topless in the mirror', { ...adult, sexting: false }, you)).toBe(false);
+    expect(photoAllowed('Mara laughing on the pier', { ...adult, sexting: false }, you)).toBe(true);
+    expect(photoAllowed('Pip in a sultry pose', teen, you)).toBe(false);
+    expect(photoAllowed('Pip holding up a fish', teen, you)).toBe(true);
+  });
+
+  it('never lets someone under 18 into an explicit one', () => {
+    expect(photoAllowed('Mara, naked, with Pip', adult, you, [adult, you, teen])).toBe(false);
+    expect(photoAllowed('Mara, naked, with a schoolgirl', adult, you, [adult, you])).toBe(false);
+  });
+});
+
+describe('who might write first', () => {
+  const lover = person({ id: 'l', name: 'Lena', relationships: [{ targetId: 'you', kind: 'lover', note: '' }] as Character['relationships'] });
+  const cast = [rowan, mara, ada, lover, gone];
+  const ask = (over: Partial<Parameters<typeof whoMightText>[0]> = {}) =>
+    whoMightText({ characters: cast, messages: [], here: new Set(), episodeId: 'e', ...over })?.id;
+  const firstText = (id: string, at: number, over: Partial<TextMessage> = {}) =>
+    msg('them', 'hey', at, { id: `f${id}`, characterId: id, read: true, first: { episodeId: 'e' }, ...over });
+
+  it('is the closest person who is not in the room', () => {
+    expect(ask()).toBe('l');
+    expect(ask({ here: new Set(['l']) })).toBe('mara');
+    expect(ask({ here: new Set(['l', 'mara', 'ada']) })).toBeUndefined();
+  });
+
+  it('is nobody whose last message is still waiting', () => {
+    expect(ask({ messages: [msg('them', 'you there?', 1, { characterId: 'l', read: false })] })).toBe('mara');
+    expect(ask({ messages: [firstText('l', 1, { first: { episodeId: 'old' } })] })).toBe('mara');
+    expect(ask({ messages: [firstText('l', 1, { first: { episodeId: 'old' } }), msg('player', 'hi', 2, { characterId: 'l' })] })).toBe('l');
+  });
+
+  it('stops at two a chapter, never the same person twice', () => {
+    expect(ask({ messages: [firstText('l', 1), msg('player', 'hi', 2, { characterId: 'l' })] })).toBe('mara');
+    expect(ask({ messages: [firstText('l', 1), firstText('mara', 2)] })).toBeUndefined();
   });
 });
 
@@ -90,7 +209,8 @@ describe('what the character knows', () => {
     episode: ch(2, '', 'active'), characters: [rowan, mara, ada],
     continuity: [{ id: 'f1', text: 'The ferry runs at dawn only.', pinned: true, createdAt: 1 } as unknown as ContinuityFact],
     threads: [], calendarEvents: [],
-    sceneTail: [{ id: 't1', role: 'user', text: 'I pocket the ledger.', createdAt: 1 } as unknown as MessageScene['sceneTail'][number]]
+    sceneTail: [{ id: 't1', role: 'user', text: 'I pocket the ledger.', createdAt: 1 } as unknown as MessageScene['sceneTail'][number]],
+    sceneTailCast: ['you', 'mara'], here: new Set()
   };
 
   it('has their voice, the story so far and the world rules', () => {
@@ -102,9 +222,59 @@ describe('what the character knows', () => {
     expect(system).toContain('The tide-court rules on every debt.');
     expect(system).toContain('[Rowan]: I pocket the ledger.');
     expect(system).toContain('clipped, dry');
-    expect(system).toContain('quiet message across the room');
+    expect(system).toContain('Mara Vell and Rowan are apart.');
     expect(system).toMatch(/does not move the story/);
     expect(messages).toEqual([{ role: 'user', content: 'you up?' }]);
+  });
+
+  it('leaves the latest scene out for someone who was not in it', () => {
+    const { system } = buildMessagePrompt(scene, ada, [msg('player', 'hi', 1)], DEFAULT_MEDIUM);
+    expect(system).not.toContain('I pocket the ledger.');
+    expect(system).toContain('does not know where Rowan is');
+  });
+
+  it('sets what a chat may hold by the person, not the world', () => {
+    const on = { ...mara, age: '34', looks: { bust: 'small', intimate: 'a scar below the hip' }, sexting: true } as Character;
+    const ask = (p: Character, mature: boolean) =>
+      buildMessagePrompt({ ...scene, world: { ...world, ai: { ...world.ai, mature } } }, p, [msg('player', 'hi', 1)], DEFAULT_MEDIUM).system;
+    for (const mature of [true, false]) {
+      expect(ask(on, mature)).toContain('can sext here');
+      expect(ask(on, mature)).toContain('a scar below the hip');
+      const off = ask({ ...on, sexting: false }, mature);
+      expect(off).not.toContain('can sext here');
+      expect(off).not.toContain('a scar below the hip');
+      expect(off).not.toContain('private adult world');
+      expect(off).toContain('Nothing explicit');
+      const young = ask({ ...on, age: '16' }, mature);
+      expect(young).toContain('Nothing romantic, suggestive or sexual');
+      expect(young).not.toContain('a scar below the hip');
+    }
+  });
+
+  it('knows how they look, and reads photos and reactions back', () => {
+    const seen = { ...mara, appearance: 'Tall, cropped grey hair.' } as Character;
+    const thread = [
+      msg('them', 'look', 1, { photo: { shows: 'the flooded mill' }, reaction: 'wow' }),
+      msg('player', 'is that the wheel?', 2, { reaction: 'laugh' })
+    ];
+    const { system, messages } = buildMessagePrompt(scene, seen, thread, DEFAULT_MEDIUM);
+    expect(system).toContain('cropped grey hair');
+    expect(messages.map((m) => m.content).join('\n')).toContain('[photo: the flooded mill] look');
+    expect(messages.map((m) => m.content).join('\n')).toContain('(Rowan reacted to the photo: wow.)');
+    expect(messages.map((m) => m.content).join('\n')).toContain('[react: laugh]');
+  });
+
+  it('asks them whether they would write first', () => {
+    const { messages } = buildMessagePrompt(scene, mara, [], DEFAULT_MEDIUM, { first: true });
+    expect(messages).toHaveLength(1);
+    expect(messages[0].content).toContain('[nothing]');
+  });
+
+  it('pictures a photo as they took it, where they are', () => {
+    const asked = photoScene(mara, 'Mara grinning', 'phone');
+    expect(asked).toContain('Mara Vell');
+    expect(asked).toContain('phone photo');
+    expect(asked).toContain('The Mill');
   });
 
   it('never tells them what they must not know', () => {

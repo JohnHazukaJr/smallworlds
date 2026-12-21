@@ -48,6 +48,7 @@ import { altPosition, editAltPatch } from '../turnAlts';
 import { JournalSheet } from '../components/JournalSheet';
 import { SequelSheet } from '../components/SequelSheet';
 import { MessagesPhone } from '../components/MessagesPhone';
+import { maybeTextFirst } from '../ai/messages';
 import { undoRedraft, type RedraftUndo } from '../ai/redraft';
 import { scenePiecesOf, validBeats } from '../ai/beatProtocol';
 import { hasWritingModel } from '../ai/models';
@@ -1128,6 +1129,33 @@ export function Story() {
   const messagesBeta = useSettings((s) => s.messagesBeta === true);
   const [messagesOpen, setMessagesOpen] = useState(false);
   const messagingName = world?.messaging?.name || 'Messages';
+  const unreadMessages = useLiveQuery(
+    async () => (messagesBeta && currentWorldId
+      ? (await db.messages.where('worldId').equals(currentWorldId).toArray()).some((m) => m.from === 'them' && !m.read)
+      : false),
+    [messagesBeta, currentWorldId]
+  ) ?? false;
+  /** Someone away from the scene may write first. In the background, and quiet when it fails. */
+  const offerFirstText = async () => {
+    const s = useSettings.getState();
+    if (!currentWorldId || !s.messagesBeta || s.messagesFirst === false) return;
+    try {
+      await waitForPostTurn();
+      await maybeTextFirst(currentWorldId);
+    } catch { /* nobody was waiting for it */ }
+  };
+  const offerFirstTextRef = useRef(offerFirstText);
+  offerFirstTextRef.current = offerFirstText;
+  // A chapter closed, by hand or on its own.
+  const chapterSeen = useRef<{ seasonId: string; number: number } | null>(null);
+  const chapterSeason = episode?.seasonId;
+  const chapterNumber = episode?.number;
+  useEffect(() => {
+    if (!chapterSeason || chapterNumber == null) return;
+    const was = chapterSeen.current;
+    chapterSeen.current = { seasonId: chapterSeason, number: chapterNumber };
+    if (was?.seasonId === chapterSeason && chapterNumber > was.number) void offerFirstTextRef.current();
+  }, [chapterSeason, chapterNumber]);
   const [sequelUndo, setSequelUndo] = useState<RedraftUndo | null>(null);
   const [writeAnyway, setWriteAnyway] = useState(false);
   const [recoverBusy, setRecoverBusy] = useState(false);
@@ -1397,6 +1425,7 @@ export function Story() {
       setTailHasText(false);
       setPageReveal((n) => n + 1);
       void pictureMoment(episode.id, size, castBefore);
+      if (size === 'big') void offerFirstText();
       return { status: 'ok', beatsCompleted: 1, remaining: 0 };
     } catch (e) {
       setTailHasText(false);
@@ -2456,7 +2485,8 @@ export function Story() {
             </div>
           )}
           {messagesBeta && (
-            <Button variant="quiet" size="sm" icon={<MessageIcon size={16} />} onClick={() => { setMessagesOpen(true); setHudTucked(false); }}>
+            <Button variant="quiet" size="sm" icon={<span className={unreadMessages ? 'msg-unread' : undefined}><MessageIcon size={16} /></span>} onClick={() => { setMessagesOpen(true); setHudTucked(false); }}>
+              {unreadMessages && <span className="sr-only">Unread</span>}
               {narrow ? null : messagingName}
               {narrow && <span className="sr-only">{messagingName}</span>}
             </Button>

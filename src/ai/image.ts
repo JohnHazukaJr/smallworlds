@@ -771,6 +771,8 @@ export async function generateChapterPicture(opts: {
   fullBody?: boolean;
   /** Where the chapter is. Its photo keeps the setting consistent. */
   place?: Location | null;
+  /** The picture's shape, when it is not the usual square (or tall for a whole figure). */
+  shape?: ImageSizeKind;
   signal?: AbortSignal;
   /** Told, in words for the player, when the picture was made another way than they would expect. */
   onNote?: (note: string) => void;
@@ -812,7 +814,7 @@ export async function generateChapterPicture(opts: {
       fullBody
     });
     if (!plan.ok) throw new AIError(plan.error);
-    const request = veniceGenerateRequest({ baseUrl: venice.provider.baseUrl, prompt: plan.prompt, tall: fullBody });
+    const request = veniceGenerateRequest({ baseUrl: venice.provider.baseUrl, prompt: plan.prompt, tall: fullBody || opts.shape === 'portrait' });
     const res = await providerFetch(request.url, {
       method: 'POST',
       headers: imageHeaders(venice.provider),
@@ -871,7 +873,7 @@ export async function generateChapterPicture(opts: {
     refs,
     signal: opts.signal,
     adults: plan.adults,
-    shape: fullBody ? 'tall' : 'square',
+    shape: fullBody ? 'tall' : opts.shape ?? 'square',
     onNote: opts.onNote
   });
   return urlToJpegDataUrl(url, 1280, 0.8);

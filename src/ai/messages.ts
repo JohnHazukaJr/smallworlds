@@ -4,21 +4,29 @@
  *
  * A chat never becomes part of the story. No turns, facts, threads, plot or scores come from
  * it. When a chat has gone on a little, the character keeps one small memory of it, and that
- * memory is the only way the story learns the chat happened.
+ * memory is the only way the story learns the chat happened. People in the same room as the
+ * player talk in the story: nobody writes to them here, and they write to nobody.
  */
 import { db, uid } from '../db';
-import { DEFAULT_MEDIUM, STYLE_NOTES, memoryDue, normalizeMedium, replyBubbles, threadWith } from '../messaging';
+import { figureText } from '../looks';
+import {
+  DEFAULT_MEDIUM, REACTION_WORD, REACTIONS, STYLE_NOTES, bothAdults, chatIntimacy, memoryDue, normalizeMedium,
+  namedIn, nothingToSay, parseReply, photoAllowed, photoHasMinor, threadWith, whoMightText, withYouNow
+} from '../messaging';
 import { addMemories } from '../npcMemory';
 import type {
-  CalendarEvent, Character, ContinuityFact, Episode, MessagingMedium, OpenThread, Season, TextMessage, Turn, World
+  CalendarEvent, Character, ContinuityFact, Episode, MessagingMedium, MessagingStyle, OpenThread, Season, TextMessage,
+  TextReaction, Turn, World
 } from '../types';
 import { isGeneratedShapeTag, worldCalendar } from '../worldOps';
-import { streamChat, type ChatMessage } from './client';
+import { AIError, streamChat, type ChatMessage } from './client';
 import { sceneVoiceFromCharacter } from './engine';
+import { generateChapterPicture } from './image';
 import { dropLeakingSentences, speakLeaksMustNotKnow } from './knowledgeWall';
 import { proseModelFor } from './models';
+import { rememberedPortraitStyle, textLooksSexual, unfitForMinor, wantsFullBody } from './portrait';
 import {
-  contentSection, episodeSceneDay, sceneSpeakerCard, seasonBibleSection, selectFactsPinnedFirst, whenSection, worldSection, youngNames
+  characterLooksLine, contentSection, episodeSceneDay, sceneSpeakerCard, seasonBibleSection, selectFactsPinnedFirst, whenSection, worldSection, youngNames
 } from './prompts';
 import { utilityCall } from './utilityCall';
 import { sectionBody } from './worldBible';
@@ -47,8 +55,32 @@ export interface MessageScene {
   continuity: ContinuityFact[];
   threads: OpenThread[];
   calendarEvents: CalendarEvent[];
-  /** The latest lines of the chapter in play, oldest first. */
+  /** The latest lines played, oldest first. */
   sceneTail: Turn[];
+  /** Who was there for them. Anyone else is not told what happened in them. */
+  sceneTailCast: string[];
+  /** Who is in the room with the player (see withYouNow). */
+  here: Set<string>;
+}
+
+/** The chapter in play, the one before it, and who is with the player in it. */
+async function presence(world: World): Promise<{ episode: Episode | null; previous: Episode | null; begun: boolean; here: Set<string> }> {
+  const none = { episode: null, previous: null, begun: false, here: new Set<string>() };
+  if (!world.activeSeasonId) return none;
+  const chapters = await db.episodes.where('seasonId').equals(world.activeSeasonId).sortBy('number');
+  const episode = chapters.find((e) => e.status === 'active') ?? chapters[chapters.length - 1] ?? null;
+  if (!episode) return none;
+  const previous = chapters.filter((e) => e.number < episode.number).pop() ?? null;
+  const begun = (await db.turns.where('episodeId').equals(episode.id).count()) > 0;
+  const player = await db.characters.where('worldId').equals(world.id).filter((c) => c.isPlayer).first();
+  return { episode, previous, begun, here: withYouNow({ episode, previous, begun, playerId: player?.id }) };
+}
+
+/** Who is in the room with the player right now. */
+export async function peopleHere(worldId: string): Promise<Set<string>> {
+  // Read fresh: the world handed to an open screen can be a season behind.
+  const world = await db.worlds.get(worldId);
+  return world ? (await presence(world)).here : new Set();
 }
 
 export async function loadMessageScene(world: World): Promise<MessageScene> {
@@ -60,7 +92,7 @@ export async function loadMessageScene(world: World): Promise<MessageScene> {
   const pastSeasons = seasons.filter((s) => season && s.id !== season.id && s.number < season.number)
     .sort((a, b) => a.number - b.number);
   if (!season) {
-    return { world, season, pastSeasons, chapters: [], episode: null, characters, continuity: [], threads: [], calendarEvents: [], sceneTail: [] };
+    return { world, season, pastSeasons, chapters: [], episode: null, characters, continuity: [], threads: [], calendarEvents: [], sceneTail: [], sceneTailCast: [], here: new Set() };
   }
   const [chapters, continuity, threads, calendarEvents] = await Promise.all([
     db.episodes.where('seasonId').equals(season.id).sortBy('number'),
@@ -68,11 +100,16 @@ export async function loadMessageScene(world: World): Promise<MessageScene> {
     db.threads.where('seasonId').equals(season.id).filter((t) => t.status === 'open').toArray(),
     db.calendarEvents.where('seasonId').equals(season.id).toArray()
   ]);
-  const episode = chapters.find((e) => e.status === 'active') ?? chapters[chapters.length - 1] ?? null;
-  const sceneTail = episode
-    ? (await db.turns.where('episodeId').equals(episode.id).sortBy('createdAt')).slice(-SCENE_TAIL)
+  const { episode, previous, begun, here } = await presence(world);
+  // Before a new chapter's first line, the last thing that happened is how the one before it ended.
+  const played = begun ? episode : previous ?? episode;
+  const sceneTail = played
+    ? (await db.turns.where('episodeId').equals(played.id).sortBy('createdAt')).slice(-SCENE_TAIL)
     : [];
-  return { world, season, pastSeasons, chapters, episode, characters, continuity, threads, calendarEvents, sceneTail };
+  return {
+    world, season, pastSeasons, chapters, episode, characters, continuity, threads, calendarEvents,
+    sceneTail, sceneTailCast: played?.castIds ?? [], here
+  };
 }
 
 function tailLine(t: Turn, scene: MessageScene): string {
@@ -90,7 +127,7 @@ function tailLine(t: Turn, scene: MessageScene): string {
 }
 
 /** The story so far, oldest first: earlier seasons, then this season's chapters, then where things stand. */
-function storySoFar(scene: MessageScene): string[] {
+function storySoFar(scene: MessageScene, person: Character): string[] {
   const out: string[] = [];
   const earlier = scene.pastSeasons
     .map((s) => (s.bible?.recap?.trim() ? `Season ${s.number}: ${clip(s.bible.recap, 1200)}` : ''))
@@ -111,14 +148,67 @@ function storySoFar(scene: MessageScene): string[] {
   if (facts.length) out.push(`## Established facts\n${facts.join('\n')}`);
   const threads = scene.threads.slice(-THREAD_CAP).map((t) => `- ${clip(t.text, 200)}`);
   if (threads.length) out.push(`## Still unresolved (background; a chat does not settle these)\n${threads.join('\n')}`);
-  if (scene.sceneTail.length) {
-    out.push(`## The latest scene, as it last stood\n${scene.sceneTail.map((t) => tailLine(t, scene)).join('\n')}`);
+  // Someone who was not there would answer as if they had been.
+  if (scene.sceneTail.length && scene.sceneTailCast.includes(person.id)) {
+    out.push(`## The latest scene they were in, as it last stood\n${scene.sceneTail.map((t) => tailLine(t, scene)).join('\n')}`);
   }
   return out;
 }
 
-function rulesOf(world: World, people: Character[]): string[] {
-  const out: string[] = [contentSection(world.ai, youngNames(people))];
+/**
+ * What a chat may hold. This follows the switch for this person, not the world's: a story can be
+ * adult while a chat stays clean, and the other way round.
+ */
+function chatContent(scene: MessageScene, person: Character, player: Character | undefined, them: string): string {
+  const { ai } = scene.world;
+  const name = person.name.trim();
+  const bounds = ai.contentNotes?.trim() ? `\nWorld-specific boundaries: ${ai.contentNotes.trim()}` : '';
+  if (!bothAdults(person, player)) {
+    return `## Content\nNothing romantic, suggestive or sexual in this chat, in words or photos, whatever is asked.${bounds}`;
+  }
+  if (!chatIntimacy(person, player)) {
+    return `## Content\nHard subjects can be talked about plainly, as the story does. Flirting is fine if it is in ${name} to flirt. ` +
+      `Nothing explicit, in words or photos, even if earlier messages were: ${name} would steer off it their own way.${bounds}`;
+  }
+  return [
+    contentSection({ ...ai, mature: true }, youngNames(scene.characters)),
+    `## When it gets intimate\n` +
+      `- ${name} and ${them} can sext here. ${name} does it like themselves: bold or shy, funny, tender, filthy, whatever they are, ` +
+      `in the words they would use.\n` +
+      `- It builds over many messages. Answer the last thing ${them} said, add one thing of their own, and leave room. Tease, ` +
+      `ask, tell, remember. Never sum it up or rush it to an end.\n` +
+      `- They are apart. It is what they say, want, imagine, remember and do on their own side, never touch as if they were in one room.\n` +
+      `- How things stand between them, their mood and where ${name} is all count. They want things too, can start it, and can say not now. ` +
+      `An ordinary message still gets an ordinary answer.`
+  ].join('\n\n');
+}
+
+/** What they can send besides words, in this medium. */
+function extrasLine(person: Character, player: Character | undefined, them: string, style: MessagingStyle): string {
+  const name = person.name.trim();
+  const lines: string[] = [];
+  const what: Partial<Record<MessagingStyle, string>> = {
+    phone: 'a photo: a selfie, a mirror shot, what they have on, what is in front of them',
+    letter: 'a photograph or a sketch enclosed with the letter',
+    stone: 'a vision through the link: themselves, or what they see',
+    terminal: 'an image over the channel: themselves, or what they see'
+  };
+  if (what[style]) {
+    const limits = chatIntimacy(person, player) ? 'It can be as private as they like, nudes included.' : 'Never nude or sexual.';
+    lines.push(
+      `- ${name} can send ${what[style]}. Write [photo: what it shows] in the message: one plain sentence a stranger could picture it from ` +
+      `(${name}, their pose and face, what they have on, where, the light), naming only people who are in it. Never mention the brackets. At most one per reply. ` +
+      `When ${them} asks for one, send it unless ${name} truly would not; otherwise only when they feel like it. ${limits}`
+    );
+  }
+  if (style === 'phone') {
+    lines.push(`- Now and then, instead of or beside words, they react to ${them}'s last message: [react: ${REACTIONS.map((r) => REACTION_WORD[r]).join(' | ')}], one of these.`);
+  }
+  return lines.length ? `\n${lines.join('\n')}` : '';
+}
+
+function rulesOf(world: World): string[] {
+  const out: string[] = [];
   const custom = world.ai.customInstructions?.trim();
   if (custom && !isGeneratedShapeTag(custom)) out.push(`## Author's instructions (follow verbatim)\n${custom}`);
   const rules = (world.ai.narratorRules ?? []).map((r) => r.trim()).filter(Boolean);
@@ -128,26 +218,38 @@ function rulesOf(world: World, people: Character[]): string[] {
   return out;
 }
 
-/** The prompt for one reply. Pure, so it can be checked without a model. */
+/** A message as the model reads it back, photos and reactions included. */
+function asWritten(m: TextMessage): string {
+  return [m.photo ? `[photo: ${m.photo.shows}]` : '', m.text].filter(Boolean).join(' ');
+}
+
+/** The prompt for one reply, or (`first`) for a message nobody asked for. Pure, so it can be checked without a model. */
 export function buildMessagePrompt(
   scene: MessageScene,
   person: Character,
   thread: TextMessage[],
-  medium: MessagingMedium
+  medium: MessagingMedium,
+  opts: { first?: boolean; wantsPhoto?: boolean } = {}
 ): { system: string; messages: ChatMessage[] } {
   const player = scene.characters.find((c) => c.isPlayer);
   const playerName = player?.name.trim() || '';
   const name = person.name.trim();
   const them = playerName || 'the player';
   const recall = thread.slice(-6).map((m) => m.text).join(' ');
-  const card = sceneSpeakerCard(sceneVoiceFromCharacter(person, player ? [person, player] : [person], recall, scene.characters), undefined, { forPerson: true });
-  const together = !!scene.episode && scene.episode.status === 'active' && scene.episode.castIds.includes(person.id)
-    && (!player || scene.episode.castIds.includes(player.id));
+  const intimate = chatIntimacy(person, player);
+  const looks = characterLooksLine(person);
+  const figure = intimate ? figureText(person) : '';
+  const card = sceneSpeakerCard({
+    ...sceneVoiceFromCharacter(person, player ? [person, player] : [person], recall, scene.characters),
+    ...(looks ? { looks } : {}),
+    ...(figure ? { figure } : {})
+  }, undefined, { forPerson: true });
   const now = [
     scene.episode && scene.season ? whenSection({ world: scene.world, episode: scene.episode, calendarEvents: scene.calendarEvents }) : '',
     person.state?.location?.trim() ? `Where ${name} is: ${clip(person.state.location, 160)}` : '',
     person.state?.emotion?.trim() ? `How ${name} feels: ${clip(person.state.emotion, 120)}` : '',
-    together ? `${name} is in the same scene as ${them} right now, so this is a quiet message across the room.` : ''
+    `${name} and ${them} are apart. ${name} writes from their own day, and does not know where ${them} is or what is happening there ` +
+      `unless ${them} says so here or they had planned it.`
   ].filter(Boolean);
 
   const system = [
@@ -164,22 +266,35 @@ export function buildMessagePrompt(
       `- ${name} knows what they lived through or would plausibly have heard. The story below is for you, the writer: ` +
       `${name} does not know what happened where they were not, unless word would have reached them.\n` +
       `- They call ${them} what they would call them${playerName ? ` (${playerName}, or a name of their own for them)` : ''}. ` +
-      `"The player" is only how these instructions say it.`,
-    ...rulesOf(scene.world, scene.characters),
-    ...storySoFar(scene),
+      `"The player" is only how these instructions say it.` +
+      extrasLine(person, player, them, medium.style),
+    chatContent(scene, person, player, them),
+    ...rulesOf(scene.world),
+    ...storySoFar(scene, person),
     `## ${name}\n${card}`,
     now.length ? `## Right now\n${now.join('\n')}` : ''
   ].filter(Boolean).join('\n\n');
 
   // Their messages, then the player's, merged into turns the model reads as a chat.
   const messages: ChatMessage[] = [];
-  for (const m of thread.slice(-THREAD_TURNS)) {
-    const role = m.from === 'player' ? 'user' : 'assistant';
+  const add = (role: 'user' | 'assistant', content: string) => {
     const last = messages[messages.length - 1];
-    if (last && last.role === role) last.content += `\n\n${m.text}`;
-    else messages.push({ role, content: m.text });
+    if (last && last.role === role) last.content += `\n\n${content}`;
+    else messages.push({ role, content });
+  };
+  for (const m of thread.slice(-THREAD_TURNS)) {
+    add(m.from === 'player' ? 'user' : 'assistant', asWritten(m));
+    if (!m.reaction) continue;
+    if (m.from === 'player') add('assistant', `[react: ${REACTION_WORD[m.reaction]}]`);
+    else add('user', `(${them} reacted to ${m.photo ? 'the photo' : `"${clip(m.text, 60)}"`}: ${REACTION_WORD[m.reaction]}.)`);
   }
   if (messages[0]?.role === 'assistant') messages.unshift({ role: 'user', content: `(${them} opens the chat.)` });
+  if (opts.first) {
+    add('user',
+      `(Some time later. ${them} has not written. ${name} may write first, if something would make them: what they last went through, ` +
+      `how things stand between them, a thing in their own day, someone they miss. Not a summary, and not a question about what ${them} is up to ` +
+      `in the story. If they honestly would not write now, answer only [nothing].)`);
+  } else if (opts.wantsPhoto) add('user', `(${them} is asking for a photo.)`);
   if (messages[messages.length - 1]?.role !== 'user') messages.push({ role: 'user', content: `(${them} waits for a reply.)` });
   return { system, messages };
 }
@@ -261,59 +376,247 @@ export function safeReply(text: string, person: Pick<Character, 'mustNotKnow'>):
     .trim();
 }
 
+/** What the player has written since they last answered. */
+function unanswered(thread: TextMessage[]): TextMessage[] {
+  const out: TextMessage[] = [];
+  for (let i = thread.length - 1; i >= 0 && thread[i].from === 'player'; i--) out.unshift(thread[i]);
+  return out;
+}
+
+function playerError(message: string): AIError {
+  const err = new AIError(message);
+  err.userFacing = true;
+  return err;
+}
+
+/** One reply from the model, read into messages. Asked twice at most when nothing usable came back. */
+async function askFor(
+  scene: MessageScene, person: Character, thread: TextMessage[], medium: MessagingMedium,
+  opts: { first?: boolean; wantsPhoto?: boolean; signal?: AbortSignal }
+): Promise<{ rows: TextMessage[]; reaction?: TextReaction; silent?: boolean }> {
+  const player = scene.characters.find((c) => c.isPlayer);
+  const { system, messages } = buildMessagePrompt(scene, person, thread, medium, opts);
+  const { provider, model } = proseModelFor(scene.world);
+  const adults = bothAdults(person, player);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { text } = await streamChat({
+      provider, model, system, messages,
+      maxTokens: medium.style === 'letter' ? 1200 : 600,
+      temperature: 0.9,
+      signal: opts.signal ?? AbortSignal.timeout(REPLY_TIMEOUT_MS),
+      job: 'prose',
+      onDelta: () => undefined
+    });
+    if (opts.first && nothingToSay(text)) return { rows: [], silent: true };
+    const reply = parseReply(safeReply(text, person), medium.style, person.name);
+    const bubbles = reply.bubbles
+      .map((b) => (b.photo && !photoAllowed(b.photo, person, player, scene.characters) ? { text: b.text } : b))
+      .filter((b) => (b.text || b.photo) && (adults || !unfitForMinor(b.text)));
+    if (!bubbles.length && !reply.reaction) continue;
+    const day = await storyDayNow(scene.world);
+    const now = Date.now();
+    return {
+      ...(reply.reaction ? { reaction: reply.reaction } : {}),
+      rows: bubbles.map((b, i) => ({
+        id: uid(), worldId: scene.world.id, characterId: person.id, from: 'them' as const, text: b.text,
+        createdAt: now + i, storyDay: day, read: false,
+        ...(b.photo ? { photo: { shows: b.photo, ...(textLooksSexual(b.photo) ? { explicit: true } : {}) } } : {})
+      }))
+    };
+  }
+  return { rows: [] };
+}
+
 /**
- * Their answer to the thread as it stands. Streams the text as it comes, then stores it as
- * one or more messages. Asked twice at most when the first answer gives a secret away.
+ * Their answer to the thread as it stands, stored as one or more messages. Nothing is stored
+ * when they have walked into the room by the time it is written: they can say it themselves.
  */
 export async function replyAsMessage(opts: {
   world: World;
   characterId: string;
+  /** The player pressed the camera button. */
+  wantsPhoto?: boolean;
   signal?: AbortSignal;
-  onText?: (text: string) => void;
+  /** The messages about to be stored, so the screen can bring them in one at a time. */
+  onRows?: (rows: TextMessage[]) => void;
 }): Promise<TextMessage[]> {
-  const { world, characterId, signal } = opts;
-  const medium = world.messaging ?? DEFAULT_MEDIUM;
+  const { characterId } = opts;
+  const world = (await db.worlds.get(opts.world.id)) ?? opts.world;
   const scene = await loadMessageScene(world);
   const person = scene.characters.find((c) => c.id === characterId);
-  if (!person) throw new Error('They are no longer in this world.');
+  if (!person) throw playerError('They are no longer in this world.');
+  if (scene.here.has(characterId)) return [];
   const thread = threadWith(await messagesOf(world.id), characterId);
-  const { system, messages } = buildMessagePrompt(scene, person, thread, medium);
-  const { provider, model } = proseModelFor(world);
-  let safe = '';
-  for (let attempt = 0; attempt < 2 && !safe; attempt++) {
-    let shown = '';
-    opts.onText?.('');
-    const { text } = await streamChat({
-      provider, model, system, messages,
-      maxTokens: medium.style === 'letter' ? 1200 : 500,
-      temperature: 0.9,
-      signal: signal ?? AbortSignal.timeout(REPLY_TIMEOUT_MS),
-      job: 'prose',
-      onDelta: (piece) => { shown += piece; opts.onText?.(shown); }
-    });
-    safe = safeReply(text, person);
+  const asked = unanswered(thread);
+  const player = scene.characters.find((c) => c.isPlayer);
+  if (!bothAdults(person, player) && asked.some((m) => textLooksSexual(m.text))) {
+    throw playerError(`Someone in this chat reads as under 18, so an explicit message can’t be sent. Delete it to go on.`);
   }
-  const bubbles = replyBubbles(safe || '…', medium.style, person.name);
-  const day = await storyDayNow(world);
-  const now = Date.now();
-  const rows: TextMessage[] = bubbles.map((text, i) => ({
-    id: uid(), worldId: world.id, characterId, from: 'them', text, createdAt: now + i, storyDay: day, read: false
-  }));
+  const { rows, reaction } = await askFor(scene, person, thread, world.messaging ?? DEFAULT_MEDIUM, opts);
+  if (opts.signal?.aborted || (await peopleHere(world.id)).has(characterId)) return [];
+  if (!rows.length && !reaction) throw playerError(`${person.name} didn’t answer. Try again.`);
+  const last = asked[asked.length - 1];
+  if (reaction && last) await db.messages.update(last.id, { reaction });
+  opts.onRows?.(rows);
   await db.messages.bulkAdd(rows);
   return rows;
+}
+
+let firstInFlight = false;
+
+/**
+ * Someone who is not with the player may write first. Quiet from end to end: it holds nothing
+ * up, and nothing is sent when nobody would, or when they have joined the scene meanwhile.
+ */
+export async function maybeTextFirst(worldId: string): Promise<boolean> {
+  if (firstInFlight) return false;
+  firstInFlight = true;
+  try {
+    let world = await db.worlds.get(worldId);
+    if (!world) return false;
+    const { episode, here } = await presence(world);
+    if (!episode || episode.status !== 'active') return false;
+    const [characters, all] = await Promise.all([
+      db.characters.where('worldId').equals(worldId).toArray(), messagesOf(worldId)
+    ]);
+    const who = whoMightText({ characters, messages: all, here, episodeId: episode.id });
+    if (!who) return false;
+    const medium = await ensureMedium(world);
+    world = (await db.worlds.get(worldId)) ?? world;
+    const scene = await loadMessageScene(world);
+    const person = scene.characters.find((c) => c.id === who.id);
+    if (!person) return false;
+    const thread = threadWith(all, person.id);
+    const { rows } = await askFor(scene, person, thread, medium, { first: true });
+    if (!rows.length) return false;
+    // A chat that moved on while this was written answers itself.
+    const since = threadWith(await messagesOf(worldId), person.id);
+    if (since.length !== thread.length || (await peopleHere(worldId)).has(person.id)) return false;
+    rows[0].first = { episodeId: episode.id };
+    await db.messages.bulkAdd(rows);
+    return true;
+  } finally {
+    firstInFlight = false;
+  }
+}
+
+/** The player's reaction to one of their messages; the same one again takes it off. */
+export async function reactTo(message: TextMessage, reaction: TextReaction): Promise<void> {
+  await db.messages.update(message.id, { reaction: message.reaction === reaction ? undefined : reaction });
+}
+
+async function deleteMessages(ids: string[]): Promise<void> {
+  await db.transaction('rw', [db.messages, db.messagePhotos], async () => {
+    await db.messages.bulkDelete(ids);
+    await db.messagePhotos.bulkDelete(ids);
+  });
+}
+
+export async function deleteMessage(id: string): Promise<void> {
+  await deleteMessages([id]);
+}
+
+/** The picture only: the message stays, and can be opened again as a new one. */
+export async function deletePhoto(messageId: string): Promise<void> {
+  await db.messagePhotos.delete(messageId);
+}
+
+/** What the picture model is asked for: the photo as the sender took it, where they are now. */
+export function photoScene(person: Character, shows: string, style: MessagingStyle): string {
+  const name = person.name.trim();
+  const kind: Record<MessagingStyle, string> = {
+    phone: `A candid phone photo ${name} took and sent, unposed, ordinary light, a little imperfect`,
+    letter: `A photograph ${name} enclosed in a letter, fitting the time they live in`,
+    telegram: `A picture ${name} sent`,
+    stone: `A vision ${name} sent through a magical link, soft at the edges`,
+    terminal: `An image ${name} sent over a comm channel`
+  };
+  const place = person.state?.location?.trim();
+  return [kind[style], clip(shows, 500), place ? `Where they are: ${clip(place, 120)}` : ''].filter(Boolean).join('. ');
+}
+
+const opening = new Map<string, Promise<string>>();
+
+/**
+ * Make the picture of a photo message and keep it. Checked again here, because the switch or a
+ * card may have changed since it was sent. A second tap waits for the first.
+ */
+export function openPhoto(opts: {
+  world: World;
+  messageId: string;
+  signal?: AbortSignal;
+  onNote?: (note: string) => void;
+}): Promise<string> {
+  const running = opening.get(opts.messageId);
+  if (running) return running;
+  const run = makePhoto(opts).finally(() => opening.delete(opts.messageId));
+  opening.set(opts.messageId, run);
+  return run;
+}
+
+async function makePhoto({ world, messageId, signal, onNote }: Parameters<typeof openPhoto>[0]): Promise<string> {
+  const kept = await db.messagePhotos.get(messageId);
+  if (kept) return kept.dataUrl;
+  const message = await db.messages.get(messageId);
+  if (!message?.photo) throw playerError('That photo is gone.');
+  const characters = await db.characters.where('worldId').equals(world.id).toArray();
+  const person = characters.find((c) => c.id === message.characterId);
+  if (!person) throw playerError('They are no longer in this world.');
+  const player = characters.find((c) => c.isPlayer);
+  const { shows } = message.photo;
+  if (!photoAllowed(shows, person, player, characters)) {
+    throw playerError(photoHasMinor(shows, person, player, characters)
+      ? 'Someone in this photo or chat reads as under 18, so it can’t be made.'
+      : `Turn on sexting for ${person.name} to open this photo.`);
+  }
+  const { episode } = await presence(world);
+  const style = (world.messaging ?? DEFAULT_MEDIUM).style;
+  const at = person.state?.location?.trim().toLowerCase();
+  const place = at
+    ? (await db.locations.where('worldId').equals(world.id).toArray()).find((l) => l.name.trim().toLowerCase() === at)
+    : undefined;
+  const dataUrl = await generateChapterPicture({
+    world,
+    // Only who is in the photo: "Ada's kitchen" as the place must not put Ada in it.
+    characters: characters.filter((c) => c.id === person.id || namedIn(c.name, shows)),
+    castIds: [person.id],
+    guests: episode?.guests?.filter((g) => namedIn(g.name, shows)),
+    userPrompt: photoScene(person, shows, style),
+    style: rememberedPortraitStyle(),
+    fullBody: wantsFullBody(shows),
+    shape: 'portrait',
+    place: place ?? null,
+    signal,
+    onNote
+  });
+  // The message may have been deleted while the picture was made.
+  if (await db.messages.get(messageId)) {
+    await db.messagePhotos.put({ id: messageId, worldId: world.id, characterId: person.id, dataUrl, createdAt: Date.now() });
+  }
+  return dataUrl;
 }
 
 /** Their latest answer, taken back so it can be asked again. */
 export async function takeBackReply(worldId: string, characterId: string): Promise<void> {
   const thread = threadWith(await messagesOf(worldId), characterId);
   const ids: string[] = [];
-  for (let i = thread.length - 1; i >= 0 && thread[i].from === 'them' && !thread[i].remembered; i--) ids.push(thread[i].id);
-  if (ids.length) await db.messages.bulkDelete(ids);
+  let i = thread.length - 1;
+  for (; i >= 0 && thread[i].from === 'them' && !thread[i].remembered; i--) ids.push(thread[i].id);
+  if (ids.length) await deleteMessages(ids);
+  // Their reaction came with that answer.
+  if (thread[i]?.from === 'player' && thread[i].reaction) await db.messages.update(thread[i].id, { reaction: undefined });
 }
 
-export async function markRead(worldId: string, characterId: string): Promise<void> {
-  const unread = threadWith(await messagesOf(worldId), characterId).filter((m) => !m.read);
+/** `except`: messages still on their way in, which the player has not seen yet. */
+export async function markRead(worldId: string, characterId: string, except: Set<string> = new Set()): Promise<void> {
+  const unread = threadWith(await messagesOf(worldId), characterId).filter((m) => !m.read && !except.has(m.id));
   for (const m of unread) await db.messages.update(m.id, { read: true });
+}
+
+/** A message as its memory is written from: photos in words, private ones only as private. */
+function memoryLine(m: TextMessage): string {
+  const photo = m.photo ? (m.photo.explicit ? '(sent a private photo)' : `(sent a photo: ${m.photo.shows})`) : '';
+  return [photo, m.text].filter(Boolean).join(' ');
 }
 
 /**
@@ -330,12 +633,12 @@ export async function rememberChat(world: World, characterId: string): Promise<b
   const them = player?.name.trim() || 'the player';
   const medium = world.messaging ?? DEFAULT_MEDIUM;
   const fresh = thread.filter((m) => !m.remembered);
-  const transcript = fresh.map((m) => `${m.from === 'player' ? them : person.name}: ${clip(m.text, 400)}`).join('\n');
+  const transcript = fresh.map((m) => `${m.from === 'player' ? them : person.name}: ${clip(memoryLine(m), 400)}`).join('\n');
   const raw = await utilityCall<Record<string, unknown>>({
     world,
     system:
       `Write ${person.name}'s memory of a private exchange of ${medium.name.toLowerCase()} with ${them}: one sentence, past tense, from their side, ` +
-      `naming what it was about and how it went. feeling is a word or two for how it left them. Nothing that did not happen in the exchange.` +
+      `naming what it was about and how it went. feeling is a word or two for how it left them. Nothing that did not happen in the exchange. If it was intimate, say that it was and how it felt, never the details.` +
       '\n{"text":"","feeling":""}',
     user: transcript,
     maxTokens: 200,

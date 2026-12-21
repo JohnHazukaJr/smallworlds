@@ -1,9 +1,13 @@
 /**
- * Messages (beta): the pure parts. Who the player can write to, how a reply becomes bubbles,
- * when a chat is due to become a memory, and the medium a world uses.
+ * Messages (beta): the pure parts. Who the player can write to and who is in the room, how a
+ * reply becomes bubbles, photos and reactions, who may write first, when a chat is due to
+ * become a memory, and the medium a world uses.
  */
 import { isDeparted } from './ai/characterWeight';
-import type { Character, MessagingMedium, MessagingStyle, TextMessage } from './types';
+import { adultPicturesAllowed, textLooksSexual, unfitForMinor } from './ai/portrait';
+import { sceneNamesMinor } from './ai/ageRead';
+import { bondScore } from './bonds';
+import type { Character, Episode, MessagingMedium, MessagingStyle, TextMessage, TextReaction } from './types';
 
 export const MESSAGING_STYLES: MessagingStyle[] = ['phone', 'letter', 'telegram', 'stone', 'terminal'];
 
@@ -34,27 +38,179 @@ export function messageContacts(characters: Character[]): Character[] {
     && (knows.has(c.id) || c.relationships.some((r) => r.targetId === player.id)));
 }
 
+/**
+ * Who is in the same room as the player, so they talk in the story and not in a chat. The story
+ * keeps a chapter's cast as people come and go. A new chapter opens on the old cast, so when time
+ * has passed they are apart until its scene has begun.
+ */
+export function withYouNow(opts: {
+  episode: Pick<Episode, 'status' | 'castIds' | 'storyDay'> | null | undefined;
+  /** The chapter before it, if any. */
+  previous?: Pick<Episode, 'storyDay' | 'storyDayEnd'> | null;
+  /** The chapter has lines in it. */
+  begun: boolean;
+  playerId?: string;
+}): Set<string> {
+  const { episode, previous, begun, playerId } = opts;
+  if (!episode || episode.status !== 'active') return new Set();
+  if (playerId && !episode.castIds.includes(playerId)) return new Set();
+  if (!begun && previous && (episode.storyDay ?? 0) > (previous.storyDayEnd ?? previous.storyDay ?? 0)) return new Set();
+  return new Set(episode.castIds.filter((id) => id !== playerId));
+}
+
+/** Both sides of a chat read as adults. Nothing explicit happens in it otherwise, whatever is switched on. */
+export function bothAdults(person: Character, player: Character | undefined): boolean {
+  const adult = (c: Character) => adultPicturesAllowed({ ...c, age: c.age ?? '' });
+  return adult(person) && (!player || adult(player));
+}
+
+/** The one gate for explicit messages and photos in a chat. */
+export function chatIntimacy(person: Character, player: Character | undefined): boolean {
+  return person.sexting === true && bothAdults(person, player);
+}
+
 const MAX_BUBBLES = 4;
+
+export const REACTIONS: TextReaction[] = ['heart', 'laugh', 'thumbs', 'wow', 'sad', 'fire'];
+
+/** How a reaction is written in a prompt, and read back from a reply. */
+export const REACTION_WORD: Record<TextReaction, string> = {
+  heart: 'heart', laugh: 'laugh', thumbs: 'thumbs up', wow: 'wow', sad: 'sad', fire: 'fire'
+};
+
+export interface ReplyBubble {
+  text: string;
+  /** What a photo in this message shows. */
+  photo?: string;
+}
+
+export interface ParsedReply {
+  bubbles: ReplyBubble[];
+  /** Their reaction to the player's last message. */
+  reaction?: TextReaction;
+}
+
+/** Asked whether they would write first, they would not. */
+export function nothingToSay(text: string): boolean {
+  return /^\s*\[?\s*(nothing|no message|silence)\s*\]?[.\s]*$/i.test(text);
+}
+
+const PHOTO_WORD = '(?:(?:sends?|sent|attached|encloses?|enclosed)\\s+)?(?:an?\\s+)?(?:photo(?:graph)?|picture|pic|image|selfie|sketch|vision)';
+/** A photo or reaction tag. The closing bracket may be missing when the reply was cut short. */
+const TAG = new RegExp(`\\[\\s*(?:(${PHOTO_WORD})|(react(?:ion|s|ed)?))\\b\\s*(?:of|with|:|-)?\\s*(?:([^\\[\\]]*)\\]|([^\\[\\]\\n]*))`, 'gi');
+const PHOTO_SLOT = '\u0001';
+const SHOWS_MAX = 500;
+
+function readReaction(word: string): TextReaction | undefined {
+  const w = word.toLowerCase();
+  return REACTIONS.find((r) => w.includes(r)) ?? (/love/.test(w) ? 'heart' : /haha|lol/.test(w) ? 'laugh' : /like/.test(w) ? 'thumbs' : undefined);
+}
 
 /**
  * A reply as the messages it sends. A letter is one letter; anything else splits on blank
- * lines. Name tags and wrapping quotes the model adds are taken off.
+ * lines. `[photo: what it shows]` becomes a photo with the rest of its paragraph as the caption
+ * (one per reply), and `[react: heart]` a reaction. Tags never show as text, however broken.
+ * Name tags and wrapping quotes the model adds are taken off.
  */
-export function replyBubbles(text: string, style: MessagingStyle, name: string): string[] {
-  const tag = new RegExp(`^\\s*(?:\\*\\*)?${name.trim().split(/\s+/)[0]?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') ?? ''}(?:\\*\\*)?\\s*:\\s*`, 'i');
-  const tidy = (part: string) => {
-    let t = part.trim();
-    if (name.trim()) t = t.replace(tag, '');
-    if (/^["“][^"“”]*["”]$/.test(t)) t = t.slice(1, -1).trim();
-    return t;
-  };
+export function parseReply(text: string, style: MessagingStyle, name: string): ParsedReply {
+  let photo = '';
+  let reaction: TextReaction | undefined;
+  const plain = text.replace(TAG, (_all, isPhoto: string | undefined, _react: string | undefined, closed: string | undefined, open: string | undefined) => {
+    const said = (closed ?? open ?? '').replace(/\s+/g, ' ').trim();
+    if (!isPhoto) {
+      reaction ??= readReaction(said);
+      return '';
+    }
+    if (photo || !said || style === 'telegram') return '';
+    photo = said.slice(0, SHOWS_MAX);
+    return PHOTO_SLOT;
+  });
+  const bubbles: ReplyBubble[] = [];
   if (style === 'letter') {
-    const whole = tidy(text);
-    return whole ? [whole] : [];
+    const whole = tidyBubble(plain.replace(PHOTO_SLOT, ''), name);
+    if (whole) bubbles.push({ text: whole });
+    if (photo) bubbles.push({ text: '', photo });
+  } else {
+    for (const part of plain.split(/\n\s*\n/)) {
+      const has = part.includes(PHOTO_SLOT);
+      const said = tidyBubble(part.replace(PHOTO_SLOT, '').replace(/ {2,}/g, ' '), name);
+      if (said || has) bubbles.push({ text: said, ...(has ? { photo } : {}) });
+    }
   }
-  const parts = text.split(/\n\s*\n/).map(tidy).filter(Boolean);
-  if (parts.length <= MAX_BUBBLES) return parts;
-  return [...parts.slice(0, MAX_BUBBLES - 1), parts.slice(MAX_BUBBLES - 1).join('\n')];
+  if (bubbles.length > MAX_BUBBLES) {
+    const rest = bubbles.splice(MAX_BUBBLES - 1);
+    const sent = rest.find((b) => b.photo);
+    const words = rest.map((b) => b.text).filter(Boolean).join('\n');
+    bubbles.push({ text: words, ...(sent ? { photo: sent.photo } : {}) });
+  }
+  return { bubbles, ...(reaction ? { reaction } : {}) };
+}
+
+function tidyBubble(part: string, name: string): string {
+  const first = name.trim().split(/\s+/)[0]?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') ?? '';
+  let t = part.trim();
+  if (first) t = t.replace(new RegExp(`^\\s*(?:\\*\\*)?${first}(?:\\*\\*)?\\s*:\\s*`, 'i'), '');
+  if (/^["“][^"“”]*["”]$/.test(t)) t = t.slice(1, -1).trim();
+  return t;
+}
+
+/** Someone in the photo or the chat reads as under 18: by their card, or by what the photo shows. */
+export function photoHasMinor(shows: string, person: Character, player: Character | undefined, cast: Character[] = []): boolean {
+  return !bothAdults(person, player) || sceneNamesMinor(shows)
+    || cast.some((c) => !adultPicturesAllowed({ ...c, age: c.age ?? '' }) && namedIn(c.name, shows));
+}
+
+/** What may be sent as a photo in this chat, checked when it arrives and again when it is opened. */
+export function photoAllowed(shows: string, person: Character, player: Character | undefined, cast: Character[] = []): boolean {
+  if (photoHasMinor(shows, person, player, cast)) return !unfitForMinor(shows);
+  return chatIntimacy(person, player) || !textLooksSexual(shows);
+}
+
+export function namedIn(name: string, text: string): boolean {
+  const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u);
+  return name.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => w.length > 1 && w !== 'the' && words.includes(w));
+}
+
+/** How long they take to write a message, so a run of them lands like a person typing. */
+export function typingPause(bubble: Pick<TextMessage, 'text' | 'photo'>): number {
+  if (bubble.photo) return 1500;
+  return Math.min(2800, 500 + bubble.text.length * 26);
+}
+
+/** Times people may write first in one chapter. */
+export const FIRST_TEXTS_MAX = 2;
+
+/**
+ * Who might write first: someone the player knows who is not with them, closest tie first. Nobody
+ * twice in a chapter, and nobody whose last message is still waiting for an answer or a read.
+ */
+export function whoMightText(opts: {
+  characters: Character[];
+  messages: TextMessage[];
+  /** In the room with the player (see withYouNow). */
+  here: Set<string>;
+  episodeId: string;
+}): Character | null {
+  const { characters, messages, here, episodeId } = opts;
+  const already = messages.filter((m) => m.first?.episodeId === episodeId);
+  if (already.length >= FIRST_TEXTS_MAX) return null;
+  const player = characters.find((c) => c.isPlayer);
+  const closeness = (c: Character) => {
+    const ties = [
+      ...c.relationships.filter((r) => r.targetId === player?.id),
+      ...(player?.relationships ?? []).filter((r) => r.targetId === c.id)
+    ];
+    return Math.max(0, ...ties.map((r) => bondScore(r)));
+  };
+  return messageContacts(characters)
+    .filter((c) => {
+      if (here.has(c.id) || already.some((m) => m.characterId === c.id)) return false;
+      const thread = threadWith(messages, c.id);
+      if (thread.some((m) => m.from === 'them' && !m.read)) return false;
+      const lastFirst = thread.map((m) => !!m.first).lastIndexOf(true);
+      return lastFirst < 0 || thread.slice(lastFirst).some((m) => m.from === 'player');
+    })
+    .sort((a, b) => closeness(b) - closeness(a) || a.name.localeCompare(b.name))[0] ?? null;
 }
 
 /** A chat is worth a memory once both sides have said at least two things since the last one. */

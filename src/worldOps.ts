@@ -536,6 +536,7 @@ export async function deleteCharacter(worldId: string, id: string): Promise<void
   }));
   await db.avatarClips.where('characterId').equals(id).delete().catch(() => undefined);
   await db.messages.where('worldId').equals(worldId).filter((m) => m.characterId === id).delete().catch(() => undefined);
+  await db.messagePhotos.where('worldId').equals(worldId).filter((p) => p.characterId === id).delete().catch(() => undefined);
 }
 
 /** Replace a generated Shape: line; leave author-written instructions alone. */

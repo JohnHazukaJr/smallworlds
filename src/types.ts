@@ -534,6 +534,8 @@ export interface Character {
    * The player card has no weight.
    */
   importance?: CharacterImportance;
+  /** Messages (beta): explicit texts and photos with this person. Off unless turned on, adults only (chatIntimacy). */
+  sexting?: boolean;
   /** Nicknames and forms of address. Missing on older cards means none. */
   aliases?: string[];
   hue: number;
@@ -652,6 +654,24 @@ export interface MessagingMedium {
   note: string;
 }
 
+export type TextReaction = 'heart' | 'laugh' | 'thumbs' | 'wow' | 'sad' | 'fire';
+
+/** A photo sent in a chat. The picture itself is made when the player opens it (see MessagePhoto). */
+export interface TextPhoto {
+  /** What it shows, in the sender's words. */
+  shows: string;
+  explicit?: boolean;
+}
+
+/** The picture of one photo message, under the message's own id. Sealed, not synced. */
+export interface MessagePhoto {
+  id: string;
+  worldId: string;
+  characterId: string;
+  dataUrl: string;
+  createdAt: number;
+}
+
 /**
  * One message between the player and a character, on the side of the story. Never a turn:
  * the story only learns of a chat through the small memory it leaves the character.
@@ -669,6 +689,12 @@ export interface TextMessage {
   read?: boolean;
   /** Already folded into the character's memory of the chat. */
   remembered?: boolean;
+  /** A photo. `text` is its caption, and may be empty. */
+  photo?: TextPhoto;
+  /** What the other side reacted with. */
+  reaction?: TextReaction;
+  /** They wrote first, unasked, during this chapter. On the first message of the run only. */
+  first?: { episodeId: string };
 }
 
 // ---------- Locations ----------
@@ -958,6 +984,8 @@ export interface AppSettings {
   livingAvatars?: boolean;
   /** Beta: message characters on the side (see src/ai/messages.ts). Unset means off. */
   messagesBeta?: boolean;
+  /** People may write first now and then. Unset means on, once Messages is on. */
+  messagesFirst?: boolean;
 }
 
 /** One row an applied change touched, and how to put it back. */

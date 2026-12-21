@@ -42,6 +42,7 @@ interface SettingsStore extends AppSettings {
   setVideoModel: (m: ModelRef | null) => void;
   setLivingAvatars: (on: boolean) => void;
   setMessagesBeta: (on: boolean) => void;
+  setMessagesFirst: (on: boolean) => void;
   /** Replace settings from a device restore (does not touch vault ciphertext). */
   hydrateFromBackup: (s: AppSettings) => void;
 }
@@ -62,6 +63,7 @@ export const useSettings = create<SettingsStore>()(
       videoModel: null,
       livingAvatars: true,
       messagesBeta: false,
+      messagesFirst: true,
       vaultPersistError: '',
       clearVaultPersistError: () => set({ vaultPersistError: '' }),
       addProvider: (p) => {
@@ -123,6 +125,7 @@ export const useSettings = create<SettingsStore>()(
       setVideoModel: (videoModel) => set({ videoModel }),
       setLivingAvatars: (livingAvatars) => set({ livingAvatars }),
       setMessagesBeta: (messagesBeta) => set({ messagesBeta }),
+      setMessagesFirst: (messagesFirst) => set({ messagesFirst }),
       hydrateFromBackup: (s) => set({
         providers: s.providers,
         proseModel: s.proseModel,
@@ -136,7 +139,8 @@ export const useSettings = create<SettingsStore>()(
         momentPictures: s.momentPictures ?? 0,
         videoModel: s.videoModel ?? null,
         livingAvatars: s.livingAvatars ?? true,
-        messagesBeta: s.messagesBeta ?? false
+        messagesBeta: s.messagesBeta ?? false,
+        messagesFirst: s.messagesFirst ?? true
       })
     }),
     {
@@ -156,7 +160,8 @@ export const useSettings = create<SettingsStore>()(
         momentPictures: s.momentPictures ?? 0,
         videoModel: s.videoModel ?? null,
         livingAvatars: s.livingAvatars ?? true,
-        messagesBeta: s.messagesBeta ?? false
+        messagesBeta: s.messagesBeta ?? false,
+        messagesFirst: s.messagesFirst ?? true
         // vaultPersistError is session-only — not persisted
       })
     }
@@ -186,6 +191,7 @@ export function settingsSnapshot(): AppSettings {
     contextWindowTokens: s.contextWindowTokens ?? null,
     videoModel: s.videoModel ?? null,
     livingAvatars: s.livingAvatars ?? true,
-    messagesBeta: s.messagesBeta ?? false
+    messagesBeta: s.messagesBeta ?? false,
+    messagesFirst: s.messagesFirst ?? true
   };
 }

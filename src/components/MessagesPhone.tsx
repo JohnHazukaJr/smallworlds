@@ -8,20 +8,33 @@ import { createPortal } from 'react-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import {
-  ensureMedium, markRead, rememberChat, replyAsMessage, sendMessage, setMedium, takeBackReply
+  deleteMessage, ensureMedium, markRead, peopleHere, reactTo, rememberChat, replyAsMessage, sendMessage, setMedium, takeBackReply
 } from '../ai/messages';
 import { expressionFor, expressionPicture } from '../expressions';
-import { MESSAGING_STYLES, mediumOf, messageContacts, threadWith } from '../messaging';
+import { MESSAGING_STYLES, mediumOf, messageContacts, threadWith, typingPause } from '../messaging';
 import type { Character, MessagingStyle, TextMessage, World } from '../types';
 import { Face } from '../ui/Face';
 import { characterPortraits, formatStoryDateShort, worldCalendar } from '../worldOps';
 import { ClassifiedErrorNote } from '../ui/bits';
+import {
+  ContactPage, PhotoBubble, PhotoViewer, PHOTO_WORD, ReactionMark, ReactionPicker, usePhotoDesk, type PhotoDesk
+} from './MessagesPhoto';
 
 const STYLE_LABEL: Record<MessagingStyle, string> = {
   phone: 'Phone', letter: 'Letters', telegram: 'Telegram', stone: 'Stone', terminal: 'Terminal'
 };
 
 const isAbortError = (e: unknown) => (e as Error)?.name === 'AbortError';
+const NOBODY = new Set<string>();
+
+/** They see it a moment after it lands, and only then start typing. */
+const SEEN_AFTER_MS = 1100;
+const wantsStill = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
+/** The camera button with nothing typed still says something. */
+const ASK_PHOTO: Record<MessagingStyle, string> = {
+  phone: 'Send me a pic?', letter: 'Would you send me a picture?', telegram: '', stone: 'Show me.', terminal: 'Send me an image.'
+};
 
 function clockTime(at: number): string {
   return new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -37,7 +50,7 @@ function useClock(): string {
 }
 
 /** A round face, sized by class: the story's photo plates are 3:4, a phone's avatars are circles. */
-function Avatar({ c, size, portrait }: { c: Character; size: 30 | 46 | 56; portrait?: string }) {
+function Avatar({ c, size, portrait }: { c: Character; size: 30 | 46 | 56 | 96; portrait?: string }) {
   return (
     <span className={`msg-av msg-av-${size}`}>
       <Face hue={c.hue} size={size} portrait={portrait ?? characterPortraits(c)[0]} clipId={c.avatarClipId} name={c.name} />
@@ -61,13 +74,25 @@ export function MessagesPhone({ open, onClose, world, characters, narrow }: {
   const medium = mediumOf(world);
   const style = medium.style;
   const [threadId, setThreadId] = useState<string | null>(null);
+  const [contactOpen, setContactOpen] = useState(false);
   const [replying, setReplying] = useState<string | null>(null);
+  /** They have seen it: "Delivered" turns to "Read" and the dots start. */
+  const [seen, setSeen] = useState(false);
+  /** Messages of the latest answer that have not come in yet. */
+  const [incoming, setIncoming] = useState<Set<string>>(NOBODY);
+  const timers = useRef<number[]>([]);
   const [error, setError] = useState<unknown>(null);
   const [editing, setEditing] = useState(false);
   const ctrl = useRef<AbortController | null>(null);
   const messages = useLiveQuery(() => (open ? db.messages.where('worldId').equals(world.id).sortBy('createdAt') : []), [open, world.id]) ?? [];
   const contacts = useMemo(() => messageContacts(characters), [characters]);
   const person = contacts.find((c) => c.id === threadId) ?? null;
+  const player = characters.find((c) => c.isPlayer);
+  const here = useLiveQuery(() => (open ? peopleHere(world.id) : NOBODY), [open, world.id]) ?? NOBODY;
+  const personHere = !!person && here.has(person.id);
+  const photos = usePhotoDesk(world);
+  const viewingRef = useRef(false);
+  viewingRef.current = photos.viewing != null;
 
   // The medium is settled once per world, the first time the phone opens.
   useEffect(() => {
@@ -85,62 +110,97 @@ export function MessagesPhone({ open, onClose, world, characters, narrow }: {
   leaveRef.current = leave;
   const threadRef = useRef(threadId);
   threadRef.current = threadId;
+  const landAll = () => {
+    timers.current.forEach((t) => window.clearTimeout(t));
+    timers.current = [];
+    setIncoming(NOBODY);
+  };
   useEffect(() => {
     if (open) return;
     leaveRef.current(threadRef.current);
     ctrl.current?.abort();
+    landAll();
     setThreadId(null);
+    setContactOpen(false);
     setEditing(false);
   }, [open]);
-  useEffect(() => () => { ctrl.current?.abort(); leaveRef.current(threadRef.current); }, []);
+  useEffect(() => () => {
+    ctrl.current?.abort();
+    timers.current.forEach((t) => window.clearTimeout(t));
+    leaveRef.current(threadRef.current);
+  }, []);
+  // They walked into the room: whatever they were writing, they can say.
+  useEffect(() => { if (personHere) ctrl.current?.abort(); }, [personHere]);
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    // A photo open full screen takes Escape first.
+    const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape' && !viewingRef.current) onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
   useEffect(() => {
-    if (open && threadId) void markRead(world.id, threadId);
-  }, [open, threadId, world.id, messages.length]);
+    if (open && threadId) void markRead(world.id, threadId, incoming);
+  }, [open, threadId, world.id, messages.length, incoming]);
 
   if (!open) return null;
 
   const openThread = (id: string | null) => {
     if (threadId && threadId !== id) leave(threadId);
+    landAll();
     setThreadId(id);
+    setContactOpen(false);
     setError(null);
   };
 
-  const askReply = async (id: string) => {
+  /** Bring an answer in one message at a time, as someone typing would send it. */
+  const bringIn = (rows: TextMessage[]) => {
+    if (rows.length < 2 || style === 'letter' || wantsStill()) return;
+    setIncoming(new Set(rows.slice(1).map((r) => r.id)));
+    let wait = 0;
+    for (const row of rows.slice(1)) {
+      wait += typingPause(row);
+      timers.current.push(window.setTimeout(() => {
+        setIncoming((cur) => new Set([...cur].filter((id) => id !== row.id)));
+      }, wait));
+    }
+  };
+
+  const askReply = async (id: string, wantsPhoto = false) => {
     const c = new AbortController();
     ctrl.current = c;
+    landAll();
     setReplying(id);
     setError(null);
+    const still = wantsStill() || style !== 'phone';
+    setSeen(still);
+    const seenLater = still ? undefined : window.setTimeout(() => setSeen(true), SEEN_AFTER_MS);
     try {
-      await replyAsMessage({ world, characterId: id, signal: c.signal });
+      await replyAsMessage({
+        world, characterId: id, wantsPhoto, signal: c.signal,
+        onRows: (rows) => { if (threadRef.current === id) bringIn(rows); }
+      });
     } catch (e) {
-      if (!isAbortError(e)) setError(e);
+      if (!isAbortError(e) && !c.signal.aborted) setError(e);
     } finally {
+      window.clearTimeout(seenLater);
       if (ctrl.current === c) ctrl.current = null;
       setReplying((cur) => (cur === id ? null : cur));
     }
   };
 
-  const send = async (text: string) => {
-    if (!person) return;
+  const send = async (text: string, wantsPhoto = false) => {
+    if (!person || personHere) return;
     await sendMessage(world, person.id, text);
-    if (!replying) await askReply(person.id);
+    if (!replying) await askReply(person.id, wantsPhoto);
   };
 
   const retry = async () => {
-    if (!person || replying) return;
+    if (!person || replying || personHere) return;
     await takeBackReply(world.id, person.id);
     await askReply(person.id);
   };
-
-  const remove = (m: TextMessage) => db.messages.delete(m.id);
 
   // On the body, so no stacking context in the story (or the tab bar) can sit over it.
   return createPortal(
@@ -154,23 +214,40 @@ export function MessagesPhone({ open, onClose, world, characters, narrow }: {
       >
         {style === 'phone' && !narrow && <div className="msg-island" aria-hidden />}
         {style === 'phone' && <StatusBar />}
-        {person ? (
+        {person && contactOpen ? (
+          <ContactPage
+            person={person}
+            player={player}
+            look={style}
+            thread={threadWith(messages, person.id)}
+            avatar={<Avatar c={person} size={96} />}
+            onBack={() => setContactOpen(false)}
+            onView={photos.view}
+          />
+        ) : person ? (
           <Thread
             world={world}
             person={person}
-            thread={threadWith(messages, person.id)}
+            thread={threadWith(messages, person.id).filter((m) => !incoming.has(m.id))}
+            here={personHere}
             replying={replying === person.id}
+            seen={seen}
+            landing={incoming.size > 0}
+            photos={photos}
+            onLand={landAll}
+            onContact={() => setContactOpen(true)}
             busyElsewhere={!!replying && replying !== person.id}
             onBack={() => openThread(null)}
-            onSend={(t) => void send(t)}
+            onSend={(t, wantsPhoto) => void send(t, wantsPhoto)}
             onRetry={() => void retry()}
-            onDelete={(m) => void remove(m)}
+            onDelete={(m) => void deleteMessage(m.id)}
             onStop={() => ctrl.current?.abort()}
           />
         ) : (
           <Inbox
             world={world}
             contacts={contacts}
+            here={here}
             messages={messages}
             editing={editing}
             setEditing={setEditing}
@@ -181,10 +258,17 @@ export function MessagesPhone({ open, onClose, world, characters, narrow }: {
         {error != null && (
           <div className="msg-error"><ClassifiedErrorNote error={error} onDismiss={() => setError(null)} /></div>
         )}
+        {photos.note && (
+          <div className="msg-note" role="status">
+            <span>{photos.note}</span>
+            <button type="button" className="msg-link" onClick={photos.clearNote}>OK</button>
+          </div>
+        )}
         {style === 'phone' && (
           <button type="button" className="msg-home" aria-label="Close" onClick={onClose}><span /></button>
         )}
       </div>
+      {photos.viewing && <PhotoViewer photo={photos.viewing} onClose={() => photos.view(null)} />}
     </>,
     document.body
   );
@@ -204,9 +288,16 @@ function StatusBar() {
   );
 }
 
-function Inbox({ world, contacts, messages, editing, setEditing, onOpen, onClose }: {
+/** One line of the inbox for the last thing said. */
+function lastLine(m: TextMessage, style: MessagingStyle): string {
+  const photo = m.photo ? PHOTO_WORD[style] : '';
+  return `${m.from === 'player' ? 'You: ' : ''}${[photo, m.text].filter(Boolean).join(': ')}`;
+}
+
+function Inbox({ world, contacts, here, messages, editing, setEditing, onOpen, onClose }: {
   world: World;
   contacts: Character[];
+  here: Set<string>;
   messages: TextMessage[];
   editing: boolean;
   setEditing: (on: boolean) => void;
@@ -223,6 +314,27 @@ function Inbox({ world, contacts, messages, editing, setEditing, onOpen, onClose
       return { c, last, unread: thread.some((m) => !m.read) };
     })
     .sort((a, b) => (b.last?.createdAt ?? 0) - (a.last?.createdAt ?? 0) || a.c.name.localeCompare(b.c.name));
+  const near = rows.filter((r) => here.has(r.c.id));
+  const row = ({ c, last, unread }: (typeof rows)[number]) => (
+    <li key={c.id}>
+      <button type="button" className="msg-row" onClick={() => onOpen(c.id)}>
+        <span className={unread ? 'msg-dot' : 'msg-dot msg-dot-off'} aria-hidden />
+        <Avatar c={c} size={46} />
+        <span className="msg-row-body">
+          <span className="msg-row-top">
+            <span className="msg-row-name">{c.name}</span>
+            <span className="msg-row-time">{last ? clockTime(last.createdAt) : ''}</span>
+          </span>
+          <span className="msg-row-last">
+            {last ? lastLine(last, medium.style)
+              : here.has(c.id) ? 'In the scene with you'
+                : c.role || `${medium.verb[0]?.toUpperCase() ?? ''}${medium.verb.slice(1)} ${c.name.split(/\s+/)[0]}`}
+          </span>
+        </span>
+        {unread && <span className="sr-only">Unread</span>}
+      </button>
+    </li>
+  );
 
   return (
     <div className="msg-screen">
@@ -261,26 +373,15 @@ function Inbox({ world, contacts, messages, editing, setEditing, onOpen, onClose
           </div>
         </div>
       )}
-      <ul className="msg-list">
-        {rows.map(({ c, last, unread }) => (
-          <li key={c.id}>
-            <button type="button" className="msg-row" onClick={() => onOpen(c.id)}>
-              <span className={unread ? 'msg-dot' : 'msg-dot msg-dot-off'} aria-hidden />
-              <Avatar c={c} size={46} />
-              <span className="msg-row-body">
-                <span className="msg-row-top">
-                  <span className="msg-row-name">{c.name}</span>
-                  <span className="msg-row-time">{last ? clockTime(last.createdAt) : ''}</span>
-                </span>
-                <span className="msg-row-last">
-                  {last ? `${last.from === 'player' ? 'You: ' : ''}${last.text}` : c.role || `${medium.verb[0]?.toUpperCase() ?? ''}${medium.verb.slice(1)} ${c.name.split(/\s+/)[0]}`}
-                </span>
-              </span>
-              {unread && <span className="sr-only">Unread</span>}
-            </button>
-          </li>
-        ))}
-      </ul>
+      <div className="msg-list">
+        <ul>{rows.filter((r) => !here.has(r.c.id)).map(row)}</ul>
+        {near.length > 0 && (
+          <>
+            <h3 className="msg-group">With you now</h3>
+            <ul className="msg-near">{near.map(row)}</ul>
+          </>
+        )}
+      </div>
       {rows.length === 0 && (
         <p className="msg-empty">No one to write to yet. People your character knows show up here.</p>
       )}
@@ -288,14 +389,24 @@ function Inbox({ world, contacts, messages, editing, setEditing, onOpen, onClose
   );
 }
 
-function Thread({ world, person, thread, replying, busyElsewhere, onBack, onSend, onRetry, onDelete, onStop }: {
+function Thread({
+  world, person, thread, here, replying, seen, landing, busyElsewhere, photos, onLand, onContact, onBack, onSend, onRetry, onDelete, onStop
+}: {
   world: World;
   person: Character;
   thread: TextMessage[];
+  /** In the room with the player: the chat can be read, not written in. */
+  here: boolean;
   replying: boolean;
+  seen: boolean;
+  /** More of their answer is still coming in. */
+  landing: boolean;
   busyElsewhere: boolean;
+  photos: PhotoDesk;
+  onLand: () => void;
+  onContact: () => void;
   onBack: () => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, wantsPhoto?: boolean) => void;
   onRetry: () => void;
   onDelete: (m: TextMessage) => void;
   onStop: () => void;
@@ -311,20 +422,27 @@ function Thread({ world, person, thread, replying, busyElsewhere, onBack, onSend
   useEffect(() => {
     const el = scroll.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [thread.length, replying, person.id]);
-  useEffect(() => { input.current?.focus(); }, [person.id]);
+  }, [thread.length, replying, seen, landing, person.id]);
+  useEffect(() => { input.current?.focus(); }, [person.id, here]);
+  // What a tapped message offers must not open below the fold.
+  useEffect(() => {
+    if (picked) scroll.current?.querySelector('.msg-actions')?.scrollIntoView({ block: 'nearest' });
+  }, [picked]);
 
   // Their latest run, which "Try again" replaces.
   const lastRun = new Set<string>();
   for (let i = thread.length - 1; i >= 0 && thread[i].from === 'them' && !thread[i].remembered; i--) lastRun.add(thread[i].id);
   const lastPlayer = [...thread].reverse().find((m) => m.from === 'player');
-  const answered = !!lastPlayer && (replying || thread.some((m) => m.from === 'them' && m.createdAt > lastPlayer.createdAt));
+  const answered = !!lastPlayer && thread.some((m) => m.from === 'them' && m.createdAt > lastPlayer.createdAt);
+  const read = answered || !!lastPlayer?.reaction || (replying && seen);
+  const busy = replying || landing;
+  const first = person.name.split(/\s+/)[0];
 
-  const submit = () => {
-    const text = draft.trim();
-    if (!text || replying || busyElsewhere) return;
+  const submit = (wantsPhoto = false) => {
+    const text = draft.trim() || (wantsPhoto ? ASK_PHOTO[style] : '');
+    if (!text || busy || busyElsewhere || here) return;
     setDraft('');
-    onSend(text);
+    onSend(text, wantsPhoto);
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     const letterish = style === 'letter';
@@ -355,26 +473,35 @@ function Thread({ world, person, thread, replying, busyElsewhere, onBack, onSend
             {endOfRun && <Avatar c={person} size={30} portrait={faceFor(person, m.text)} />}
           </span>
         )}
-        <div className="msg-stack">
-          <button
-            type="button"
-            className="msg-bubble"
-            aria-expanded={picked === m.id}
-            onClick={() => setPicked(picked === m.id ? null : m.id)}
-          >
-            {style === 'stone' && !mine && <span className="msg-from">{person.name}</span>}
-            <span className="msg-text">{m.text}</span>
-          </button>
+        <div className={`msg-stack${m.reaction ? ' msg-reacted' : ''}`}>
+          {m.photo && (
+            <PhotoBubble message={m} person={person} look={style} desk={photos} onPick={() => setPicked(picked === m.id ? null : m.id)} />
+          )}
+          {(m.text || !m.photo) && (
+            <button
+              type="button"
+              className="msg-bubble"
+              aria-expanded={picked === m.id}
+              onClick={() => setPicked(picked === m.id ? null : m.id)}
+            >
+              {style === 'stone' && !mine && <span className="msg-from">{person.name}</span>}
+              <span className="msg-text">{m.text}</span>
+            </button>
+          )}
+          {m.reaction && <ReactionMark reaction={m.reaction} by={mine ? person.name : 'You'} />}
           {picked === m.id && (
             <div className="msg-actions">
-              {lastRun.has(m.id) && !replying && (
+              {!mine && style === 'phone' && (
+                <ReactionPicker current={m.reaction} onPick={(r) => { setPicked(null); void reactTo(m, r); }} />
+              )}
+              {(lastRun.has(m.id) || (m.id === lastPlayer?.id && !answered)) && !busy && !here && (
                 <button type="button" className="msg-action" onClick={() => { setPicked(null); onRetry(); }}>Try again</button>
               )}
               <button type="button" className="msg-action msg-action-danger" onClick={() => { setPicked(null); onDelete(m); }}>Delete</button>
             </div>
           )}
           {mine && m.id === lastPlayer?.id && style === 'phone' && (
-            <span className="msg-receipt">{answered ? 'Read' : 'Delivered'}</span>
+            <span className="msg-receipt">{read ? 'Read' : 'Delivered'}</span>
           )}
         </div>
       </div>
@@ -387,53 +514,72 @@ function Thread({ world, person, thread, replying, busyElsewhere, onBack, onSend
         <button type="button" className="msg-back" onClick={onBack} aria-label={`Back to ${medium.name}`}>
           <svg width="12" height="20" viewBox="0 0 12 20" aria-hidden><path d="M10 2L2 10l8 8" fill="none" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </button>
-        <div className="msg-head-who">
+        <button type="button" className="msg-head-who" onClick={onContact} aria-label={`${person.name}: contact and photos`}>
           <Avatar c={person} size={56} />
-          <span className="msg-head-name">{person.name}</span>
-        </div>
+          <span className="msg-head-name">
+            {person.name}
+            <svg width="7" height="11" viewBox="0 0 7 11" aria-hidden><path d="M1.2 1.2l4.2 4.3-4.2 4.3" fill="none" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          </span>
+        </button>
         <span className="msg-head-pad" />
       </div>
       <div className="msg-thread" ref={scroll}>
-        {thread.length === 0 && !replying && (
+        {thread.length === 0 && !replying && !here && (
           <p className="msg-empty">Nothing yet. {`${medium.verb[0]?.toUpperCase() ?? ''}${medium.verb.slice(1)}`} {person.name.split(/\s+/)[0]}.</p>
         )}
         {pieces}
-        {replying && (
+        {((replying && seen) || landing) && (
           <div className="msg-line msg-theirs msg-end msg-start">
             <span className="msg-face">
               <Avatar c={person} size={30} />
             </span>
             <div className="msg-stack">
-              <button type="button" className="msg-bubble msg-typing" onClick={onStop} aria-label={`${person.name} is writing. Stop`}>
+              <button type="button" className="msg-bubble msg-typing" onClick={landing ? onLand : onStop} aria-label={`${person.name} is writing. ${landing ? 'Show the rest' : 'Stop'}`}>
                 {style === 'phone' ? <><i /><i /><i /></> : <span className="msg-text">{style === 'letter' ? 'Writing back…' : '…'}</span>}
               </button>
             </div>
           </div>
         )}
       </div>
-      <div className="msg-compose">
-        <textarea
-          ref={input}
-          rows={style === 'letter' ? 3 : 1}
-          value={draft}
-          maxLength={2000}
-          placeholder={style === 'letter' ? `Dear ${person.name.split(/\s+/)[0]},` : style === 'telegram' ? 'Wire text' : 'Message'}
-          aria-label={`Message to ${person.name}`}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={onKey}
-        />
-        <button
-          type="button"
-          className="msg-send"
-          disabled={!draft.trim() || replying || busyElsewhere}
-          onClick={submit}
-          aria-label="Send"
-        >
-          {style === 'letter' ? 'Send' : (
-            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" fill="none" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      {here ? (
+        <p className="msg-here">{first} is here with you. Talk to them in the story.</p>
+      ) : (
+        <div className="msg-compose">
+          {style !== 'telegram' && (
+            <button
+              type="button"
+              className="msg-camera"
+              disabled={busy || busyElsewhere}
+              onClick={() => submit(true)}
+              aria-label={`Ask ${first} for a photo`}
+              title={`Ask ${first} for a photo`}
+            >
+              <svg width="24" height="20" viewBox="0 0 24 20" aria-hidden><path d="M3 4.5h3.6L8.4 2h7.2l1.8 2.5H21a1.5 1.5 0 011.5 1.5v10.5A1.5 1.5 0 0121 18H3a1.5 1.5 0 01-1.5-1.5V6A1.5 1.5 0 013 4.5z" fill="none" strokeWidth="1.7" strokeLinejoin="round" /><circle cx="12" cy="11" r="3.8" fill="none" strokeWidth="1.7" /></svg>
+            </button>
           )}
-        </button>
-      </div>
+          <textarea
+            ref={input}
+            rows={style === 'letter' ? 3 : 1}
+            value={draft}
+            maxLength={2000}
+            placeholder={style === 'letter' ? `Dear ${first},` : style === 'telegram' ? 'Wire text' : 'Message'}
+            aria-label={`Message to ${person.name}`}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={onKey}
+          />
+          <button
+            type="button"
+            className="msg-send"
+            disabled={!draft.trim() || busy || busyElsewhere}
+            onClick={() => submit()}
+            aria-label="Send"
+          >
+            {style === 'letter' ? 'Send' : (
+              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" fill="none" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            )}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

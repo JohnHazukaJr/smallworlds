@@ -334,13 +334,22 @@ function BetaFeatures() {
       <div className="craft-row flex flex-col gap-3 p-4">
         <p className="m-0 text-xs leading-relaxed text-fg-muted">
           Messages: write to the people your character knows, on a phone (or a letter, or whatever fits the world),
-          from the Story header. They answer in their own voice and know the story so far. A chat never becomes part
-          of the story; each one leaves the character a small memory of it. Chats stay on this device.
+          from the Story header. They answer in their own voice, know the story so far, and can send photos, made when
+          you open them. It sits beside the story: a chat never becomes part of it, and only leaves the character a small
+          memory. People in the same scene as you talk to you there instead. Tap a name in a chat for sexting and their
+          photos. Chats stay on this device.
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <Toggle on={s.messagesBeta === true} onClick={() => s.setMessagesBeta(s.messagesBeta !== true)} label="Messages (beta)" />
           <span className="text-sm">Messages (beta)</span>
         </div>
+        {s.messagesBeta === true && (
+          <div className="flex flex-wrap items-center gap-3">
+            <Toggle on={s.messagesFirst !== false} onClick={() => s.setMessagesFirst(s.messagesFirst === false)} label="Let people text first" />
+            <span className="text-sm">Let people text first</span>
+            <span className="text-xs text-fg-muted">After a chapter ends or something big happens, at most twice a chapter. Each one uses the writing model.</span>
+          </div>
+        )}
       </div>
     </Section>
   );

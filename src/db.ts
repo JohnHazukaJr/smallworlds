@@ -11,7 +11,7 @@ import { isQuotaError, markStoragePressure } from './storage/quota';
 import { WORLD_CHILD_TABLES, rowsMissingFrom, tombstoneFor, worldTombstones, type WorldRows } from './worldRows';
 import type {
   World, Season, Episode, Turn, Character, Location, ContinuityFact, OpenThread, SeasonWrap,
-  CalendarEvent, TextMessage, WorldEdit
+  CalendarEvent, MessagePhoto, TextMessage, WorldEdit
 } from './types';
 import type { TurnCheckpoint } from './checkpoints';
 
@@ -65,6 +65,8 @@ export const db = new Dexie('small-worlds') as Dexie & {
   avatarClips: EntityTable<AvatarClip, 'id'>;
   /** Beta messages with characters (see src/ai/messages.ts). Sealed, not synced. */
   messages: EntityTable<TextMessage, 'id'>;
+  /** The opened photos of those chats, by message id. Sealed, not synced. */
+  messagePhotos: EntityTable<MessagePhoto, 'id'>;
 };
 
 db.version(1).stores({
@@ -105,6 +107,10 @@ db.version(7).stores({
 // characterId is sealed with the rest of a message, so a thread is read by world and filtered.
 db.version(8).stores({
   messages: 'id, worldId, createdAt'
+});
+
+db.version(9).stores({
+  messagePhotos: 'id, worldId'
 });
 
 installStorySeal(db);
@@ -247,6 +253,8 @@ export interface WorldExport {
   avatarClips?: AvatarClipExport[];
   /** Beta messages with characters. Only present when there are some. */
   messages?: TextMessage[];
+  /** Photos opened in those chats. Only in files the author downloads. */
+  messagePhotos?: MessagePhoto[];
 }
 
 export interface AvatarClipExport {
@@ -298,7 +306,7 @@ async function clipsFromImport(worldId: string, clips: AvatarClipExport[] | unde
   return out;
 }
 
-/** `withClips` adds living avatar clips: for files the author downloads, never for sync. */
+/** `withClips` adds living avatar clips and chat photos: for files the author downloads, never for sync. */
 export async function exportWorld(worldId: string, opts: { withClips?: boolean } = {}): Promise<WorldExport> {
   const world = await db.worlds.get(worldId);
   if (!world) throw new Error('World not found');
@@ -314,6 +322,7 @@ export async function exportWorld(worldId: string, opts: { withClips?: boolean }
     db.calendarEvents.where('worldId').equals(worldId).toArray()
   ]);
   const messages = await db.messages.where('worldId').equals(worldId).toArray();
+  const photos = opts.withClips ? await db.messagePhotos.where('worldId').equals(worldId).toArray() : [];
   const key = getStoryKey();
   const seal = async <T>(row: T): Promise<T> => (
     key ? await sealRecord(row as Record<string, unknown>, key) as T : row
@@ -331,7 +340,8 @@ export async function exportWorld(worldId: string, opts: { withClips?: boolean }
     wraps: await Promise.all(wraps.map(seal)),
     calendarEvents: await Promise.all(calendarEvents.map(seal)),
     ...(opts.withClips ? { avatarClips: await clipsForExport(worldId) } : {}),
-    ...(messages.length ? { messages: await Promise.all(messages.map(seal)) } : {})
+    ...(messages.length ? { messages: await Promise.all(messages.map(seal)) } : {}),
+    ...(photos.length ? { messagePhotos: await Promise.all(photos.map(seal)) } : {})
   };
 }
 
@@ -342,6 +352,11 @@ async function materializeRow<T>(row: T): Promise<T> {
   const key = getStoryKey();
   if (!key) throw new Error(SEALED_IMPORT_MESSAGE);
   return openRecord(row, key) as Promise<T>;
+}
+
+/** A picture, not a link to somewhere. A row still sealed with a backup's key can't be read here, so it stays. */
+function isImageDataUrlOrSealed(p: MessagePhoto): boolean {
+  return isSealedRecord(p) || (typeof p.dataUrl === 'string' && /^data:image\//.test(p.dataUrl));
 }
 
 interface PreparedImport {
@@ -357,12 +372,13 @@ interface PreparedImport {
   calendarEvents: CalendarEvent[];
   avatarClips: AvatarClip[];
   messages: TextMessage[];
+  messagePhotos: MessagePhoto[];
 }
 
 const importStores = () => [
   db.worlds, db.seasons, db.episodes, db.turns, db.characters, db.locations,
   db.continuity, db.threads, db.wraps, db.calendarEvents, db.tombstones, db.worldEdits, db.checkpoints,
-  db.avatarClips, db.messages
+  db.avatarClips, db.messages, db.messagePhotos
 ];
 
 function tombKeys(table: SyncTableName, rows: Array<{ id: string }>): string[] {
@@ -394,7 +410,6 @@ async function worldRowsById(worldId: string): Promise<WorldRows> {
 async function removeRowsReplacedBy(rows: PreparedImport): Promise<void> {
   const worldId = rows.world.id;
   const local = await worldRowsById(worldId);
-  if (!local.world) return;
   const gone = rowsMissingFrom(local, rows);
   const now = Date.now();
   const tombs: Tombstone[] = [];
@@ -430,14 +445,19 @@ async function prepareImport(data: WorldExport): Promise<PreparedImport> {
     calendarEvents: await Promise.all((data.calendarEvents ?? []).map(materializeRow)),
     avatarClips: await clipsFromImport(world.id, data.avatarClips),
     messages: (await Promise.all((Array.isArray(data.messages) ? data.messages : []).map(materializeRow)))
-      .filter((m) => m && typeof m.id === 'string' && typeof m.text === 'string')
-      .map((m) => ({ ...m, worldId: world.id }))
+      .filter((m) => m && typeof m.id === 'string' && (isSealedRecord(m) || typeof m.text === 'string'))
+      .map((m) => ({ ...m, worldId: world.id })),
+    messagePhotos: (await Promise.all((Array.isArray(data.messagePhotos) ? data.messagePhotos : []).map(materializeRow)))
+      .filter((p) => p && typeof p.id === 'string' && isImageDataUrlOrSealed(p))
+      .map((p) => ({ ...p, worldId: world.id }))
   };
 }
 
 async function commitImport(rows: PreparedImport): Promise<string> {
   const { world, seasons, episodes, turns, characters, locations, continuity, threads, wraps, calendarEvents } = rows;
-  await removeRowsReplacedBy(rows);
+  // Asked here, not inside: a step that reads several tables at once and then returns early made
+  // Dexie report "committed too early" for a world that had in fact been saved.
+  if (await db.worlds.get(world.id)) await removeRowsReplacedBy(rows);
   await db.worlds.put(world);
   await db.seasons.bulkPut(seasons);
   await db.episodes.bulkPut(episodes);
@@ -453,6 +473,10 @@ async function commitImport(rows: PreparedImport): Promise<string> {
     // The file's chats replace this device's for the world, like the rest of it.
     await db.messages.where('worldId').equals(world.id).delete();
     await db.messages.bulkPut(rows.messages);
+    // Photos already opened here stay while their message does: a backup leaves them out.
+    const kept = new Set(rows.messages.map((m) => m.id));
+    await db.messagePhotos.where('worldId').equals(world.id).filter((p) => !kept.has(p.id)).delete();
+    if (rows.messagePhotos.length) await db.messagePhotos.bulkPut(rows.messagePhotos);
   }
   await clearTombstones([
     ...tombKeys('worlds', [world]),
@@ -560,7 +584,7 @@ export async function deleteWorld(
 ): Promise<void> {
   await guardStorage(async () => {
     await db.transaction('rw',
-      [db.worlds, db.seasons, db.episodes, db.turns, db.characters, db.locations, db.continuity, db.threads, db.wraps, db.calendarEvents, db.tombstones, db.worldEdits, db.checkpoints, db.avatarClips, db.messages],
+      [db.worlds, db.seasons, db.episodes, db.turns, db.characters, db.locations, db.continuity, db.threads, db.wraps, db.calendarEvents, db.tombstones, db.worldEdits, db.checkpoints, db.avatarClips, db.messages, db.messagePhotos],
       async () => {
         if (!opts?.fromRemote) {
           const tombs = worldTombstones(await worldRowsById(worldId), worldId, Date.now());
@@ -581,6 +605,7 @@ export async function deleteWorld(
         await db.checkpoints.where('worldId').equals(worldId).delete();
         await db.avatarClips.where('worldId').equals(worldId).delete();
         await db.messages.where('worldId').equals(worldId).delete();
+        await db.messagePhotos.where('worldId').equals(worldId).delete();
       });
   });
   useApp.getState().closeWorldIf(worldId);
