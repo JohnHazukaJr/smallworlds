@@ -5,7 +5,7 @@ import { captionOnPhoto } from './components/MessagesPhoto';
 import { imageSizeCandidates, openRouterImageBody } from './ai/image';
 import {
   DEFAULT_MEDIUM, answeredAfter, chatIntimacy, hasTheirNumber, inviteDay, invitesMissed, leftOnRead, nextInvite, readInvite, standingUp, unansweredRun, memoryDue, messageContacts, noNumberYet, normalizeMedium, nothingToSay, parseReply, photoAllowed, repeatedHabits, threadWith,
-  typingPause, whoMightText, withYouNow
+  typingPause, whoMightText, withYouNow, forwardable, forwardTargets
 } from './messaging';
 import type { Character, ContinuityFact, Episode, Season, TextMessage, World } from './types';
 
@@ -295,6 +295,16 @@ describe('what the character knows', () => {
     expect(system).toContain('does not know where Rowan is');
   });
 
+  it('shows a passed-on message for what it is, and asks for a reaction in step with the one who wrote it', () => {
+    const shown = msg('player', '', 2, { characterId: 'ada', forwarded: { fromId: 'mara', fromName: 'Mara Vell', text: 'meet me at the mill' } });
+    const { messages } = buildMessagePrompt(scene, ada, [shown], DEFAULT_MEDIUM);
+    const said = messages.map((m) => m.content).join('\n');
+    expect(said).toContain('[forwarded from Mara Vell: "meet me at the mill"]');
+    expect(said).toContain('has just shown Ada a message Mara Vell sent Rowan');
+    const later = buildMessagePrompt(scene, ada, [shown, msg('them', 'why show me this', 3, { characterId: 'ada' })], DEFAULT_MEDIUM);
+    expect(later.messages.map((m) => m.content).join('\n')).not.toContain('has just shown');
+  });
+
   it('sets what a chat may hold by the person, not the world', () => {
     const on = { ...mara, age: '34', looks: { bust: 'small', intimate: 'a scar below the hip' }, sexting: true } as Character;
     const ask = (p: Character, mature: boolean) =>
@@ -471,5 +481,27 @@ describe('invites', () => {
     const missed = { ...answered, invite: { ...answered.invite!, status: 'missed' as const } };
     expect(standingUp([missed])?.what).toBe('drinks');
     expect(standingUp([missed, msg('player', 'sorry!!', 2)])).toBeNull();
+  });
+});
+
+describe('passing a message on', () => {
+  const lena = person({ id: 'mara', name: 'Mara Vell', age: '30' });
+  const you = person({ id: 'you', name: 'Rowan', isPlayer: true, age: '31' });
+  const kid = person({ id: 'mara', name: 'Mara Vell', age: '15' });
+
+  it('their ordinary messages and photos can be passed on', () => {
+    expect(forwardable(msg('them', 'the ferry is late again', 1), lena, you)).toBe(true);
+    expect(forwardable(msg('them', '', 1, { photo: { shows: 'the flooded mill' } }), lena, you)).toBe(true);
+  });
+
+  it('never the player\'s own, an explicit photo, anything sexual, or anything from a chat with an under-18', () => {
+    expect(forwardable(msg('player', 'hi', 1), lena, you)).toBe(false);
+    expect(forwardable(msg('them', '', 1, { photo: { shows: 'Mara', explicit: true } }), lena, you)).toBe(false);
+    expect(forwardable(msg('them', 'I want you naked in my bed', 1), lena, you)).toBe(false);
+    expect(forwardable(msg('them', 'the ferry is late again', 1), kid, you)).toBe(false);
+  });
+
+  it('goes to anyone else in the phone who is not in the room', () => {
+    expect(forwardTargets([lena, ada, stranger], lena, new Set(['st'])).map((c) => c.id)).toEqual(['ada']);
   });
 });

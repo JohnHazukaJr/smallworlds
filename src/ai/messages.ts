@@ -12,12 +12,12 @@ import { applyTrackedShifts, worldBondPace } from '../bonds';
 import { db, uid } from '../db';
 import { figureText } from '../looks';
 import {
-  DEFAULT_MEDIUM, REACTION_WORD, REACTIONS, STYLE_NOTES, bothAdults, chatIntimacy, memoryDue, normalizeMedium,
+  DEFAULT_MEDIUM, REACTION_WORD, REACTIONS, STYLE_NOTES, bothAdults, chatIntimacy, forwardable, memoryDue, normalizeMedium,
   answeredAfter, inviteDay, invitesMissed, leftOnRead, namedIn, nothingToSay, parseReply, unansweredRun, photoAllowed, photoHasMinor, repeatedHabits, standingUp, threadWith, trackFiling, whoMightText, withYouNow
 } from '../messaging';
 import { addMemories } from '../npcMemory';
 import type {
-  CalendarEvent, Character, ContinuityFact, Episode, MessagingMedium, MessagingStyle, OpenThread, Season, TextInvite, TextMessage,
+  CalendarEvent, Character, ContinuityFact, Episode, MessagingMedium, MessagingStyle, OpenThread, Season, TextForward, TextInvite, TextMessage,
   TextReaction, Turn, World
 } from '../types';
 import { emptyCalendarEvent } from '../calendarEvents';
@@ -27,8 +27,8 @@ import { isGeneratedShapeTag, storyStanceOf, weekdayForDay, worldCalendar } from
 import { AIError, streamChat, type ChatMessage } from './client';
 import { sceneVoiceFromCharacter } from './engine';
 import { generateChapterPicture } from './image';
-import { dropLeakingSentences, speakLeaksMustNotKnow } from './knowledgeWall';
-import { novelLines } from './liveCanon';
+import { clearMustNotKnowClause, dropLeakingSentences, speakLeaksMustNotKnow } from './knowledgeWall';
+import { knowledgeFactLine, novelLines } from './liveCanon';
 import { proseModelFor } from './models';
 import { rememberedPortraitStyle, textLooksSexual, unfitForMinor, wantsFullBody } from './portrait';
 import {
@@ -232,7 +232,15 @@ function rulesOf(world: World): string[] {
 /** A message as the model reads it back, photos, invites and reactions included. */
 function asWritten(m: TextMessage): string {
   const invite = m.invite ? `[invite: ${m.invite.what} · ${m.invite.where} · ${m.invite.when}]${INVITE_ANSWER[m.invite.status]}` : '';
-  return [m.photo ? `[photo: ${m.photo.shows}]` : '', m.text, invite].filter(Boolean).join(' ');
+  return [m.photo ? `[photo: ${m.photo.shows}]` : '', forwardedLine(m), m.text, invite].filter(Boolean).join(' ');
+}
+
+/** A passed-on message, as the one shown it reads it. */
+function forwardedLine(m: TextMessage): string {
+  const f = m.forwarded;
+  if (!f) return '';
+  const said = [f.shows ? `a photo of ${f.shows}` : '', f.text.trim() ? `"${clip(f.text.trim(), 400)}"` : ''].filter(Boolean).join(', ');
+  return `[forwarded from ${f.fromName}: ${said}]`;
 }
 
 /** How the player's answer to an invite reads back to the model. */
@@ -320,6 +328,14 @@ export function buildMessagePrompt(
   const ignored = leftOnRead(thread, today);
   const late = answeredAfter(thread);
   const stoodUp = standingUp(thread);
+  const shown = opts.first ? undefined : shownJustNow(thread);
+  if (shown) {
+    const tie = person.relationships.find((r) => r.targetId === shown.fromId);
+    const how = tie ? ` (to them, ${shown.fromName} is: ${[tie.kind, tie.note].filter(Boolean).join(', ')})` : '';
+    add('user',
+      `(${them} has just shown ${name} a message ${shown.fromName} sent ${them}. ${name} reacts the way they would, ` +
+      `given how they feel about ${shown.fromName}${how}. They may wonder why ${them} is showing them.)`);
+  }
   if (opts.first && stoodUp) {
     add('user',
       `(${them} said yes to ${stoodUp.what}${stoodUp.where ? ` at ${stoodUp.where}` : ''} and never showed up, and has not said a word about it since. ` +
@@ -858,7 +874,7 @@ export async function markRead(worldId: string, characterId: string, except: Set
 /** A message as its memory is written from: photos in words, private ones only as private. */
 function memoryLine(m: TextMessage): string {
   const photo = m.photo ? (m.photo.explicit ? '(sent a private photo)' : `(sent a photo: ${m.photo.shows})`) : '';
-  return [photo, m.text].filter(Boolean).join(' ');
+  return [photo, forwardedLine(m), m.text].filter(Boolean).join(' ');
 }
 
 /** What the story keeps from a chat, read from the model's answer and made safe. */
@@ -980,6 +996,64 @@ async function fileChatNow(world: World, characterId: string): Promise<boolean> 
   const shown = [...filed.facts, ...filed.threads];
   if (shown.length) await db.messages.update(fresh[fresh.length - 1].id, { filed: shown });
   return !!filed.memory || shown.length > 0;
+}
+
+/** What the player passed on since they last heard back, if anything. */
+function shownJustNow(thread: TextMessage[]): TextMessage['forwarded'] {
+  for (let i = thread.length - 1; i >= 0 && thread[i].from === 'player'; i--) {
+    if (thread[i].forwarded) return thread[i].forwarded;
+  }
+  return undefined;
+}
+
+/**
+ * Pass one of their messages on to someone else in the phone. It goes as the player's message,
+ * a card with whose it was. Now the one shown it knows: the story gets that as a fact (naming
+ * who wrote it, who may yet find out), and anything it gives away comes off their "must not
+ * know", the same as being told in a scene. Returns the new message's id.
+ */
+export async function forwardMessage(world: World, messageId: string, toId: string): Promise<string> {
+  const m = await db.messages.get(messageId);
+  if (!m) throw playerError('That message is gone.');
+  const characters = await db.characters.where('worldId').equals(world.id).toArray();
+  const from = characters.find((c) => c.id === m.characterId);
+  const to = characters.find((c) => c.id === toId);
+  const player = characters.find((c) => c.isPlayer);
+  if (!from || !to || to.id === from.id || to.isPlayer) throw playerError('They are no longer in this world.');
+  if (!forwardable(m, from, player)) throw playerError('That one stays between the two of you.');
+  if ((await peopleHere(world.id)).has(to.id)) throw playerError(`${to.name.trim()} is right here.`);
+  const picture = m.photo ? await db.messagePhotos.get(m.id) : undefined;
+  if (m.photo && !picture) throw playerError('Open the photo first.');
+  const id = uid();
+  const now = Date.now();
+  const forwarded: TextForward = { fromId: from.id, fromName: from.name.trim(), text: m.text.trim(), ...(m.photo ? { shows: m.photo.shows } : {}) };
+  await db.messages.add({
+    id, worldId: world.id, characterId: to.id, from: 'player', text: '', createdAt: now,
+    storyDay: await storyDayNow(world), read: true, forwarded
+  });
+  if (picture) await db.messagePhotos.put({ ...picture, id, createdAt: now });
+  await notePhoneUse(world, to.id);
+  await nowTheyKnow(world, id, to, forwarded, player?.name.trim() || 'The player');
+  return id;
+}
+
+/** The story's side of a passed-on message: a fact, and a "must not know" lifted where it gave that away. */
+async function nowTheyKnow(world: World, messageId: string, to: Character, f: TextForward, you: string): Promise<void> {
+  const fresh = (await db.worlds.get(world.id)) ?? world;
+  const { episode } = await presence(fresh);
+  if (episode && fresh.activeSeasonId) {
+    const said = [f.shows ? `a photo of ${clip(f.shows, 60)}` : '', f.text ? `"${clip(f.text, 90)}"` : ''].filter(Boolean).join(' with ');
+    await db.continuity.add({
+      id: uid(), worldId: world.id, seasonId: fresh.activeSeasonId, episodeId: episode.id,
+      text: `${knowledgeFactLine(to.name, `${f.fromName} sent ${you} ${said}`)} (${you} showed them; ${f.fromName} may find out)`,
+      source: 'auto', fromChat: [messageId], createdAt: Date.now()
+    });
+  }
+  const wall = to.mustNotKnow?.trim() ?? '';
+  const learned = [f.shows ?? '', f.text].join(' ').trim();
+  if (wall && learned && speakLeaksMustNotKnow(learned, wall)) {
+    await db.characters.update(to.id, { mustNotKnow: clearMustNotKnowClause(wall, learned), updatedAt: Date.now() });
+  }
 }
 
 /** The player's tap on an invite: yes puts it on the story's calendar and opens a thread; no only answers. */

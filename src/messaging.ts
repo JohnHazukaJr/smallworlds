@@ -100,6 +100,27 @@ export function chatIntimacy(person: Character, player: Character | undefined): 
   return person.sexting === true && bothAdults(person, player);
 }
 
+/**
+ * Whether one of their messages may be passed on to someone else. Never an explicit photo,
+ * nothing sexual (that was said to the player alone), and nothing from a chat with an under-18.
+ */
+export function forwardable(m: TextMessage, from: Character, player: Character | undefined): boolean {
+  if (m.from !== 'them' || m.forwarded || m.invite) return false;
+  if (!m.text.trim() && !m.photo) return false;
+  if (m.photo?.explicit || !bothAdults(from, player)) return false;
+  return !textLooksSexual([m.text, m.photo?.shows ?? ''].join(' '));
+}
+
+/** Who a message from `from` can be passed to: anyone else in the phone, not in the room. */
+export function forwardTargets(contacts: Character[], from: Character, here: Set<string>): Character[] {
+  return contacts.filter((c) => c.id !== from.id && !here.has(c.id));
+}
+
+/** How passing a message on is called in each style. */
+export const FORWARD_WORD: Record<MessagingStyle, string> = {
+  phone: 'Screenshot', letter: 'Show the letter', telegram: 'Pass it on', stone: 'Pass it on', terminal: 'Forward'
+};
+
 const MAX_BUBBLES = 4;
 
 export const REACTIONS: TextReaction[] = ['heart', 'laugh', 'thumbs', 'wow', 'sad', 'fire'];

@@ -690,6 +690,17 @@ export interface TextInvite {
   eventId?: string;
 }
 
+/** A message the player passed on from another chat: a screenshot, a letter shown round. */
+export interface TextForward {
+  /** Who wrote it. */
+  fromId: string;
+  /** Their name when it was passed on, so the card reads even if they leave the story. */
+  fromName: string;
+  text: string;
+  /** What a passed-on photo shows. Its picture is kept under this message's own id. */
+  shows?: string;
+}
+
 /** The picture of one photo message, under the message's own id. Sealed, not synced. */
 export interface MessagePhoto {
   id: string;
@@ -720,6 +731,8 @@ export interface TextMessage {
   photo?: TextPhoto;
   /** An invitation in this message. */
   invite?: TextInvite;
+  /** The player passed on someone else's message. */
+  forwarded?: TextForward;
   /** What the other side reacted with. */
   reaction?: TextReaction;
   /** They wrote first, unasked, during this chapter. On the first message of the run only. */

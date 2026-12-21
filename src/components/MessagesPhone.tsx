@@ -8,10 +8,12 @@ import { createPortal } from 'react-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import {
-  answerInvite, deleteMessage, ensureMedium, markRead, peopleHere, reactTo, fileChat, replyAsMessage, sendMessage, setMedium, takeBackReply
+  answerInvite, deleteMessage, forwardMessage, ensureMedium, markRead, peopleHere, reactTo, fileChat, replyAsMessage, sendMessage, setMedium, takeBackReply
 } from '../ai/messages';
 import { expressionFor, expressionPicture } from '../expressions';
-import { MESSAGING_STYLES, mediumOf, messageContacts, noNumberYet, threadWith, typingPause } from '../messaging';
+import {
+  FORWARD_WORD, MESSAGING_STYLES, forwardTargets, forwardable, mediumOf, messageContacts, noNumberYet, threadWith, typingPause
+} from '../messaging';
 import type { Character, MessagingStyle, TextMessage, World } from '../types';
 import { Face } from '../ui/Face';
 import { characterPortraits, formatStoryDateShort, weekdayForDay, worldCalendar } from '../worldOps';
@@ -203,6 +205,18 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
     if (!replying) await askReply(person.id, wantsPhoto);
   };
 
+  /** Pass a message on, then go to that chat: they answer it as they would any message. */
+  const forward = async (m: TextMessage, toId: string) => {
+    try {
+      await forwardMessage(world, m.id, toId);
+    } catch (e) {
+      setError(e);
+      return;
+    }
+    openThread(toId);
+    if (!replying) await askReply(toId);
+  };
+
   const retry = async () => {
     if (!person || replying || personHere) return;
     await takeBackReply(world.id, person.id);
@@ -252,6 +266,9 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
             onRetry={() => void retry()}
             onDelete={(m) => void deleteMessage(m.id)}
             onStop={() => ctrl.current?.abort()}
+            player={player}
+            passTo={forwardTargets(contacts, person, here)}
+            onForward={(m, toId) => void forward(m, toId)}
           />
         ) : (
           <Inbox
@@ -409,6 +426,20 @@ function Inbox({ world, contacts, noNumber, here, messages, editing, setEditing,
   );
 }
 
+/** Someone else's message, passed on by the player: whose it was, and what it said or showed. */
+function ForwardCard({ message, look, onPick }: { message: TextMessage; look: MessagingStyle; onPick: () => void }) {
+  const f = message.forwarded!;
+  const picture = useLiveQuery(() => (f.shows ? db.messagePhotos.get(message.id) : undefined), [message.id, f.shows]);
+  const head = look === 'letter' ? `${f.fromName}’s letter` : look === 'phone' ? `Screenshot · ${f.fromName}` : `From ${f.fromName}`;
+  return (
+    <button type="button" className="msg-forward" onClick={onPick}>
+      <span className="msg-forward-head">{head}</span>
+      {picture && <img className="msg-forward-pic" src={picture.dataUrl} alt={f.shows ?? ''} />}
+      {f.text && <span className="msg-forward-text">{f.text}</span>}
+    </button>
+  );
+}
+
 const INVITE_STATE: Record<NonNullable<TextMessage['invite']>['status'], string> = {
   open: '', yes: 'You’re going', no: 'You can’t make it', played: 'You went', missed: 'You didn’t go'
 };
@@ -435,7 +466,8 @@ function InviteCard({ message, world, today }: { message: TextMessage; world: Wo
 }
 
 function Thread({
-  world, person, thread, here, replying, seen, landing, busyElsewhere, photos, onLand, onContact, onBack, onSend, onRetry, onDelete, onStop
+  world, person, thread, here, replying, seen, landing, busyElsewhere, photos, onLand, onContact, onBack, onSend, onRetry, onDelete, onStop,
+  player, passTo, onForward
 }: {
   world: World;
   person: Character;
@@ -455,6 +487,10 @@ function Thread({
   onRetry: () => void;
   onDelete: (m: TextMessage) => void;
   onStop: () => void;
+  player: Character | undefined;
+  /** Who a message here could be passed on to. */
+  passTo: Character[];
+  onForward: (m: TextMessage, toId: string) => void;
 }) {
   const medium = mediumOf(world);
   const style = medium.style;
@@ -462,6 +498,8 @@ function Thread({
   const today = cal.currentDay;
   const [draft, setDraft] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
+  const [passing, setPassing] = useState(false);
+  useEffect(() => { setPassing(false); }, [picked]);
   const scroll = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
 
@@ -521,7 +559,7 @@ function Thread({
         )}
         <div className={`msg-stack${m.reaction ? ' msg-reacted' : ''}`}>
           {(() => {
-            const bubble = (m.text || (!m.photo && !m.invite)) && (
+            const bubble = (m.text || (!m.photo && !m.invite && !m.forwarded)) && (
               <button
                 type="button"
                 className="msg-bubble"
@@ -536,6 +574,7 @@ function Thread({
               ? <PhotoBubble message={m} person={person} look={style} desk={photos} caption={bubble || null} onPick={() => setPicked(picked === m.id ? null : m.id)} />
               : bubble;
           })()}
+          {m.forwarded && <ForwardCard message={m} look={style} onPick={() => setPicked(picked === m.id ? null : m.id)} />}
           {m.invite && <InviteCard message={m} world={world} today={today} />}
           {m.reaction && <ReactionMark reaction={m.reaction} by={mine ? person.name : 'You'} />}
           {picked === m.id && (
@@ -546,7 +585,20 @@ function Thread({
               {(lastRun.has(m.id) || (m.id === lastPlayer?.id && !answered)) && !busy && !here && (
                 <button type="button" className="msg-action" onClick={() => { setPicked(null); onRetry(); }}>Try again</button>
               )}
+              {!passing && passTo.length > 0 && !busy && forwardable(m, person, player) && (
+                <button type="button" className="msg-action" onClick={() => setPassing(true)}>{FORWARD_WORD[style]}</button>
+              )}
               <button type="button" className="msg-action msg-action-danger" onClick={() => { setPicked(null); onDelete(m); }}>Delete</button>
+              {passing && (
+                <span className="msg-pass" role="group" aria-label="Send to">
+                  <span className="msg-pass-label">Send to</span>
+                  {passTo.map((c) => (
+                    <button key={c.id} type="button" className="msg-action msg-pass-to" onClick={() => { setPicked(null); onForward(m, c.id); }}>
+                      <Avatar c={c} size={30} />{c.name.split(/\s+/)[0]}
+                    </button>
+                  ))}
+                </span>
+              )}
             </div>
           )}
           {mine && m.id === lastPlayer?.id && style === 'phone' && (

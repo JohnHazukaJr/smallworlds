@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Character, Episode, TextMessage, World } from '../types';
 import { DEFAULT_AI } from '../worldOps';
 
-/** Just enough of the Dexie tables for a plan made by text. */
+/** Just enough of the Dexie tables for what texts do in the story. */
 const fake = vi.hoisted(() => {
   type Row = Record<string, unknown> & { id: string };
   const clone = <T>(v: T): T => (v === undefined ? v : structuredClone(v));
@@ -31,14 +31,14 @@ const fake = vi.hoisted(() => {
       return { equals: (v: unknown) => query(() => match(v)) };
     }
   }
-  const names = ['worlds', 'seasons', 'characters', 'locations', 'threads', 'episodes', 'turns', 'calendarEvents', 'messages'] as const;
+  const names = ['worlds', 'seasons', 'characters', 'locations', 'threads', 'episodes', 'turns', 'calendarEvents', 'messages', 'continuity', 'messagePhotos'] as const;
   const tables = Object.fromEntries(names.map((n) => [n, new Table()])) as Record<typeof names[number], Table>;
   return { db: tables, tables, reset: () => { for (const t of Object.values(tables)) t.rows.clear(); } };
 });
 
 vi.mock('../db', () => ({ db: fake.db, uid: () => crypto.randomUUID() }));
 
-import { answerInvite, goToInvite, settleInvites } from './messages';
+import { answerInvite, forwardMessage, goToInvite, settleInvites } from './messages';
 
 const world = {
   id: 'w', title: 'Harbour', ai: { ...DEFAULT_AI }, activeSeasonId: 's',
@@ -115,5 +115,33 @@ describe('a plan made by text', () => {
     expect(next).toMatchObject({ castIds: ['p', 'lena'], location: 'The Rusty Hook' });
     expect(next?.directions?.at(-1)?.text).toContain('Lena');
     expect((await card()).invite?.status).toBe('played');
+  });
+});
+
+describe('passing a message on', () => {
+  beforeEach(async () => {
+    await fake.db.characters.add(person('ada', 'Ada', { age: '31', mustNotKnow: 'Lena is leaving the harbour for good.' } as never) as never);
+    await fake.db.characters.update('lena', { age: '29' });
+    await fake.db.characters.update('p', { age: '30' });
+    await fake.db.messages.add({ id: 'l1', worldId: 'w', characterId: 'lena', from: 'them', text: "I'm leaving the harbour for good next week", createdAt: 1 } as never);
+  });
+
+  it('goes to them as a card, and now they know: a fact naming who wrote it, and the wall comes down', async () => {
+    const id = await forwardMessage(world, 'l1', 'ada');
+    const sent = (await fake.db.messages.get(id)) as unknown as TextMessage;
+    expect(sent).toMatchObject({ characterId: 'ada', from: 'player', text: '', forwarded: { fromId: 'lena', fromName: 'Lena' } });
+    const [fact] = await fake.db.continuity.where('worldId').equals('w').toArray();
+    expect(fact).toMatchObject({ fromChat: [id] });
+    expect(String(fact.text)).toMatch(/^Ada now knows: Lena sent Rowan ".*harbour/);
+    expect(String(fact.text)).toContain('Lena may find out');
+    expect(((await fake.db.characters.get('ada')) as unknown as Character).mustNotKnow).toBe('');
+  });
+
+  it('will not pass on what was only for the player, or show someone in the room', async () => {
+    await fake.db.messages.add({ id: 'l2', worldId: 'w', characterId: 'lena', from: 'them', text: '', createdAt: 2, photo: { shows: 'Lena on the bed', explicit: true } } as never);
+    await expect(forwardMessage(world, 'l2', 'ada')).rejects.toThrow('between the two of you');
+    await fake.db.episodes.update('e1', { castIds: ['p', 'ada'] });
+    await fake.db.turns.add({ id: 't1', episodeId: 'e1' } as never);
+    await expect(forwardMessage(world, 'l1', 'ada')).rejects.toThrow('right here');
   });
 });
