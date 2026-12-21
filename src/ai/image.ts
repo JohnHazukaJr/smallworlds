@@ -363,20 +363,21 @@ export function imageModelAcceptsRefs(provider: ProviderConfig, model: string): 
   return true;
 }
 
-export type ImageSizeKind = 'portrait' | 'landscape' | 'square' | 'tall';
+/** `story` is a phone screen, 9:16: photos sent in a chat. */
+export type ImageSizeKind = 'portrait' | 'landscape' | 'square' | 'tall' | 'story';
 
 /** Conservative sizes most image APIs accept. Unsized `{ model, prompt }` is tried first. */
 export function imageSizeCandidates(kind: ImageSizeKind = 'square'): string[] {
   if (kind === 'portrait') return ['1024x1024', '1024x1536'];
   // A whole figure needs the height: tall first, square if the model refuses it.
-  if (kind === 'tall') return ['1024x1536', '1024x1024'];
+  if (kind === 'tall' || kind === 'story') return ['1024x1536', '1024x1024'];
   if (kind === 'landscape') return ['1024x1024', '1792x1024'];
   return ['1024x1024'];
 }
 
-/** The same shapes as ratios, for OpenRouter. Every suggested picture model lists all four. */
+/** The same shapes as ratios, for OpenRouter. A model that refuses one is asked again without it (see wantsPlainerRequest). */
 const ASPECT_RATIO: Record<ImageSizeKind, string> = {
-  portrait: '3:4', tall: '2:3', landscape: '16:9', square: '1:1'
+  portrait: '3:4', tall: '2:3', landscape: '16:9', square: '1:1', story: '9:16'
 };
 
 /**
@@ -814,7 +815,7 @@ export async function generateChapterPicture(opts: {
       fullBody
     });
     if (!plan.ok) throw new AIError(plan.error);
-    const request = veniceGenerateRequest({ baseUrl: venice.provider.baseUrl, prompt: plan.prompt, tall: fullBody || opts.shape === 'portrait' });
+    const request = veniceGenerateRequest({ baseUrl: venice.provider.baseUrl, prompt: plan.prompt, tall: fullBody || opts.shape === 'portrait' || opts.shape === 'story' });
     const res = await providerFetch(request.url, {
       method: 'POST',
       headers: imageHeaders(venice.provider),
@@ -873,7 +874,8 @@ export async function generateChapterPicture(opts: {
     refs,
     signal: opts.signal,
     adults: plan.adults,
-    shape: fullBody ? 'tall' : opts.shape ?? 'square',
+    // A phone photo stays a phone screen, whole figure or not.
+    shape: opts.shape === 'story' ? 'story' : fullBody ? 'tall' : opts.shape ?? 'square',
     onNote: opts.onNote
   });
   return urlToJpegDataUrl(url, 1280, 0.8);

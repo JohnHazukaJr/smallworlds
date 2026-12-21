@@ -188,7 +188,7 @@ function extrasLine(person: Character, player: Character | undefined, them: stri
   const name = person.name.trim();
   const lines: string[] = [];
   const what: Partial<Record<MessagingStyle, string>> = {
-    phone: 'a photo: a selfie, a mirror shot, what they have on, what is in front of them',
+    phone: 'a photo, the kind people really send: a quick selfie, a mirror shot of what they have on, what is in front of them',
     letter: 'a photograph or a sketch enclosed with the letter',
     stone: 'a vision through the link: themselves, or what they see',
     terminal: 'an image over the channel: themselves, or what they see'
@@ -197,7 +197,8 @@ function extrasLine(person: Character, player: Character | undefined, them: stri
     const limits = chatIntimacy(person, player) ? 'It can be as private as they like, nudes included.' : 'Never nude or sexual.';
     lines.push(
       `- ${name} can send ${what[style]}. Write [photo: what it shows] in the message: one plain sentence a stranger could picture it from ` +
-      `(${name}, their pose and face, what they have on, where, the light), naming only people who are in it. Never mention the brackets. At most one per reply. ` +
+      `(selfie, mirror shot or what they see; what ${name} is doing, their face, what they have on, where), naming only people who are in it.` +
+      `${style === 'phone' ? ' A caption, if any, is their message beside it.' : ''} Never mention the brackets. At most one per reply. ` +
       `When ${them} asks for one, send it unless ${name} truly would not; otherwise only when they feel like it. ${limits}`
     );
   }
@@ -582,18 +583,48 @@ export async function deletePhoto(messageId: string): Promise<void> {
   await db.messagePhotos.delete(messageId);
 }
 
+export type PhoneShot = 'selfie' | 'mirror' | 'snapshot';
+
+/**
+ * How a phone photo was taken. A mirror shot when it says so, a selfie when it is of them,
+ * and a snapshot of what is in front of them otherwise.
+ */
+export function phoneShot(person: Pick<Character, 'name'>, shows: string): PhoneShot {
+  if (/\bmirror\b/i.test(shows)) return 'mirror';
+  if (/\b(selfie|me|myself|she|he|they|her|him|his|their|herself|himself|themselves|face|smil\w*|grin\w*|wearing|in (?:her|his|their|my) )\b/i.test(shows)) return 'selfie';
+  const first = person.name.trim().split(/\s+/)[0];
+  return first && namedIn(first, shows) ? 'selfie' : 'snapshot';
+}
+
+/**
+ * Real phone photos, not portraits: say how it was taken, keep skin and room as they are.
+ * The page draws any caption over it; the picture itself carries no text.
+ */
+const PHONE_SHOT: Record<PhoneShot, (name: string) => string> = {
+  selfie: (name) =>
+    `Phone selfie ${name} just sent: front camera at arm's length, slightly above eye level, slight wide-angle distortion, ` +
+    'face a little off-centre, arm or shoulder at the frame edge, unposed, real skin with pores, no retouching, ' +
+    'uneven room light or phone flash, slight grain, lived-in background, not a professional photo',
+  mirror: (name) =>
+    `Mirror selfie ${name} just sent: phone held up and visible in hand, a real bathroom or bedroom mirror with small smudges, ` +
+    'plain room light, real skin texture, everyday clutter, not a professional photo',
+  snapshot: (name) =>
+    `Quick phone snapshot ${name} just sent of what is in front of them: slightly tilted, ordinary light, a little soft, ` +
+    'nothing staged, not a professional photo'
+};
+
 /** What the picture model is asked for: the photo as the sender took it, where they are now. */
 export function photoScene(person: Character, shows: string, style: MessagingStyle): string {
   const name = person.name.trim();
   const kind: Record<MessagingStyle, string> = {
-    phone: `A candid phone photo ${name} took and sent, unposed, ordinary light, a little imperfect`,
+    phone: PHONE_SHOT[phoneShot(person, shows)](name),
     letter: `A photograph ${name} enclosed in a letter, fitting the time they live in`,
     telegram: `A picture ${name} sent`,
     stone: `A vision ${name} sent through a magical link, soft at the edges`,
     terminal: `An image ${name} sent over a comm channel`
   };
   const place = person.state?.location?.trim();
-  return [kind[style], clip(shows, 500), place ? `Where they are: ${clip(place, 120)}` : ''].filter(Boolean).join('. ');
+  return [kind[style], clip(shows, 400), place ? `Where they are: ${clip(place, 120)}` : ''].filter(Boolean).join('. ');
 }
 
 const opening = new Map<string, Promise<string>>();
@@ -645,7 +676,7 @@ async function makePhoto({ world, messageId, signal, onNote }: Parameters<typeof
     userPrompt: photoScene(person, shows, style),
     style: rememberedPortraitStyle(),
     fullBody: wantsFullBody(shows),
-    shape: 'portrait',
+    shape: style === 'phone' ? 'story' : 'portrait',
     place: place ?? null,
     signal,
     onNote

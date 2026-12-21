@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DEPARTED_LOCATION } from './ai/characterWeight';
-import { buildMessagePrompt, photoScene, safeReply, textVoicePrompt, type MessageScene } from './ai/messages';
+import { buildMessagePrompt, phoneShot, photoScene, safeReply, textVoicePrompt, type MessageScene } from './ai/messages';
+import { captionOnPhoto } from './components/MessagesPhoto';
+import { imageSizeCandidates, openRouterImageBody } from './ai/image';
 import {
   DEFAULT_MEDIUM, chatIntimacy, memoryDue, messageContacts, normalizeMedium, nothingToSay, parseReply, photoAllowed, repeatedHabits, threadWith,
   typingPause, whoMightText, withYouNow
@@ -287,8 +289,35 @@ describe('what the character knows', () => {
   it('pictures a photo as they took it, where they are', () => {
     const asked = photoScene(mara, 'Mara grinning', 'phone');
     expect(asked).toContain('Mara Vell');
-    expect(asked).toContain('phone photo');
+    expect(asked).toContain('Phone selfie');
+    expect(asked).toContain("front camera at arm's length");
+    expect(asked).toContain('no retouching');
     expect(asked).toContain('The Mill');
+    expect(photoScene(mara, 'the flooded mill wheel', 'phone')).toContain('Quick phone snapshot');
+    expect(photoScene(mara, 'in the bathroom mirror, black dress', 'phone')).toContain('phone held up and visible in hand');
+    expect(photoScene(mara, 'Mara grinning', 'letter')).toContain('enclosed in a letter');
+  });
+
+  it('tells a selfie from a mirror shot from a snapshot', () => {
+    expect(phoneShot(mara, 'Mara in her new coat')).toBe('selfie');
+    expect(phoneShot(mara, 'selfie at the bus stop')).toBe('selfie');
+    expect(phoneShot(mara, 'she is lying on the bed, smiling')).toBe('selfie');
+    expect(phoneShot(mara, 'full-length mirror, gym clothes')).toBe('mirror');
+    expect(phoneShot(mara, 'the sunset over the harbour')).toBe('snapshot');
+    expect(phoneShot(mara, 'a plate of oysters at the Long Room')).toBe('snapshot');
+  });
+
+  it('sends phone photos as a phone screen', () => {
+    expect(openRouterImageBody({ model: 'm', prompt: 'p', shape: 'story' }).aspect_ratio).toBe('9:16');
+    expect(imageSizeCandidates('story')[0]).toBe('1024x1536');
+  });
+
+  it('puts a short one-line caption across a phone photo only', () => {
+    expect(captionOnPhoto({ text: 'guess where 👀' }, 'phone')).toBe(true);
+    expect(captionOnPhoto({ text: 'guess where' }, 'letter')).toBe(false);
+    expect(captionOnPhoto({ text: '' }, 'phone')).toBe(false);
+    expect(captionOnPhoto({ text: 'x'.repeat(41) }, 'phone')).toBe(false);
+    expect(captionOnPhoto({ text: 'one\ntwo' }, 'phone')).toBe(false);
   });
 
   it('never tells them what they must not know', () => {

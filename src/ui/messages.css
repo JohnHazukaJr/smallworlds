@@ -558,7 +558,20 @@
 }
 
 .msg-photo img { display: block; width: 100%; }
-.msg-device .msg-photo-open { display: block; width: 100%; cursor: zoom-in; }
+.msg-device .msg-photo-open { position: relative; display: block; width: 100%; cursor: zoom-in; }
+.msg-photo-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 62%;
+  padding: 6px 10px;
+  font-size: 14px;
+  line-height: 1.25;
+  text-align: center;
+  color: #fff;
+  background: rgb(0 0 0 / 0.55);
+  pointer-events: none;
+}
 .msg-photo-shut { height: 270px; }
 
 .msg-photo-shut > img {

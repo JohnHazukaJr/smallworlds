@@ -474,20 +474,22 @@ function Thread({
           </span>
         )}
         <div className={`msg-stack${m.reaction ? ' msg-reacted' : ''}`}>
-          {m.photo && (
-            <PhotoBubble message={m} person={person} look={style} desk={photos} onPick={() => setPicked(picked === m.id ? null : m.id)} />
-          )}
-          {(m.text || !m.photo) && (
-            <button
-              type="button"
-              className="msg-bubble"
-              aria-expanded={picked === m.id}
-              onClick={() => setPicked(picked === m.id ? null : m.id)}
-            >
-              {style === 'stone' && !mine && <span className="msg-from">{person.name}</span>}
-              <span className="msg-text">{m.text}</span>
-            </button>
-          )}
+          {(() => {
+            const bubble = (m.text || !m.photo) && (
+              <button
+                type="button"
+                className="msg-bubble"
+                aria-expanded={picked === m.id}
+                onClick={() => setPicked(picked === m.id ? null : m.id)}
+              >
+                {style === 'stone' && !mine && <span className="msg-from">{person.name}</span>}
+                <span className="msg-text">{m.text}</span>
+              </button>
+            );
+            return m.photo
+              ? <PhotoBubble message={m} person={person} look={style} desk={photos} caption={bubble || null} onPick={() => setPicked(picked === m.id ? null : m.id)} />
+              : bubble;
+          })()}
           {m.reaction && <ReactionMark reaction={m.reaction} by={mine ? person.name : 'You'} />}
           {picked === m.id && (
             <div className="msg-actions">

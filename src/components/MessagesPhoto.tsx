@@ -56,11 +56,21 @@ export function usePhotoDesk(world: World) {
 
 export type PhotoDesk = ReturnType<typeof usePhotoDesk>;
 
-export function PhotoBubble({ message, person, look, desk, onPick }: {
+/** A short one-line caption on a phone photo sits across the picture, the way phone camera apps put it. */
+export function captionOnPhoto(message: Pick<TextMessage, 'text'>, look: MessagingStyle): boolean {
+  const text = message.text.trim();
+  return look === 'phone' && text.length > 0 && text.length <= CAPTION_ON_PHOTO_MAX && !/\n/.test(text);
+}
+
+const CAPTION_ON_PHOTO_MAX = 40;
+
+export function PhotoBubble({ message, person, look, desk, caption, onPick }: {
   message: TextMessage;
   person: Character;
   look: MessagingStyle;
   desk: PhotoDesk;
+  /** Their message beside the photo, shown under it, or across it once it is open (captionOnPhoto). */
+  caption?: ReactNode;
   onPick: () => void;
 }) {
   const kept = useLiveQuery(() => db.messagePhotos.get(message.id), [message.id]);
@@ -73,18 +83,23 @@ export function PhotoBubble({ message, person, look, desk, onPick }: {
   );
 
   if (kept) {
+    const across = captionOnPhoto(message, look);
     return (
-      <div className="msg-photo">
-        <button
-          type="button"
-          className="msg-photo-open"
-          aria-label={`${word} from ${person.name}. Full screen`}
-          onClick={() => desk.view({ id: message.id, dataUrl: kept.dataUrl, name: person.name })}
-        >
-          <img src={kept.dataUrl} alt={message.photo?.shows ?? ''} />
-        </button>
-        {more}
-      </div>
+      <>
+        <div className="msg-photo">
+          <button
+            type="button"
+            className="msg-photo-open"
+            aria-label={`${word} from ${person.name}${across ? `: ${message.text.trim()}` : ''}. Full screen`}
+            onClick={() => desk.view({ id: message.id, dataUrl: kept.dataUrl, name: person.name })}
+          >
+            <img src={kept.dataUrl} alt={message.photo?.shows ?? ''} />
+            {across && <span className="msg-photo-caption" aria-hidden>{message.text.trim()}</span>}
+          </button>
+          {more}
+        </div>
+        {!across && caption}
+      </>
     );
   }
   return (
@@ -104,6 +119,7 @@ export function PhotoBubble({ message, person, look, desk, onPick }: {
         {more}
       </div>
       {failure != null && !making && <div className="msg-photo-failed"><ClassifiedErrorNote error={failure} /></div>}
+      {caption}
     </>
   );
 }
