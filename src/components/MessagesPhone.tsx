@@ -8,13 +8,14 @@ import { createPortal } from 'react-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import {
-  deleteMessage, ensureMedium, markRead, peopleHere, reactTo, fileChat, replyAsMessage, sendMessage, setMedium, takeBackReply
+  answerInvite, deleteMessage, ensureMedium, markRead, peopleHere, reactTo, fileChat, replyAsMessage, sendMessage, setMedium, takeBackReply
 } from '../ai/messages';
 import { expressionFor, expressionPicture } from '../expressions';
 import { MESSAGING_STYLES, mediumOf, messageContacts, noNumberYet, threadWith, typingPause } from '../messaging';
 import type { Character, MessagingStyle, TextMessage, World } from '../types';
 import { Face } from '../ui/Face';
-import { characterPortraits, formatStoryDateShort, worldCalendar } from '../worldOps';
+import { characterPortraits, formatStoryDateShort, weekdayForDay, worldCalendar } from '../worldOps';
+import { planDayLabel } from './PlanBar';
 import { ClassifiedErrorNote } from '../ui/bits';
 import {
   ContactPage, PhotoBubble, PhotoViewer, PHOTO_WORD, ReactionMark, ReactionPicker, usePhotoDesk, type PhotoDesk
@@ -407,6 +408,31 @@ function Inbox({ world, contacts, noNumber, here, messages, editing, setEditing,
   );
 }
 
+const INVITE_STATE: Record<NonNullable<TextMessage['invite']>['status'], string> = {
+  open: '', yes: 'You’re going', no: 'You can’t make it', played: 'You went', missed: 'You didn’t go'
+};
+
+/** A plan sent in a chat, with the player's answer. */
+function InviteCard({ message, world, today }: { message: TextMessage; world: World; today: number }) {
+  const invite = message.invite!;
+  const cal = worldCalendar(world);
+  const day = planDayLabel(invite.day, today, (d) => weekdayForDay(cal, d));
+  const answer = (yes: boolean) => void answerInvite(world, message.id, yes).catch(() => undefined);
+  return (
+    <div className="msg-invite">
+      <span className="msg-invite-what">{invite.what}</span>
+      {invite.where && <span className="msg-invite-where">{invite.where}</span>}
+      <span className="msg-invite-when">{day} · {invite.when}</span>
+      {invite.status === 'open' && message.from === 'them' ? (
+        <span className="msg-invite-answer">
+          <button type="button" className="msg-invite-yes" onClick={() => answer(true)}>Yes</button>
+          <button type="button" className="msg-invite-no" onClick={() => answer(false)}>Can’t</button>
+        </span>
+      ) : INVITE_STATE[invite.status] && <span className="msg-invite-state">{INVITE_STATE[invite.status]}</span>}
+    </div>
+  );
+}
+
 function Thread({
   world, person, thread, here, replying, seen, landing, busyElsewhere, photos, onLand, onContact, onBack, onSend, onRetry, onDelete, onStop
 }: {
@@ -432,6 +458,7 @@ function Thread({
   const medium = mediumOf(world);
   const style = medium.style;
   const cal = worldCalendar(world);
+  const today = cal.currentDay;
   const [draft, setDraft] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -493,7 +520,7 @@ function Thread({
         )}
         <div className={`msg-stack${m.reaction ? ' msg-reacted' : ''}`}>
           {(() => {
-            const bubble = (m.text || !m.photo) && (
+            const bubble = (m.text || (!m.photo && !m.invite)) && (
               <button
                 type="button"
                 className="msg-bubble"
@@ -508,6 +535,7 @@ function Thread({
               ? <PhotoBubble message={m} person={person} look={style} desk={photos} caption={bubble || null} onPick={() => setPicked(picked === m.id ? null : m.id)} />
               : bubble;
           })()}
+          {m.invite && <InviteCard message={m} world={world} today={today} />}
           {m.reaction && <ReactionMark reaction={m.reaction} by={mine ? person.name : 'You'} />}
           {picked === m.id && (
             <div className="msg-actions">

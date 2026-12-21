@@ -676,6 +676,20 @@ export interface TextPhoto {
   explicit?: boolean;
 }
 
+/** An invitation sent in a chat: something to do together, somewhere, some day. */
+export interface TextInvite {
+  what: string;
+  where: string;
+  /** As they put it ("Friday 8pm"). */
+  when: string;
+  /** The story day it falls on. */
+  day: number;
+  /** open: not answered; yes / no: the player's answer; played: they went; missed: the day passed without them. */
+  status: 'open' | 'yes' | 'no' | 'played' | 'missed';
+  /** The calendar event a yes made. */
+  eventId?: string;
+}
+
 /** The picture of one photo message, under the message's own id. Sealed, not synced. */
 export interface MessagePhoto {
   id: string;
@@ -704,6 +718,8 @@ export interface TextMessage {
   remembered?: boolean;
   /** A photo. `text` is its caption, and may be empty. */
   photo?: TextPhoto;
+  /** An invitation in this message. */
+  invite?: TextInvite;
   /** What the other side reacted with. */
   reaction?: TextReaction;
   /** They wrote first, unasked, during this chapter. On the first message of the run only. */

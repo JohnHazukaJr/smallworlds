@@ -7,7 +7,7 @@ import { isDeparted } from './ai/characterWeight';
 import { adultPicturesAllowed, textLooksSexual, unfitForMinor } from './ai/portrait';
 import { sceneNamesMinor } from './ai/ageRead';
 import { bondScore } from './bonds';
-import type { Character, Episode, MessagingMedium, MessagingStyle, TextMessage, TextReaction } from './types';
+import type { Character, Episode, MessagingMedium, MessagingStyle, TextInvite, TextMessage, TextReaction } from './types';
 
 export const MESSAGING_STYLES: MessagingStyle[] = ['phone', 'letter', 'telegram', 'stone', 'terminal'];
 
@@ -113,6 +113,8 @@ export interface ReplyBubble {
   text: string;
   /** What a photo in this message shows. */
   photo?: string;
+  /** An invitation in this message, as written. */
+  invite?: { what: string; where: string; when: string };
 }
 
 export interface ParsedReply {
@@ -132,6 +134,52 @@ const TAG = new RegExp(`\\[\\s*(?:(${PHOTO_WORD})|(react(?:ion|s|ed)?))\\b\\s*(?
 const PHOTO_SLOT = '\u0001';
 const SHOWS_MAX = 500;
 
+/** `[invite: what · where · when]`. The closing bracket may be missing when the reply was cut short. */
+const INVITE_TAG = /\[\s*invit(?:e|ation)\b\s*:?\s*(?:([^\[\]]*)\]|([^\[\]\n]*))/gi;
+const INVITE_SLOT = '\u0002';
+
+/** The three parts of an invite, split on · | ; or " - ". Nothing without a what and a when. */
+export function readInvite(body: string): ReplyBubble['invite'] | undefined {
+  const parts = body.split(/\s*[·|;]\s*|\s+[-–—]\s+/).map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  if (parts.length < 2) return undefined;
+  const [what, where, when] = parts.length === 2 ? [parts[0], '', parts[1]] : parts;
+  return { what: what.slice(0, 80), where: where.slice(0, 80), when: when.slice(0, 60) };
+}
+
+/**
+ * The story day an invite's "when" falls on: today or tonight, tomorrow, in N days, next week,
+ * or a weekday name (the next one, today included). Anything else is tomorrow.
+ */
+export function inviteDay(when: string, today: number, weekdayOf: (day: number) => string): number {
+  const w = when.toLowerCase();
+  if (/\b(today|tonight|this (?:evening|afternoon|morning)|now|later)\b/.test(w)) return today;
+  if (/\btomorrow\b/.test(w)) return today + 1;
+  const inDays = w.match(/\bin (\d+|two|three|four|five|six) days?\b/);
+  if (inDays) {
+    const n = Number(inDays[1]) || ['two', 'three', 'four', 'five', 'six'].indexOf(inDays[1]) + 2;
+    return today + n;
+  }
+  for (let d = today; d < today + 8; d++) {
+    const name = weekdayOf(d).toLowerCase();
+    if (name.length >= 3 && new RegExp(`\\b${name.slice(0, 3)}`).test(w)) return d;
+  }
+  if (/\bnext week\b/.test(w)) return today + 7;
+  if (/\bweekend\b/.test(w)) return today + 2;
+  return today + 1;
+}
+
+/** The nearest plan the player said yes to that has not happened yet: today or later. */
+export function nextInvite(messages: TextMessage[], today: number): TextMessage | null {
+  return messages
+    .filter((m) => m.invite?.status === 'yes' && m.invite.day >= today)
+    .sort((a, b) => a.invite!.day - b.invite!.day || a.createdAt - b.createdAt)[0] ?? null;
+}
+
+/** Plans the player said yes to whose day has gone by. */
+export function invitesMissed(messages: TextMessage[], today: number): TextMessage[] {
+  return messages.filter((m) => m.invite?.status === 'yes' && m.invite.day < today);
+}
+
 function readReaction(word: string): TextReaction | undefined {
   const w = word.toLowerCase();
   return REACTIONS.find((r) => w.includes(r)) ?? (/love/.test(w) ? 'heart' : /haha|lol/.test(w) ? 'laugh' : /like/.test(w) ? 'thumbs' : undefined);
@@ -146,7 +194,13 @@ function readReaction(word: string): TextReaction | undefined {
 export function parseReply(text: string, style: MessagingStyle, name: string): ParsedReply {
   let photo = '';
   let reaction: TextReaction | undefined;
-  const plain = text.replace(TAG, (_all, isPhoto: string | undefined, _react: string | undefined, closed: string | undefined, open: string | undefined) => {
+  let invite: ReplyBubble['invite'];
+  const withoutInvites = text.replace(INVITE_TAG, (_all, closed: string | undefined, open: string | undefined) => {
+    if (invite) return '';
+    invite = readInvite(closed ?? open ?? '');
+    return invite ? INVITE_SLOT : '';
+  });
+  const plain = withoutInvites.replace(TAG, (_all, isPhoto: string | undefined, _react: string | undefined, closed: string | undefined, open: string | undefined) => {
     const said = (closed ?? open ?? '').replace(/\s+/g, ' ').trim();
     if (!isPhoto) {
       reaction ??= readReaction(said);
@@ -157,22 +211,25 @@ export function parseReply(text: string, style: MessagingStyle, name: string): P
     return PHOTO_SLOT;
   });
   const bubbles: ReplyBubble[] = [];
+  const bare = (part: string) => part.replace(PHOTO_SLOT, '').replace(INVITE_SLOT, '');
   if (style === 'letter') {
-    const whole = tidyBubble(plain.replace(PHOTO_SLOT, ''), name);
-    if (whole) bubbles.push({ text: whole });
+    const whole = tidyBubble(bare(plain), name);
+    if (whole || invite) bubbles.push({ text: whole, ...(invite ? { invite } : {}) });
     if (photo) bubbles.push({ text: '', photo });
   } else {
     for (const part of plain.split(/\n\s*\n/)) {
       const has = part.includes(PHOTO_SLOT);
-      const said = tidyBubble(part.replace(PHOTO_SLOT, '').replace(/ {2,}/g, ' '), name);
-      if (said || has) bubbles.push({ text: said, ...(has ? { photo } : {}) });
+      const asks = part.includes(INVITE_SLOT);
+      const said = tidyBubble(bare(part).replace(/ {2,}/g, ' '), name);
+      if (said || has || asks) bubbles.push({ text: said, ...(has ? { photo } : {}), ...(asks && invite ? { invite } : {}) });
     }
   }
   if (bubbles.length > MAX_BUBBLES) {
     const rest = bubbles.splice(MAX_BUBBLES - 1);
     const sent = rest.find((b) => b.photo);
+    const asked = rest.find((b) => b.invite);
     const words = rest.map((b) => b.text).filter(Boolean).join('\n');
-    bubbles.push({ text: words, ...(sent ? { photo: sent.photo } : {}) });
+    bubbles.push({ text: words, ...(sent ? { photo: sent.photo } : {}), ...(asked ? { invite: asked.invite } : {}) });
   }
   return { bubbles, ...(reaction ? { reaction } : {}) };
 }
@@ -252,10 +309,20 @@ export function whoMightText(opts: {
     .sort((a, b) => closeness(b) - closeness(a) || a.name.localeCompare(b.name))[0] ?? null;
 }
 
-/** Their messages since the player last wrote, oldest first. */
+/** The plan the player was a no-show for, when they have not written since. */
+export function standingUp(thread: TextMessage[]): TextInvite | null {
+  for (let i = thread.length - 1; i >= 0; i--) {
+    if (thread[i].from === 'player' && !thread[i].invite) return null;
+    if (thread[i].invite?.status === 'missed') return thread[i].invite!;
+  }
+  return null;
+}
+
+/** Their messages since the player last wrote, oldest first. A tapped yes or no to an invite is an answer. */
 export function unansweredRun(thread: TextMessage[]): TextMessage[] {
   const out: TextMessage[] = [];
-  for (let i = thread.length - 1; i >= 0 && thread[i].from === 'them'; i--) out.unshift(thread[i]);
+  const answered = (m: TextMessage) => m.from === 'player' || (!!m.invite && ['yes', 'no', 'played'].includes(m.invite.status));
+  for (let i = thread.length - 1; i >= 0 && !answered(thread[i]); i--) out.unshift(thread[i]);
   return out;
 }
 

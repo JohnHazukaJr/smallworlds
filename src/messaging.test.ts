@@ -4,7 +4,7 @@ import { buildMessagePrompt, phoneShot, photoScene, safeReply, textVoicePrompt, 
 import { captionOnPhoto } from './components/MessagesPhoto';
 import { imageSizeCandidates, openRouterImageBody } from './ai/image';
 import {
-  DEFAULT_MEDIUM, answeredAfter, chatIntimacy, hasTheirNumber, leftOnRead, memoryDue, messageContacts, noNumberYet, normalizeMedium, nothingToSay, parseReply, photoAllowed, repeatedHabits, threadWith,
+  DEFAULT_MEDIUM, answeredAfter, chatIntimacy, hasTheirNumber, inviteDay, invitesMissed, leftOnRead, nextInvite, readInvite, standingUp, unansweredRun, memoryDue, messageContacts, noNumberYet, normalizeMedium, nothingToSay, parseReply, photoAllowed, repeatedHabits, threadWith,
   typingPause, whoMightText, withYouNow
 } from './messaging';
 import type { Character, ContinuityFact, Episode, Season, TextMessage, World } from './types';
@@ -428,5 +428,48 @@ describe('what the character knows', () => {
     expect(safe).toContain('Ferry was late again.');
     expect(safe).toContain('Anyway, dinner?');
     expect(safe).not.toMatch(/forged/);
+  });
+});
+
+describe('invites', () => {
+  const week = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const weekdayOf = (d: number) => week[d % 7]; // day 10 is a Thursday
+
+  it('reads what, where and when, with or without a place', () => {
+    expect(readInvite('drinks · the Rusty Hook · Friday 8pm')).toEqual({ what: 'drinks', where: 'the Rusty Hook', when: 'Friday 8pm' });
+    expect(readInvite('a walk | tomorrow')).toEqual({ what: 'a walk', where: '', when: 'tomorrow' });
+    expect(readInvite('just this')).toBeUndefined();
+  });
+
+  it('works out the day from the words, and unclear means tomorrow', () => {
+    expect(inviteDay('tonight at 9', 10, weekdayOf)).toBe(10);
+    expect(inviteDay('tomorrow', 10, weekdayOf)).toBe(11);
+    expect(inviteDay('in 3 days', 10, weekdayOf)).toBe(13);
+    expect(inviteDay('Friday 8pm', 10, weekdayOf)).toBe(11);
+    expect(inviteDay('next Thursday', 10, weekdayOf)).toBe(10);
+    expect(inviteDay('next week', 10, weekdayOf)).toBe(17);
+    expect(inviteDay('sometime', 10, weekdayOf)).toBe(11);
+  });
+
+  it('reads an invite out of a reply and keeps it on its bubble', () => {
+    const { bubbles } = parseReply('come out with me\n[invite: drinks · the Rusty Hook · Friday 8pm]', 'phone', 'Mara');
+    expect(bubbles.some((b) => b.invite?.where === 'the Rusty Hook')).toBe(true);
+    expect(bubbles.map((b) => b.text).join(' ')).not.toContain('[invite');
+  });
+
+  it('finds the nearest plan said yes to, and the ones gone by', () => {
+    const plan = (id: number, day: number, status: 'yes' | 'open' = 'yes') =>
+      msg('them', 'x', id, { invite: { what: `p${id}`, where: '', when: '', day, status } });
+    const all = [plan(1, 14), plan(2, 12), plan(3, 11, 'open'), plan(4, 9)];
+    expect(nextInvite(all, 10)?.invite?.what).toBe('p2');
+    expect(invitesMissed(all, 10).map((m) => m.invite?.what)).toEqual(['p4']);
+  });
+
+  it('a tapped answer counts as answering, and a no-show stays raised until the player writes', () => {
+    const answered = msg('them', 'drinks?', 1, { invite: { what: 'drinks', where: '', when: '', day: 3, status: 'yes' } });
+    expect(unansweredRun([answered])).toEqual([]);
+    const missed = { ...answered, invite: { ...answered.invite!, status: 'missed' as const } };
+    expect(standingUp([missed])?.what).toBe('drinks');
+    expect(standingUp([missed, msg('player', 'sorry!!', 2)])).toBeNull();
   });
 });

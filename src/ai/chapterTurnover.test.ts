@@ -82,6 +82,10 @@ describe('turnChapterOver', () => {
     expect(turned?.next.storyDay).toBe(15);
   });
 
+  it('a plan made for a later day opens the next chapter on it, never earlier', async () => {
+    expect((await turnChapterOver(world, season, 'e1', { nextDay: 14 }))?.next.storyDay).toBe(14);
+  });
+
   it('does nothing to a chapter already closed', async () => {
     await fake.db.episodes.update('e1', { status: 'ended' });
     expect(await turnChapterOver(world, season, 'e1', { automatic: true })).toBeNull();

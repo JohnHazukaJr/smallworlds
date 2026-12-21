@@ -396,6 +396,34 @@
 .msg-style-phone .msg-mine.msg-end .msg-bubble::after { right: -5px; clip-path: path('M0 0 C2 10 6 16 14 18 C6 18 2 17 0 15 Z'); }
 .msg-style-phone .msg-theirs.msg-end .msg-bubble::after { left: -5px; clip-path: path('M14 0 C12 10 8 16 0 18 C8 18 12 17 14 15 Z'); }
 
+.msg-invite {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 220px;
+  max-width: 100%;
+  margin: 2px 0 3px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  font-size: 14px;
+  color: var(--msg-fg);
+  background: var(--msg-field);
+  border: 1px solid var(--msg-line);
+}
+.msg-invite-what { font-weight: 600; font-size: 15px; }
+.msg-invite-where, .msg-invite-when, .msg-invite-state { color: var(--msg-muted); font-size: 13px; }
+.msg-invite-state { margin-top: 4px; font-weight: 500; }
+.msg-invite-answer { display: flex; gap: 8px; margin-top: 8px; }
+.msg-device .msg-invite-yes, .msg-device .msg-invite-no {
+  flex: 1;
+  padding: 6px 0;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.msg-device .msg-invite-yes { color: var(--msg-mine-fg); background: var(--msg-mine); }
+.msg-device .msg-invite-no { color: var(--msg-fg); background: var(--msg-bg); border: 1px solid var(--msg-line); }
+
 .msg-filed {
   align-self: center;
   max-width: 82%;
@@ -974,3 +1002,31 @@
 }
 @keyframes phone-banner-in { from { opacity: 0; transform: translate(-50%, -16px); } to { opacity: 1; transform: translate(-50%, 0); } }
 @media (prefers-reduced-motion: reduce) { .phone-banner { animation: none; } }
+
+/* The next plan made by text, over the story. */
+.plan-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px auto;
+  max-width: 640px;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.plan-bar-text { flex: 1; min-width: 0; }
+.plan-bar-when { opacity: 0.65; }
+.plan-bar-go {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 600;
+  color: #fff;
+  background: #0a84ff;
+  cursor: pointer;
+}
+.plan-bar-go:disabled { opacity: 0.5; cursor: default; }

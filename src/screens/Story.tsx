@@ -49,7 +49,8 @@ import { JournalSheet } from '../components/JournalSheet';
 import { SequelSheet } from '../components/SequelSheet';
 import { MessagesPhone } from '../components/MessagesPhone';
 import { PhoneBanner } from '../components/PhoneBanner';
-import { maybeTextFirst } from '../ai/messages';
+import { goToInvite, maybeTextFirst, settleInvites } from '../ai/messages';
+import { PlanBar } from '../components/PlanBar';
 import { undoRedraft, type RedraftUndo } from '../ai/redraft';
 import { scenePiecesOf, validBeats } from '../ai/beatProtocol';
 import { hasWritingModel } from '../ai/models';
@@ -1169,7 +1170,14 @@ export function Story() {
     if (!chapterSeason || chapterNumber == null) return;
     const was = chapterSeen.current;
     chapterSeen.current = { seasonId: chapterSeason, number: chapterNumber };
-    if (was?.seasonId === chapterSeason && chapterNumber > was.number) void offerFirstTextRef.current();
+    if (was?.seasonId === chapterSeason && chapterNumber > was.number) {
+      // Plans whose day has gone by are settled first, so whoever was stood up can say so.
+      const worldId = currentWorldId;
+      void (async () => {
+        if (worldId && useSettings.getState().messagesBeta) await settleInvites(worldId).catch(() => 0);
+        await offerFirstTextRef.current();
+      })();
+    }
   }, [chapterSeason, chapterNumber]);
   const [sequelUndo, setSequelUndo] = useState<RedraftUndo | null>(null);
   const [writeAnyway, setWriteAnyway] = useState(false);
@@ -1892,6 +1900,27 @@ export function Story() {
       if (undo) await undoRewind(undo).catch(() => undefined);
       setError(classifyError(e));
     } finally {
+      endStoryWrite(token);
+    }
+  };
+
+  /** Go to a plan made by text: this chapter ends as usual, and the next opens there, that day, with them. */
+  const goToPlan = async (messageId: string) => {
+    if (!world || !season || !episode || streaming || wrapBusyRef.current) return;
+    const token = tryBeginStoryWrite();
+    if (!token) { setNotice(WRITE_BUSY_NOTE); return; }
+    wrapBusyRef.current = true;
+    setWrapBusy(true);
+    setError('');
+    try {
+      await waitForPostTurn();
+      const next = await goToInvite(world, messageId, async (nextDay) => (await turnChapterOver(world, season, episode.id, { nextDay }))?.next ?? null);
+      if (next) setNotice(`Chapter ended. Chapter ${next.number} opens where you planned to meet.`);
+    } catch (e) {
+      setError(classifyError(e));
+    } finally {
+      wrapBusyRef.current = false;
+      setWrapBusy(false);
       endStoryWrite(token);
     }
   };
@@ -2874,6 +2903,15 @@ export function Story() {
         )}
       </div>
 
+      {messagesBeta && !streaming && (
+        <PlanBar
+          world={world}
+          today={episodeSceneDay(episode, sceneCalendar)}
+          characters={characters}
+          busy={wrapBusy}
+          onGo={(id) => void goToPlan(id)}
+        />
+      )}
       {(error || notice || rewound || sequelUndo) && (
         <div className="story-note" style={{
           position: 'relative', zIndex: 3, flexShrink: 0,

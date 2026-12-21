@@ -2693,7 +2693,7 @@ export async function turnChapterOver(
   world: World,
   season: Season,
   episodeId: string,
-  opts: { automatic?: boolean; onNotice?: (message: string) => void } = {}
+  opts: { automatic?: boolean; onNotice?: (message: string) => void; nextDay?: number } = {}
 ): Promise<{ next: Episode; movedOn: string[] } | null> {
   const run = (async () => {
     const current = await db.episodes.get(episodeId);
@@ -2714,7 +2714,9 @@ export async function turnChapterOver(
       ...(carried.length > 0 ? { plotTargets: carried } : {}),
       ...(after.directions?.length ? { directions: after.directions } : {}),
       // An automatic chapter is a page turn, not a time skip.
-      ...(opts.automatic ? { storyDayEnd: day, nextStoryDay: day } : {})
+      ...(opts.automatic ? { storyDayEnd: day, nextStoryDay: day } : {}),
+      // A plan made for a given day: the next chapter opens on it.
+      ...(opts.nextDay != null ? { storyDayEnd: day, nextStoryDay: Math.max(day, opts.nextDay) } : {})
     });
     if (opts.automatic) {
       opts.onNotice?.(movedOn.length > 0

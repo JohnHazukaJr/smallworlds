@@ -13,15 +13,17 @@ import { db, uid } from '../db';
 import { figureText } from '../looks';
 import {
   DEFAULT_MEDIUM, REACTION_WORD, REACTIONS, STYLE_NOTES, bothAdults, chatIntimacy, memoryDue, normalizeMedium,
-  answeredAfter, leftOnRead, namedIn, nothingToSay, parseReply, unansweredRun, photoAllowed, photoHasMinor, repeatedHabits, threadWith, trackFiling, whoMightText, withYouNow
+  answeredAfter, inviteDay, invitesMissed, leftOnRead, namedIn, nothingToSay, parseReply, unansweredRun, photoAllowed, photoHasMinor, repeatedHabits, standingUp, threadWith, trackFiling, whoMightText, withYouNow
 } from '../messaging';
 import { addMemories } from '../npcMemory';
 import type {
-  CalendarEvent, Character, ContinuityFact, Episode, MessagingMedium, MessagingStyle, OpenThread, Season, TextMessage,
+  CalendarEvent, Character, ContinuityFact, Episode, MessagingMedium, MessagingStyle, OpenThread, Season, TextInvite, TextMessage,
   TextReaction, Turn, World
 } from '../types';
+import { emptyCalendarEvent } from '../calendarEvents';
+import { findPlaceByName, setScenePlace } from '../places';
 import { tombstoneFor } from '../worldRows';
-import { isGeneratedShapeTag, storyStanceOf, worldCalendar } from '../worldOps';
+import { isGeneratedShapeTag, storyStanceOf, weekdayForDay, worldCalendar } from '../worldOps';
 import { AIError, streamChat, type ChatMessage } from './client';
 import { sceneVoiceFromCharacter } from './engine';
 import { generateChapterPicture } from './image';
@@ -206,6 +208,10 @@ function extrasLine(person: Character, player: Character | undefined, them: stri
       `When ${them} asks for one, send it unless ${name} truly would not; otherwise only when they feel like it. ${limits}`
     );
   }
+  lines.push(
+    `- To make a plan to meet ${them} (${name} asks, or says yes to what ${them} asked), add [invite: what · where · when], ` +
+    `e.g. [invite: drinks · the Rusty Hook · Friday 8pm]. ${them} answers it with a tap. Only for a real plan, at most one per reply.`
+  );
   if (style === 'phone') {
     lines.push(`- Now and then, instead of or beside words, they react to ${them}'s last message: [react: ${REACTIONS.map((r) => REACTION_WORD[r]).join(' | ')}], one of these.`);
   }
@@ -223,10 +229,16 @@ function rulesOf(world: World): string[] {
   return out;
 }
 
-/** A message as the model reads it back, photos and reactions included. */
+/** A message as the model reads it back, photos, invites and reactions included. */
 function asWritten(m: TextMessage): string {
-  return [m.photo ? `[photo: ${m.photo.shows}]` : '', m.text].filter(Boolean).join(' ');
+  const invite = m.invite ? `[invite: ${m.invite.what} · ${m.invite.where} · ${m.invite.when}]${INVITE_ANSWER[m.invite.status]}` : '';
+  return [m.photo ? `[photo: ${m.photo.shows}]` : '', m.text, invite].filter(Boolean).join(' ');
 }
+
+/** How the player's answer to an invite reads back to the model. */
+const INVITE_ANSWER: Record<TextInvite['status'], string> = {
+  open: '', yes: ' (they said yes)', no: ' (they said they can\'t)', played: ' (they went)', missed: ' (they never showed up)'
+};
 
 /** The prompt for one reply, or (`first`) for a message nobody asked for. Pure, so it can be checked without a model. */
 export function buildMessagePrompt(
@@ -307,7 +319,12 @@ export function buildMessagePrompt(
   if (messages[0]?.role === 'assistant') messages.unshift({ role: 'user', content: `(${them} opens the chat.)` });
   const ignored = leftOnRead(thread, today);
   const late = answeredAfter(thread);
-  if (opts.first && ignored) {
+  const stoodUp = standingUp(thread);
+  if (opts.first && stoodUp) {
+    add('user',
+      `(${them} said yes to ${stoodUp.what}${stoodUp.where ? ` at ${stoodUp.where}` : ''} and never showed up, and has not said a word about it since. ` +
+      `${name} writes about it, the way they would: hurt, angry, worried, dry, or pretending not to care. Short.)`);
+  } else if (opts.first && ignored) {
     const days = ignored.days === 1 ? 'a day' : `${ignored.days} days`;
     add('user',
       `(${ignored.seen ? `${them} read ${name}'s last message ${days} ago and never answered.` : `${name}'s last message has sat ${days} with no answer; it says delivered, not read.`} ` +
@@ -508,16 +525,18 @@ async function askFor(
     const reply = parseReply(safeReply(text, person), medium.style, person.name);
     const bubbles = reply.bubbles
       .map((b) => (b.photo && !photoAllowed(b.photo, person, player, scene.characters) ? { text: b.text } : b))
-      .filter((b) => (b.text || b.photo) && (adults || !unfitForMinor(b.text)));
+      .filter((b) => (b.text || b.photo || b.invite) && (adults || !unfitForMinor(b.text)));
     if (!bubbles.length && !reply.reaction) continue;
     const day = await storyDayNow(scene.world);
+    const cal = worldCalendar(scene.world);
     const now = Date.now();
     return {
       ...(reply.reaction ? { reaction: reply.reaction } : {}),
       rows: bubbles.map((b, i) => ({
         id: uid(), worldId: scene.world.id, characterId: person.id, from: 'them' as const, text: b.text,
         createdAt: now + i, storyDay: day, read: false,
-        ...(b.photo ? { photo: { shows: b.photo, ...(textLooksSexual(b.photo) ? { explicit: true } : {}) } } : {})
+        ...(b.photo ? { photo: { shows: b.photo, ...(textLooksSexual(b.photo) ? { explicit: true } : {}) } } : {}),
+        ...(b.invite ? { invite: { ...b.invite, day: inviteDay(b.invite.when, day ?? cal.currentDay, (d) => weekdayForDay(cal, d)), status: 'open' as const } } : {})
       }))
     };
   }
@@ -961,4 +980,112 @@ async function fileChatNow(world: World, characterId: string): Promise<boolean> 
   const shown = [...filed.facts, ...filed.threads];
   if (shown.length) await db.messages.update(fresh[fresh.length - 1].id, { filed: shown });
   return !!filed.memory || shown.length > 0;
+}
+
+/** The player's tap on an invite: yes puts it on the story's calendar and opens a thread; no only answers. */
+export async function answerInvite(world: World, messageId: string, yes: boolean): Promise<void> {
+  const message = await db.messages.get(messageId);
+  if (!message?.invite || message.invite.status !== 'open') return;
+  if (!yes) {
+    await db.messages.update(messageId, { invite: { ...message.invite, status: 'no' } });
+    return;
+  }
+  const fresh = (await db.worlds.get(world.id)) ?? world;
+  const [person, player] = await Promise.all([
+    db.characters.get(message.characterId),
+    db.characters.where('worldId').equals(world.id).filter((c) => c.isPlayer).first()
+  ]);
+  const season = fresh.activeSeasonId ? await db.seasons.get(fresh.activeSeasonId) : undefined;
+  const { episode } = await presence(fresh);
+  if (!person || !season) return;
+  const { what, where, when, day } = message.invite;
+  const you = player?.name.trim() || 'The player';
+  const plan = `${you} and ${person.name.trim()}: ${what}${where ? ` at ${where}` : ''}, ${when}`;
+  const event = emptyCalendarEvent(world.id, season.id, {
+    title: `${what} with ${person.name.trim()}`.slice(0, 80),
+    summary: `${plan}. They made the plan by text.`,
+    kind: 'personal',
+    scale: 'small',
+    storyDay: day,
+    characterIds: [person.id, ...(player ? [player.id] : [])],
+    promptPolicy: 'hard',
+    visibility: 'spoiler',
+    source: 'manual'
+  }, { currentDay: worldCalendar(fresh).currentDay });
+  const now = Date.now();
+  await db.calendarEvents.add(event);
+  await db.threads.add({
+    id: uid(), worldId: world.id, seasonId: season.id, text: `${plan}.`,
+    openedLabel: `by text · S${season.number}${episode ? ` · E${episode.number}` : ''}`,
+    status: 'open', source: 'auto', fromChat: [messageId], createdAt: now
+  });
+  await db.messages.update(messageId, { invite: { ...message.invite, status: 'yes', eventId: event.id } });
+}
+
+/**
+ * Plans the player said yes to and did not go to, once their day has passed: they were stood
+ * up. The event is missed, the tie steps down, and they remember it. Their next text knows.
+ */
+export async function settleInvites(worldId: string): Promise<number> {
+  const world = await db.worlds.get(worldId);
+  if (!world) return 0;
+  const { episode } = await presence(world);
+  if (!episode) return 0;
+  const today = episodeSceneDay(episode, worldCalendar(world));
+  const missed = invitesMissed(await messagesOf(worldId), today);
+  for (const m of missed) {
+    const invite = m.invite!;
+    await db.messages.update(m.id, { invite: { ...invite, status: 'missed' } });
+    if (invite.eventId) await db.calendarEvents.update(invite.eventId, { status: 'missed', updatedAt: Date.now() });
+    const [person, player] = await Promise.all([
+      db.characters.get(m.characterId),
+      db.characters.where('worldId').equals(worldId).filter((c) => c.isPlayer).first()
+    ]);
+    if (!person || !player) continue;
+    const now = Date.now();
+    const memories = addMemories(person.memories, [{
+      text: `${player.name.trim() || 'The player'} never showed up for ${invite.what}${invite.where ? ` at ${invite.where}` : ''}.`,
+      feeling: 'stood up', salience: 2, via: 'text'
+    }], { episodeId: episode.id, now, makeId: uid });
+    const [change] = applyTrackedShifts({
+      people: [person, player],
+      bonds: [{ name: person.name, shift: -1, reason: 'stood up' }],
+      worldPace: worldBondPace(world.ai),
+      stance: storyStanceOf(world),
+      moment: false
+    });
+    await db.characters.update(person.id, { memories, ...(change?.relationships ? { relationships: change.relationships } : {}), updatedAt: now });
+  }
+  return missed.length;
+}
+
+/**
+ * Go to a plan: the chapter closes as any chapter does, and the next opens on that day, at that
+ * place, with the two of them there. Returns the new chapter, or null when it could not.
+ */
+export async function goToInvite(world: World, messageId: string, turnOver: (nextDay: number) => Promise<Episode | null>): Promise<Episode | null> {
+  const message = await db.messages.get(messageId);
+  if (!message?.invite || message.invite.status !== 'yes') return null;
+  const [person, player, places] = await Promise.all([
+    db.characters.get(message.characterId),
+    db.characters.where('worldId').equals(world.id).filter((c) => c.isPlayer).first(),
+    db.locations.where('worldId').equals(world.id).toArray()
+  ]);
+  if (!person || !player) return null;
+  const { what, where, day } = message.invite;
+  const next = await turnOver(day);
+  if (!next) return null;
+  const place = where ? findPlaceByName(where, places) : undefined;
+  if (place) await setScenePlace(next.id, place.id);
+  else if (where) await db.episodes.update(next.id, { location: where, locationId: null, title: where });
+  const stored = (await db.episodes.get(next.id)) ?? next;
+  const meet = `${player.name.trim() || 'The player'} meets ${person.name.trim()} here for ${what}, as they planned by text.`;
+  await db.episodes.update(next.id, {
+    castIds: [player.id, person.id],
+    directions: [...(stored.directions ?? []), { id: uid(), text: meet, createdAt: Date.now() }],
+    updatedAt: Date.now()
+  });
+  await db.messages.update(messageId, { invite: { ...message.invite, status: 'played' } });
+  if (message.invite.eventId) await db.calendarEvents.update(message.invite.eventId, { status: 'played', updatedAt: Date.now() });
+  return (await db.episodes.get(next.id)) ?? null;
 }
