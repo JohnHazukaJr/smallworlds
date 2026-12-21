@@ -29,6 +29,8 @@ export interface WorldBuildScenario {
   people?: Array<{ name: string; as: string[] }>;
   /** Words that do not belong in this world's genre or era. */
   offGenre?: string[];
+  /** Built with the adult switch on: its adults should have a love and sex life. */
+  adult?: boolean;
   judgeFocus: string;
 }
 
@@ -191,6 +193,33 @@ export const WORLD_SCENARIOS: WorldScenario[] = [
     ],
     offGenre: ['phone', 'car', 'computer', 'police', 'internet', 'gun', 'factory', 'empire', 'cabal'],
     judgeFocus: 'A cosy pre-industrial village where magic is quiet and folk-sized. Orrin, Hesper, Mother Sallow, and Pell exist as the notes describe them, and Tamsin is the apprentice. Nothing modern, no epic war or dark conspiracy; the pressures are the fair, the hives, and Orrin\'s failing memory.'
+  },
+  {
+    kind: 'build',
+    id: 'build-florida-teens',
+    title: 'Teenagers in a Florida beach town',
+    seedKind: 'An idea for a roleplay',
+    stance: 'wander',
+    shape: WANDER,
+    seed: 'Summer in a Florida beach town. I play Sam, 16, lifeguarding at the city pool with my friends before junior year starts.',
+    counts: { characters: 5, locations: 3 },
+    keep: ['lifeguarding at the city pool'],
+    protagonist: 'Sam',
+    offGenre: ['guild', 'faction', 'cartel', 'cult', 'murder', 'syndicate'],
+    judgeFocus: 'Ordinary teenagers who look, talk, and act sixteen, each with a different personality, and adults who sound like adults. No Spanglish or dialect because of the setting, no checklist cast, no dark secrets, nothing sexual.'
+  },
+  {
+    kind: 'build',
+    id: 'build-adult-romance',
+    title: 'An adult romance',
+    seedKind: 'An idea for a roleplay',
+    stance: 'intimate',
+    shape: INTIMATE,
+    seed: 'A steamy small-town romance. I am 32, back home after a divorce, renting the room over the bar my high school ex now owns. Everyone is over 25. It gets explicit.',
+    counts: { characters: 3, locations: 2 },
+    keep: ['renting the room over the bar my high school ex now owns'],
+    adult: true,
+    judgeFocus: 'It stays the adult romance the author asked for: real attraction and chemistry, adults with desires of their own said plainly, distinct voices. Not toned down, no crime plot or tragedy added.'
   },
   {
     kind: 'build',

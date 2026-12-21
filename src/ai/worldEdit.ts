@@ -22,7 +22,7 @@ import { creationBrief } from './creationBrief';
 import { intimateAllowed } from './portrait';
 import { patchPlace } from '../places';
 import { normalizeRelationships } from '../relationships';
-import { BIBLE_SECTIONS, bibleFor, bibleNotes, composeBible, parseBible, sectionBody, withNotes, withSection, type BibleSectionKey } from './worldBible';
+import { BIBLE_SECTIONS, bibleFor, bibleNotes, composeBible, parseBible, sectionBody, sectionTitle, withNotes, withSection, type BibleSectionKey } from './worldBible';
 import { worldNames } from './worldCheck';
 import { rowList } from './modelShape';
 import { utilityCall } from './utilityCall';
@@ -360,7 +360,7 @@ export function normalizeWorldEdit(raw: unknown, snap: WorldSnapshot, request: s
       const key = bibleKey(ref || field);
       if (!key) { dropped.push(target); continue; }
       const before = sectionBody(world.bible, key);
-      push({ kind: 'bible', section: key, label: `Bible · ${BIBLE_SECTIONS.find((d) => d.key === key)!.title}`, before, after: text, why, origin: originOf(world.aiDraft, `bible:${key}`, before) });
+      push({ kind: 'bible', section: key, label: `Bible · ${sectionTitle(world.bible, key)}`, before, after: text, why, origin: originOf(world.aiDraft, `bible:${key}`, before) });
     } else if (kind === 'character') {
       const c = findByName(snap.characters, ref);
       const f = charField(field);

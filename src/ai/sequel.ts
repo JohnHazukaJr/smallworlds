@@ -83,9 +83,9 @@ const PLACES_SYSTEM =
 const NOTES_SYSTEM =
   'You update a story world\'s notes for its next season. ' + NO_INVENTING + '\n' +
   'Return only the sections the story changed, each as its full new text. An unchanged section is left out. ' +
-  'Usually: History that still bites (what was played becomes history), Tensions now, Power and factions. ' +
-  'Only if the story did it: Setting, Daily life and custom. ' +
-  'Only if the story revealed or broke a rule, or clearly turned: How the world works, Tone and texture.';
+  'Usually: history (what was played becomes history), tensions (what is going on now), powers (who runs things). ' +
+  'Only if the story did it: setting, life (daily life). ' +
+  'Only if the story revealed or broke a rule, or clearly turned: laws (how the world works), tone.';
 
 function clip(text: string, max: number): string {
   const t = text.trim();

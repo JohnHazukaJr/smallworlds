@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BIBLE_SECTIONS, bibleFor, composeBible, fillerIn, hiddenTruth, isSectionedBible, missingSections, parseBible, rankedBibleSections, sectionBody, withSection, NOTES_CAP, NOTES_HEAD, notesWithin } from './worldBible';
+import { BIBLE_SECTIONS, bibleFor, composeBible, fillerIn, hiddenTruth, isSectionedBible, missingSections, optionalSections, parseBible, rankedBibleSections, sectionBody, withSection, NOTES_CAP, NOTES_HEAD, notesWithin } from './worldBible';
 
 const bible = [
   'A port where every debt is public record.',
@@ -39,6 +39,18 @@ describe('withSection', () => {
     expect(parseBible(next).preamble).toBe('A port where every debt is public record.');
   });
 
+  it('keeps an older world\'s own headings', () => {
+    expect(withSection(bible, 'tensions', 'The ship is in.')).toContain('## Tensions now\nThe ship is in.');
+    expect(withSection('Notes.', 'tensions', 'The ship is in.')).toContain('## What\'s going on now\nThe ship is in.');
+  });
+
+  it('never asks an everyday world for laws, factions, or history', () => {
+    const small = ['setting', 'life', 'tensions', 'tone'].reduce((t, k) => withSection(t, k as never, 'Text.'), 'A high school.');
+    expect(missingSections(small)).toEqual([]);
+    expect(isSectionedBible(small)).toBe(true);
+    expect(optionalSections(small)).toEqual(['laws', 'powers', 'history']);
+  });
+
   it('removes a section when given nothing', () => {
     expect(missingSections(withSection(bible, 'tone', ''))).toEqual(['tone']);
   });
@@ -66,7 +78,7 @@ describe('bibleFor', () => {
     const notes = `${NOTES_HEAD}\n${parseBible(bible).preamble}\n\n`;
     expect(out.startsWith(notes)).toBe(true);
     expect(out.length - notes.length).toBeLessThanOrEqual(400);
-    for (const d of BIBLE_SECTIONS) expect(out).toContain(`${d.title}:`);
+    for (const s of parseBible(bible).sections) expect(out).toContain(`${s.title}:`);
   });
 
   it('gives a drafting call long notes whole, never a share of the cap', () => {

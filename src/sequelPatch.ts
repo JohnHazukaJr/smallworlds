@@ -122,7 +122,7 @@ export function placeChanges(place: Location, reply: Record<string, unknown>): S
 export function bibleChanges(bible: string, reply: unknown): SequelChange[] {
   const out: SequelChange[] = [];
   for (const row of rowList<Record<string, unknown>>(reply)) {
-    const def = BIBLE_SECTIONS.find((s) => s.key === clean(row.section) || s.title.toLowerCase() === clean(row.section).toLowerCase());
+    const def = BIBLE_SECTIONS.find((s) => s.key === clean(row.section) || [s.title.toLowerCase(), ...s.aliases].includes(clean(row.section).toLowerCase()));
     const after = clean(row.text);
     if (!def || !after) continue;
     const before = sectionBody(bible, def.key);

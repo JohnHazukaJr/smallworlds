@@ -14,6 +14,8 @@ export type BibleSectionKey = 'setting' | 'laws' | 'powers' | 'life' | 'history'
 export interface BibleSectionDef {
   key: BibleSectionKey;
   title: string;
+  /** Every world has it. The others are written only when the idea calls for them. */
+  core: boolean;
   /** What the drafter is asked to write. */
   ask: string;
   /** Other headings an author might use for the same thing. */
@@ -22,39 +24,39 @@ export interface BibleSectionDef {
 
 export const BIBLE_SECTIONS: readonly BibleSectionDef[] = [
   {
-    key: 'setting', title: 'Setting',
-    ask: 'where and when: the land, the town or ship or city, climate, era, technology level, how people\'s names sound here, what a stranger notices first. 90-160 words.',
+    key: 'setting', title: 'Setting', core: true,
+    ask: 'where and when, what it looks and feels like to be there, and the handful of real places people go',
     aliases: ['the world', 'world', 'place', 'geography', 'overview']
   },
   {
-    key: 'laws', title: 'How the world works',
-    ask: 'the rules that truly hold: magic, technology, faith, law, or nature. For each: what it allows, what it costs, and what is impossible. Concrete, so a scene can obey or break it. 100-180 words.',
+    key: 'laws', title: 'How the world works', core: false,
+    ask: 'only when something works differently from real life there (magic, technology, a strange law): what it allows, what it costs, what it cannot do',
     aliases: ['rules', 'rules of the world', 'laws', 'magic', 'magic system', 'technology', 'how it works']
   },
   {
-    key: 'powers', title: 'Power and factions',
-    ask: '2-4 named groups or institutions, what each wants, what it controls, and who they are at odds with. 90-160 words.',
-    aliases: ['factions', 'power', 'politics', 'groups', 'institutions']
+    key: 'powers', title: 'Who runs things', core: false,
+    ask: 'only when groups or people in charge matter to this story: who they are, what they want, who they are at odds with',
+    aliases: ['power and factions', 'factions', 'power', 'politics', 'groups', 'institutions']
   },
   {
-    key: 'life', title: 'Daily life and custom',
-    ask: 'work, money, food, greetings, taboos, holidays, what people swear by. Small specific customs a scene can show. 80-140 words.',
-    aliases: ['daily life', 'custom', 'customs', 'culture', 'society']
+    key: 'life', title: 'Daily life', core: true,
+    ask: 'what people do all day and for fun, what things cost, how they talk to each other, what is normal here',
+    aliases: ['daily life and custom', 'custom', 'customs', 'culture', 'society']
   },
   {
-    key: 'history', title: 'History that still bites',
-    ask: '2-3 past events people still argue about or pay for, each with how it shows today. 70-130 words.',
-    aliases: ['history', 'past', 'backstory', 'lore']
+    key: 'history', title: 'History', core: false,
+    ask: 'only when something that happened before still matters to people now: what it was and how it shows',
+    aliases: ['history that still bites', 'past', 'backstory', 'lore']
   },
   {
-    key: 'tensions', title: 'Tensions now',
-    ask: '2-4 pressures live as the story opens that people here can feel: shortages, feuds, rumours, trouble coming. A truth only a few people know goes on its own line starting "Hidden:". Situations, not plot outcomes. 70-130 words.',
-    aliases: ['tensions', 'conflicts', 'current events', 'now']
+    key: 'tensions', title: 'What\'s going on now', core: true,
+    ask: 'what is happening in people\'s lives as the story opens, big or small, as situations and not as plot to come. If the idea has something only a few people know, it goes on its own line starting "Hidden:"',
+    aliases: ['tensions now', 'tensions', 'conflicts', 'current events', 'now', 'whats going on now']
   },
   {
-    key: 'tone', title: 'Tone and texture',
-    ask: 'how the prose should feel: register, recurring sensory motifs, what kind of story this is and is not. 40-90 words.',
-    aliases: ['tone', 'texture', 'style', 'mood']
+    key: 'tone', title: 'Tone', core: true,
+    ask: 'what reading this story feels like, and what kind of story it is and is not, in a few sentences',
+    aliases: ['tone and texture', 'texture', 'style', 'mood']
   }
 ];
 
@@ -74,7 +76,7 @@ export interface ParsedBible {
 }
 
 function headingKey(title: string): BibleSectionKey | null {
-  const t = title.trim().toLowerCase().replace(/[:.]+$/, '');
+  const t = title.trim().toLowerCase().replace(/’/g, '\'').replace(/[:.]+$/, '');
   for (const def of BIBLE_SECTIONS) {
     if (def.title.toLowerCase() === t || def.aliases.includes(t)) return def.key;
   }
@@ -113,7 +115,7 @@ export function composeBible(parsed: ParsedBible): string {
   const custom = parsed.sections.filter((s) => s.key === null && s.body.trim());
   const blocks = [
     parsed.preamble.trim(),
-    ...[...known, ...custom].map((s) => `## ${s.key ? BY_KEY.get(s.key)!.title : s.title}\n${s.body.trim()}`)
+    ...[...known, ...custom].map((s) => `## ${s.title}\n${s.body.trim()}`)
   ].filter(Boolean);
   return blocks.join('\n\n');
 }
@@ -122,11 +124,16 @@ export function sectionBody(text: string, key: BibleSectionKey): string {
   return parseBible(text).sections.find((s) => s.key === key)?.body.trim() ?? '';
 }
 
+/** The heading this world uses for a section: its own when it has one. */
+export function sectionTitle(text: string, key: BibleSectionKey): string {
+  return parseBible(text).sections.find((s) => s.key === key)?.title || BY_KEY.get(key)!.title;
+}
+
 /** Replace (or, with an empty body, remove) one known section. Everything else is untouched. */
 export function withSection(text: string, key: BibleSectionKey, body: string): string {
   const parsed = parseBible(text);
   const rest = parsed.sections.filter((s) => s.key !== key);
-  const next = body.trim() ? [...rest, { key, title: BY_KEY.get(key)!.title, body: body.trim() }] : rest;
+  const next = body.trim() ? [...rest, { key, title: sectionTitle(text, key), body: body.trim() }] : rest;
   return composeBible({ preamble: parsed.preamble, sections: next });
 }
 
@@ -146,15 +153,25 @@ export function withNotes(text: string, notes: string): string {
   return composeBible({ preamble: notes.trim(), sections: parsed.sections });
 }
 
-/** Known sections that still have no text. */
-export function missingSections(text: string): BibleSectionKey[] {
+/** Sections with no text. */
+function unwritten(text: string): BibleSectionDef[] {
   const parsed = parseBible(text);
-  return BIBLE_SECTIONS.map((d) => d.key).filter((key) => !parsed.sections.some((s) => s.key === key && s.body.trim()));
+  return BIBLE_SECTIONS.filter((d) => !parsed.sections.some((s) => s.key === d.key && s.body.trim()));
 }
 
-/** True once most of the bible's known sections are written. */
+/** Sections every world has that still have no text. */
+export function missingSections(text: string): BibleSectionKey[] {
+  return unwritten(text).filter((d) => d.core).map((d) => d.key);
+}
+
+/** Sections only some worlds need that this one does not have. */
+export function optionalSections(text: string): BibleSectionKey[] {
+  return unwritten(text).filter((d) => !d.core).map((d) => d.key);
+}
+
+/** True once the bible is written: the sections every world has, or most of an older world's seven. */
 export function isSectionedBible(text: string): boolean {
-  return BIBLE_SECTIONS.length - missingSections(text).length >= 5;
+  return missingSections(text).length === 0 || BIBLE_SECTIONS.length - unwritten(text).length >= 5;
 }
 
 /** Section text by key, for provenance marks ("bible:laws"). */
@@ -325,7 +342,7 @@ export function bibleFor(text: string, purpose: BiblePurpose, cap = 2400, reader
   const sectionCap = inScene && notes ? Math.max(0, cap - notes.length - NOTES_HEAD.length - 3) : cap;
   for (const key of keys) {
     const s = parsed.sections.find((x) => x.key === key);
-    if (s?.body.trim()) blocks.push({ head: `${BY_KEY.get(key)!.title}:`, body: s.body });
+    if (s?.body.trim()) blocks.push({ head: `${s.title}:`, body: s.body });
   }
   // Headings the author made up are theirs; they ride along when there is room.
   for (const s of parsed.sections.filter((x) => x.key === null)) blocks.push({ head: `${s.title}:`, body: s.body });
@@ -364,7 +381,7 @@ export function rankedBibleSections(text: string, query: string, limit = 2, cap 
     .slice(0, limit);
   if (scored.length === 0) return '';
   const keep = readerKeep(reader);
-  return fitBlocks(scored.map(({ s }) => ({ head: `${BY_KEY.get(s.key!)!.title}:`, body: keptSentences(s.body, keep) })), cap);
+  return fitBlocks(scored.map(({ s }) => ({ head: `${s.title}:`, body: keptSentences(s.body, keep) })), cap);
 }
 
 /** Filler a generated world must not contain. Lower case. */

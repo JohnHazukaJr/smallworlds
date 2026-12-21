@@ -193,7 +193,7 @@ export async function reviewWorld(opts: {
     return {
       name: c.name, isPlayer: !!c.isPlayer, role: c.role,
       summary: c.summary.slice(0, 420), backstory: c.backstory.slice(0, 360), desires: c.desires.slice(0, 200),
-      secrets: c.secrets.slice(0, 200), speechStyle: c.speechStyle.slice(0, 160),
+      secrets: c.secrets.slice(0, 200), age: c.age, speechStyle: c.speechStyle.slice(0, 160), says: c.exampleLines.filter(Boolean).slice(0, 2),
       ties: c.relationships.map((r) => `${byId.get(r.targetId)?.name ?? '?'} (${r.kind})`).join(', '),
       rewritable: c.isPlayer ? [] : drafted(c.aiDraft, t, REPAIR_CHARACTER_FIELDS)
     };
@@ -212,8 +212,8 @@ export async function reviewWorld(opts: {
       'You review a newly built story world before anyone plays it, and repair it. Call return_json with this shape: ' +
       '{"problems":[{"target":"bible:<section key>|premise|character:<exact name>|place:<exact name>","field":"<field to rewrite; empty for bible and premise>",' +
       '"problem":"<what is wrong, one line>","text":"<the complete replacement text for that field>"}]}\n' +
-      'Look for, first: anything that drops, renames, or changes a person, place, or detail the author\'s notes or answers give, or that does not fit their era and tone. Then: contradictions between parts; generic or interchangeable text; a want, secret, or tension that touches nobody else; ' +
-      'people or places disconnected from the bible\'s factions, laws, and places; and the listed audit issues.\n' +
+      'Look for, first: anything that drops, renames, or changes a person, place, or detail the author\'s notes or answers give, or that does not fit their era and tone. Then: contradictions between parts; two people who sound alike; anyone who does not talk or act their age; ' +
+      'overblown or poetic text; a dialect, secret, or tragedy nobody asked for; and the listed audit issues.\n' +
       'Rules: at most 8 problems, worst first. Only targets and fields listed as rewritable. A replacement keeps every concrete fact that is not the problem, ' +
       'fits everything else, and is about as long as the original. Report nothing when the world is sound.\n\n' + creationBrief(world),
     user:

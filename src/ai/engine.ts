@@ -32,7 +32,7 @@ import {
 import { AIError, streamChat, isPromptPackRetryError, type ChatMessage } from './client';
 import { contextWindowFor, imageModelFor, proseModelFor, utilityModelFor } from './models';
 import { ARCHIVIST_TOOL, KEEPER_TOOL, utilityCall, type ToolSpec } from './utilityCall';
-import { BIBLE_SECTIONS, bibleFor, bibleNotes, composeBible, isSectionedBible, missingSections, parseBible, type BibleSectionKey } from './worldBible';
+import { BIBLE_SECTIONS, bibleFor, bibleNotes, composeBible, isSectionedBible, missingSections, optionalSections, parseBible, type BibleSectionKey } from './worldBible';
 import { characterTexts, placeTexts, seasonTexts, stampAiWrite, stampDrafted, withCharacterMarks, withPlaceMarks, worldTexts } from '../provenance';
 import { auditWorld, repairPatches, reviewWorld } from './worldCheck';
 import { suggestWorldLook } from './worldLook';
@@ -4131,9 +4131,9 @@ export const THIN_SEED_CHARS = 400;
 export async function askWorldQuestions(world: World, hints: WorldSeedHints = {}, call: CreateCall = {}): Promise<WorldQuestion[]> {
   const result = await createJson<{ questions?: unknown }>(
     world,
-    'You help an author start a story world. Ask the 2-3 questions whose answers would change the world the most: ' +
-    'how its central law or power works, who holds power, what the protagonist is to the place, what the story is about. ' +
-    'Never ask what the notes already answer. Each question is short and concrete, with a specific suggested answer that fits the notes. ' +
+    'You help an author start a story. Ask the 2-3 things you most need to know to write the one they have in mind: ' +
+    'who they play, who they want to meet, how they know each other, what they want it to feel like. ' +
+    'Never ask what the notes already answer. Each question is short and friendly, with a suggested answer that fits the notes. ' +
     'Call return_json with this shape: {"questions":[{"question":"<one line>","suggestion":"<one line, a real choice, not \'it depends\'>"}]}',
     `Title: ${world.title.trim() || '(unset)'}\n` +
     (hints.seedKind ? `They started from: ${hints.seedKind}\n` : '') +
@@ -4178,39 +4178,38 @@ export async function fleshOutWorldLore(world: World, call: CreateCall = {}, hin
   const hasKnown = parsed.sections.some((s) => s.key);
   const notes = hasKnown ? parsed.preamble : world.bible.trim();
   const kept = hasKnown ? parsed.sections : [];
-  const missing = hasKnown ? missingSections(world.bible) : BIBLE_SECTIONS.map((d) => d.key);
-  const asks = BIBLE_SECTIONS.filter((d) => missing.includes(d.key))
-    .map((d) => `"${d.key}": "<${d.title}: ${d.ask}>"`)
+  const missing = missingSections(hasKnown ? world.bible : '');
+  // Offered, not required: a high school needs no factions, and no laws of magic.
+  const wanted = [...missing, ...optionalSections(hasKnown ? world.bible : '')];
+  const asks = BIBLE_SECTIONS.filter((d) => wanted.includes(d.key))
+    .map((d) => `"${d.key}": "<${d.title}: ${d.ask}${d.core ? '' : '; else leave this key out'}>"`)
     .join(', ');
   const written = kept.filter((s) => s.body.trim()).map((s) => `## ${s.title}\n${s.body.trim()}`).join('\n\n');
   // The placeholder a new world gets is not a title.
   const titleSet = !!world.title.trim() && world.title.trim() !== 'Untitled world';
   const lineSet = !!world.line.trim();
   const heads = [
-    titleSet ? '' : '"title": "<the world\'s name: short, specific, from its places or laws>"',
-    lineSet ? '' : `"line": "<one-sentence logline in ${povPersonLabel(world.ai.pov)}>"`
+    titleSet ? '' : '"title": "<the world\'s name: short and plain>"',
+    lineSet ? '' : `"line": "<what the story is, in one plain sentence, in ${povPersonLabel(world.ai.pov)}>"`
   ].filter(Boolean).map((h) => `${h}, `).join('');
   const result = await createJson<{
     title?: string; line?: string; calendarSystem?: string; sections?: Partial<Record<BibleSectionKey, string>>;
   }>(
     world,
-    `You write the bible of a story world for longform interactive fiction: the reference the narrator and every character draw on. ${playbookFor(world, hints.shape)}\n` +
+    `You write the reference notes for a story world: what the story's writer reads before every scene. ${playbookFor(world, hints.shape)}\n` +
     `Call return_json with this shape: {${heads}` +
-    `"calendarSystem": "<how time is named here, e.g. 'harbor reckoning'; empty if Earth-like>", "sections": {${asks}}}\n` +
+    `"calendarSystem": "<what people here call their calendar, only in an invented world; else empty>", "sections": {${asks}}}\n` +
     'Rules:\n' +
     '- The author\'s notes and any sections already written are canon. Build on them; never contradict or repeat them.\n' +
-    '- Concrete and named: real place names, group names, prices, customs, dates. A writer must be able to put each line in a scene.\n' +
-    '- Every law has a cost or a limit. Every faction wants something it does not have.\n' +
-    '- Sections agree with each other: the tensions come from the factions, the history explains the customs.\n' +
-    '- No generic filler ("ancient evil", "shrouded in mystery", "a land of contrasts"). Plain prose, no lists of adjectives.\n' +
-    `- Write only the sections asked for.${heads ? ' The title and logline asked for are required.' : ''}`,
+    '- Name real things: streets, shops, people, prices, dates. Each section is as long as this idea needs and no longer: a small everyday world gets a short page.\n' +
+    `- Leave out a section that does not belong in this world.${heads ? ' The title and logline asked for are required.' : ''}`,
     `World title: ${titleSet ? world.title.trim() : '(unset: write one)'}\nLogline: ${lineSet ? world.line.trim() : '(unset: write one)'}\n` +
     (hints.seedKind ? `The author started from: ${hints.seedKind}\n` : '') +
     (hints.shape ? `Story shape: ${hints.shape}\n` : '') +
     `\nAuthor's notes (canon):\n${notes || '(none)'}\n` +
     (hints.answers?.trim() ? `\nThe author's answers (canon):\n${hints.answers.trim()}\n` : '') +
     (written ? `\nSections already written (canon, keep):\n${written}\n` : '') +
-    `\nWrite the missing sections: ${missing.join(', ')}.` + draftNoteLine(call.note),
+    `\nWrite these sections: ${missing.join(', ') || '(none are required)'}. The rest only if this idea needs them.` + draftNoteLine(call.note),
     2800,
     call
   );
@@ -4222,7 +4221,7 @@ export async function fleshOutWorldLore(world: World, call: CreateCall = {}, hin
   const sections = [
     ...kept,
     ...BIBLE_SECTIONS
-      .filter((d) => missing.includes(d.key) && typeof drafted[d.key] === 'string' && drafted[d.key]!.trim())
+      .filter((d) => wanted.includes(d.key) && typeof drafted[d.key] === 'string' && drafted[d.key]!.trim())
       .map((d) => ({ key: d.key, title: d.title, body: drafted[d.key]!.trim() }))
   ];
   const bible = composeBible({ preamble: notesWithAnswers(notes, hints.answers), sections });
