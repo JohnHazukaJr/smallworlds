@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
-import type { Character, TextMessage } from '../types';
+import type { Character, ChatGroup, TextMessage } from '../types';
 import { characterPortraits } from '../worldOps';
 
 const SHOWN_MS = 9000;
@@ -17,9 +17,10 @@ export function bannerMessage(messages: TextMessage[], since: number, dismissed:
     .sort((a, b) => b.createdAt - a.createdAt)[0] ?? null;
 }
 
-export function PhoneBanner({ worldId, characters, hidden, appName, onOpen }: {
+export function PhoneBanner({ worldId, characters, groups = [], hidden, appName, onOpen }: {
   worldId: string;
   characters: Character[];
+  groups?: ChatGroup[];
   /** The phone is open, or texting is off. */
   hidden: boolean;
   appName: string;
@@ -38,8 +39,11 @@ export function PhoneBanner({ worldId, characters, hidden, appName, onOpen }: {
   }, [shown?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!shown) return null;
-  const person = characters.find((c) => c.id === shown.characterId);
-  if (!person) return null;
+  // In a group, the face is whoever wrote, and the chat it opens is the group's.
+  const group = shown.groupId ? groups.find((g) => g.id === shown.groupId) : undefined;
+  const person = characters.find((c) => c.id === (shown.senderId ?? shown.characterId));
+  if (!person || (shown.groupId && !group)) return null;
+  const title = group ? `${person.name.trim().split(/\s+/)[0]} · ${group.name}` : person.name;
   const face = characterPortraits(person)[0];
   const line = shown.text.trim() || (shown.photo ? 'Sent a photo' : '');
   return (
@@ -47,15 +51,15 @@ export function PhoneBanner({ worldId, characters, hidden, appName, onOpen }: {
       <button
         type="button"
         className="phone-banner-open"
-        onClick={() => { dismiss(shown.id); onOpen(person.id); }}
-        aria-label={`${person.name}: ${line}. Open the chat`}
+        onClick={() => { dismiss(shown.id); onOpen(shown.characterId); }}
+        aria-label={`${title}: ${line}. Open the chat`}
       >
         {face
           ? <img className="phone-banner-face" src={face} alt="" />
           : <span className="phone-banner-face" aria-hidden>{person.name.trim()[0] ?? '?'}</span>}
         <span className="phone-banner-body">
           <span className="phone-banner-top">
-            <span className="phone-banner-name">{person.name}</span>
+            <span className="phone-banner-name">{title}</span>
             <span className="phone-banner-app">{appName} · now</span>
           </span>
           <span className="phone-banner-line">{line}</span>

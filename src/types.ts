@@ -115,6 +115,8 @@ export interface World {
   creation?: WorldCreation;
   /** Beta: how people send word to each other in this world (see src/ai/messages.ts). */
   messaging?: MessagingMedium;
+  /** Beta: group chats the player started. Their messages are in `messages` under the group's id. */
+  chatGroups?: ChatGroup[];
   /** When the build's final check last passed. A press that finds nothing new and nothing edited since skips it. */
   checkedAt?: number;
   /** Fingerprints of the fields the AI wrote. A field whose text no longer matches was edited by a person (see provenance.ts). */
@@ -690,6 +692,15 @@ export interface TextInvite {
   eventId?: string;
 }
 
+/** A group chat: the player and a few people in their phone. */
+export interface ChatGroup {
+  id: string;
+  name: string;
+  /** Never the player, who is always in it. */
+  memberIds: string[];
+  createdAt: number;
+}
+
 /** A message the player passed on from another chat: a screenshot, a letter shown round. */
 export interface TextForward {
   /** Who wrote it. */
@@ -733,6 +744,10 @@ export interface TextMessage {
   invite?: TextInvite;
   /** The player passed on someone else's message. */
   forwarded?: TextForward;
+  /** In a group chat. `characterId` is then the group's id too, so no one-to-one thread ever holds it. */
+  groupId?: string;
+  /** Who in the group wrote it (theirs only). */
+  senderId?: string;
   /** What the other side reacted with. */
   reaction?: TextReaction;
   /** They wrote first, unasked, during this chapter. On the first message of the run only. */

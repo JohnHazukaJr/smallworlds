@@ -7,7 +7,7 @@ import { isDeparted } from './ai/characterWeight';
 import { adultPicturesAllowed, textLooksSexual, unfitForMinor } from './ai/portrait';
 import { sceneNamesMinor } from './ai/ageRead';
 import { bondScore } from './bonds';
-import type { Character, Episode, MessagingMedium, MessagingStyle, TextInvite, TextMessage, TextReaction } from './types';
+import type { Character, ChatGroup, Episode, MessagingMedium, MessagingStyle, TextInvite, TextMessage, TextReaction } from './types';
 
 export const MESSAGING_STYLES: MessagingStyle[] = ['phone', 'letter', 'telegram', 'stone', 'terminal'];
 
@@ -105,7 +105,7 @@ export function chatIntimacy(person: Character, player: Character | undefined): 
  * nothing sexual (that was said to the player alone), and nothing from a chat with an under-18.
  */
 export function forwardable(m: TextMessage, from: Character, player: Character | undefined): boolean {
-  if (m.from !== 'them' || m.forwarded || m.invite) return false;
+  if (m.from !== 'them' || m.forwarded || m.invite || m.groupId) return false;
   if (!m.text.trim() && !m.photo) return false;
   if (m.photo?.explicit || !bothAdults(from, player)) return false;
   return !textLooksSexual([m.text, m.photo?.shows ?? ''].join(' '));
@@ -401,6 +401,45 @@ export function repeatedHabits(thread: TextMessage[], recent = 6): string[] {
 export function memoryDue(thread: TextMessage[]): boolean {
   const fresh = thread.filter((m) => !m.remembered);
   return fresh.length >= 3 && fresh.some((m) => m.from === 'player') && fresh.some((m) => m.from === 'them');
+}
+
+/** A group has two to six people besides the player. */
+export const GROUP_MIN = 2;
+export const GROUP_MAX = 6;
+
+/** The members still in the story, in the group's order. */
+export function groupMembers(group: ChatGroup, characters: Character[]): Character[] {
+  return group.memberIds
+    .map((id) => characters.find((c) => c.id === id))
+    .filter((c): c is Character => !!c && !c.isPlayer && !isDeparted(c));
+}
+
+/**
+ * Read a group reply written as "Name: message" lines. A line with no name goes on with whoever
+ * spoke last; names not among `speakers` are dropped, and so is everything they wrote. No
+ * photos, invites or reactions in a group: the tags are taken out.
+ */
+export function parseGroupReply(text: string, speakers: Character[]): { senderId: string; text: string }[] {
+  const out: { senderId: string; text: string }[] = [];
+  const byName = (raw: string) => {
+    const n = raw.replace(/[*_[\]]/g, '').trim().toLowerCase();
+    if (!n) return undefined;
+    return speakers.find((c) => c.name.trim().toLowerCase() === n)
+      ?? speakers.find((c) => c.name.trim().split(/\s+/)[0].toLowerCase() === n);
+  };
+  let current: Character | null | undefined;
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\[(?:photo|invite|react)[^\]]*\]/gi, '').trim();
+    if (!line) continue;
+    const tagged = /^\**([^:*\n]{1,40}?)\**\s*:\s*(.*)$/.exec(line);
+    const who = tagged ? byName(tagged[1]) : undefined;
+    if (tagged && who) current = who;
+    else if (tagged && /^[\p{Lu}][\p{L}.' -]{0,30}$/u.test(tagged[1].trim())) current = null;
+    const body = (tagged && (who || current === null) ? tagged[2] : line).trim();
+    if (!current || !body) continue;
+    out.push({ senderId: current.id, text: body });
+  }
+  return out.slice(0, GROUP_MAX);
 }
 
 /** The thread with one person, oldest first. */

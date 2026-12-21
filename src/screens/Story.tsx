@@ -50,6 +50,7 @@ import { SequelSheet } from '../components/SequelSheet';
 import { MessagesPhone } from '../components/MessagesPhone';
 import { PhoneBanner } from '../components/PhoneBanner';
 import { goToInvite, maybeTextFirst, settleInvites } from '../ai/messages';
+import { maybeGroupFirst } from '../ai/groupChat';
 import { PlanBar } from '../components/PlanBar';
 import { undoRedraft, type RedraftUndo } from '../ai/redraft';
 import { scenePiecesOf, validBeats } from '../ai/beatProtocol';
@@ -91,6 +92,8 @@ import { StageView, type StageLine, type StagePerson } from '../ui/StageView';
 /** The open world's look, for the parts of the page that draw with it (drop cap, ornaments). */
 /** How often, after an ordinary reply, someone elsewhere may text mid-scene (still at most once a chapter). */
 const DURING_TEXT_CHANCE = 0.25;
+/** How often, between chapters, a group chat may start something. */
+const GROUP_FIRST_CHANCE = 0.35;
 
 const WorldLookContext = createContext<WorldLook | null>(null);
 
@@ -1149,6 +1152,8 @@ export function Story() {
     try {
       await waitForPostTurn();
       await maybeTextFirst(currentWorldId);
+      // Now and then a group starts something too; it shares the cap.
+      if (Math.random() < GROUP_FIRST_CHANCE) await maybeGroupFirst(currentWorldId);
     } catch { /* nobody was waiting for it */ }
   };
   /** Now and then, mid-scene, someone elsewhere texts. At most once a chapter (see whoMightText). */
@@ -3338,6 +3343,7 @@ export function Story() {
         <PhoneBanner
           worldId={world.id}
           characters={characters}
+          groups={world.chatGroups}
           hidden={messagesOpen}
           appName={messagingName}
           onOpen={(id) => { setMessagesOpenTo(id); setMessagesOpen(true); setHudTucked(false); }}

@@ -11,10 +11,12 @@ import {
   answerInvite, deleteMessage, forwardMessage, ensureMedium, markRead, peopleHere, reactTo, fileChat, replyAsMessage, sendMessage, setMedium, takeBackReply
 } from '../ai/messages';
 import { expressionFor, expressionPicture } from '../expressions';
+import { createGroup, deleteGroup, fileGroupChat, replyInGroup, sendToGroup } from '../ai/groupChat';
+import { GroupFaces, GroupMaker, GroupThread } from './GroupChat';
 import {
-  FORWARD_WORD, MESSAGING_STYLES, forwardTargets, forwardable, mediumOf, messageContacts, noNumberYet, threadWith, typingPause
+  FORWARD_WORD, GROUP_MIN, MESSAGING_STYLES, forwardTargets, forwardable, groupMembers, mediumOf, messageContacts, noNumberYet, threadWith, typingPause
 } from '../messaging';
-import type { Character, MessagingStyle, TextMessage, World } from '../types';
+import type { Character, ChatGroup, MessagingStyle, TextMessage, World } from '../types';
 import { Face } from '../ui/Face';
 import { characterPortraits, formatStoryDateShort, weekdayForDay, worldCalendar } from '../worldOps';
 import { planDayLabel } from './PlanBar';
@@ -93,6 +95,9 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
   const contacts = useMemo(() => messageContacts(characters, messages), [characters, messages]);
   const noNumber = useMemo(() => noNumberYet(characters, messages), [characters, messages]);
   const person = contacts.find((c) => c.id === threadId) ?? null;
+  const groups = world.chatGroups ?? [];
+  const group = person ? null : groups.find((g) => g.id === threadId) ?? null;
+  const [making, setMaking] = useState(false);
   const player = characters.find((c) => c.isPlayer);
   const here = useLiveQuery(() => (open ? peopleHere(world.id) : NOBODY), [open, world.id]) ?? NOBODY;
   const personHere = !!person && here.has(person.id);
@@ -110,7 +115,9 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
 
   // Leaving a thread (or closing) files it into the story, quietly, if enough was said.
   const leave = (id: string | null) => {
-    if (id) void fileChat(world, id).catch(() => undefined);
+    if (!id) return;
+    const filing = (world.chatGroups ?? []).some((g) => g.id === id) ? fileGroupChat(world, id) : fileChat(world, id);
+    void filing.catch(() => undefined);
   };
   const leaveRef = useRef(leave);
   leaveRef.current = leave;
@@ -129,6 +136,7 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
     setThreadId(null);
     setContactOpen(false);
     setEditing(false);
+    setMaking(false);
   }, [open]);
   useEffect(() => () => {
     ctrl.current?.abort();
@@ -217,6 +225,39 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
     if (!replying) await askReply(toId);
   };
 
+  /** A group answers as askReply does for one person: whoever would, one message at a time. */
+  const askGroupReply = async (id: string) => {
+    const c = new AbortController();
+    ctrl.current = c;
+    landAll();
+    setReplying(id);
+    setError(null);
+    try {
+      await replyInGroup({ world, groupId: id, signal: c.signal, onRows: (rows) => { if (threadRef.current === id) bringIn(rows); } });
+    } catch (e) {
+      if (!isAbortError(e) && !c.signal.aborted) setError(e);
+    } finally {
+      if (ctrl.current === c) ctrl.current = null;
+      setReplying((cur) => (cur === id ? null : cur));
+    }
+  };
+
+  const sendGroup = async (text: string) => {
+    if (!group) return;
+    await sendToGroup(world, group.id, text);
+    if (!replying) await askGroupReply(group.id);
+  };
+
+  const makeGroup = async (name: string, memberIds: string[]) => {
+    try {
+      const id = await createGroup(world, name, memberIds);
+      setMaking(false);
+      openThread(id);
+    } catch (e) {
+      setError(e);
+    }
+  };
+
   const retry = async () => {
     if (!person || replying || personHere) return;
     await takeBackReply(world.id, person.id);
@@ -270,9 +311,33 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
             passTo={forwardTargets(contacts, person, here)}
             onForward={(m, toId) => void forward(m, toId)}
           />
+        ) : group ? (
+          <GroupThread
+            world={world}
+            group={group}
+            members={groupMembers(group, characters)}
+            characters={characters}
+            thread={threadWith(messages, group.id).filter((m) => !incoming.has(m.id))}
+            here={here}
+            look={style}
+            replying={replying === group.id}
+            landing={incoming.size > 0}
+            busyElsewhere={!!replying && replying !== group.id}
+            onLand={landAll}
+            onBack={() => openThread(null)}
+            onSend={(t) => void sendGroup(t)}
+            onDelete={(m) => void deleteMessage(m.id)}
+            onLeave={() => { const id = group.id; openThread(null); void deleteGroup(world, id); }}
+            onStop={() => ctrl.current?.abort()}
+          />
+        ) : making ? (
+          <GroupMaker contacts={contacts} busy={false} onBack={() => setMaking(false)} onMake={(n, ids) => void makeGroup(n, ids)} />
         ) : (
           <Inbox
             world={world}
+            groups={groups}
+            characters={characters}
+            onNewGroup={() => { setError(null); setMaking(true); }}
             contacts={contacts}
             noNumber={noNumber}
             here={here}
@@ -319,11 +384,15 @@ function StatusBar() {
 /** One line of the inbox for the last thing said. */
 function lastLine(m: TextMessage, style: MessagingStyle): string {
   const photo = m.photo ? PHOTO_WORD[style] : '';
-  return `${m.from === 'player' ? 'You: ' : ''}${[photo, m.text].filter(Boolean).join(': ')}`;
+  const extra = m.forwarded ? `${m.forwarded.fromName}’s message` : m.invite ? m.invite.what : '';
+  return `${m.from === 'player' ? 'You: ' : ''}${[photo, extra, m.text].filter(Boolean).join(': ')}`;
 }
 
-function Inbox({ world, contacts, noNumber, here, messages, editing, setEditing, onOpen, onClose }: {
+function Inbox({ world, groups, characters, onNewGroup, contacts, noNumber, here, messages, editing, setEditing, onOpen, onClose }: {
   world: World;
+  groups: ChatGroup[];
+  characters: Character[];
+  onNewGroup: () => void;
   contacts: Character[];
   /** People the player knows but has no number for. */
   noNumber: Character[];
@@ -345,6 +414,37 @@ function Inbox({ world, contacts, noNumber, here, messages, editing, setEditing,
     })
     .sort((a, b) => (b.last?.createdAt ?? 0) - (a.last?.createdAt ?? 0) || a.c.name.localeCompare(b.c.name));
   const near = rows.filter((r) => here.has(r.c.id));
+  const groupRows = groups.map((g) => {
+    const thread = threadWith(messages, g.id);
+    const last = thread[thread.length - 1];
+    return { g, last, unread: thread.some((m) => !m.read), members: groupMembers(g, characters) };
+  });
+  const groupRow = ({ g, last, unread, members }: (typeof groupRows)[number]) => {
+    const sender = last?.senderId ? characters.find((c) => c.id === last.senderId) : undefined;
+    return (
+      <li key={g.id}>
+        <button type="button" className="msg-row" onClick={() => onOpen(g.id)}>
+          <span className={unread ? 'msg-dot' : 'msg-dot msg-dot-off'} aria-hidden />
+          <GroupFaces members={members} />
+          <span className="msg-row-body">
+            <span className="msg-row-top">
+              <span className="msg-row-name">{g.name}</span>
+              <span className="msg-row-time">{last ? clockTime(last.createdAt) : ''}</span>
+            </span>
+            <span className="msg-row-last">
+              {last ? `${sender ? `${sender.name.trim().split(/\s+/)[0]}: ` : ''}${lastLine(last, medium.style)}` : members.map((c) => c.name.trim().split(/\s+/)[0]).join(', ')}
+            </span>
+          </span>
+          {unread && <span className="sr-only">Unread</span>}
+        </button>
+      </li>
+    );
+  };
+  // People and groups together, the latest first.
+  const listed = [
+    ...rows.filter((r) => !here.has(r.c.id)).map((r) => ({ at: r.last?.createdAt ?? 0, node: row(r) })),
+    ...groupRows.map((r) => ({ at: r.last?.createdAt ?? r.g.createdAt, node: groupRow(r) }))
+  ].sort((a, b) => b.at - a.at);
   const row = ({ c, last, unread }: (typeof rows)[number]) => (
     <li key={c.id}>
       <button type="button" className="msg-row" onClick={() => onOpen(c.id)}>
@@ -370,6 +470,7 @@ function Inbox({ world, contacts, noNumber, here, messages, editing, setEditing,
     <div className="msg-screen">
       <div className="msg-inbox-bar">
         <button type="button" className="msg-link" onClick={() => setEditing(!editing)}>{editing ? 'Done' : 'Edit'}</button>
+        {contacts.length >= GROUP_MIN && <button type="button" className="msg-link" onClick={onNewGroup}>New group</button>}
         <button type="button" className="msg-link" onClick={onClose}>Close</button>
       </div>
       <h2 className="msg-title">{medium.name}</h2>
@@ -404,7 +505,7 @@ function Inbox({ world, contacts, noNumber, here, messages, editing, setEditing,
         </div>
       )}
       <div className="msg-list">
-        <ul>{rows.filter((r) => !here.has(r.c.id)).map(row)}</ul>
+        <ul>{listed.map((x) => x.node)}</ul>
         {near.length > 0 && (
           <>
             <h3 className="msg-group">With you now</h3>

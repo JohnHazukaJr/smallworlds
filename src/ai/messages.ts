@@ -41,7 +41,7 @@ const THREAD_TURNS = 30;
 const SCENE_TAIL = 8;
 const FACT_CAP = 16;
 const THREAD_CAP = 8;
-const REPLY_TIMEOUT_MS = 90_000;
+export const REPLY_TIMEOUT_MS = 90_000;
 
 const clip = (text: string, max: number) => {
   const t = (text ?? '').trim();
@@ -70,7 +70,7 @@ export interface MessageScene {
 }
 
 /** The chapter in play, the one before it, and who is with the player in it. */
-async function presence(world: World): Promise<{ episode: Episode | null; previous: Episode | null; begun: boolean; here: Set<string> }> {
+export async function presence(world: World): Promise<{ episode: Episode | null; previous: Episode | null; begun: boolean; here: Set<string> }> {
   const none = { episode: null, previous: null, begun: false, here: new Set<string>() };
   if (!world.activeSeasonId) return none;
   const chapters = await db.episodes.where('seasonId').equals(world.activeSeasonId).sortBy('number');
@@ -133,7 +133,7 @@ function tailLine(t: Turn, scene: MessageScene): string {
 }
 
 /** The story so far, oldest first: earlier seasons, then this season's chapters, then where things stand. */
-function storySoFar(scene: MessageScene, person: Character): string[] {
+export function storySoFar(scene: MessageScene, person: Character | null): string[] {
   const out: string[] = [];
   const earlier = scene.pastSeasons
     .map((s) => (s.bible?.recap?.trim() ? `Season ${s.number}: ${clip(s.bible.recap, 1200)}` : ''))
@@ -155,7 +155,7 @@ function storySoFar(scene: MessageScene, person: Character): string[] {
   const threads = scene.threads.slice(-THREAD_CAP).map((t) => `- ${clip(t.text, 200)}`);
   if (threads.length) out.push(`## Still unresolved in the story\n${threads.join('\n')}`);
   // Someone who was not there would answer as if they had been.
-  if (scene.sceneTail.length && scene.sceneTailCast.includes(person.id)) {
+  if (person && scene.sceneTail.length && scene.sceneTailCast.includes(person.id)) {
     out.push(`## The latest scene they were in, as it last stood\n${scene.sceneTail.map((t) => tailLine(t, scene)).join('\n')}`);
   }
   return out;
@@ -218,7 +218,7 @@ function extrasLine(person: Character, player: Character | undefined, them: stri
   return lines.length ? `\n${lines.join('\n')}` : '';
 }
 
-function rulesOf(world: World): string[] {
+export function rulesOf(world: World): string[] {
   const out: string[] = [];
   const custom = world.ai.customInstructions?.trim();
   if (custom && !isGeneratedShapeTag(custom)) out.push(`## Author's instructions (follow verbatim)\n${custom}`);
@@ -474,16 +474,17 @@ export async function sendMessage(world: World, characterId: string, text: strin
 }
 
 /** Texting with people around: the next reply may have them notice. */
-async function notePhoneUse(world: World, characterId: string): Promise<void> {
+export async function notePhoneUse(world: World, characterId: string): Promise<void> {
   const fresh = (await db.worlds.get(world.id)) ?? world;
   const { episode, here } = await presence(fresh);
   if (!episode || here.size === 0) return;
-  const name = (await db.characters.get(characterId))?.name.trim();
+  const group = fresh.chatGroups?.find((g) => g.id === characterId);
+  const name = group ? `the group chat "${group.name.trim()}"` : (await db.characters.get(characterId))?.name.trim();
   if (!name || episode.phoneUse?.includes(name)) return;
   await db.episodes.update(episode.id, { phoneUse: [...(episode.phoneUse ?? []), name].slice(-3) });
 }
 
-async function storyDayNow(world: World): Promise<number | undefined> {
+export async function storyDayNow(world: World): Promise<number | undefined> {
   const season = world.activeSeasonId ? await db.seasons.get(world.activeSeasonId) : undefined;
   if (!season) return undefined;
   const episodes = await db.episodes.where('seasonId').equals(season.id).toArray();
@@ -513,7 +514,7 @@ function unanswered(thread: TextMessage[]): TextMessage[] {
   return out;
 }
 
-function playerError(message: string): AIError {
+export function playerError(message: string): AIError {
   const err = new AIError(message);
   err.userFacing = true;
   return err;
