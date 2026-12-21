@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import {
-  deleteMessage, ensureMedium, markRead, peopleHere, reactTo, rememberChat, replyAsMessage, sendMessage, setMedium, takeBackReply
+  deleteMessage, ensureMedium, markRead, peopleHere, reactTo, fileChat, replyAsMessage, sendMessage, setMedium, takeBackReply
 } from '../ai/messages';
 import { expressionFor, expressionPicture } from '../expressions';
 import { MESSAGING_STYLES, mediumOf, messageContacts, threadWith, typingPause } from '../messaging';
@@ -102,9 +102,9 @@ export function MessagesPhone({ open, onClose, world, characters, narrow }: {
     return () => c.abort();
   }, [open, world]);
 
-  // Leaving a thread (or closing) folds it into their memory, quietly, if enough was said.
+  // Leaving a thread (or closing) files it into the story, quietly, if enough was said.
   const leave = (id: string | null) => {
-    if (id) void rememberChat(world, id).catch(() => undefined);
+    if (id) void fileChat(world, id).catch(() => undefined);
   };
   const leaveRef = useRef(leave);
   leaveRef.current = leave;
@@ -508,6 +508,9 @@ function Thread({
         </div>
       </div>
     );
+    if (m.filed?.length) {
+      pieces.push(<p key={`${m.id}-filed`} className="msg-filed">Saved to the story: {m.filed.join(' · ')}</p>);
+    }
   });
 
   return (

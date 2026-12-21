@@ -76,8 +76,9 @@ export function checkpointForRewind<T extends { at: number }>(checkpoints: T[], 
 }
 
 /** Filed by an after-pass at or after the checkpoint: a rewind past it takes the row away. */
-export function filedSince(row: { source?: string; createdAt: number }, at: number): boolean {
-  return row.source === 'auto' && row.createdAt >= at;
+export function filedSince(row: { source?: string; createdAt: number; fromChat?: string[] }, at: number): boolean {
+  // A chat is not part of the turns taken back.
+  return row.source === 'auto' && row.createdAt >= at && !row.fromChat?.length;
 }
 
 async function captureStory(worldId: string, episodeId: string): Promise<StorySnapshot | null> {
@@ -167,6 +168,7 @@ export async function rewindStory(worldId: string, episodeId: string, removed: A
       await db.tombstones.bulkPut(threads.map((t) => tombstoneFor('threads', t, worldId, now)));
     }
     await restoreStory(episodeId, checkpoint);
+    await keepChatMemories(after, checkpoint.at, now);
     // Threads open then that a pass has since closed or removed as a repeat: open again.
     const saved = checkpoint.openThreads ?? [];
     const stored = await db.threads.bulkGet(saved.map((t) => t.id));
@@ -178,6 +180,19 @@ export async function rewindStory(worldId: string, episodeId: string, removed: A
     }
     return { after, facts, threads, reopened };
   }));
+}
+
+/** Memories a chat left since the checkpoint: the chat still happened, so they stay. */
+async function keepChatMemories(after: StorySnapshot, at: number, now: number): Promise<void> {
+  for (const p of after.people) {
+    const chat = (p.memories ?? []).filter((m) => m.via === 'text' && m.createdAt >= at);
+    if (!chat.length) continue;
+    const row = await db.characters.get(p.id);
+    if (!row) continue;
+    const have = new Set((row.memories ?? []).map((m) => m.id));
+    const back = chat.filter((m) => !have.has(m.id));
+    if (back.length) await db.characters.update(p.id, { memories: [...(row.memories ?? []), ...back], updatedAt: now });
+  }
 }
 
 /** Put back what rewindStory took away. */

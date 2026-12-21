@@ -644,6 +644,8 @@ export interface NpcMemory {
   salience: 1 | 2 | 3;
   episodeId: string;
   createdAt: number;
+  /** From a chat with the player (Messages), not from a scene. */
+  via?: 'text';
 }
 
 // ---------- Messages (beta) ----------
@@ -702,6 +704,8 @@ export interface TextMessage {
   reaction?: TextReaction;
   /** They wrote first, unasked, during this chapter. On the first message of the run only. */
   first?: { episodeId: string };
+  /** What the story took from the chat up to here (plans, promises), shown once under this message. */
+  filed?: string[];
 }
 
 // ---------- Locations ----------
@@ -764,6 +768,8 @@ export interface ContinuityFact {
   pinned?: boolean;
   /** Lorebook keys. When set, a beat that mentions one of these pulls the fact even if the wording differs. */
   keys?: string[];
+  /** Filed from a chat (Messages): the messages it came from. A story rewind keeps it; deleting them removes it. */
+  fromChat?: string[];
   createdAt: number;
   updatedAt?: number;
 }
@@ -780,6 +786,8 @@ export interface OpenThread {
   source?: 'auto' | 'manual';
   /** When true, always included in the director thread cap before soft picks. */
   pinned?: boolean;
+  /** Opened from a chat (Messages): the messages it came from. A story rewind keeps it; deleting them removes it. */
+  fromChat?: string[];
   createdAt: number;
   updatedAt?: number;
 }

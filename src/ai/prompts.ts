@@ -790,6 +790,26 @@ function peopleNowLines(ctx: PromptContext): string[] {
 }
 
 /**
+ * Chats with the player since each person last saw them: their newest memory, when it came
+ * from a chat in this chapter or nothing has happened to them in a scene since. Up to three.
+ */
+export function byTextLines(ctx: Pick<PromptContext, 'characters' | 'episode'>): string[] {
+  return ctx.characters
+    .filter((c) => !c.isPlayer && c.name.trim())
+    .map((c) => {
+      const list = c.memories ?? [];
+      const newest = list.reduce<(typeof list)[number] | null>((a, m) => (!a || m.createdAt > a.createdAt ? m : a), null);
+      const chat = list.filter((m) => m.via === 'text' && m.episodeId === ctx.episode.id).pop();
+      const pick = newest?.via === 'text' ? newest : chat;
+      return pick ? { c, m: pick } : null;
+    })
+    .filter((row): row is NonNullable<typeof row> => !!row)
+    .sort((a, b) => b.m.createdAt - a.m.createdAt)
+    .slice(0, 3)
+    .map(({ c, m }) => `- ${c.name.trim()}: ${clipText(m.text, 240)}`);
+}
+
+/**
  * Where the story stands, in one dense block just before the turn's instruction: the room, the
  * people here, the author's aims, the chapter's outline with its next beat, and the directions
  * still in force. Last is the strongest place in the prompt, so this is what the writer follows.
@@ -800,6 +820,10 @@ export function storySheet(ctx: PromptContext, opts: { tight?: boolean } = {}): 
   if (ledger) parts.push(ledger);
   const people = peopleNowLines(ctx);
   if (people.length > 0) parts.push(`## The people here, right now\n${people.join('\n')}`);
+  const texts = byTextLines(ctx);
+  if (texts.length > 0) {
+    parts.push(`## By text since they last saw the player (it happened: people can bring it up, and plans made hold)\n${texts.join('\n')}`);
+  }
   const aims = authorAimsSection(ctx.episode, ctx.season);
   if (aims) parts.push(aims);
   const outline = outlineSection(ctx.episode.plotTargets);

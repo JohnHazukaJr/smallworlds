@@ -2,27 +2,31 @@
  * Messages (beta): the player writes to a character on the side of the story, and they answer
  * in their own voice, knowing the story so far and the world's rules.
  *
- * A chat never becomes part of the story. No turns, facts, threads, plot or scores come from
- * it. When a chat has gone on a little, the character keeps one small memory of it, and that
- * memory is the only way the story learns the chat happened. People in the same room as the
- * player talk in the story: nobody writes to them here, and they write to nobody.
+ * What is said in a chat is real. Once a chat has gone on a little it is filed (fileChat): the
+ * character keeps a memory of it, plans and promises become facts and an open thread, and a
+ * tracked tie with the player can move. Nothing happens in the world through a chat, though: no
+ * turns or events come from it. People in the same room as the player talk in the story: nobody
+ * writes to them here, and they write to nobody.
  */
+import { applyTrackedShifts, worldBondPace } from '../bonds';
 import { db, uid } from '../db';
 import { figureText } from '../looks';
 import {
   DEFAULT_MEDIUM, REACTION_WORD, REACTIONS, STYLE_NOTES, bothAdults, chatIntimacy, memoryDue, normalizeMedium,
-  namedIn, nothingToSay, parseReply, photoAllowed, photoHasMinor, repeatedHabits, threadWith, whoMightText, withYouNow
+  namedIn, nothingToSay, parseReply, photoAllowed, photoHasMinor, repeatedHabits, threadWith, trackFiling, whoMightText, withYouNow
 } from '../messaging';
 import { addMemories } from '../npcMemory';
 import type {
   CalendarEvent, Character, ContinuityFact, Episode, MessagingMedium, MessagingStyle, OpenThread, Season, TextMessage,
   TextReaction, Turn, World
 } from '../types';
-import { isGeneratedShapeTag, worldCalendar } from '../worldOps';
+import { tombstoneFor } from '../worldRows';
+import { isGeneratedShapeTag, storyStanceOf, worldCalendar } from '../worldOps';
 import { AIError, streamChat, type ChatMessage } from './client';
 import { sceneVoiceFromCharacter } from './engine';
 import { generateChapterPicture } from './image';
 import { dropLeakingSentences, speakLeaksMustNotKnow } from './knowledgeWall';
+import { novelLines } from './liveCanon';
 import { proseModelFor } from './models';
 import { rememberedPortraitStyle, textLooksSexual, unfitForMinor, wantsFullBody } from './portrait';
 import {
@@ -147,7 +151,7 @@ function storySoFar(scene: MessageScene, person: Character): string[] {
   const facts = selectFactsPinnedFirst(scene.continuity, [], FACT_CAP).map((f) => `- ${clip(f.text, 220)}`);
   if (facts.length) out.push(`## Established facts\n${facts.join('\n')}`);
   const threads = scene.threads.slice(-THREAD_CAP).map((t) => `- ${clip(t.text, 200)}`);
-  if (threads.length) out.push(`## Still unresolved (background; a chat does not settle these)\n${threads.join('\n')}`);
+  if (threads.length) out.push(`## Still unresolved in the story\n${threads.join('\n')}`);
   // Someone who was not there would answer as if they had been.
   if (scene.sceneTail.length && scene.sceneTailCast.includes(person.id)) {
     out.push(`## The latest scene they were in, as it last stood\n${scene.sceneTail.map((t) => tailLine(t, scene)).join('\n')}`);
@@ -272,9 +276,8 @@ export function buildMessagePrompt(
       `Real ${letter ? 'letters' : 'messages'}, not tidy paragraphs, and not every one ends on a question.` +
       `${letter ? '' : ' A small typo is fine if it is like them.'}\n` +
       (habits.length ? `- Their last messages kept using ${habits.join(', ')}. Not again this time.\n` : '') +
-      `- This is a side conversation. It does not move the story: no new events, nobody arrives, nothing is decided ` +
-      `that the story would have to follow, no promises of what happens next. Talk, tease, comfort, gossip, remember, ` +
-      `argue, flirt, plan only in general terms.\n` +
+      `- What is said here is real. Plans, promises, confessions and fights count, and the story will hold them to it. ` +
+      `It is words between two people: nothing happens in the world through it, nobody arrives, no events elsewhere.\n` +
       `- ${name} knows what they lived through or would plausibly have heard. The story below is for you, the writer: ` +
       `${name} does not know what happened where they were not, unless word would have reached them.\n` +
       `- They call ${them} what they would call them${playerName ? ` (${playerName}, or a name of their own for them)` : ''}. ` +
@@ -567,10 +570,28 @@ export async function reactTo(message: TextMessage, reaction: TextReaction): Pro
   await db.messages.update(message.id, { reaction: message.reaction === reaction ? undefined : reaction });
 }
 
+/** Deleting a filed message takes back what the story filed from its chat. */
 async function deleteMessages(ids: string[]): Promise<void> {
-  await db.transaction('rw', [db.messages, db.messagePhotos], async () => {
+  const gone = new Set(ids);
+  const fromThese = (row: { fromChat?: string[] }) => !!row.fromChat?.some((id) => gone.has(id));
+  await db.transaction('rw', [db.messages, db.messagePhotos, db.continuity, db.threads, db.tombstones], async () => {
+    const first = await db.messages.get(ids[0]);
     await db.messages.bulkDelete(ids);
     await db.messagePhotos.bulkDelete(ids);
+    if (!first) return;
+    const [facts, threads] = await Promise.all([
+      db.continuity.where('worldId').equals(first.worldId).filter(fromThese).toArray(),
+      db.threads.where('worldId').equals(first.worldId).filter(fromThese).toArray()
+    ]);
+    const now = Date.now();
+    if (facts.length) {
+      await db.continuity.bulkDelete(facts.map((f) => f.id));
+      await db.tombstones.bulkPut(facts.map((f) => tombstoneFor('continuity', f, first.worldId, now)));
+    }
+    if (threads.length) {
+      await db.threads.bulkDelete(threads.map((t) => t.id));
+      await db.tombstones.bulkPut(threads.map((t) => tombstoneFor('threads', t, first.worldId, now)));
+    }
   });
 }
 
@@ -739,16 +760,68 @@ function memoryLine(m: TextMessage): string {
   return [photo, m.text].filter(Boolean).join(' ');
 }
 
+/** What the story keeps from a chat, read from the model's answer and made safe. */
+export interface ChatFiling {
+  memory: string;
+  feeling: string;
+  facts: string[];
+  threads: string[];
+  bond: { shift: number; reason: string } | null;
+}
+
+/** The prompt that files a chat. Pure, so it can be checked without a model. */
+export function chatFilingPrompt(person: Character, them: string, medium: MessagingMedium): string {
+  const name = person.name.trim();
+  return [
+    `Read a private exchange of ${medium.name.toLowerCase()} between ${name} and ${them}, two people in a long story, and say what the story keeps from it.`,
+    `- text: ${name}'s memory of it, one sentence, past tense, from their side: what it was about and how it went.`,
+    '- feeling: a word or two for how it left them.',
+    `- facts: up to 2 things now true that the story must respect: a plan with its time and place, a promise, something one told the other, ` +
+      `a change between them ("they are seeing each other now"). Use their names. Only what both clearly said or agreed. Small talk files nothing: an empty list is usual.`,
+    `- threads: at most 1 thing still to happen because of it: a plan or a promise not yet kept ("${name} and ${them} meet at the pier on Friday at 8").`,
+    `- bond: how the exchange moved how ${name} feels toward ${them}. shift is 0 for most chats; +1 a real step closer (a kindness, a confession that lands); ` +
+      `+2 a turning point; -1 friction they will remember; -2 a rupture. reason is a few words.`,
+    'Nothing that did not happen in the exchange. If it was intimate, say that it was and how it felt, never the details, and never as a fact.',
+    '{"text":"","feeling":"","facts":[],"threads":[],"bond":{"shift":0,"reason":""}}'
+  ].join('\n');
+}
+
+const lines = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter(Boolean) : []);
+
 /**
- * Fold a chat that has gone on a while into one small memory for them: the only trace a chat
- * leaves on the story. Does nothing when there is too little new to remember.
+ * The model's answer, made safe: what is already filed is not filed again, and nothing sexual
+ * becomes a story fact (the story may be for a general audience while a chat was not).
  */
-export async function rememberChat(world: World, characterId: string): Promise<boolean> {
+export function readChatFiling(raw: Record<string, unknown>, existing: { facts: string[]; threads: string[] }): ChatFiling {
+  const fit = (t: string) => !unfitForMinor(t) && !/\bsext\w*/i.test(t);
+  const facts = novelLines(lines(raw.facts).filter(fit), existing.facts, 2);
+  const threads = novelLines(lines(raw.threads).filter(fit), [...existing.threads, ...facts], 1);
+  const b = raw.bond && typeof raw.bond === 'object' ? raw.bond as Record<string, unknown> : null;
+  const shift = typeof b?.shift === 'number' && Number.isFinite(b.shift) ? Math.max(-2, Math.min(2, Math.round(b.shift))) : 0;
+  return {
+    memory: typeof raw.text === 'string' ? raw.text.trim() : '',
+    feeling: typeof raw.feeling === 'string' ? raw.feeling.trim() : '',
+    facts,
+    threads,
+    bond: shift ? { shift, reason: typeof b?.reason === 'string' ? clip(b.reason, 120) : '' } : null
+  };
+}
+
+/**
+ * File a chat into the story once enough has been said (memoryDue): their memory of it, plans
+ * and promises as facts and an open thread, and a move in a tracked tie with the player. These
+ * are what the story holds them to. Shown under the chat's last message.
+ */
+export function fileChat(world: World, characterId: string): Promise<boolean> {
+  return trackFiling(world.id, fileChatNow(world, characterId));
+}
+
+async function fileChatNow(world: World, characterId: string): Promise<boolean> {
   const thread = threadWith(await messagesOf(world.id), characterId);
   if (!memoryDue(thread)) return false;
   const person = await db.characters.get(characterId);
   const scene = await loadMessageScene(world);
-  if (!person || !scene.episode) return false;
+  if (!person || !scene.episode || !scene.season) return false;
   const player = scene.characters.find((c) => c.isPlayer);
   const them = player?.name.trim() || 'the player';
   const medium = world.messaging ?? DEFAULT_MEDIUM;
@@ -756,25 +829,54 @@ export async function rememberChat(world: World, characterId: string): Promise<b
   const transcript = fresh.map((m) => `${m.from === 'player' ? them : person.name}: ${clip(memoryLine(m), 400)}`).join('\n');
   const raw = await utilityCall<Record<string, unknown>>({
     world,
-    system:
-      `Write ${person.name}'s memory of a private exchange of ${medium.name.toLowerCase()} with ${them}: one sentence, past tense, from their side, ` +
-      `naming what it was about and how it went. feeling is a word or two for how it left them. Nothing that did not happen in the exchange. If it was intimate, say that it was and how it felt, never the details.` +
-      '\n{"text":"","feeling":""}',
+    system: chatFilingPrompt(person, them, medium),
     user: transcript,
-    maxTokens: 200,
+    maxTokens: 500,
     timeoutMs: 45_000,
     job: 'wrap'
   });
-  const text = typeof raw.text === 'string' ? raw.text.trim() : '';
+  const [facts, threads] = await Promise.all([
+    db.continuity.where('seasonId').equals(scene.season.id).toArray(),
+    db.threads.where('seasonId').equals(scene.season.id).filter((t) => t.status === 'open').toArray()
+  ]);
+  const filed = readChatFiling(raw, { facts: facts.map((f) => f.text), threads: threads.map((t) => t.text) });
   const now = Date.now();
-  if (text) {
+  const fromChat = fresh.map((m) => m.id);
+  const { episode, season } = scene;
+  if (filed.memory) {
     // Read fresh: the story may have filed memories since the chat began.
     const stored = (await db.characters.get(characterId))?.memories ?? person.memories;
-    const next = addMemories(stored, [{ text, feeling: typeof raw.feeling === 'string' ? raw.feeling : '', salience: 1 }], {
-      episodeId: scene.episode.id, now, makeId: uid
+    const next = addMemories(stored, [{ text: filed.memory, feeling: filed.feeling, salience: 1, via: 'text' }], {
+      episodeId: episode.id, now, makeId: uid
     });
     if (next.length !== (stored?.length ?? 0)) await db.characters.update(characterId, { memories: next, updatedAt: now });
   }
+  if (filed.facts.length) {
+    await db.continuity.bulkAdd(filed.facts.map((text, i) => ({
+      id: uid(), worldId: world.id, seasonId: season.id, episodeId: episode.id, text, source: 'auto' as const, fromChat, createdAt: now + i
+    })));
+  }
+  if (filed.threads.length) {
+    await db.threads.bulkAdd(filed.threads.map((text) => ({
+      id: uid(), worldId: world.id, seasonId: season.id, text, openedLabel: `by text · S${season.number} · E${episode.number}`,
+      status: 'open' as const, source: 'auto' as const, fromChat, createdAt: now
+    })));
+  }
+  if (filed.bond && player) {
+    const people = (await db.characters.bulkGet([characterId, player.id])).filter((c): c is Character => !!c);
+    const changes = applyTrackedShifts({
+      people,
+      bonds: [{ name: person.name, shift: filed.bond.shift, reason: filed.bond.reason }],
+      worldPace: worldBondPace(world.ai),
+      stance: storyStanceOf(world),
+      moment: false
+    });
+    for (const change of changes) {
+      if (change.relationships) await db.characters.update(change.id, { relationships: change.relationships, updatedAt: now });
+    }
+  }
   for (const m of fresh) await db.messages.update(m.id, { remembered: true });
-  return !!text;
+  const shown = [...filed.facts, ...filed.threads];
+  if (shown.length) await db.messages.update(fresh[fresh.length - 1].id, { filed: shown });
+  return !!filed.memory || shown.length > 0;
 }

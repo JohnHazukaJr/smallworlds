@@ -388,6 +388,16 @@
 .msg-style-phone .msg-mine.msg-end .msg-bubble::after { right: -5px; clip-path: path('M0 0 C2 10 6 16 14 18 C6 18 2 17 0 15 Z'); }
 .msg-style-phone .msg-theirs.msg-end .msg-bubble::after { left: -5px; clip-path: path('M14 0 C12 10 8 16 0 18 C8 18 12 17 14 15 Z'); }
 
+.msg-filed {
+  align-self: center;
+  max-width: 82%;
+  margin: 8px auto 6px;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+  color: var(--msg-muted);
+}
+
 .msg-receipt {
   margin: 2px 4px 0;
   font-size: 11px;

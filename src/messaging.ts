@@ -236,10 +236,13 @@ export function repeatedHabits(thread: TextMessage[], recent = 6): string[] {
   ];
 }
 
-/** A chat is worth a memory once both sides have said at least two things since the last one. */
+/**
+ * A chat is worth filing once both sides have said something since the last time, three
+ * messages in all: "meet at 8?" "yes" "see you" is a plan the story should hold to.
+ */
 export function memoryDue(thread: TextMessage[]): boolean {
   const fresh = thread.filter((m) => !m.remembered);
-  return fresh.filter((m) => m.from === 'player').length >= 2 && fresh.filter((m) => m.from === 'them').length >= 2;
+  return fresh.length >= 3 && fresh.some((m) => m.from === 'player') && fresh.some((m) => m.from === 'them');
 }
 
 /** The thread with one person, oldest first. */
@@ -265,4 +268,32 @@ export function normalizeMedium(raw: unknown): MessagingMedium {
 
 export function mediumOf(world: { messaging?: MessagingMedium }): MessagingMedium {
   return world.messaging ?? DEFAULT_MEDIUM;
+}
+
+/** Chats being filed into the story right now, by world. */
+const filing = new Map<string, Set<Promise<unknown>>>();
+
+/** Note a chat being filed, so the next story turn can wait for it. */
+export function trackFiling<T>(worldId: string, run: Promise<T>): Promise<T> {
+  const set = filing.get(worldId) ?? new Set<Promise<unknown>>();
+  filing.set(worldId, set);
+  set.add(run);
+  const done = () => { set.delete(run); };
+  run.then(done, done);
+  return run;
+}
+
+/**
+ * Wait, at most `maxMs`, for chats still being filed in this world: a plan made just before
+ * the phone closed then reaches the next reply. Never throws.
+ */
+export async function filingSettled(worldId: string, maxMs = 6000): Promise<void> {
+  const set = filing.get(worldId);
+  if (!set?.size) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    Promise.allSettled([...set]),
+    new Promise<void>((resolve) => { timer = setTimeout(resolve, maxMs); })
+  ]);
+  clearTimeout(timer);
 }

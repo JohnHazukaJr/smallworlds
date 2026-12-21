@@ -24,6 +24,7 @@ export interface MemoryDraft {
   text?: string;
   feeling?: string;
   salience?: number;
+  via?: 'text';
 }
 
 function clip(text: string, max: number): string {
@@ -68,7 +69,8 @@ export function addMemories(
       ...(feeling && feeling.toLowerCase() !== 'none' ? { feeling } : {}),
       salience: clampSalience(draft.salience),
       episodeId: ctx.episodeId,
-      createdAt: ctx.now + added
+      createdAt: ctx.now + added,
+      ...(draft.via ? { via: draft.via } : {})
     });
     added += 1;
   }
@@ -105,10 +107,14 @@ export function recallMemories(
     const recency = (m.createdAt - oldest) / span;
     return { m, score: relevance * 6 + m.salience * 1.5 + recency * 2 };
   });
-  return scored
+  const picked = scored
     .sort((a, b) => b.score - a.score || b.m.createdAt - a.m.createdAt)
     .slice(0, limit)
-    .map((row) => row.m)
+    .map((row) => row.m);
+  // A chat since they last saw the player is the first thing on their mind.
+  const latest = list.find((m) => m.createdAt === newest);
+  if (latest?.via === 'text' && !picked.includes(latest)) picked.splice(picked.length - 1, 1, latest);
+  return picked
     // Told in the order they happened.
     .sort((a, b) => a.createdAt - b.createdAt);
 }

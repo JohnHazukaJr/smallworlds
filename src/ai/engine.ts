@@ -1,3 +1,4 @@
+import { filingSettled } from '../messaging';
 import { db, guardStorage, recordTombstones, tombstoneAndDeleteTurns, uid } from '../db';
 import { rewindStory, saveCheckpoint, undoRewindStory, type RewindEffects } from '../checkpoints';
 import { planLeft, stanceFromFeel, withNewPeople, withPerson, YOU, type WorldCreation } from '../castDraft';
@@ -686,6 +687,8 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   throwIfAborted(opts.signal, 0);
   const { provider, model } = proseModelFor(opts.world);
   await settlePostTurn();
+  // A plan made by text just before the phone closed belongs in this reply.
+  await filingSettled(opts.world.id);
   // A chapter turning over is waited for in full: the reply belongs to the chapter that opens.
   if (turnoverInFlight) {
     opts.onProgress?.('Turning the page…');

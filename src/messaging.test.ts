@@ -168,11 +168,12 @@ describe('who might write first', () => {
 });
 
 describe('the light memory', () => {
-  it('is due once both sides have said two things since the last one', () => {
-    const thread = [msg('player', 'hi', 1), msg('them', 'hey', 2), msg('player', 'busy?', 3)];
+  it('is due once both sides have said something since the last one, three messages in all', () => {
+    const thread = [msg('player', 'meet at 8?', 1), msg('them', 'yes', 2)];
     expect(memoryDue(thread)).toBe(false);
-    expect(memoryDue([...thread, msg('them', 'always', 4)])).toBe(true);
-    expect(memoryDue([...thread, msg('them', 'always', 4)].map((m) => ({ ...m, remembered: true })))).toBe(false);
+    expect(memoryDue([...thread, msg('player', 'see you', 3)])).toBe(true);
+    expect(memoryDue([msg('player', 'a', 1), msg('player', 'b', 2), msg('player', 'c', 3)])).toBe(false);
+    expect(memoryDue([...thread, msg('them', 'see you', 3)].map((m) => ({ ...m, remembered: true })))).toBe(false);
   });
 
   it('reads one thread in order', () => {
@@ -239,7 +240,8 @@ describe('what the character knows', () => {
     expect(system).toContain('[Rowan]: I pocket the ledger.');
     expect(system).toContain('clipped, dry');
     expect(system).toContain('Mara Vell and Rowan are apart.');
-    expect(system).toMatch(/does not move the story/);
+    expect(system).toContain('What is said here is real');
+    expect(system).not.toMatch(/does not move the story|plan only in general terms/);
     expect(messages).toEqual([{ role: 'user', content: 'you up?' }]);
   });
 
