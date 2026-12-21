@@ -224,7 +224,8 @@ export async function reviewWorld(opts: {
     maxTokens: 2600,
     signal: opts.signal,
     timeoutMs: opts.timeoutMs ?? 120_000,
-    job: 'utility'
+    job: 'utility',
+    create: true
   });
 
   const repairs: WorldRepair[] = [];

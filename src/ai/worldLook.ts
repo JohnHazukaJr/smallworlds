@@ -75,7 +75,8 @@ export async function suggestWorldLook(world: World, signal?: AbortSignal, note?
     maxTokens: 400,
     signal,
     timeoutMs: 60_000,
-    job: 'utility'
+    job: 'utility',
+    create: true
   });
   return sanitizeLook(raw, fallback);
 }

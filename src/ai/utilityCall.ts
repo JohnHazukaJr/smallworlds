@@ -1,8 +1,11 @@
-import type { World } from '../types';
+import type { ProviderConfig, World } from '../types';
+import { sceneNamesMinor } from './ageRead';
 import { AIError, streamChat, type ChatJob, type ToolSpec } from './client';
 import { modelProfile, paddedMaxTokens, thinkingOnForJob } from './modelProfile';
-import { utilityModelFor } from './models';
+import { hasWritingModel, proseModelFor, utilityModelFor } from './models';
+import { textLooksSexual } from './portrait';
 import { isHostedProvider } from './providers';
+import { readJson } from './readJson';
 
 export type { ToolSpec };
 
@@ -13,21 +16,22 @@ function unreadable(message: string, raw: string): AIError {
   return err;
 }
 
-export function extractJson<T>(raw: string): T {
-  const cleaned = raw.replace(/```(?:json)?/g, '').trim();
-  const start = Math.min(
-    ...['{', '['].map((c) => cleaned.indexOf(c)).filter((i) => i >= 0)
-  );
-  if (!Number.isFinite(start)) throw unreadable('The model did not return JSON.', raw);
-  const open = cleaned[start];
-  const close = open === '{' ? '}' : ']';
-  const end = cleaned.lastIndexOf(close);
-  if (end <= start) throw unreadable('The model returned malformed JSON.', raw);
-  try {
-    return JSON.parse(cleaned.slice(start, end + 1)) as T;
-  } catch {
-    throw unreadable('The model returned malformed JSON.', raw);
+const NO_JSON = 'The model did not return JSON.';
+const CUT_OFF = 'The model returned malformed JSON: it was cut off before the end.';
+
+/** The answer ran out of room. `partial` is everything it finished first. */
+class CutOffError extends AIError {
+  constructor(raw: string, readonly partial: unknown) {
+    super(CUT_OFF);
+    this.raw = raw.trim().slice(0, 300);
   }
+}
+
+export function extractJson<T>(raw: string): T {
+  const read = readJson(raw);
+  if (!read) throw unreadable(NO_JSON, raw);
+  if (!read.complete) throw new CutOffError(raw, read.value);
+  return read.value as T;
 }
 
 export function parseToolArguments<T>(raw: string): T {
@@ -146,35 +150,42 @@ export async function utilityCall<T>(opts: {
   timeoutMs?: number;
   job?: Exclude<ChatJob, 'prose' | 'test'>;
   tool?: ToolSpec;
+  /**
+   * Building a world: nothing works until this lands. It gets more room, keeps what a cut-off
+   * answer finished, and when the helper model can't give a usable one, the writing model is asked.
+   */
+  create?: boolean;
 }): Promise<T> {
   const job = opts.job ?? 'utility';
-  const { provider, model } = utilityModelFor(opts.world);
-  const profile = modelProfile(model);
-  const maxTokens = paddedMaxTokens(
-    model,
-    opts.maxTokens ?? 3000,
-    thinkingOnForJob(model, job)
-  );
+  const helper = utilityModelFor(opts.world);
+  const { provider, model } = helper;
+  const hosted = isHostedProvider(provider);
+  const structuredTool = toolHasProperties(opts.tool) ? opts.tool : undefined;
+  // The limit is a ceiling, not a target. The hosted service prices a call by it, so there it stays.
+  const base = opts.maxTokens ?? 3000;
+  const room = opts.create && !hosted ? Math.max(base * 2, 1500) : base;
+  const maxTokens = paddedMaxTokens(model, room, thinkingOnForJob(model, job));
   // Each attempt gets the full limit; a retry does not inherit what the first one used up.
   const timeoutMs = opts.timeoutMs ?? (job === 'wrap' ? 90_000 : DEFAULT_UTILITY_TIMEOUT_MS);
-  const structuredTool = toolHasProperties(opts.tool) ? opts.tool : undefined;
-  const canTool = !!(structuredTool && profile.supportsTools && provider.kind === 'openai');
+  const canTool = !!(structuredTool && modelProfile(model).supportsTools && provider.kind === 'openai');
   const bumpTokens = Math.max(maxTokens + 2000, Math.floor(maxTokens * 1.5));
 
-  const run = async (useTool: boolean, tokens: number): Promise<T> => {
+  const run = async (
+    useTool: boolean, tokens: number, who: { provider: ProviderConfig; model: string } = helper, again = false
+  ): Promise<T> => {
     const { signal: timed, activity, cancel } = withStallSignal(opts.signal, timeoutMs);
     try {
       const result = await streamChat({
         onActivity: activity,
-        provider,
-        model,
+        provider: who.provider,
+        model: who.model,
         system: jsonInstruction(opts.system, useTool ? structuredTool?.name : undefined),
-        messages: [{ role: 'user', content: opts.user }],
+        messages: [{ role: 'user', content: again ? `${opts.user}${AGAIN}` : opts.user }],
         maxTokens: tokens,
         temperature: 0.4,
         signal: timed,
         job,
-        jsonMode: !useTool && profile.supportsJsonObject,
+        jsonMode: !useTool && modelProfile(who.model).supportsJsonObject,
         tools: useTool && structuredTool ? [structuredTool] : undefined,
         toolChoice: useTool && structuredTool ? { name: structuredTool.name } : undefined
       });
@@ -193,13 +204,53 @@ export async function utilityCall<T>(opts: {
     }
   };
 
+  let failed: unknown;
   try {
     return await run(canTool, maxTokens);
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw e;
-    if (!isRetryableUtilityFail(e, isHostedProvider(provider))) throw e;
+    if (!isRetryableUtilityFail(e, hosted)) throw e;
+    failed = e;
   }
-  return run(false, bumpTokens);
+  const writer = opts.create && !hosted ? otherWriter(opts.world, helper) : null;
+  const declined = saidNoJson(failed);
+  // Sexual text with a minor in it is never taken to a second model, however the first one failed.
+  const mayAskWriter = !!writer && !(textLooksSexual(opts.user) && sceneNamesMinor(opts.user));
+  // Words instead of an answer usually means the helper won't: asking it again is a wasted call.
+  if (!(declined && mayAskWriter)) {
+    try {
+      return await run(false, bumpTokens, helper, true);
+    } catch (e) {
+      const kept = opts.create ? partialOf<T>(e) ?? partialOf<T>(failed) : null;
+      if (kept) return kept;
+      if (!mayAskWriter || (e as Error).name === 'AbortError' || !isRetryableUtilityFail(e, hosted)) throw e;
+    }
+  }
+  try {
+    return await run(false, paddedMaxTokens(writer!.model, room), writer!, true);
+  } catch (e) {
+    const kept = partialOf<T>(e);
+    if (kept) return kept;
+    throw e;
+  }
+}
+
+const AGAIN = '\n\nReply with the JSON object only, nothing before or after it. Escape quotes and line breaks inside text.';
+
+function saidNoJson(e: unknown): boolean {
+  return e instanceof AIError && e.message === NO_JSON;
+}
+
+/** What a cut-off answer finished, when that is anything. */
+function partialOf<T>(e: unknown): T | null {
+  return e instanceof CutOffError && !jsonValueIsEmpty(e.partial) ? e.partial as T : null;
+}
+
+/** The writing model, when it is a different one from the helper. */
+function otherWriter(world: World | null, helper: { provider: ProviderConfig; model: string }) {
+  if (!hasWritingModel(world)) return null;
+  const writer = proseModelFor(world);
+  return isHostedProvider(writer.provider) || (writer.provider.id === helper.provider.id && writer.model === helper.model) ? null : writer;
 }
 
 /** Every key the after-turn passes may return. The keeper and the archivist each take a part. */

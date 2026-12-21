@@ -3012,6 +3012,15 @@ async function utilityJson<T>(
   return utilityCall<T>({ world, system, user, maxTokens, signal, timeoutMs, job, tool });
 }
 
+/** The JSON tasks that build a world: more room, and the writing model as a second pair of hands (see utilityCall). */
+async function createJson<T>(
+  world: World | null, system: string, user: string, maxTokens: number, call: CreateCall = {}
+): Promise<T> {
+  return utilityCall<T>({
+    world, system, user, maxTokens, signal: call.signal, timeoutMs: call.timeoutMs ?? CREATE_TIMEOUT_MS, create: true
+  });
+}
+
 /** Per-character handoff so next episode opens with current goals/feelings/place. */
 export interface EpisodeWrapCharacterUpdate {
   /** Exact cast name */
@@ -3390,7 +3399,7 @@ export async function draftCharacter(
   description: string,
   call: CreateCall = {}
 ): Promise<Partial<Character>> {
-  const result = await utilityJson<{
+  const result = await createJson<{
     name: string; role: string; age: string; pronouns?: string; appearance: string; mannerisms: string;
     backstory: string; summary: string;
     speechStyle: string; exampleLines: string[]; traits: string; desires: string; lifeNow?: string;
@@ -3426,8 +3435,7 @@ export async function draftCharacter(
     `${call.context ? `The rest of the world (fit it; use its names; do not contradict it):\n${call.context}\n\n` : ''}` +
     `Character to create: ${description}`,
     call.lean ? 900 : 2000,
-    call.signal,
-    call.timeoutMs ?? CREATE_TIMEOUT_MS
+    call
   );
   const state: CharacterState | undefined = result.state
     ? {
@@ -3507,7 +3515,7 @@ export async function fillCharacterDepth(world: World, characterIds: string[]): 
   await runLimited(rows, CREATE_PARALLEL, async (character) => {
     try {
       const adult = intimateAllowed(world, character);
-      const result = await utilityJson<Record<string, unknown>>(
+      const result = await createJson<Record<string, unknown>>(
         world,
         'You finish a story character sheet. Call return_json with this shape: ' +
         '{"looks":{"face":"<features and expression>","hair":"<color, length, style>","body":"<build, height, how they move>",' +
@@ -3634,7 +3642,7 @@ export async function draftLocation(
 ): Promise<Partial<Location>> {
   const { cast, allowed, areas, places } = placeFillParts(description, fill);
   const guidance = placeFillGuidance({ cast, allowed, areas, places });
-  const result = await utilityJson<PlaceDraftModel>(
+  const result = await createJson<PlaceDraftModel>(
     world,
     'You design deep location sheets for longform interactive fiction. Call return_json with this shape:\n' +
     `${PLACE_SHEET_SHAPE}\nMake it specific and concrete, never generic. ` +
@@ -3644,8 +3652,7 @@ export async function draftLocation(
     `${call.context ? `The rest of the world (fit it; use its names; do not contradict it):\n${call.context}\n\n` : ''}` +
     `${guidance}\n\nLocation to create: ${description}`,
     1000,
-    call.signal,
-    call.timeoutMs ?? CREATE_TIMEOUT_MS
+    call
   );
   const applied = applyPlaceDraft({
     name: '', tagline: '', summary: '', atmosphere: '', features: '', history: '',
@@ -3825,7 +3832,7 @@ export async function fleshOutCharacter(
   };
   const roster = others.map((c) => castRosterEntry(c, 160));
 
-  const result = await utilityJson<{
+  const result = await createJson<{
     name: string; role: string; age: string; pronouns?: string; appearance: string; mannerisms: string;
     backstory: string; summary: string;
     speechStyle: string; exampleLines: string[]; traits: string; desires: string; lifeNow?: string;
@@ -3850,8 +3857,7 @@ export async function fleshOutCharacter(
     `Other cast (relationship targets):\n${JSON.stringify(roster, null, 2)}\n\n` +
     `SUBJECT sheet (JSON, blank strings/arrays mean unset):\n${JSON.stringify(current, null, 2)}` + draftNoteLine(call.note),
     2000,
-    call.signal,
-    call.timeoutMs ?? CREATE_TIMEOUT_MS
+    call
   );
 
   const castIds = cast.map((c) => c.id);
@@ -3934,7 +3940,7 @@ export async function fleshOutRelationships(
     existingRelationships: existing
   };
 
-  const result = await utilityJson<{
+  const result = await createJson<{
     relationships: { targetName?: string; kind?: string; note?: string }[];
   }>(
     world,
@@ -3947,8 +3953,7 @@ export async function fleshOutRelationships(
     `${JSON.stringify(subject, null, 2)}\n\n` +
     `Other cast roster:\n${JSON.stringify(roster, null, 2)}` + draftNoteLine(call.note),
     700,
-    call.signal,
-    call.timeoutMs ?? CREATE_TIMEOUT_MS
+    call
   );
 
   const castIds = cast.map((c) => c.id);
@@ -4063,7 +4068,7 @@ export async function fleshOutLocation(
     summary: location.summary, atmosphere: location.atmosphere, currentState: location.currentState,
     inhabitants: location.inhabitants, rules: location.rules, hidden: location.hidden ?? ''
   };
-  const result = await utilityJson<PlaceDraftModel>(
+  const result = await createJson<PlaceDraftModel>(
     world,
     `You flesh out location sheets for longform interactive fiction. ${NON_DESTRUCTIVE_RULE}\n` +
     `Call return_json with this shape: ${PLACE_SHEET_SHAPE}\n` +
@@ -4071,8 +4076,7 @@ export async function fleshOutLocation(
     `${world ? `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'place', 2200)}\n\n` : ''}` +
     `${guidance}\n\nCurrent location sheet (JSON, blank strings/arrays mean unset):\n${JSON.stringify(current, null, 2)}` + draftNoteLine(call.note),
     1000,
-    call.signal,
-    call.timeoutMs ?? CREATE_TIMEOUT_MS
+    call
   );
   const filled = partialFromSheet(applyPlaceDraft(sheetFromLocation(location), result, {
     authorText, cast, allowed, areas, places
@@ -4115,7 +4119,7 @@ export const THIN_SEED_CHARS = 400;
  * is built on the author's choices instead of the model's guesses. Skipping them still works.
  */
 export async function askWorldQuestions(world: World, hints: WorldSeedHints = {}, call: CreateCall = {}): Promise<WorldQuestion[]> {
-  const result = await utilityJson<{ questions?: unknown }>(
+  const result = await createJson<{ questions?: unknown }>(
     world,
     'You help an author start a story world. Ask the 2-3 questions whose answers would change the world the most: ' +
     'how its central law or power works, who holds power, what the protagonist is to the place, what the story is about. ' +
@@ -4126,8 +4130,7 @@ export async function askWorldQuestions(world: World, hints: WorldSeedHints = {}
     (hints.shape ? `Story shape: ${hints.shape}\n` : '') +
     `Notes:\n${world.bible.trim() || '(none yet)'}`,
     600,
-    call.signal,
-    call.timeoutMs ?? CREATE_TIMEOUT_MS
+    call
   );
   return rowList<{ question?: string; suggestion?: string }>(result.questions, 'question')
     .map((q) => ({ question: (q.question ?? '').trim(), suggestion: (q.suggestion ?? '').trim() }))
@@ -4176,7 +4179,7 @@ export async function fleshOutWorldLore(world: World, call: CreateCall = {}, hin
     titleSet ? '' : '"title": "<the world\'s name: short, specific, from its places or laws>"',
     lineSet ? '' : `"line": "<one-sentence logline in ${povPersonLabel(world.ai.pov)}>"`
   ].filter(Boolean).map((h) => `${h}, `).join('');
-  const result = await utilityJson<{
+  const result = await createJson<{
     title?: string; line?: string; calendarSystem?: string; sections?: Partial<Record<BibleSectionKey, string>>;
   }>(
     world,
@@ -4198,10 +4201,13 @@ export async function fleshOutWorldLore(world: World, call: CreateCall = {}, hin
     (written ? `\nSections already written (canon, keep):\n${written}\n` : '') +
     `\nWrite the missing sections: ${missing.join(', ')}.` + draftNoteLine(call.note),
     2800,
-    call.signal,
-    call.timeoutMs ?? CREATE_TIMEOUT_MS
+    call
   );
-  const drafted = result.sections ?? {};
+  // Some models leave out the wrapper and put the sections at the top.
+  const drafted = result.sections ?? (result as Partial<Record<BibleSectionKey, string>>);
+  if (missing.length > 0 && !missing.some((k) => typeof drafted[k] === 'string' && drafted[k]!.trim())) {
+    throw new AIError('The model did not write any of the world bible. Try again or switch models.');
+  }
   const sections = [
     ...kept,
     ...BIBLE_SECTIONS
@@ -4263,13 +4269,12 @@ export async function fleshOutPremise(world: World, season: Season, call: Create
 
 /** AI-assisted flesh-out of the narrator's hard rules. */
 export async function fleshOutNarratorRules(world: World, call: CreateCall = {}): Promise<string[]> {
-  const result = await utilityJson<{ rules: string[] }>(
+  const result = await createJson<{ rules: string[] }>(
     world,
     `You propose hard narrator rules for longform interactive fiction — non-negotiable behavioural constraints the narrator must never break. ${NON_DESTRUCTIVE_RULE} Call return_json with this shape: {"rules": string[]}. Include every existing rule (reworded for clarity if needed) plus 2-5 new ones suited to this world.`,
     `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'rules', 2000)}\n\nExisting narrator rules (may be empty):\n${world.ai.narratorRules.join('\n') || '(none)'}` + draftNoteLine(call.note),
     700,
-    call.signal,
-    call.timeoutMs ?? CREATE_TIMEOUT_MS
+    call
   );
   return mergeLines(world.ai.narratorRules, result.rules ?? []);
 }
@@ -4421,7 +4426,7 @@ export async function planWorld(
     .join('\n');
   const minLinks = Math.min(2, nChars - 1 + (existing.characters.length > 0 ? 1 : 0));
   const pull = async (note = '') => {
-    const raw = await utilityJson<unknown>(
+    const raw = await createJson<unknown>(
     world,
     `You plan the opening people and places of a story world so that every part connects. ${playbookFor(world, shape)}\n` +
     'Call return_json with this shape:\n' +
@@ -4452,8 +4457,7 @@ export async function planWorld(
     (player?.name.trim() ? `The protagonist is ${player.name.trim()}.\n` : '') +
     `Names already taken: ${known.people.join(', ') || '(none)'}\n\nPlan the opening.` + note,
     2600,
-    call.signal,
-    call.timeoutMs ?? CREATE_TIMEOUT_MS
+    call
     );
     const fromNotes = textList((raw as { fromNotes?: unknown } | null)?.fromNotes).map((n) => n.trim()).filter(Boolean);
     return { plan: normalizeWorldPlan(raw, { characters: nChars, locations: nPlaces }, known), fromNotes };
@@ -4601,7 +4605,7 @@ export async function seedOpeningMemory(
       goal: c.state.goal.slice(0, 80)
     }));
 
-  const result = await utilityJson<{ facts: string[]; threads: string[] }>(
+  const result = await createJson<{ facts: string[]; threads: string[] }>(
     world,
     `You seed opening continuity for episode 1 of a longform interactive story. ${playbookFor(world)} Call return_json with this shape:\n` +
     '{"facts":[<2-4 durable facts already true as the story opens>],' +
@@ -4613,8 +4617,7 @@ export async function seedOpeningMemory(
     `Opening location: ${episode.location || '(unset)'}\n` +
     `Cast:\n${JSON.stringify(castBrief, null, 2)}` + draftNoteLine(call.note),
     800,
-    call.signal,
-    call.timeoutMs ?? CREATE_TIMEOUT_MS
+    call
   );
 
   const now = Date.now();
@@ -4753,11 +4756,14 @@ export async function fleshOutWorldEverything(
     live = { ...live, ...patch };
     filled = true;
   };
-  const emptySections = missingSections(world.bible);
   if (!isSectionedBible(world.bible)) {
     progress('Writing the world bible…');
     await onceMoreOnStall(writeLore, opts.signal);
-  } else if (emptySections.length > 0) {
+    stopIfCancelled();
+  }
+  // Also after a first draft that ran out of room: the rest is written now, not on the next press.
+  const emptySections = missingSections(live.bible);
+  if (emptySections.length > 0) {
     progress('Writing the rest of the world bible…');
     const titles = BIBLE_SECTIONS.filter((d) => emptySections.includes(d.key)).map((d) => d.title.toLowerCase());
     await soft(`the world bible (${titles.join(', ')})`, writeLore);
@@ -4829,6 +4835,9 @@ export async function fleshOutWorldEverything(
   }
   stopIfCancelled();
   const context = plan ? worldPlanContext(plan, liveSeason.premise) : '';
+  // A plan that came back short is said, not passed off as the whole world.
+  if (plan && plan.characters.length < charSlots) missed.push('some of the people');
+  if (plan && plan.locations.length < placeSlots) missed.push('some of the places');
 
   const createdCharacterIds: string[] = [];
   /** New people by their place in the plan; drafts finish in any order. */

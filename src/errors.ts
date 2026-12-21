@@ -333,7 +333,11 @@ export function classifyError(e: unknown): AppError {
   if (looksLikeParse(msg)) {
     return new AppError({
       code: 'parse',
-      userMessage: 'The model returned something we could not read. Try again.',
+      userMessage: /cut off before the end/i.test(msg)
+        ? 'The helper model ran out of room before it finished. Try again, or pick another helper model in Settings.'
+        : /did not return json/i.test(msg)
+          ? 'The helper model answered in words instead of doing the task, which usually means it declined. Pick another helper model in Settings.'
+          : 'The helper model’s answer came back broken. Try again, or pick another helper model in Settings.',
       detail: msg,
       cause: e
     });
