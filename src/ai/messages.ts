@@ -11,7 +11,7 @@ import { db, uid } from '../db';
 import { figureText } from '../looks';
 import {
   DEFAULT_MEDIUM, REACTION_WORD, REACTIONS, STYLE_NOTES, bothAdults, chatIntimacy, memoryDue, normalizeMedium,
-  namedIn, nothingToSay, parseReply, photoAllowed, photoHasMinor, threadWith, whoMightText, withYouNow
+  namedIn, nothingToSay, parseReply, photoAllowed, photoHasMinor, repeatedHabits, threadWith, whoMightText, withYouNow
 } from '../messaging';
 import { addMemories } from '../npcMemory';
 import type {
@@ -254,14 +254,23 @@ export function buildMessagePrompt(
       `unless ${them} says so here or they had planned it.`
   ].filter(Boolean);
 
+  const letter = medium.style === 'letter';
+  const habits = repeatedHabits(thread);
   const system = [
     `You write the ${medium.name.toLowerCase()} that ${name}, a person in a long story, sends to ${them}. ` +
       `Write only what ${name} sends. Never write ${them}'s side.`,
     `## How this works\n` +
       `- The medium: ${medium.note}\n` +
-      `- ${medium.style === 'letter' ? 'Write one letter.' : 'Separate messages with a blank line: usually one to three short ones.'} ` +
-      `No narration, no name tag, no description from outside. Their own words, as they would send them.\n` +
+      `- ${letter
+        ? 'Write one letter.'
+        : 'Separate messages with a blank line. How many and how long follows them and the moment: one word, a burst of quick ones, or a long one when it matters.'} ` +
+      `No narration, no name tag, no *actions*, no description from outside. Their own words, as they would send them.\n` +
       `- Stay exactly in ${name}'s voice: their words, rhythm, humour, temper and what they care about.\n` +
+      `- ${letter ? `How ${name} writes` : `How ${name} types`}: ${person.textVoice?.trim()
+        || 'their own capitals, punctuation, emoji or none, slang and abbreviations, as someone of their age and upbringing would'}. ` +
+      `Real ${letter ? 'letters' : 'messages'}, not tidy paragraphs, and not every one ends on a question.` +
+      `${letter ? '' : ' A small typo is fine if it is like them.'}\n` +
+      (habits.length ? `- Their last messages kept using ${habits.join(', ')}. Not again this time.\n` : '') +
       `- This is a side conversation. It does not move the story: no new events, nobody arrives, nothing is decided ` +
       `that the story would have to follow, no promises of what happens next. Talk, tease, comfort, gossip, remember, ` +
       `argue, flirt, plan only in general terms.\n` +
@@ -327,6 +336,53 @@ export async function ensureMedium(world: World, signal?: AbortSignal): Promise<
   }
   await db.worlds.update(world.id, { messaging: medium, updatedAt: Date.now() });
   return medium;
+}
+
+/** The prompt that writes how someone types. Pure, so it can be checked without a model. */
+export function textVoicePrompt(world: World, person: Character, medium: MessagingMedium): { system: string; user: string } {
+  const name = person.name.trim();
+  const letter = medium.style === 'letter';
+  const setting = sectionBody(world.bible, 'setting') || world.line || '';
+  return {
+    system:
+      `Say how ${name} ${letter ? 'writes letters' : `writes ${medium.name.toLowerCase()}`}, in one or two plain lines of concrete habits: ` +
+      (letter
+        ? 'how they open and sign off, how long they run, how formal they are, their spelling and punctuation, what they always mention. '
+        : 'capitals or not, punctuation, emoji (which, or none at all), slang and abbreviations, how long their messages run, ' +
+          'whether they send several in a row, how fast or slow they seem to answer. ') +
+      `Go by their age, upbringing, personality and the time and place they live in: a teenager writes like a teenager of their time, ` +
+      `a parent like a parent, and not everyone uses emoji. No dialect or words from another language unless their card already has them. ` +
+      `Habits, not adjectives: "all lowercase, no full stops, \u{201C}lmao\u{201D}" rather than "casual".\n{"textVoice":""}`,
+    user: [
+      `World: ${world.title}\n${clip(setting || world.line, 600)}`,
+      `${name}${person.age?.trim() ? `, ${person.age.trim()}` : ''}${person.role?.trim() ? ` — ${person.role.trim()}` : ''}`,
+      person.summary?.trim() ? `Who they are: ${clip(person.summary, 500)}` : '',
+      person.traits?.trim() ? `Personality: ${clip(person.traits, 300)}` : '',
+      person.speechStyle?.trim() ? `How they talk: ${clip(person.speechStyle, 300)}` : '',
+      person.exampleLines?.length ? `Things they say:\n${person.exampleLines.slice(0, 4).map((l) => `- ${clip(l, 160)}`).join('\n')}` : ''
+    ].filter(Boolean).join('\n')
+  };
+}
+
+/** How they type. Written once by the writing model, then kept on their card; none when it fails. */
+export async function ensureTextVoice(world: World, person: Character, medium: MessagingMedium, signal?: AbortSignal): Promise<Character> {
+  if (person.textVoice?.trim() || medium.style === 'telegram') return person;
+  try {
+    const { system, user } = textVoicePrompt(world, person, medium);
+    const raw = await utilityCall<Record<string, unknown>>({
+      world, system, user, maxTokens: 300, signal, timeoutMs: 45_000, job: 'wrap', create: 'write'
+    });
+    const textVoice = typeof raw.textVoice === 'string' ? clip(raw.textVoice, 300) : '';
+    if (!textVoice) return person;
+    // Someone may have typed one while this was written.
+    const fresh = await db.characters.get(person.id);
+    if (fresh?.textVoice?.trim()) return fresh;
+    await db.characters.update(person.id, { textVoice, updatedAt: Date.now() });
+    return { ...person, textVoice };
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') throw e;
+    return person;
+  }
 }
 
 /** Rename the medium, or change its look. */
@@ -445,16 +501,18 @@ export async function replyAsMessage(opts: {
   const { characterId } = opts;
   const world = (await db.worlds.get(opts.world.id)) ?? opts.world;
   const scene = await loadMessageScene(world);
-  const person = scene.characters.find((c) => c.id === characterId);
-  if (!person) throw playerError('They are no longer in this world.');
+  const found = scene.characters.find((c) => c.id === characterId);
+  if (!found) throw playerError('They are no longer in this world.');
   if (scene.here.has(characterId)) return [];
+  const medium = world.messaging ?? DEFAULT_MEDIUM;
+  const person = await ensureTextVoice(world, found, medium, opts.signal);
   const thread = threadWith(await messagesOf(world.id), characterId);
   const asked = unanswered(thread);
   const player = scene.characters.find((c) => c.isPlayer);
   if (!bothAdults(person, player) && asked.some((m) => textLooksSexual(m.text))) {
     throw playerError(`Someone in this chat reads as under 18, so an explicit message can’t be sent. Delete it to go on.`);
   }
-  const { rows, reaction } = await askFor(scene, person, thread, world.messaging ?? DEFAULT_MEDIUM, opts);
+  const { rows, reaction } = await askFor(scene, person, thread, medium, opts);
   if (opts.signal?.aborted || (await peopleHere(world.id)).has(characterId)) return [];
   if (!rows.length && !reaction) throw playerError(`${person.name} didn’t answer. Try again.`);
   const last = asked[asked.length - 1];
@@ -486,8 +544,9 @@ export async function maybeTextFirst(worldId: string): Promise<boolean> {
     const medium = await ensureMedium(world);
     world = (await db.worlds.get(worldId)) ?? world;
     const scene = await loadMessageScene(world);
-    const person = scene.characters.find((c) => c.id === who.id);
-    if (!person) return false;
+    const found = scene.characters.find((c) => c.id === who.id);
+    if (!found) return false;
+    const person = await ensureTextVoice(world, found, medium);
     const thread = threadWith(all, person.id);
     const { rows } = await askFor(scene, person, thread, medium, { first: true });
     if (!rows.length) return false;

@@ -170,6 +170,12 @@ export function ContactPage({ person, player, look, thread, avatar, onBack, onVi
   ) ?? [];
   const first = person.name.split(/\s+/)[0];
   const on = person.sexting === true;
+  const [voice, setVoice] = useState(person.textVoice ?? '');
+  useEffect(() => { setVoice(person.textVoice ?? ''); }, [person.textVoice]);
+  const saveVoice = () => {
+    const next = voice.trim().slice(0, 300);
+    if (next !== (person.textVoice ?? '').trim()) void db.characters.update(person.id, { textVoice: next || undefined, updatedAt: Date.now() });
+  };
   return (
     <div className="msg-screen">
       <div className="msg-inbox-bar"><button type="button" className="msg-link" onClick={onBack}>Back</button></div>
@@ -193,6 +199,20 @@ export function ContactPage({ person, player, look, thread, avatar, onBack, onVi
             <p>{on
               ? `Explicit messages and photos with ${first}, in ${first}’s own way.`
               : `Off: ${first} can flirt, but nothing gets explicit.`}</p>
+          </div>
+        )}
+        {look !== 'telegram' && (
+          <div className="msg-card">
+            <label className="msg-card-row" htmlFor="msg-voice">How {first} {look === 'letter' ? 'writes' : 'texts'}</label>
+            <textarea
+              id="msg-voice"
+              rows={2}
+              maxLength={300}
+              value={voice}
+              placeholder={`Written at the first chat. Say how ${first} types: capitals, emoji, slang, how much.`}
+              onChange={(e) => setVoice(e.target.value)}
+              onBlur={saveVoice}
+            />
           </div>
         )}
         <h3 className="msg-group">Photos</h3>

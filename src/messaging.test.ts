@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DEPARTED_LOCATION } from './ai/characterWeight';
-import { buildMessagePrompt, photoScene, safeReply, type MessageScene } from './ai/messages';
+import { buildMessagePrompt, photoScene, safeReply, textVoicePrompt, type MessageScene } from './ai/messages';
 import {
-  DEFAULT_MEDIUM, chatIntimacy, memoryDue, messageContacts, normalizeMedium, nothingToSay, parseReply, photoAllowed, threadWith,
+  DEFAULT_MEDIUM, chatIntimacy, memoryDue, messageContacts, normalizeMedium, nothingToSay, parseReply, photoAllowed, repeatedHabits, threadWith,
   typingPause, whoMightText, withYouNow
 } from './messaging';
 import type { Character, ContinuityFact, Episode, Season, TextMessage, World } from './types';
@@ -179,6 +179,20 @@ describe('the light memory', () => {
   });
 });
 
+describe('habits they keep repeating', () => {
+  it('names an opener used twice and an emoji used three times, only theirs', () => {
+    const t = [
+      msg('them', 'Honestly I think so 🙂', 1), msg('player', 'Honestly I think so too 🙂', 2),
+      msg('them', 'honestly, I think not 🙂', 3), msg('them', 'fine 🙂', 4), msg('them', 'ok 😂', 5)
+    ];
+    expect(repeatedHabits(t)).toEqual(['"honestly i…"', '🙂']);
+  });
+
+  it('is empty when nothing repeats', () => {
+    expect(repeatedHabits([msg('them', 'hey there you', 1), msg('them', 'what now then', 2)])).toEqual([]);
+  });
+});
+
 describe('the medium', () => {
   it('falls back to a phone', () => {
     expect(normalizeMedium(null)).toEqual(DEFAULT_MEDIUM);
@@ -290,6 +304,33 @@ describe('what the character knows', () => {
       { role: 'assistant', content: 'hey\n\nwhat' },
       { role: 'user', content: '(Rowan waits for a reply.)' }
     ]);
+  });
+
+  it('types the way they do, and is told what they keep repeating', () => {
+    const typed = { ...mara, textVoice: 'all lowercase, no full stops, sends three in a row' } as Character;
+    const thread = [
+      msg('them', 'okay so the ferry is late 😭', 1), msg('player', 'ha', 2),
+      msg('them', 'okay so guess who called 😭', 3), msg('player', 'who', 4),
+      msg('them', 'your uncle 😭', 5)
+    ];
+    const { system } = buildMessagePrompt(scene, typed, thread, DEFAULT_MEDIUM);
+    expect(system).toContain('How Mara Vell types: all lowercase, no full stops, sends three in a row.');
+    expect(system).toContain('"okay so…"');
+    expect(system).toContain('😭');
+    expect(system).not.toContain('usually one to three short ones');
+    const plain = buildMessagePrompt(scene, mara, [msg('player', 'hi', 1)], DEFAULT_MEDIUM).system;
+    expect(plain).toContain('as someone of their age and upbringing would');
+    expect(plain).not.toContain('kept using');
+  });
+
+  it('asks how someone types from their age, card and world', () => {
+    const teen = { ...mara, age: '16', role: 'student', exampleLines: ['no way, seriously?'] } as Character;
+    const { system, user } = textVoicePrompt(world, teen, DEFAULT_MEDIUM);
+    expect(system).toContain('a teenager writes like a teenager of their time');
+    expect(system).toContain('No dialect or words from another language');
+    expect(user).toContain('Mara Vell, 16 — student');
+    expect(user).toContain('no way, seriously?');
+    expect(user).toContain('floods every spring');
   });
 
   it('takes a leaked secret out of a reply and keeps the rest', () => {

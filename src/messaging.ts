@@ -213,6 +213,29 @@ export function whoMightText(opts: {
     .sort((a, b) => closeness(b) - closeness(a) || a.name.localeCompare(b.name))[0] ?? null;
 }
 
+/** Pictographs, and the joiners and variation marks inside them. */
+const EMOJI = /\p{Extended_Pictographic}/gu;
+
+/**
+ * Openers and emoji they keep reaching for in their last few messages, so the next one can do
+ * something else. An opener is the first two words; it counts when used twice, an emoji three times.
+ */
+export function repeatedHabits(thread: TextMessage[], recent = 6): string[] {
+  const theirs = thread.filter((m) => m.from === 'them' && m.text.trim()).slice(-recent);
+  const openers = new Map<string, number>();
+  const emoji = new Map<string, number>();
+  for (const m of theirs) {
+    const words = m.text.toLowerCase().replace(EMOJI, ' ').replace(/[^\p{L}\p{N}'\s]/gu, ' ').split(/\s+/).filter(Boolean);
+    const open = words.slice(0, Math.min(2, words.length)).join(' ');
+    if (open && words.length > 2) openers.set(open, (openers.get(open) ?? 0) + 1);
+    for (const e of new Set(m.text.match(EMOJI) ?? [])) emoji.set(e, (emoji.get(e) ?? 0) + 1);
+  }
+  return [
+    ...[...openers].filter(([, n]) => n >= 2).map(([o]) => `"${o}…"`),
+    ...[...emoji].filter(([, n]) => n >= 3).map(([e]) => e)
+  ];
+}
+
 /** A chat is worth a memory once both sides have said at least two things since the last one. */
 export function memoryDue(thread: TextMessage[]): boolean {
   const fresh = thread.filter((m) => !m.remembered);
