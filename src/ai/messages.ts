@@ -368,9 +368,13 @@ export function textVoicePrompt(world: World, person: Character, medium: Messagi
   };
 }
 
+/** People whose texting style was asked for this session, so a model that cannot write one is not asked on every message. */
+const voiceAsked = new Set<string>();
+
 /** How they type. Written once by the writing model, then kept on their card; none when it fails. */
 export async function ensureTextVoice(world: World, person: Character, medium: MessagingMedium, signal?: AbortSignal): Promise<Character> {
-  if (person.textVoice?.trim() || medium.style === 'telegram') return person;
+  if (person.textVoice?.trim() || medium.style === 'telegram' || voiceAsked.has(person.id)) return person;
+  voiceAsked.add(person.id);
   try {
     const { system, user } = textVoicePrompt(world, person, medium);
     const raw = await utilityCall<Record<string, unknown>>({
@@ -384,7 +388,10 @@ export async function ensureTextVoice(world: World, person: Character, medium: M
     await db.characters.update(person.id, { textVoice, updatedAt: Date.now() });
     return { ...person, textVoice };
   } catch (e) {
-    if ((e as Error).name === 'AbortError') throw e;
+    if ((e as Error).name === 'AbortError') {
+      voiceAsked.delete(person.id);
+      throw e;
+    }
     return person;
   }
 }
