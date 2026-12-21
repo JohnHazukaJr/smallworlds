@@ -325,12 +325,46 @@ export function imageSizeCandidates(kind: ImageSizeKind = 'square'): string[] {
   return ['1024x1024'];
 }
 
-/** OpenRouter’s Image API is `/images`; OpenAI-compatible hosts use `/images/generations`. */
+/** The same shapes as ratios, for OpenRouter. Every suggested picture model lists all four. */
+const ASPECT_RATIO: Record<ImageSizeKind, string> = {
+  portrait: '3:4', tall: '2:3', landscape: '16:9', square: '1:1'
+};
+
+/**
+ * One OpenRouter picture request, in its documented shape. Reference photos go in
+ * `input_references` and the shape in `aspect_ratio`; the OpenAI-style `image`, `images`
+ * and `size` fields are not part of its picture API. `plain` leaves out everything optional.
+ */
+export function openRouterImageBody(opts: {
+  model: string;
+  prompt: string;
+  refs?: SceneImageRef[];
+  shape?: ImageSizeKind;
+  /** Everyone in frame is an adult: ask OpenAI's picture models for their less strict screening. */
+  adults?: boolean;
+  plain?: boolean;
+}): Record<string, unknown> {
+  const refs = opts.refs ?? [];
+  const optional: Record<string, unknown> = opts.plain ? {} : {
+    ...(opts.shape ? { aspect_ratio: ASPECT_RATIO[opts.shape] } : {}),
+    ...(opts.adults && /^openai\//i.test(opts.model)
+      ? { provider: { options: { openai: { moderation: 'low' } } } }
+      : {})
+  };
+  return {
+    model: opts.model,
+    prompt: opts.prompt,
+    ...(refs.length > 0
+      ? { input_references: refs.map((r) => ({ type: 'image_url', image_url: { url: r.dataUrl } })) }
+      : {}),
+    ...optional
+  };
+}
+
+/** OpenRouter serves every picture model at `/images` and nowhere else; other hosts use `/images/generations`. */
 export function imageGenerationsUrls(baseUrl: string): string[] {
   const base = baseUrl.replace(/\/$/, '');
-  const generations = `${base}/images/generations`;
-  if (isOpenRouterHost(baseUrl)) return [`${base}/images`, generations];
-  return [generations];
+  return [isOpenRouterHost(baseUrl) ? `${base}/images` : `${base}/images/generations`];
 }
 
 /** Minimal body first. Extra fields (`quality`, `response_format`) are what get 400s. */
@@ -391,7 +425,7 @@ export async function generateSceneImage(opts: {
     prompt,
     refs,
     signal: opts.signal,
-    sizes: imageSizeCandidates('landscape')
+    shape: 'landscape'
   });
   const dataUrl = await urlToJpegDataUrl(url);
   let warning: string | undefined;
@@ -526,7 +560,8 @@ export async function generateCharacterPortrait(opts: {
     prompt: built.prompt,
     refs,
     signal: opts.signal,
-    sizes: imageSizeCandidates(framing === 'full' ? 'tall' : 'portrait')
+    adults: !reading.minor,
+    shape: framing === 'full' ? 'tall' : 'portrait'
   });
   return framing === 'full'
     ? urlToJpegDataUrl(url, 1280, 0.8)
@@ -756,7 +791,8 @@ export async function generateChapterPicture(opts: {
     prompt: plan.prompt,
     refs,
     signal: opts.signal,
-    sizes: imageSizeCandidates(fullBody ? 'tall' : 'square')
+    adults: !subjects.some((c) => subjectAgeReading(c).minor),
+    shape: fullBody ? 'tall' : 'square'
   });
   return urlToJpegDataUrl(url, 1280, 0.8);
 }
@@ -798,15 +834,57 @@ async function responseBytesToDataUrl(res: Response): Promise<string> {
 
 async function imageHttpError(res: Response, provider?: ProviderConfig): Promise<AIError> {
   let detail = '';
+  let code = '';
   try {
     const body = await res.json();
-    detail = body?.error?.message ?? body?.message ?? '';
+    const error = body?.error;
+    detail = (typeof error === 'string' ? error : error?.message) ?? body?.message ?? '';
+    code = [error?.code, error?.type, error?.metadata ? JSON.stringify(error.metadata) : '']
+      .filter((v) => v !== undefined && v !== null && v !== '').join(' ');
   } catch { /* ignore */ }
-  return new AIError(
-    detail || `Image request failed (${res.status}).`,
+  const err = new AIError(
+    String(detail || '') || `Image request failed (${res.status}).`,
     res.status,
     provider ? providerTagFor(provider) : undefined
   );
+  if (code) err.code = code;
+  return err;
+}
+
+/** A failure that ends the whole attempt: the key, the balance, or the rate limit. */
+function endsPictureAttempt(e: unknown): boolean {
+  return e instanceof AIError && (e.status === 401 || e.status === 402 || e.status === 429);
+}
+
+const DECLINED = new RegExp([
+  'moderation', 'content[ _-]?(policy|filter|violation)', 'safety (system|filter|policy|setting)', 'image_safety',
+  'sensitive[ _-]?content', 'inappropriate', 'nsfw', 'flagged', 'prohibited[ _]?content',
+  '(violat\\w*|against) .{0,40}(polic|guideline|terms)', 'blocked by .{0,30}(filter|policy|safety)'
+].join('|'), 'i');
+
+/** The picture model looked at the request and said no, as opposed to failing or being misconfigured. */
+export function isPictureDeclined(e: unknown): boolean {
+  if (!(e instanceof AIError) || endsPictureAttempt(e) || e.status === 404) return false;
+  return DECLINED.test(`${e.message} ${e.code ?? ''}`);
+}
+
+/** The failure in words the player can act on, naming the model and what it answered. */
+function pictureFailure(e: AIError, model: string): AIError {
+  if (e.userFacing || endsPictureAttempt(e)) return e;
+  const said = e.message.trim().replace(/[.\s]+$/, '');
+  const out = new AIError(
+    isPictureDeclined(e)
+      ? `${model} declined this picture (${said}). Another image model may accept it: pick one in Settings.`
+      : e.status === 404
+        ? `${model} is not available to this key (${said}). Check the privacy settings on your OpenRouter account, or pick another image model in Settings.`
+        : `${model} could not make this picture${e.status ? ` (${e.status})` : ''}: ${said}.`,
+    e.status
+  );
+  out.providerLabel = e.providerLabel;
+  out.hostedProvider = e.hostedProvider;
+  out.code = e.code;
+  out.userFacing = true;
+  return out;
 }
 
 function isAbortError(e: unknown): boolean {
@@ -821,16 +899,76 @@ async function requestImage(opts: {
   prompt: string;
   refs: SceneImageRef[];
   signal?: AbortSignal;
-  sizes?: string[];
+  shape?: ImageSizeKind;
+  /** Everyone in frame is an adult. */
+  adults?: boolean;
+}): Promise<string> {
+  try {
+    return isOpenRouterHost(opts.provider.baseUrl)
+      ? await requestOpenRouterImage(opts)
+      : await requestCompatibleImage(opts);
+  } catch (e) {
+    if (isAbortError(e)) throw e;
+    if (isProviderTimeout(e)) throw new AIError(IMAGE_TIMEOUT_MESSAGE);
+    throw e instanceof AIError ? pictureFailure(e, opts.model) : e;
+  }
+}
+
+/** A 400 about a field the model does not take, which a plainer request can fix. */
+function wantsPlainerRequest(e: AIError): boolean {
+  return e.status === 400 && !isPictureDeclined(e)
+    && /param|aspect|ratio|size|support|provider\.options|passthrough|unrecognized|unknown field/i.test(e.message);
+}
+
+/**
+ * OpenRouter pictures: one address, one request. Trying other addresses with the same prompt
+ * ended on one that does not serve picture models, and its 404 hid the real reason.
+ */
+async function requestOpenRouterImage(opts: {
+  provider: ProviderConfig;
+  model: string;
+  prompt: string;
+  refs: SceneImageRef[];
+  signal?: AbortSignal;
+  shape?: ImageSizeKind;
+  adults?: boolean;
+}): Promise<string> {
+  const send = async (plain: boolean): Promise<string> => {
+    if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const res = await providerFetch(imageGenerationsUrls(opts.provider.baseUrl)[0], {
+      method: 'POST',
+      headers: imageHeaders(opts.provider),
+      signal: opts.signal,
+      body: JSON.stringify(openRouterImageBody({ ...opts, plain }))
+    });
+    if (!res.ok) throw await imageHttpError(res, opts.provider);
+    const picture = await readImagePayload(res);
+    if (!picture) throw new AIError('it answered without an image');
+    return picture;
+  };
+  try {
+    return await send(false);
+  } catch (e) {
+    if (e instanceof AIError && wantsPlainerRequest(e)) return send(true);
+    throw e;
+  }
+}
+
+async function requestCompatibleImage(opts: {
+  provider: ProviderConfig;
+  model: string;
+  prompt: string;
+  refs: SceneImageRef[];
+  signal?: AbortSignal;
+  shape?: ImageSizeKind;
 }): Promise<string> {
   const headers = imageHeaders(opts.provider);
   const urls = imageGenerationsUrls(opts.provider.baseUrl);
-  const sizes = opts.sizes?.length ? opts.sizes : imageSizeCandidates('square');
   const bodies = imageGenerationsBodies({
     model: opts.model,
     prompt: opts.prompt,
     refs: opts.refs,
-    sizes
+    sizes: imageSizeCandidates(opts.shape ?? 'square')
   });
 
   let lastError: AIError | null = null;
@@ -844,9 +982,6 @@ async function requestImage(opts: {
           signal: opts.signal,
           body: JSON.stringify(body)
         });
-        if (res.status === 401 || res.status === 402 || res.status === 429) {
-          throw await imageHttpError(res, opts.provider);
-        }
         if (res.ok) {
           const parsed = await readImagePayload(res);
           if (parsed) return parsed;
@@ -854,12 +989,13 @@ async function requestImage(opts: {
           continue;
         }
         lastError = await imageHttpError(res, opts.provider);
+        // The same prompt in another shape gets the same answer.
+        if (endsPictureAttempt(lastError) || isPictureDeclined(lastError)) throw lastError;
       } catch (e) {
-        if (e instanceof AIError && (e.status === 401 || e.status === 402 || e.status === 429)) throw e;
-        if (isAbortError(e)) throw e;
+        if (endsPictureAttempt(e) || isPictureDeclined(e) || isAbortError(e)) throw e;
         // No answer in minutes is not a wrong request shape: the next variant would wait
         // just as long, and the provider may still be making (and billing) the first.
-        if (isProviderTimeout(e)) throw new AIError(IMAGE_TIMEOUT_MESSAGE);
+        if (isProviderTimeout(e)) throw e;
         lastError = e instanceof AIError
           ? e
           : new AIError(e instanceof Error ? e.message : 'Image request failed.');
@@ -871,9 +1007,9 @@ async function requestImage(opts: {
     try {
       return await requestImageViaChat(opts);
     } catch (e) {
-      if (isAbortError(e)) throw e;
-      if (e instanceof AIError && (e.status === 401 || e.status === 402 || e.status === 429)) throw e;
-      lastError = e instanceof AIError
+      if (isAbortError(e) || isProviderTimeout(e) || endsPictureAttempt(e)) throw e;
+      // The first answer is the picture address's own; the chat one only says it is not there.
+      lastError ??= e instanceof AIError
         ? e
         : new AIError(e instanceof Error ? e.message : 'Image request failed.');
     }

@@ -14,6 +14,7 @@ import {
   imageModelAcceptsRefs,
   imageModelUsesChatFallback,
   imageSizeCandidates,
+  isPictureDeclined,
   planAdultFaceEdit,
   prepareChapterPicture,
   sceneImagePrompt,
@@ -21,6 +22,7 @@ import {
 } from './image';
 import type { Character, Location, ProviderConfig, World } from '../types';
 import { DEFAULT_AI } from '../worldOps';
+import { formatUserError } from '../errors';
 
 const zai: ProviderConfig = {
   id: 'z', kind: 'openai', label: 'Z.ai',
@@ -363,11 +365,8 @@ describe('image request adapter', () => {
     expect(bodies.map((b) => b.size)).toEqual([undefined, '1024x1024', '1024x1536']);
   });
 
-  it('uses OpenRouter /images then /images/generations', () => {
-    expect(imageGenerationsUrls(or.baseUrl)).toEqual([
-      'https://openrouter.ai/api/v1/images',
-      'https://openrouter.ai/api/v1/images/generations'
-    ]);
+  it('uses only /images on OpenRouter, and /images/generations elsewhere', () => {
+    expect(imageGenerationsUrls(or.baseUrl)).toEqual(['https://openrouter.ai/api/v1/images']);
     expect(imageGenerationsUrls(zai.baseUrl)).toEqual([
       'https://api.z.ai/api/paas/v4/images/generations'
     ]);
@@ -468,7 +467,8 @@ describe('generateCharacterPortrait request', () => {
     expect(calls[0]?.url).toBe('https://openrouter.ai/api/v1/images');
     expect(calls[0]?.body).toEqual({
       model: 'black-forest-labs/flux.2-pro',
-      prompt: expect.stringMatching(/Portrait of Ada/)
+      prompt: expect.stringMatching(/Portrait of Ada/),
+      aspect_ratio: '3:4'
     });
     expect(calls[0]?.body).not.toHaveProperty('quality');
     expect(calls[0]?.body).not.toHaveProperty('response_format');
@@ -490,18 +490,69 @@ describe('generateCharacterPortrait request', () => {
     expect(tries).toBe(1);
   });
 
-  it('still tries the next request shape after an ordinary failure', async () => {
-    let tries = 0;
-    vi.stubGlobal('fetch', async () => {
-      tries++;
-      if (tries === 1) return new Response('{"error":{"message":"bad size"}}', { status: 400 });
-      return new Response(JSON.stringify({ data: [{ b64_json: 'AAAA' }] }), { status: 200 });
+  const sunburst = 'openai/gpt-image-2.5-sunburst';
+  const make = (over: Partial<Character> = {}, framing: 'head' | 'full' = 'head') => generateCharacterPortrait({
+    world: world(),
+    character: { ...char('a', 'Ada', false), appearance: 'grey coat', ...over },
+    style: 'realistic',
+    framing
+  });
+  /** Answer each request in turn, and record every one. */
+  const answers = (...list: Array<{ status: number; body: unknown }>) => {
+    let n = 0;
+    vi.stubGlobal('fetch', async (url: string | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> });
+      const a = list[Math.min(n++, list.length - 1)];
+      return new Response(JSON.stringify(a.body), { status: a.status });
     });
-    await expect(generateCharacterPortrait({
-      world: world(),
-      character: { ...char('a', 'Ada', false), appearance: 'grey coat' },
-      style: 'realistic'
-    })).resolves.toBe('data:image/jpeg;base64,stub');
-    expect(tries).toBe(2);
+  };
+  const picture = { status: 200, body: { data: [{ b64_json: 'AAAA' }] } };
+  const fails = (status: number, message: string, more: object = {}) => ({ status, body: { error: { message, ...more } } });
+
+  it('resends once without the optional fields when a field is not supported', async () => {
+    answers(fails(400, 'No provider supports the requested parameter(s): aspect_ratio'), picture);
+    await expect(make()).resolves.toBe('data:image/jpeg;base64,stub');
+    expect(calls).toHaveLength(2);
+    expect(calls[1].body).not.toHaveProperty('aspect_ratio');
+  });
+
+  it('sends reference photos the way OpenRouter documents them', async () => {
+    useSettings.setState({ imageModel: { providerId: or.id, model: sunburst } });
+    await make({ portrait: 'data:image/jpeg;base64,face' }, 'full');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body).toMatchObject({
+      input_references: [{ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,stub' } }],
+      aspect_ratio: '2:3',
+      provider: { options: { openai: { moderation: 'low' } } }
+    });
+    for (const old of ['image', 'images', 'size']) expect(calls[0].body).not.toHaveProperty(old);
+  });
+
+  it('keeps the standard screening for anyone who reads as under 18', async () => {
+    useSettings.setState({ imageModel: { providerId: or.id, model: sunburst } });
+    await make({ age: '15' });
+    expect(calls[0].body).not.toHaveProperty('provider');
+  });
+
+  it('shows the picture model\'s own answer, and never tries the chat address', async () => {
+    useSettings.setState({ imageModel: { providerId: or.id, model: sunburst } });
+    answers(fails(502, 'Upstream had a problem'));
+    const err = await make().catch((e: unknown) => e);
+    expect(formatUserError(err)).toMatch(/gpt-image-2\.5-sunburst could not make this picture \(502\): Upstream had a problem/);
+    expect(calls.map((c) => c.url)).toEqual(['https://openrouter.ai/api/v1/images']);
+  });
+
+  it('says a 404 is about the key or the model', async () => {
+    answers(fails(404, 'No endpoints found matching your data policy'));
+    const err = await make().catch((e: unknown) => e);
+    expect(formatUserError(err)).toMatch(/not available to this key.*privacy settings/);
+  });
+
+  it('asks once when the picture is declined, and does not blame the key', async () => {
+    answers(fails(403, 'Request blocked', { code: 'moderation_blocked' }));
+    const err = await make().catch((e: unknown) => e);
+    expect(isPictureDeclined(err)).toBe(true);
+    expect(formatUserError(err)).toMatch(/declined this picture/);
+    expect(calls).toHaveLength(1);
   });
 });

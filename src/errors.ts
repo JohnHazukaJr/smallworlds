@@ -194,6 +194,12 @@ export function classifyError(e: unknown): AppError {
     });
   }
 
+  // A picture failure says what the picture model answered. Read by status alone, a declined
+  // picture (403) became "check your API key" and the real reason was lost.
+  if ((e as { userFacing?: unknown } | null)?.userFacing === true) {
+    return new AppError({ code: 'provider', userMessage: msg.trim(), detail: msg, status, cause: e });
+  }
+
   const providerTag = providerTagOf(e);
   const hostedCreditMsg = /not enough small worlds credits/i.test(msg);
   // Only hosted can run out of Small Worlds credits. A BYOK provider's 402 is

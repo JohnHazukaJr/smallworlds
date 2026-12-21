@@ -110,6 +110,10 @@ export class AIError extends Error {
   hostedProvider?: boolean;
   /** Start of what the model actually sent, for a reply that could not be parsed. Logged in dev only. */
   raw?: string;
+  /** The provider's own error code and details, joined. Read by code, never shown. */
+  code?: string;
+  /** The message is already written for the player: show it as it is. */
+  userFacing?: boolean;
 
   constructor(message: string, public status?: number, provider?: AIErrorProviderTag) {
     super(message);
