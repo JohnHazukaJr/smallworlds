@@ -51,6 +51,7 @@ import { MessagesPhone } from '../components/MessagesPhone';
 import { PhoneBanner } from '../components/PhoneBanner';
 import { goToInvite, maybeTextFirst, settleInvites } from '../ai/messages';
 import { maybeGroupFirst } from '../ai/groupChat';
+import { draftStories } from '../ai/stories';
 import { PlanBar } from '../components/PlanBar';
 import { undoRedraft, type RedraftUndo } from '../ai/redraft';
 import { scenePiecesOf, validBeats } from '../ai/beatProtocol';
@@ -1179,8 +1180,11 @@ export function Story() {
       // Plans whose day has gone by are settled first, so whoever was stood up can say so.
       const worldId = currentWorldId;
       void (async () => {
-        if (worldId && useSettings.getState().messagesBeta) await settleInvites(worldId).catch(() => 0);
+        const beta = !!worldId && useSettings.getState().messagesBeta;
+        if (beta) await settleInvites(worldId).catch(() => 0);
         await offerFirstTextRef.current();
+        // People elsewhere may post about what they did.
+        if (beta) await draftStories(worldId).catch(() => 0);
       })();
     }
   }, [chapterSeason, chapterNumber]);

@@ -746,8 +746,15 @@ export interface TextMessage {
   forwarded?: TextForward;
   /** In a group chat. `characterId` is then the group's id too, so no one-to-one thread ever holds it. */
   groupId?: string;
-  /** Who in the group wrote it (theirs only). */
+  /** Who in the group wrote it (theirs only), or whose story post it is. */
   senderId?: string;
+  /**
+   * A story post: `characterId` is then FEED_ID and `senderId` whose it is. Read from the start,
+   * so it is never in a thread or an unread count. Gone a story day after it was posted.
+   */
+  post?: { episodeId: string; seen?: boolean };
+  /** The player answered one of their story posts: what it showed or said. */
+  storyReply?: string;
   /** What the other side reacted with. */
   reaction?: TextReaction;
   /** They wrote first, unasked, during this chapter. On the first message of the run only. */

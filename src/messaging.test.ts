@@ -295,6 +295,11 @@ describe('what the character knows', () => {
     expect(system).toContain('does not know where Rowan is');
   });
 
+  it('an answer to their story says which post it answers', () => {
+    const { messages } = buildMessagePrompt(scene, mara, [msg('player', 'congrats!!', 2, { storyReply: 'a photo of the regatta cup' })], DEFAULT_MEDIUM);
+    expect(messages[0].content).toBe('[replying to your story: a photo of the regatta cup] congrats!!');
+  });
+
   it('shows a passed-on message for what it is, and asks for a reaction in step with the one who wrote it', () => {
     const shown = msg('player', '', 2, { characterId: 'ada', forwarded: { fromId: 'mara', fromName: 'Mara Vell', text: 'meet me at the mill' } });
     const { messages } = buildMessagePrompt(scene, ada, [shown], DEFAULT_MEDIUM);

@@ -403,6 +403,29 @@ export function memoryDue(thread: TextMessage[]): boolean {
   return fresh.length >= 3 && fresh.some((m) => m.from === 'player') && fresh.some((m) => m.from === 'them');
 }
 
+/** Where story posts are kept in `messages`: no person or group has this id. */
+export const FEED_ID = 'feed';
+/** Posts last the day they went up and the next. */
+export const POST_DAYS = 1;
+
+/** Story posts still up today, newest first. */
+export function livePosts(messages: TextMessage[], today: number): TextMessage[] {
+  return messages
+    .filter((m) => m.post && m.characterId === FEED_ID && m.storyDay != null && today - m.storyDay <= POST_DAYS)
+    .sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** One ring per person with posts up, unseen first, then the newest. Each ring's posts are oldest first. */
+export function postRings(posts: TextMessage[], characters: Character[]): { person: Character; posts: TextMessage[]; unseen: boolean }[] {
+  const by = new Map<string, TextMessage[]>();
+  for (const p of posts) if (p.senderId) by.set(p.senderId, [...(by.get(p.senderId) ?? []), p]);
+  return [...by.entries()]
+    .map(([id, list]) => ({ person: characters.find((c) => c.id === id), posts: [...list].sort((a, b) => a.createdAt - b.createdAt) }))
+    .filter((r): r is { person: Character; posts: TextMessage[] } => !!r.person)
+    .map((r) => ({ ...r, unseen: r.posts.some((p) => !p.post?.seen) }))
+    .sort((a, b) => Number(b.unseen) - Number(a.unseen) || b.posts[b.posts.length - 1].createdAt - a.posts[a.posts.length - 1].createdAt);
+}
+
 /** A group has two to six people besides the player. */
 export const GROUP_MIN = 2;
 export const GROUP_MAX = 6;

@@ -13,8 +13,9 @@ import {
 import { expressionFor, expressionPicture } from '../expressions';
 import { createGroup, deleteGroup, fileGroupChat, replyInGroup, sendToGroup } from '../ai/groupChat';
 import { GroupFaces, GroupMaker, GroupThread } from './GroupChat';
+import { StoryRings, StoryViewer, postSummary, type PostRing } from './StoryViewer';
 import {
-  FORWARD_WORD, GROUP_MIN, MESSAGING_STYLES, forwardTargets, forwardable, groupMembers, mediumOf, messageContacts, noNumberYet, threadWith, typingPause
+  FORWARD_WORD, GROUP_MIN, MESSAGING_STYLES, forwardTargets, forwardable, groupMembers, livePosts, postRings, mediumOf, messageContacts, noNumberYet, threadWith, typingPause
 } from '../messaging';
 import type { Character, ChatGroup, MessagingStyle, TextMessage, World } from '../types';
 import { Face } from '../ui/Face';
@@ -98,12 +99,15 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
   const groups = world.chatGroups ?? [];
   const group = person ? null : groups.find((g) => g.id === threadId) ?? null;
   const [making, setMaking] = useState(false);
+  const [storyAt, setStoryAt] = useState<number | null>(null);
+  const today = worldCalendar(world).currentDay;
+  const rings = useMemo(() => postRings(livePosts(messages, today), contacts), [messages, today, contacts]);
   const player = characters.find((c) => c.isPlayer);
   const here = useLiveQuery(() => (open ? peopleHere(world.id) : NOBODY), [open, world.id]) ?? NOBODY;
   const personHere = !!person && here.has(person.id);
   const photos = usePhotoDesk(world);
   const viewingRef = useRef(false);
-  viewingRef.current = photos.viewing != null;
+  viewingRef.current = photos.viewing != null || storyAt != null;
 
   // The medium is settled once per world, the first time the phone opens.
   useEffect(() => {
@@ -137,6 +141,7 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
     setContactOpen(false);
     setEditing(false);
     setMaking(false);
+    setStoryAt(null);
   }, [open]);
   useEffect(() => () => {
     ctrl.current?.abort();
@@ -248,6 +253,15 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
     if (!replying) await askGroupReply(group.id);
   };
 
+  /** An answer to a story post goes to their chat, quoting the post, and they answer it there. */
+  const replyToPost = async (to: Character, post: TextMessage, text: string) => {
+    setStoryAt(null);
+    openThread(to.id);
+    if (here.has(to.id)) return;
+    await sendMessage(world, to.id, text, { storyReply: postSummary(post) });
+    if (!replying) await askReply(to.id);
+  };
+
   const makeGroup = async (name: string, memberIds: string[]) => {
     try {
       const id = await createGroup(world, name, memberIds);
@@ -338,6 +352,8 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
             groups={groups}
             characters={characters}
             onNewGroup={() => { setError(null); setMaking(true); }}
+            rings={rings}
+            onStory={setStoryAt}
             contacts={contacts}
             noNumber={noNumber}
             here={here}
@@ -347,6 +363,9 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
             onOpen={openThread}
             onClose={onClose}
           />
+        )}
+        {storyAt != null && rings[storyAt] && (
+          <StoryViewer rings={rings} start={storyAt} today={today} desk={photos} onClose={() => setStoryAt(null)} onReply={(p, post, t) => void replyToPost(p, post, t)} />
         )}
         {error != null && (
           <div className="msg-error"><ClassifiedErrorNote error={error} onDismiss={() => setError(null)} /></div>
@@ -388,11 +407,13 @@ function lastLine(m: TextMessage, style: MessagingStyle): string {
   return `${m.from === 'player' ? 'You: ' : ''}${[photo, extra, m.text].filter(Boolean).join(': ')}`;
 }
 
-function Inbox({ world, groups, characters, onNewGroup, contacts, noNumber, here, messages, editing, setEditing, onOpen, onClose }: {
+function Inbox({ world, groups, characters, onNewGroup, rings, onStory, contacts, noNumber, here, messages, editing, setEditing, onOpen, onClose }: {
   world: World;
   groups: ChatGroup[];
   characters: Character[];
   onNewGroup: () => void;
+  rings: PostRing[];
+  onStory: (index: number) => void;
   contacts: Character[];
   /** People the player knows but has no number for. */
   noNumber: Character[];
@@ -504,6 +525,7 @@ function Inbox({ world, groups, characters, onNewGroup, contacts, noNumber, here
           </div>
         </div>
       )}
+      <StoryRings rings={rings} onOpen={onStory} />
       <div className="msg-list">
         <ul>{listed.map((x) => x.node)}</ul>
         {near.length > 0 && (
@@ -659,6 +681,7 @@ function Thread({
           </span>
         )}
         <div className={`msg-stack${m.reaction ? ' msg-reacted' : ''}`}>
+          {m.storyReply && <span className="msg-story-quote">Replied to {mine ? 'their' : 'your'} story · {m.storyReply}</span>}
           {(() => {
             const bubble = (m.text || (!m.photo && !m.invite && !m.forwarded)) && (
               <button

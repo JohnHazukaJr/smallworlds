@@ -232,7 +232,8 @@ export function rulesOf(world: World): string[] {
 /** A message as the model reads it back, photos, invites and reactions included. */
 function asWritten(m: TextMessage): string {
   const invite = m.invite ? `[invite: ${m.invite.what} · ${m.invite.where} · ${m.invite.when}]${INVITE_ANSWER[m.invite.status]}` : '';
-  return [m.photo ? `[photo: ${m.photo.shows}]` : '', forwardedLine(m), m.text, invite].filter(Boolean).join(' ');
+  const replied = m.storyReply ? `[replying to your story: ${clip(m.storyReply, 200)}]` : '';
+  return [replied, m.photo ? `[photo: ${m.photo.shows}]` : '', forwardedLine(m), m.text, invite].filter(Boolean).join(' ');
 }
 
 /** A passed-on message, as the one shown it reads it. */
@@ -463,12 +464,13 @@ export async function messagesOf(worldId: string): Promise<TextMessage[]> {
   return db.messages.where('worldId').equals(worldId).sortBy('createdAt');
 }
 
-export async function sendMessage(world: World, characterId: string, text: string): Promise<void> {
+export async function sendMessage(world: World, characterId: string, text: string, opts: { storyReply?: string } = {}): Promise<void> {
   const body = text.trim();
   if (!body) return;
   await db.messages.add({
     id: uid(), worldId: world.id, characterId, from: 'player', text: body, createdAt: Date.now(),
-    storyDay: await storyDayNow(world), read: true
+    storyDay: await storyDayNow(world), read: true,
+    ...(opts.storyReply?.trim() ? { storyReply: clip(opts.storyReply.trim(), 300) } : {})
   });
   await notePhoneUse(world, characterId);
 }
@@ -810,7 +812,8 @@ async function makePhoto({ world, messageId, signal }: Parameters<typeof openPho
   const message = await db.messages.get(messageId);
   if (!message?.photo) throw playerError('That photo is gone.');
   const characters = await db.characters.where('worldId').equals(world.id).toArray();
-  const person = characters.find((c) => c.id === message.characterId);
+  // A story post is kept under the feed; whose it is is its sender.
+  const person = characters.find((c) => c.id === (message.senderId ?? message.characterId));
   if (!person) throw playerError('They are no longer in this world.');
   const player = characters.find((c) => c.isPlayer);
   const { shows } = message.photo;
@@ -875,7 +878,8 @@ export async function markRead(worldId: string, characterId: string, except: Set
 /** A message as its memory is written from: photos in words, private ones only as private. */
 function memoryLine(m: TextMessage): string {
   const photo = m.photo ? (m.photo.explicit ? '(sent a private photo)' : `(sent a photo: ${m.photo.shows})`) : '';
-  return [photo, forwardedLine(m), m.text].filter(Boolean).join(' ');
+  const replied = m.storyReply ? `(answering their story: ${clip(m.storyReply, 120)})` : '';
+  return [replied, photo, forwardedLine(m), m.text].filter(Boolean).join(' ');
 }
 
 /** What the story keeps from a chat, read from the model's answer and made safe. */
