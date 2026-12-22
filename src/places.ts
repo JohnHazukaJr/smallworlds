@@ -284,6 +284,7 @@ export async function removePlace(place: Location): Promise<void> {
     await db.locations.delete(place.id);
     await db.tombstones.put(tombstoneFor('locations', place, place.worldId, now));
   }));
+  await db.sceneArt.where('ownerId').equals(place.id).delete().catch(() => undefined);
 }
 
 // ---------- moves during play ----------

@@ -14,6 +14,7 @@ import type {
   CalendarEvent, MessagePhoto, TextMessage, WorldEdit
 } from './types';
 import type { TurnCheckpoint } from './checkpoints';
+import { artFromFile, type SceneArt, type SceneArtExport } from './play/artRows';
 
 /**
  * A living avatar: a short looping clip of one character, made from their portrait.
@@ -63,6 +64,8 @@ export const db = new Dexie('small-worlds') as Dexie & {
   checkpoints: EntityTable<TurnCheckpoint, 'id'>;
   /** Living avatar clips (see avatarClips.ts). Not synced, not sealed. */
   avatarClips: EntityTable<AvatarClip, 'id'>;
+  /** The pictures Play is drawn from (see src/play/artRows.ts). Not synced, not sealed. */
+  sceneArt: EntityTable<SceneArt, 'id'>;
   /** Beta messages with characters (see src/ai/messages.ts). Sealed, not synced. */
   messages: EntityTable<TextMessage, 'id'>;
   /** The opened photos of those chats, by message id. Sealed, not synced. */
@@ -111,6 +114,10 @@ db.version(8).stores({
 
 db.version(9).stores({
   messagePhotos: 'id, worldId'
+});
+
+db.version(10).stores({
+  sceneArt: 'id, worldId, ownerId'
 });
 
 installStorySeal(db);
@@ -255,6 +262,8 @@ export interface WorldExport {
   messages?: TextMessage[];
   /** Photos opened in those chats. Only in files the author downloads. */
   messagePhotos?: MessagePhoto[];
+  /** The pictures Play is drawn from. Only in files the author downloads. */
+  sceneArt?: SceneArtExport[];
 }
 
 export interface AvatarClipExport {
@@ -306,7 +315,12 @@ async function clipsFromImport(worldId: string, clips: AvatarClipExport[] | unde
   return out;
 }
 
-/** `withClips` adds living avatar clips and chat photos: for files the author downloads, never for sync. */
+async function sceneArtForExport(worldId: string): Promise<SceneArtExport[]> {
+  const rows = await db.sceneArt.where('worldId').equals(worldId).toArray();
+  return Promise.all(rows.map(async ({ blob, id: _id, worldId: _world, ...rest }) => ({ ...rest, data: await blobToDataUrl(blob) })));
+}
+
+/** `withClips` adds living avatar clips, chat photos and Play's pictures: for files the author downloads, never for sync. */
 export async function exportWorld(worldId: string, opts: { withClips?: boolean } = {}): Promise<WorldExport> {
   const world = await db.worlds.get(worldId);
   if (!world) throw new Error('World not found');
@@ -323,6 +337,7 @@ export async function exportWorld(worldId: string, opts: { withClips?: boolean }
   ]);
   const messages = await db.messages.where('worldId').equals(worldId).toArray();
   const photos = opts.withClips ? await db.messagePhotos.where('worldId').equals(worldId).toArray() : [];
+  const art = opts.withClips ? await sceneArtForExport(worldId) : [];
   const key = getStoryKey();
   const seal = async <T>(row: T): Promise<T> => (
     key ? await sealRecord(row as Record<string, unknown>, key) as T : row
@@ -341,7 +356,8 @@ export async function exportWorld(worldId: string, opts: { withClips?: boolean }
     calendarEvents: await Promise.all(calendarEvents.map(seal)),
     ...(opts.withClips ? { avatarClips: await clipsForExport(worldId) } : {}),
     ...(messages.length ? { messages: await Promise.all(messages.map(seal)) } : {}),
-    ...(photos.length ? { messagePhotos: await Promise.all(photos.map(seal)) } : {})
+    ...(photos.length ? { messagePhotos: await Promise.all(photos.map(seal)) } : {}),
+    ...(art.length ? { sceneArt: art } : {})
   };
 }
 
@@ -359,7 +375,7 @@ function isImageDataUrlOrSealed(p: MessagePhoto): boolean {
   return isSealedRecord(p) || (typeof p.dataUrl === 'string' && /^data:image\//.test(p.dataUrl));
 }
 
-interface PreparedImport {
+export interface PreparedImport {
   world: World;
   seasons: Season[];
   episodes: Episode[];
@@ -373,12 +389,13 @@ interface PreparedImport {
   avatarClips: AvatarClip[];
   messages: TextMessage[];
   messagePhotos: MessagePhoto[];
+  sceneArt: SceneArt[];
 }
 
 const importStores = () => [
   db.worlds, db.seasons, db.episodes, db.turns, db.characters, db.locations,
   db.continuity, db.threads, db.wraps, db.calendarEvents, db.tombstones, db.worldEdits, db.checkpoints,
-  db.avatarClips, db.messages, db.messagePhotos
+  db.avatarClips, db.messages, db.messagePhotos, db.sceneArt
 ];
 
 function tombKeys(table: SyncTableName, rows: Array<{ id: string }>): string[] {
@@ -426,7 +443,7 @@ async function removeRowsReplacedBy(rows: PreparedImport): Promise<void> {
   await db.checkpoints.where('worldId').equals(worldId).delete();
 }
 
-async function prepareImport(data: WorldExport): Promise<PreparedImport> {
+export async function prepareImport(data: WorldExport): Promise<PreparedImport> {
   if (data.format !== 'small-worlds-world') throw new Error('Not a Small Worlds export file');
   if (isSealedRecord(data.world) && !getStoryKey() && !storySealSuspended()) {
     throw new Error(SEALED_IMPORT_MESSAGE);
@@ -449,7 +466,10 @@ async function prepareImport(data: WorldExport): Promise<PreparedImport> {
       .map((m) => ({ ...m, worldId: world.id })),
     messagePhotos: (await Promise.all((Array.isArray(data.messagePhotos) ? data.messagePhotos : []).map(materializeRow)))
       .filter((p) => p && typeof p.id === 'string' && isImageDataUrlOrSealed(p))
-      .map((p) => ({ ...p, worldId: world.id }))
+      .map((p) => ({ ...p, worldId: world.id })),
+    sceneArt: (Array.isArray(data.sceneArt) ? data.sceneArt : [])
+      .map((a) => artFromFile(world.id, a, dataUrlToBlob))
+      .filter((a): a is SceneArt => a !== null)
   };
 }
 
@@ -469,6 +489,11 @@ async function commitImport(rows: PreparedImport): Promise<string> {
   await db.wraps.bulkPut(wraps);
   if (calendarEvents.length) await db.calendarEvents.bulkPut(calendarEvents);
   if (rows.avatarClips.length) await db.avatarClips.bulkPut(rows.avatarClips);
+  // Play's pictures made here stay while their place or person does: a backup leaves them out.
+  const owners = new Set([world.id, ...characters.map((c) => c.id), ...locations.map((l) => l.id)]);
+  await db.sceneArt.where('worldId').equals(world.id).filter((a) => !owners.has(a.ownerId)).delete();
+  const art = rows.sceneArt.filter((a) => owners.has(a.ownerId));
+  if (art.length) await db.sceneArt.bulkPut(art);
   if (rows.messages.length) {
     // The file's chats replace this device's for the world, like the rest of it.
     await db.messages.where('worldId').equals(world.id).delete();
@@ -584,7 +609,7 @@ export async function deleteWorld(
 ): Promise<void> {
   await guardStorage(async () => {
     await db.transaction('rw',
-      [db.worlds, db.seasons, db.episodes, db.turns, db.characters, db.locations, db.continuity, db.threads, db.wraps, db.calendarEvents, db.tombstones, db.worldEdits, db.checkpoints, db.avatarClips, db.messages, db.messagePhotos],
+      [db.worlds, db.seasons, db.episodes, db.turns, db.characters, db.locations, db.continuity, db.threads, db.wraps, db.calendarEvents, db.tombstones, db.worldEdits, db.checkpoints, db.avatarClips, db.messages, db.messagePhotos, db.sceneArt],
       async () => {
         if (!opts?.fromRemote) {
           const tombs = worldTombstones(await worldRowsById(worldId), worldId, Date.now());
@@ -606,6 +631,7 @@ export async function deleteWorld(
         await db.avatarClips.where('worldId').equals(worldId).delete();
         await db.messages.where('worldId').equals(worldId).delete();
         await db.messagePhotos.where('worldId').equals(worldId).delete();
+        await db.sceneArt.where('worldId').equals(worldId).delete();
       });
   });
   useApp.getState().closeWorldIf(worldId);
