@@ -36,7 +36,7 @@ export function PlanBar({ world, today, characters, busy, onGo }: {
     <div className="plan-bar" role="status">
       <span className="plan-bar-text">
         <strong>{label}</strong> · {what} with {person.name.trim()}{where ? ` at ${where}` : ''}
-        <span className="plan-bar-when"> ({when})</span>
+        {when.trim().toLowerCase() !== label.toLowerCase() && <span className="plan-bar-when"> ({when})</span>}
       </span>
       <button type="button" className="plan-bar-go" disabled={busy} onClick={() => onGo(plan.id)}>Go now</button>
     </div>

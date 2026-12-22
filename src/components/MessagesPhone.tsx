@@ -461,11 +461,7 @@ function Inbox({ world, groups, characters, onNewGroup, rings, onStory, contacts
       </li>
     );
   };
-  // People and groups together, the latest first.
-  const listed = [
-    ...rows.filter((r) => !here.has(r.c.id)).map((r) => ({ at: r.last?.createdAt ?? 0, node: row(r) })),
-    ...groupRows.map((r) => ({ at: r.last?.createdAt ?? r.g.createdAt, node: groupRow(r) }))
-  ].sort((a, b) => b.at - a.at);
+
   const row = ({ c, last, unread }: (typeof rows)[number]) => (
     <li key={c.id}>
       <button type="button" className="msg-row" onClick={() => onOpen(c.id)}>
@@ -486,6 +482,12 @@ function Inbox({ world, groups, characters, onNewGroup, rings, onStory, contacts
       </button>
     </li>
   );
+
+  // People and groups together, the latest first.
+  const listed = [
+    ...rows.filter((r) => !here.has(r.c.id)).map((r) => ({ at: r.last?.createdAt ?? 0, node: row(r) })),
+    ...groupRows.map((r) => ({ at: r.last?.createdAt ?? r.g.createdAt, node: groupRow(r) }))
+  ].sort((a, b) => b.at - a.at);
 
   return (
     <div className="msg-screen">

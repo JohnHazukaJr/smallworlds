@@ -1187,3 +1187,5 @@
 }
 .msg-story .msg-story-send { padding: 0 12px; border: 0; background: none; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
 .msg-story .msg-story-send:disabled { opacity: 0.4; cursor: default; }
+/* Inside the desktop phone frame, clear its rounded top and the island. */
+.msg-device:not(.msg-full) .msg-story { padding-top: 40px; border-radius: inherit; }
