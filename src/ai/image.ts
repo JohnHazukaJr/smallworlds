@@ -363,8 +363,8 @@ export function imageModelAcceptsRefs(provider: ProviderConfig, model: string): 
   return true;
 }
 
-/** `story` is a phone screen, 9:16: photos sent in a chat. */
-export type ImageSizeKind = 'portrait' | 'landscape' | 'square' | 'tall' | 'story';
+/** `story` is a phone screen, 9:16: photos sent in a chat. `wide` is a place to walk across in Play. */
+export type ImageSizeKind = 'portrait' | 'landscape' | 'square' | 'tall' | 'story' | 'wide';
 
 /** Conservative sizes most image APIs accept. Unsized `{ model, prompt }` is tried first. */
 export function imageSizeCandidates(kind: ImageSizeKind = 'square'): string[] {
@@ -372,18 +372,96 @@ export function imageSizeCandidates(kind: ImageSizeKind = 'square'): string[] {
   // A whole figure needs the height: tall first, square if the model refuses it.
   if (kind === 'tall' || kind === 'story') return ['1024x1536', '1024x1024'];
   if (kind === 'landscape') return ['1024x1024', '1792x1024'];
+  // A square has no room to walk across.
+  if (kind === 'wide') return ['1792x1024', '1536x1024', '1024x1024'];
   return ['1024x1024'];
 }
 
 /** The same shapes as ratios, for OpenRouter. A model that refuses one is asked again without it (see wantsPlainerRequest). */
 const ASPECT_RATIO: Record<ImageSizeKind, string> = {
-  portrait: '3:4', tall: '2:3', landscape: '16:9', square: '1:1', story: '9:16'
+  portrait: '3:4', tall: '2:3', landscape: '16:9', square: '1:1', story: '9:16', wide: '21:9'
 };
+
+/** What a picture needs beyond its words and shape, for models that can do it. */
+export interface PictureExtras {
+  /** Nothing behind the subject: a see-through background. */
+  clear?: boolean;
+  /** How big, when the model has sizes. */
+  size?: '1K' | '1.5K' | '2K';
+}
+
+/** The values one model takes for each option, from OpenRouter's picture model list. */
+export type ImageModelOptions = Partial<Record<'aspect_ratio' | 'resolution' | 'background' | 'output_format', string[]>>;
+
+/** Sizes to ask for, best first, when a model lacks the one wanted. */
+const SIZES: Record<NonNullable<PictureExtras['size']>, string[]> = {
+  '1K': ['1K'], '1.5K': ['1.5K', '2K', '1K'], '2K': ['2K', '1.5K', '1K']
+};
+
+/** Models whose sizes go by the long side, so a wide "2K" comes back only 880 high. They take exact pixels too. */
+const WIDE_PIXELS: ReadonlyArray<readonly [RegExp, string]> = [[/seedream-5/i, '3136x1344']];
+
+/**
+ * The request fields for `want`, naming only what this model lists. A field a model does not
+ * know gets the whole request refused, and the plainer retry drops every option at once.
+ */
+export function pictureExtrasFor(
+  can: ImageModelOptions | null, want: PictureExtras, shape?: ImageSizeKind, model = ''
+): Record<string, string> {
+  if (!can) return {};
+  const out: Record<string, string> = {};
+  if (want.clear && can.background?.includes('transparent')) {
+    out.background = 'transparent';
+    const format = ['webp', 'png'].find((f) => can.output_format?.includes(f));
+    if (format) out.output_format = format;
+  }
+  const size = want.size ? SIZES[want.size].find((r) => can.resolution?.includes(r)) : undefined;
+  const exact = shape === 'wide' && want.size === '2K' ? WIDE_PIXELS.find(([re]) => re.test(model))?.[1] : undefined;
+  if (exact) out.size = exact;
+  else if (size) out.resolution = size;
+  if (shape === 'wide' && can.aspect_ratio && !can.aspect_ratio.includes('21:9')) {
+    const ratio = ['20:9', '2:1', '16:9', '3:2'].find((r) => can.aspect_ratio?.includes(r));
+    if (ratio) out.aspect_ratio = ratio;
+  }
+  return out;
+}
+
+const modelOptions = new Map<string, Promise<Map<string, ImageModelOptions>>>();
+
+/** What a picture model takes, or null when its maker doesn't say. Looked up once a session. */
+export async function imageModelOptions(provider: ProviderConfig, model: string): Promise<ImageModelOptions | null> {
+  if (!isOpenRouterHost(provider.baseUrl)) return null;
+  const base = provider.baseUrl.replace(/\/$/, '');
+  let list = modelOptions.get(base);
+  if (!list) {
+    list = providerFetch(`${base}/images/models`, { method: 'GET' }).then(async (res) => {
+      if (!res.ok) throw new AIError(`Could not read the picture model list (${res.status}).`, res.status);
+      const rows = (await res.json())?.data as Array<{ id: string; supported_parameters?: Record<string, { values?: string[] }> }>;
+      return new Map((rows ?? []).map((m) => {
+        const p = m.supported_parameters ?? {};
+        return [m.id, {
+          aspect_ratio: p.aspect_ratio?.values, resolution: p.resolution?.values,
+          background: p.background?.values, output_format: p.output_format?.values
+        }];
+      }));
+    });
+    modelOptions.set(base, list);
+    // A failed look-up is tried again next time.
+    list.catch(() => modelOptions.delete(base));
+  }
+  try {
+    return (await list).get(model) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * One OpenRouter picture request, in its documented shape. Reference photos go in
- * `input_references` and the shape in `aspect_ratio`; the OpenAI-style `image`, `images`
- * and `size` fields are not part of its picture API. `plain` leaves out everything optional.
+ * `input_references` and the shape in `aspect_ratio`; the OpenAI-style `image` and `images`
+ * fields are not part of its picture API. Its `size` is a shorthand for the resolution, or exact
+ * pixels where the maker takes them, so only `pictureExtrasFor` sets it. `plain` leaves out
+ * everything optional.
  */
 export function openRouterImageBody(opts: {
   model: string;
@@ -397,11 +475,14 @@ export function openRouterImageBody(opts: {
   adults?: boolean;
   /** A lower safety_tolerance, when a FLUX model refused the highest. */
   tolerance?: number;
+  /** From `pictureExtrasFor`. */
+  extras?: Record<string, string>;
   plain?: boolean;
 }): Record<string, unknown> {
   const refs = opts.refs ?? [];
   const optional: Record<string, unknown> = opts.plain ? {} : {
     ...(opts.shape ? { aspect_ratio: ASPECT_RATIO[opts.shape] } : {}),
+    ...opts.extras,
     ...(opts.adults && /^openai\//i.test(opts.model)
       ? { provider: { options: { openai: { moderation: 'low' } } } }
       : {}),
@@ -1099,8 +1180,11 @@ async function requestWithBackup(opts: {
   signal?: AbortSignal;
   shape?: ImageSizeKind;
   adults: boolean;
+  extras?: PictureExtras;
+  /** What each answered request cost, in US dollars, when the provider says. */
+  onCost?: (usd: number) => void;
   onNote?: (note: string) => void;
-}): Promise<{ url: string; level: number }> {
+}): Promise<{ url: string; level: number; model: PictureModel }> {
   const { main, levels, onNote, adults, ...request } = opts;
   const made = await requestDownTheLadder({
     chain: pictureChain(main, adults),
@@ -1108,7 +1192,7 @@ async function requestWithBackup(opts: {
     request: (model, level) => requestImage({ ...request, ...model, adults, prompt: level.prompt, refs: level.refs })
   });
   if (made.level === 0 && made.model !== main) onNote?.(`Your picture model does not take this one, so ${made.model.model} made it.`);
-  return { url: made.url, level: made.level };
+  return made;
 }
 
 async function requestImage(opts: {
@@ -1120,6 +1204,8 @@ async function requestImage(opts: {
   shape?: ImageSizeKind;
   /** Everyone in frame is an adult. */
   adults?: boolean;
+  extras?: PictureExtras;
+  onCost?: (usd: number) => void;
 }): Promise<string> {
   try {
     return isOpenRouterHost(opts.provider.baseUrl)
@@ -1150,17 +1236,21 @@ async function requestOpenRouterImage(opts: {
   signal?: AbortSignal;
   shape?: ImageSizeKind;
   adults?: boolean;
+  extras?: PictureExtras;
+  onCost?: (usd: number) => void;
 }): Promise<string> {
-  const send = async (plain: boolean, tolerance?: number): Promise<string> => {
+  const can = opts.extras ? await imageModelOptions(opts.provider, opts.model) : null;
+  const extras = opts.extras ? pictureExtrasFor(can, opts.extras, opts.shape, opts.model) : undefined;
+  const send = async (plain: boolean, tolerance?: number, fields = extras): Promise<string> => {
     if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const res = await providerFetch(imageGenerationsUrls(opts.provider.baseUrl)[0], {
       method: 'POST',
       headers: imageHeaders(opts.provider),
       signal: opts.signal,
-      body: JSON.stringify(openRouterImageBody({ ...opts, plain, tolerance }))
+      body: JSON.stringify(openRouterImageBody({ ...opts, extras: fields, plain, tolerance }))
     });
     if (!res.ok) throw await imageHttpError(res, opts.provider);
-    const picture = await readImagePayload(res);
+    const picture = await readImagePayload(res, opts.onCost);
     if (!picture) throw new AIError('it answered without an image');
     return picture;
   };
@@ -1168,6 +1258,14 @@ async function requestOpenRouterImage(opts: {
     return await send(false);
   } catch (e) {
     if (!(e instanceof AIError) || !wantsPlainerRequest(e)) throw e;
+    // Exact pixels go first: the shape and a see-through background matter more.
+    if (extras?.size && opts.extras) {
+      try {
+        return await send(false, undefined, pictureExtrasFor(can, opts.extras, opts.shape));
+      } catch (again) {
+        if (!(again instanceof AIError) || !wantsPlainerRequest(again)) throw again;
+      }
+    }
     // A model that stops below the highest strictness setting gets the default one before none.
     if (opts.adults && isFluxModel(opts.model) && /tolerance/i.test(e.message)) {
       try {
@@ -1325,8 +1423,10 @@ function imageHeaders(provider: ProviderConfig): Record<string, string> {
   return headers;
 }
 
-async function readImagePayload(res: Response): Promise<string | null> {
+async function readImagePayload(res: Response, onCost?: (usd: number) => void): Promise<string | null> {
   const data = await res.json();
+  const cost = data?.usage?.cost;
+  if (typeof cost === 'number') onCost?.(cost);
   const item = data?.data?.[0] as { b64_json?: string; url?: string; media_type?: string } | undefined;
   const b64 = item?.b64_json;
   const url = item?.url;
@@ -1391,9 +1491,9 @@ async function urlToJpegDataUrl(src: string, maxDim = 1920, quality = 0.85): Pro
   return canvas.toDataURL('image/jpeg', quality);
 }
 
-async function downscaleRef(src: string): Promise<string> {
+async function downscaleRef(src: string, maxPx: number): Promise<string> {
   const img = await loadImage(src);
-  const scale = Math.min(1, REF_MAX_PX / Math.max(img.width, img.height));
+  const scale = Math.min(1, maxPx / Math.max(img.width, img.height));
   const w = Math.max(1, Math.round(img.width * scale));
   const h = Math.max(1, Math.round(img.height * scale));
   const canvas = document.createElement('canvas');
@@ -1405,11 +1505,11 @@ async function downscaleRef(src: string): Promise<string> {
   return canvas.toDataURL('image/jpeg', 0.82);
 }
 
-export async function prepareSceneImageRefs(refs: SceneImageRef[]): Promise<SceneImageRef[]> {
+export async function prepareSceneImageRefs(refs: SceneImageRef[], maxPx = REF_MAX_PX): Promise<SceneImageRef[]> {
   const out: SceneImageRef[] = [];
   for (const ref of refs) {
     try {
-      out.push({ ...ref, dataUrl: await downscaleRef(ref.dataUrl) });
+      out.push({ ...ref, dataUrl: await downscaleRef(ref.dataUrl, maxPx) });
     } catch {
       out.push(ref);
     }
@@ -1425,6 +1525,93 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     img.onerror = () => reject(new AIError('Could not load the generated image.'));
     img.src = src;
   });
+}
+
+// ---------- pictures for Play (sceneArt.ts) ----------
+
+export interface ScenePicture {
+  /** As it came back: at full size, with any see-through parts kept. */
+  image: HTMLImageElement;
+  model: string;
+  provider: ProviderConfig;
+  /** US dollars, when the provider says. */
+  cost: number;
+}
+
+/** A picture's pixels, whatever kind of address it came back as. */
+async function openPicture(url: string): Promise<HTMLImageElement> {
+  const local = await localImageSource(url);
+  try {
+    return await loadImage(local.url);
+  } finally {
+    local.release();
+  }
+}
+
+/** One picture for a Play scene, from the player's picture model or its backup. */
+export async function requestScenePicture(opts: {
+  world: World;
+  prompt: string;
+  /** Sent at up to `refPx` on the long side: a second look at a place needs its detail. */
+  refs?: SceneImageRef[];
+  refPx?: number;
+  shape: ImageSizeKind;
+  extras: PictureExtras;
+  /** Everyone in it is an adult. With anyone younger only the chosen model is asked. */
+  adults: boolean;
+  signal?: AbortSignal;
+  onNote?: (note: string) => void;
+}): Promise<ScenePicture> {
+  const main = configuredImageModel(opts.world);
+  if (!main) throw new AIError('Set an image model in Settings before making a picture.');
+  if (main.provider.kind !== 'openai') {
+    throw new AIError('Pictures need an OpenAI-compatible provider (OpenRouter or Z.ai).');
+  }
+  const refs = opts.refs?.length && imageModelAcceptsRefs(main.provider, main.model)
+    ? await prepareSceneImageRefs(opts.refs, opts.refPx ?? 1024)
+    : [];
+  let cost = 0;
+  const made = await requestWithBackup({
+    main,
+    levels: [{ prompt: opts.prompt, explicit: false, refs }],
+    shape: opts.shape,
+    extras: opts.extras,
+    adults: opts.adults,
+    signal: opts.signal,
+    onNote: opts.onNote,
+    onCost: (usd) => { cost += usd; }
+  });
+  return { image: await openPicture(made.url), model: made.model.model, provider: made.model.provider, cost };
+}
+
+/** Takes the background out of a finished picture. One cent on OpenRouter. */
+const BACKGROUND_REMOVER = 'recraft/remove-background';
+
+/** The same picture with nothing behind the subject, or null when this provider can't do it. */
+export async function removeBackground(opts: {
+  provider: ProviderConfig;
+  image: HTMLImageElement;
+  signal?: AbortSignal;
+}): Promise<ScenePicture | null> {
+  if (!isOpenRouterHost(opts.provider.baseUrl)) return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = opts.image.naturalWidth;
+  canvas.height = opts.image.naturalHeight;
+  canvas.getContext('2d')?.drawImage(opts.image, 0, 0);
+  const res = await providerFetch(imageGenerationsUrls(opts.provider.baseUrl)[0], {
+    method: 'POST',
+    headers: imageHeaders(opts.provider),
+    signal: opts.signal,
+    body: JSON.stringify({
+      model: BACKGROUND_REMOVER,
+      input_references: [{ type: 'image_url', image_url: { url: canvas.toDataURL('image/jpeg', 0.94) } }]
+    })
+  });
+  if (!res.ok) throw pictureFailure(await imageHttpError(res, opts.provider), BACKGROUND_REMOVER);
+  let cost = 0;
+  const url = await readImagePayload(res, (usd) => { cost = usd; });
+  if (!url) return null;
+  return { image: await openPicture(url), model: BACKGROUND_REMOVER, provider: opts.provider, cost };
 }
 
 /** What a passage shows, as the start of a picture prompt, when no model can draft one. */

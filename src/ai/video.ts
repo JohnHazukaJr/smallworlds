@@ -75,6 +75,13 @@ export function livingAvatarModel(
   if (venice && adultPicturesAllowed(character)) {
     return { provider: venice, model: VENICE_ADULT_VIDEO_MODEL, route: 'venice' };
   }
+  return ordinaryClipModel(settings);
+}
+
+/** The picked video model, or a sensible default from whichever key is set. Never the adult one. */
+export function ordinaryClipModel(
+  settings: { providers: ProviderConfig[]; videoModel?: ModelRef | null } = useSettings.getState()
+): LivingAvatarModel | null {
   const picked = settings.videoModel
     ? settings.providers.find((p) => p.id === settings.videoModel?.providerId)
     : undefined;
@@ -87,6 +94,7 @@ export function livingAvatarModel(
   }
   const openrouter = settings.providers.find((p) => videoRouteFor(p) === 'openrouter');
   if (openrouter) return { provider: openrouter, model: OPENROUTER_VIDEO_MODELS[0], route: 'openrouter' };
+  const venice = settings.providers.find((p) => videoRouteFor(p) === 'venice');
   if (venice) return { provider: venice, model: VENICE_VIDEO_MODEL, route: 'venice' };
   return null;
 }
@@ -121,17 +129,28 @@ export interface VideoShape {
   aspect_ratio?: string;
 }
 
-/** A short, small, upright clip, within what the model says it takes. */
-export function pickVideoShape(info?: VideoModelInfo | null): VideoShape {
+/** What a clip is for decides its shape. Each list runs best first. */
+export interface ClipWant {
+  ratios: string[];
+  resolutions: string[];
+  /** The shortest worth having, in seconds. The model's next length up is asked for. */
+  seconds: number;
+}
+
+/** A living portrait: small, short, upright. */
+const PORTRAIT_CLIP: ClipWant = { ratios: ['3:4', '2:3', '9:16', '1:1'], resolutions: ['480p', '720p', '768p'], seconds: 3 };
+
+/** A short clip in the wanted shape, within what the model says it takes. */
+export function pickVideoShape(info?: VideoModelInfo | null, want: ClipWant = PORTRAIT_CLIP): VideoShape {
   if (!info) return { duration: 4, resolution: '720p' };
   const durations = (info.supported_durations ?? []).filter((d) => Number.isFinite(d) && d > 0).sort((a, b) => a - b);
   const duration = durations.length
-    ? (durations.find((d) => d >= 3 && d <= 6) ?? durations[0])
+    ? (durations.find((d) => d >= want.seconds && d <= 6) ?? durations[0])
     : 4;
   const resolutions = info.supported_resolutions ?? [];
-  const resolution = ['480p', '720p', '768p'].find((r) => resolutions.includes(r)) ?? resolutions[0];
+  const resolution = want.resolutions.find((r) => resolutions.includes(r)) ?? resolutions[0];
   const ratios = info.supported_aspect_ratios ?? [];
-  const aspect_ratio = ['3:4', '2:3', '9:16', '1:1'].find((r) => ratios.includes(r));
+  const aspect_ratio = want.ratios.find((r) => ratios.includes(r));
   return {
     duration,
     ...(resolution ? { resolution } : {}),
@@ -284,10 +303,10 @@ async function openRouterModelInfo(provider: ProviderConfig, model: string, sign
 
 async function viaOpenRouter(
   pick: LivingAvatarModel, prompt: string, frame: string,
-  signal: AbortSignal | undefined, onStatus: (s: LivingAvatarStatus) => void
+  signal: AbortSignal | undefined, onStatus: (s: LivingAvatarStatus) => void, want?: ClipWant
 ): Promise<LivingAvatarResult> {
   const { provider, model } = pick;
-  const shape = pickVideoShape(await openRouterModelInfo(provider, model, signal));
+  const shape = pickVideoShape(await openRouterModelInfo(provider, model, signal), want);
   const submit = (loopBack: boolean) => fetch(`${baseOf(provider)}/videos`, {
     method: 'POST',
     headers: headersFor(provider),
@@ -402,6 +421,22 @@ async function viaVenice(
   }
 }
 
+/** Send one picture and a prompt off to become a clip that ends where it began. */
+export function makeClip(opts: {
+  pick: LivingAvatarModel;
+  prompt: string;
+  /** The first frame, and the last where the model takes one. */
+  frame: string;
+  want?: ClipWant;
+  signal?: AbortSignal;
+  onStatus?: (s: LivingAvatarStatus) => void;
+}): Promise<LivingAvatarResult> {
+  const onStatus = opts.onStatus ?? (() => undefined);
+  return opts.pick.route === 'openrouter'
+    ? viaOpenRouter(opts.pick, opts.prompt, opts.frame, opts.signal, onStatus, opts.want)
+    : viaVenice(opts.pick, opts.prompt, opts.frame, opts.signal, onStatus);
+}
+
 /** Make a looping clip from a character's portrait. The portrait must already exist. */
 export async function makeLivingAvatar(opts: {
   character: Character;
@@ -418,9 +453,7 @@ export async function makeLivingAvatar(opts: {
   // An uploaded photo may be of a real person: it moves, with none of the card's adult details.
   const adult = adultPicturesAllowed(opts.character) && madeHere(opts.character, opts.portrait);
   const prompt = livingAvatarPrompt(opts.character, { adult });
-  return pick.route === 'openrouter'
-    ? viaOpenRouter(pick, prompt, frame, opts.signal, onStatus)
-    : viaVenice(pick, prompt, frame, opts.signal, onStatus);
+  return makeClip({ pick, prompt, frame, signal: opts.signal, onStatus });
 }
 
 /** Whether any key that can make clips is set. */

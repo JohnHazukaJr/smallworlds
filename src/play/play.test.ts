@@ -1,0 +1,316 @@
+import { describe, expect, it } from 'vitest';
+import { backingFor, cornersOf, feetOf, figureBox, groundedOnly, isSeeThrough, middleIsClear, type Pixels } from './cutout';
+import {
+  besideSpot, clampView, cornerAt, DEFAULT_FLOOR, depthAt, eyesOf, figureHeight, paceOf, PAN, playerSpot, rowAt, safeFloor,
+  seatPeople, slideAt, spotAt, SPOTS_MAX, viewOf, viewSize, walkSeconds
+} from './floor';
+import { isIndoors, PLAIN_DAY, readSky, skyLook } from './sky';
+import { heightOf } from './stature';
+
+const WIDE = 21 / 9;
+
+describe('sizes on the floor', () => {
+  it('puts the eyes of someone as tall as the viewer on the horizon, wherever they stand', () => {
+    const metres = 1.7;
+    for (const depth of [0, 0.5, 1]) {
+      const row = rowAt(depth, DEFAULT_FLOOR);
+      const eyes = figureHeight(row, DEFAULT_FLOOR, metres, eyesOf(metres)) * 0.935;
+      expect(row - eyes).toBeCloseTo(DEFAULT_FLOOR.horizon, 5);
+    }
+  });
+
+  it('makes people further back smaller, but never tiny', () => {
+    const near = figureHeight(rowAt(0, DEFAULT_FLOOR), DEFAULT_FLOOR, 1.7);
+    const far = figureHeight(rowAt(1, DEFAULT_FLOOR), DEFAULT_FLOOR, 1.7);
+    expect(far).toBeLessThan(near);
+    expect(far / near).toBeGreaterThan(0.6);
+  });
+
+  it('looks from the player\'s own height: others stand taller to someone short', () => {
+    const row = rowAt(0, DEFAULT_FLOOR);
+    const toShort = figureHeight(row, DEFAULT_FLOOR, 1.8, eyesOf(1.5));
+    const toTall = figureHeight(row, DEFAULT_FLOOR, 1.8, eyesOf(1.95));
+    expect(toShort).toBeGreaterThan(toTall * 1.2);
+    expect(row - toShort).toBeLessThan(DEFAULT_FLOOR.horizon);
+    expect(eyesOf(undefined)).toBeCloseTo(1.6);
+  });
+
+  it('turns a tap on the ground back into a depth', () => {
+    for (const depth of [0, 0.3, 1]) expect(depthAt(rowAt(depth, DEFAULT_FLOOR), DEFAULT_FLOOR)).toBeCloseTo(depth, 5);
+    expect(depthAt(0.1, DEFAULT_FLOOR)).toBe(1);
+    expect(depthAt(1, DEFAULT_FLOOR)).toBe(0);
+  });
+
+  it('repairs a floor that cannot be stood on', () => {
+    expect(safeFloor(null)).toEqual(DEFAULT_FLOOR);
+    expect(safeFloor({ horizon: Number.NaN, from: 5 }).from).toBeLessThan(0.95);
+    const upsideDown = safeFloor({ horizon: 0.6, from: 0.2 });
+    expect(upsideDown.from).toBeGreaterThan(upsideDown.horizon);
+  });
+});
+
+describe('the view', () => {
+  it('never shows past the picture\'s edge, even on the ground that slides furthest', () => {
+    for (const aspect of [0.5, 0.95, 16 / 9, 21 / 9, 3]) {
+      for (const x of [-5, 0, 1, 9]) {
+        const v = clampView({ x, y: 0.5, zoom: 1 }, aspect, WIDE);
+        const { w, h } = viewSize(v.zoom, aspect, WIDE);
+        expect(v.y - h / 2).toBeGreaterThanOrEqual(-1e-9);
+        expect(v.y + h / 2).toBeLessThanOrEqual(1 + 1e-9);
+        const slide = (v.x - WIDE / 2) * PAN;
+        expect(v.x + w / 2 + slide).toBeLessThanOrEqual(WIDE + 1e-6);
+        expect(v.x - w / 2 + slide).toBeGreaterThanOrEqual(-1e-6);
+      }
+    }
+  });
+
+  it('keeps people on the ground as the view moves, and the background still', () => {
+    expect(slideAt(DEFAULT_FLOOR.from - 0.1, 2, WIDE, DEFAULT_FLOOR)).toBeCloseTo(0);
+    expect(slideAt(0.95, 2, WIDE, DEFAULT_FLOOR)).toBeLessThan(slideAt(0.8, 2, WIDE, DEFAULT_FLOOR));
+  });
+
+  it('takes both people in and keeps their heads in frame when it leans in', () => {
+    const people = [playerSpot(WIDE), spotAt(0, WIDE)].map((s) => {
+      const row = rowAt(s.depth, DEFAULT_FLOOR);
+      return { x: s.x, row, height: figureHeight(row, DEFAULT_FLOOR, 1.75) };
+    });
+    for (const aspect of [0.9, 16 / 9]) {
+      const wide = viewOf(people, aspect, WIDE);
+      const close = viewOf(people, aspect, WIDE, { close: true });
+      expect(close.zoom).toBeGreaterThanOrEqual(wide.zoom);
+      const { w, h } = viewSize(close.zoom, aspect, WIDE);
+      for (const p of people) {
+        expect(p.row - p.height).toBeGreaterThan(close.y - h / 2);
+        expect(p.x).toBeGreaterThan(close.x - w / 2);
+        expect(p.x).toBeLessThan(close.x + w / 2);
+      }
+    }
+  });
+});
+
+describe('what stands closest to us', () => {
+  const crate = { w: 0.385, h: 0.25 };
+  const ends = (aspect: number) => {
+    const { w } = viewSize(1, aspect, WIDE);
+    const at = (x: number) => ({ x: clampView({ x, y: 0.5, zoom: 1 }, aspect, WIDE).x, w });
+    return { left: at(-9), middle: at(WIDE / 2), right: at(9) };
+  };
+  /** How much of it shows inside the view, from its outer edge in. */
+  const shown = (side: 1 | -1, view: { x: number; w: number }) => {
+    const { scale, edge } = cornerAt(side, crate, view, WIDE);
+    const inner = edge - side * crate.w * scale;
+    const viewEdge = view.x + side * (view.w / 2);
+    return { width: (viewEdge - inner) * side, cut: (edge - viewEdge) * side, full: crate.w * scale };
+  };
+
+  it('is all there at its own end of the place, and gone by the middle', () => {
+    for (const aspect of [0.9, 1.5, 16 / 9]) {
+      const { left, middle, right } = ends(aspect);
+      expect(shown(-1, left).width).toBeGreaterThan(shown(-1, left).full * 0.9);
+      expect(shown(1, right).width).toBeGreaterThan(shown(1, right).full * 0.9);
+      expect(shown(-1, middle).width).toBeLessThanOrEqual(0.001);
+      expect(shown(1, middle).width).toBeLessThanOrEqual(0.001);
+    }
+  });
+
+  it('never shows the side where its picture was cut off, and never fills a small screen', () => {
+    for (const aspect of [0.5, 0.9, 16 / 9, 21 / 9, 3]) {
+      const { left, middle, right } = ends(aspect);
+      for (const view of [left, middle, right]) for (const side of [-1, 1] as const) expect(shown(side, view).cut).toBeGreaterThan(0);
+      expect(shown(-1, left).full).toBeLessThanOrEqual(left.w * 0.3 + 1e-9);
+    }
+    expect(shown(-1, ends(3).middle).width).toBeGreaterThan(0.3);
+  });
+});
+
+describe('spots', () => {
+  it('keeps everyone where they were when someone leaves or arrives', () => {
+    const first = seatPeople(['ada', 'bran', 'cole'], new Map());
+    const without = seatPeople(['ada', 'cole'], first);
+    expect(without.get('cole')).toBe(first.get('cole'));
+    const back = seatPeople(['ada', 'cole', 'dina'], without);
+    expect(back.get('ada')).toBe(first.get('ada'));
+    expect(back.get('dina')).toBe(first.get('bran'));
+  });
+
+  it('gives nobody the same spot, and stops when the floor is full', () => {
+    const many = Array.from({ length: SPOTS_MAX + 3 }, (_, i) => `p${i}`);
+    const seats = seatPeople(many, new Map([['p1', 0], ['p2', 0], ['p3', 99]]));
+    expect(seats.size).toBe(SPOTS_MAX);
+    expect(new Set(seats.values()).size).toBe(SPOTS_MAX);
+  });
+
+  it('stands beside someone, on the side you came from, and stays on the picture', () => {
+    const who = spotAt(0, WIDE);
+    expect(besideSpot(who, { x: 0.3, depth: 0 }, 0.5, WIDE).x).toBeLessThan(who.x);
+    expect(besideSpot(who, { x: 2.2, depth: 0 }, 0.5, WIDE).x).toBeGreaterThan(who.x);
+    const edge = besideSpot({ x: 0.14, depth: 0 }, { x: 0.12, depth: 0 }, 0.5, WIDE);
+    expect(edge.x).toBeGreaterThan(0.14);
+  });
+
+  it('takes longer to walk further, within reason', () => {
+    const here = { x: 0.4, depth: 0 };
+    expect(walkSeconds(here, { x: 1.9, depth: 0 }, 0.5)).toBeGreaterThan(walkSeconds(here, { x: 0.8, depth: 0 }, 0.5));
+    expect(walkSeconds(here, here, 0.5)).toBeGreaterThan(0);
+    expect(walkSeconds(here, { x: 50, depth: 0 }, 0.5)).toBeLessThanOrEqual(6);
+  });
+
+  it('reads how fast someone walks in a clip from how their feet part and meet', () => {
+    // Feet between 0.15 (one shoe) and 0.6 apart, once a step.
+    const clip = (steps: number, wobble = 0) => Array.from({ length: 36 }, (_, i) =>
+      0.15 + 0.45 * Math.abs(Math.sin((Math.PI * steps * i) / 36)) + wobble * Math.sin(i * 2.7));
+    expect(paceOf(clip(4), 4)!).toBeGreaterThan(0.33);
+    expect(paceOf(clip(4), 4)!).toBeLessThan(0.48);
+    expect(paceOf(clip(8), 4)! / paceOf(clip(4), 4)!).toBeCloseTo(2, 0);
+    expect(paceOf(clip(4, 0.02), 4)!).toBeCloseTo(paceOf(clip(4), 4)!, 1);
+    expect(paceOf(Array.from({ length: 36 }, () => 0.3), 4)).toBeNull();
+    expect(paceOf([], 4)).toBeNull();
+  });
+});
+
+describe('height from the card', () => {
+  const card = (appearance: string, age = '30', body = '') => ({ age, appearance, looks: body ? { body } : undefined });
+
+  it('reads a measure however it is written', () => {
+    expect(heightOf(card('1.82 m, broad'))).toBeCloseTo(1.82);
+    expect(heightOf(card('about 165 cm'))).toBeCloseTo(1.65);
+    expect(heightOf(card('He is 6\'2" and stooped'))).toBeCloseTo(1.88, 2);
+    expect(heightOf(card('5’4, freckled'))).toBeCloseTo(1.63, 2);
+    expect(heightOf(card('six foot two in his socks'))).toBeCloseTo(1.88, 2);
+    expect(heightOf(card('five feet tall'))).toBeCloseTo(1.52, 2);
+  });
+
+  it('reads tall and short about the person, not their coat', () => {
+    expect(heightOf(card('Tall, silver streak in black hair'))).toBeGreaterThan(1.75);
+    expect(heightOf(card('Grey eyes', '40', 'Petite and quick'))).toBeLessThan(1.65);
+    expect(heightOf(card('short dark hair and tall boots'))).toBeCloseTo(1.7);
+    expect(heightOf(card('a short temper'))).toBeCloseTo(1.7);
+    expect(heightOf(card(''))).toBeCloseTo(1.7);
+  });
+
+  it('keeps children child-sized', () => {
+    expect(heightOf(card('freckles', '8'))).toBeCloseTo(1.28);
+    expect(heightOf(card('tall for her age', '8'))).toBeLessThan(1.4);
+    expect(heightOf(card('gap-toothed', 'aged 3'))).toBeLessThan(1);
+    expect(heightOf(card('', '17'))).toBeCloseTo(1.7);
+  });
+});
+
+describe('time and weather from the story', () => {
+  it('reads the newest words that say', () => {
+    expect(readSky(['Low evening light, a fine drizzle.'])).toEqual({ light: 'dusk', weather: 'rain' });
+    expect(readSky(['The kettle ticks.', 'Moonlight on the water, mist rising.'])).toEqual({ light: 'night', weather: 'fog' });
+    expect(readSky(['Bright morning.', 'Midnight, and snow.'])).toEqual({ light: 'day', weather: 'snow' });
+    expect(readSky([undefined, '', null])).toEqual(PLAIN_DAY);
+    expect(readSky(['She shrugs.'], { light: 'night', weather: 'rain' })).toEqual({ light: 'night', weather: 'rain' });
+  });
+
+  it('is not fooled by talk of other times', () => {
+    expect(readSky(['Afternoon sun. He never came home last night.']).light).toBe('day');
+    expect(readSky(['Noon. "Come tonight," she says.']).light).toBe('day');
+    expect(readSky(['She sets the lamp on the nightstand.']).light).toBe('day');
+    expect(readSky(['The morning after the storm, clear skies.']).weather).toBe('clear');
+  });
+
+  it('knows when the rain has stopped', () => {
+    expect(readSky(['The rain has stopped and the gutters drip.'], { light: 'day', weather: 'rain' }).weather).toBe('clear');
+    expect(readSky(['Clear skies all day, then rain.']).weather).toBe('rain');
+  });
+
+  it('knows a roof when it reads one', () => {
+    const place = (name: string, summary = '') => ({ name, summary, tagline: '', features: '' });
+    expect(isIndoors(place('Harbour Office'))).toBe(true);
+    expect(isIndoors(place('The Long Room'))).toBe(true);
+    expect(isIndoors(place('Station Road'))).toBe(false);
+    expect(isIndoors(place('Kitchen Garden'))).toBe(false);
+    expect(isIndoors(place('Saltmere', 'A fishing town on a cold shore.'))).toBe(false);
+    expect(isIndoors(place('The Anchor', 'A low-beamed pub by the quay.'))).toBe(true);
+    expect(isIndoors(null)).toBe(false);
+  });
+
+  it('keeps rain and snow outside, and uses the night picture when there is one', () => {
+    const wet = { light: 'night', weather: 'rain' } as const;
+    expect(skyLook(wet, { indoors: true, hasNight: true })).toMatchObject({ rain: 0, snow: 0, fog: 0, night: 1 });
+    expect(skyLook(wet, { indoors: false, hasNight: true }).rain).toBeGreaterThan(0);
+    const dayOnly = skyLook({ light: 'night', weather: 'clear' }, { indoors: false, hasNight: false });
+    expect(dayOnly.night).toBe(0);
+    expect(dayOnly.exposure).toBeLessThan(0.5);
+    expect(skyLook(PLAIN_DAY, { indoors: false, hasNight: true })).toMatchObject({ night: 0, exposure: 1, saturation: 1, tint: [1, 1, 1] });
+  });
+});
+
+/** A picture with a person-shaped block in it. */
+function picture(width: number, height: number, paint: (x: number, y: number) => [number, number, number, number]): Pixels {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) data.set(paint(x, y), (y * width + x) * 4);
+  return { data, width, height };
+}
+const NONE: [number, number, number, number] = [0, 0, 0, 0];
+
+describe('cut-out pictures', () => {
+  const person = picture(60, 100, (x, y) => {
+    if (x === 2 && y === 3) return [255, 255, 255, 255]; // a stray speck
+    if (y >= 10 && y < 95 && x >= 20 && x < 40) return y >= 90 && x >= 28 && x < 32 ? NONE : [120, 90, 70, 255];
+    return NONE;
+  });
+
+  it('finds the person and their feet, not a speck', () => {
+    const box = figureBox(person)!;
+    expect(box).toEqual({ x: 20, y: 10, w: 20, h: 85 });
+    const feet = feetOf(person, box);
+    expect(feet.x).toBeCloseTo(0.5, 1);
+    expect(feet.w).toBeCloseTo(1, 1);
+    expect(figureBox(picture(10, 10, () => NONE))).toBeNull();
+  });
+
+  it('finds each shoe on its own, and that the back one stands higher up', () => {
+    // Legs down the middle, the left shoe at the very bottom and the right one a little above it.
+    const striding = picture(60, 200, (x, y) => {
+      if (y < 170) return x >= 20 && x < 40 ? [90, 90, 90, 255] : NONE;
+      if (x >= 10 && x < 26) return [30, 30, 30, 255];
+      return x >= 34 && x < 50 && y < 190 ? [30, 30, 30, 255] : NONE;
+    });
+    const { soles } = feetOf(striding, figureBox(striding)!);
+    expect(soles).toHaveLength(2);
+    expect(soles[0].x).toBeCloseTo(0.2, 1);
+    expect(soles[0].up).toBe(0);
+    expect(soles[1].x).toBeCloseTo(0.8, 1);
+    expect(soles[1].up).toBeCloseTo(0.05, 2);
+  });
+
+  it('parts two shoes that overlap where the outline steps', () => {
+    const crossed = picture(60, 200, (x, y) => (x >= 10 && x < 50 && y < (x < 30 ? 200 : 192) ? [30, 30, 30, 255] : NONE));
+    const { soles } = feetOf(crossed, figureBox(crossed)!);
+    expect(soles.map((s) => Math.round(s.up * 200))).toEqual([0, 8]);
+  });
+
+  it('keeps only what stands at the bottom edge for the layer in front', () => {
+    // A crate in the left corner, a post in the right one, and houses redrawn behind them.
+    const drawn = picture(100, 50, (x, y) => {
+      if (y >= 38 && (x < 16 || x >= 90)) return [120, 90, 60, 255];
+      return y >= 12 && y < 34 ? [150, 70, 50, 255] : NONE;
+    });
+    expect(isSeeThrough(drawn)).toBe(false);
+    const front = groundedOnly(drawn);
+    expect(isSeeThrough(front)).toBe(true);
+    expect(front.data[(45 * 100 + 5) * 4 + 3]).toBe(255);
+    expect(front.data[(20 * 100 + 50) * 4 + 3]).toBe(0);
+    expect(middleIsClear(front)).toBe(true);
+    expect(cornersOf(front)).toEqual({ left: { w: 0.16, h: 0.24 }, right: { w: 0.1, h: 0.24 } });
+    expect(cornersOf(picture(20, 20, () => NONE))).toEqual({ left: null, right: null });
+    expect(middleIsClear(picture(100, 50, (x, y) => (y > 25 && x > 30 && x < 70 ? [120, 90, 60, 255] : NONE)))).toBe(false);
+  });
+
+  it('tells a real cut-out from an ordinary picture', () => {
+    expect(isSeeThrough(person)).toBe(true);
+    expect(isSeeThrough(picture(60, 100, () => [200, 200, 200, 255]))).toBe(false);
+    expect(isSeeThrough(picture(60, 100, () => NONE))).toBe(false);
+  });
+
+  it('picks a backing colour the clothes do not share', () => {
+    const wearing = (r: number, g: number, b: number) => picture(40, 40, () => [r, g, b, 255]);
+    expect(backingFor(wearing(40, 50, 80)).name).toBe('green');
+    expect(backingFor(wearing(30, 150, 60)).name).not.toBe('green');
+    expect(backingFor(wearing(200, 40, 40)).name).toBe('green');
+  });
+});

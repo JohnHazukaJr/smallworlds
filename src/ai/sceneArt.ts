@@ -1,0 +1,438 @@
+/**
+ * The pictures Play is built from: a wide place, the same place at night, what stands closest to
+ * us, and each person full length with nothing behind them, standing and walking.
+ *
+ * Everyone here is in ordinary clothes, whoever they are and whatever the world allows, because
+ * anyone can share a scene with anyone. Adult moments go through the chapter pictures instead.
+ */
+import {
+  backingFor, chroma, feetOf, figureBox, footSpread, groundedOnly, isSeeThrough, middleIsClear, type Box, type Feet, type Pixels
+} from '../play/cutout';
+import { paceOf } from '../play/floor';
+import { isIndoors, type Rgb } from '../play/sky';
+import type { Character, Location, World } from '../types';
+import { faceRefFor } from '../worldOps';
+import { AIError } from './client';
+import { removeBackground, requestScenePicture, type SceneImageRef, type ScenePicture } from './image';
+import {
+  minorRefusalMessage, portraitStyleLine, refIdentityLine, subjectAgeReading, unfitForMinor, visualLooks, type PortraitStyle
+} from './portrait';
+import { makeClip, ordinaryClipModel, type ClipWant, type LivingAvatarModel, type LivingAvatarStatus } from './video';
+
+/** One finished piece, ready to keep. */
+export interface MadeArt {
+  blob: Blob;
+  model: string;
+  /** US dollars, as far as the provider said. */
+  cost: number;
+  /** A person: where their shoes are in the picture. */
+  feet?: Feet;
+  /** A walking clip: the flat colour behind them, where they are in the frame, and how fast they walk. */
+  backing?: Rgb;
+  body?: { x: number; top: number; bottom: number };
+  pace?: number;
+}
+
+interface MakeOptions {
+  world: World;
+  style: PortraitStyle;
+  signal?: AbortSignal;
+  onNote?: (note: string) => void;
+}
+
+const clip = (text: string | undefined, max: number) => {
+  const flat = (text ?? '').replace(/\s+/g, ' ').trim().replace(/[.;,\s]+$/, '');
+  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
+};
+const join = (bits: Array<string | false | undefined>) => bits.filter((b): b is string => !!b && !!b.trim()).join('. ');
+
+// ---------- places ----------
+
+/** What a place looks like, from its card. Its secrets and what is going on there today stay out. */
+function placeLook(place: Location): string {
+  return join([clip(place.tagline, 160), clip(place.summary, 420), clip(place.atmosphere, 320), clip(place.features, 260)]);
+}
+
+const NOBODY = 'Nobody is in the picture: no people, no animals, no figures in the distance. No text, no signs you can read, no watermark';
+
+/**
+ * The place as a stage: seen from the player's own eye level, with open ground across the front
+ * for people to stand on. A level camera at that height is what lets their size be worked out.
+ */
+export function placePrompt(opts: { world: World; place: Location; style: PortraitStyle; eyes: number; photo: boolean }): string {
+  const { place } = opts;
+  const indoors = isIndoors(place);
+  const name = clip(place.name, 80) || 'the place';
+  return join([
+    portraitStyleLine(opts.style),
+    `A very wide picture of "${name}", empty, seen straight on like a film set before the actors walk in`,
+    indoors
+      ? 'We are inside, facing the far wall, which runs straight across the picture. The furniture and fittings stand back against it'
+      : 'The buildings, trees or whatever stands there run across the picture in a line, facing us, a short walk away',
+    `The camera is perfectly level at standing eye height, ${opts.eyes.toFixed(2)} metres above the ground, not looking up or down, so the horizon sits a little above the middle of the picture`,
+    `The whole bottom third is open, flat ${indoors ? 'floor' : 'ground'} running from the left edge to the right edge and right up to the camera. Nothing stands or lies on it`,
+    placeLook(place),
+    clip(opts.world.line, 200),
+    `${indoors ? 'Even daylight from the windows' : 'Even, softly overcast daylight'}, no hard shadows on the ground, true colours, everything in focus from front to back`,
+    opts.photo && refIdentityLine(opts.style, 1, `"${name}"`, 'place'),
+    clip(opts.world.ai.contentNotes, 200) && `Boundaries: ${clip(opts.world.ai.contentNotes, 200)}`,
+    NOBODY
+  ]);
+}
+
+/** Everything where it was, with the lamps lit. */
+export function nightPrompt(opts: { place: Location; style: PortraitStyle }): string {
+  const indoors = isIndoors(opts.place);
+  return join([
+    portraitStyleLine(opts.style),
+    'Image 1 is a place by day. Make the same picture at night, from the same spot with the same lens',
+    'Every wall, edge, object and piece of ground stays exactly where it is in image 1, at the same size. Only the light changes',
+    indoors
+      ? 'The windows are dark, and the lamps, candles or fire that belong here are lit. Their warm light falls on the walls and the floor'
+      : 'The sky is a deep night blue. The street lamps, lanterns and windows that are already there are lit, and their warm light falls on the walls and the ground near them',
+    'It is dark but not black: the ground and the walls can still be made out',
+    NOBODY
+  ]);
+}
+
+/** What stands between us and the scene, at the two bottom corners. */
+export function frontPrompt(opts: { place: Location; style: PortraitStyle }): string {
+  const name = clip(opts.place.name, 80) || 'the place';
+  return join([
+    portraitStyleLine(opts.style),
+    `Image 1 is "${name}". Make only a foreground layer to lay over it: one or two low things that belong there and would stand right beside the camera, such as a railing, a crate, a plant or the back of a chair`,
+    'They stand in the far left and far right bottom corners, cut off by the edges of the picture, no higher than the lower third',
+    'The whole middle and the whole top of the picture are completely empty and transparent',
+    'The same materials and the same even light as image 1. Cut out cleanly on a fully transparent background, with no ground, no shadow and no backdrop',
+    NOBODY
+  ]);
+}
+
+// ---------- people ----------
+
+/** Their looks with anything unfit for a clothed, everyday picture left out, phrase by phrase. */
+export function everydayLook(c: Pick<Character, 'appearance' | 'looks'>): string {
+  const keep = (text: string | undefined) => (text ?? '')
+    .split(/(?<=[.;,\n])\s*/)
+    .filter((bit) => bit.trim() && !unfitForMinor(bit))
+    .join(' ');
+  const { face, hair, body, clothing, details } = c.looks ?? {};
+  return visualLooks({
+    appearance: keep(c.appearance),
+    looks: { face: keep(face), hair: keep(hair), body: keep(body), clothing: keep(clothing), details: keep(details) }
+  }, { adult: false });
+}
+
+export type PersonView = 'standing' | 'side';
+
+const POSE: Record<PersonView, string> = {
+  standing: 'They stand relaxed with their weight on both feet and their arms loose at their sides, hands empty. '
+    + 'Their body and face are turned a little towards the right edge of the picture, and they look that way with a calm, everyday expression',
+  side: 'They are seen exactly from the side, in profile, facing the right edge of the picture, in the middle of an easy walking step: '
+    + 'one leg forward, one leg back, arms swinging a little, hands empty, looking straight ahead'
+};
+
+export function personPrompt(opts: {
+  character: Character; style: PortraitStyle; view: PersonView; eyes: number; contentNotes?: string;
+  /** What the pictures sent along are of: their face, and for the side view how they are dressed. */
+  refs: Array<'face' | 'standing'>;
+}): { ok: true; prompt: string } | { ok: false; error: string } {
+  const c = opts.character;
+  const { minor } = subjectAgeReading(c);
+  if (minor && unfitForMinor([visualLooks(c, { adult: true }), c.role].join('\n'))) {
+    return { ok: false, error: minorRefusalMessage([c]) };
+  }
+  const look = clip(everydayLook(c), 700);
+  const role = unfitForMinor(c.role) ? '' : clip(c.role, 160);
+  if (!look && !role && opts.refs.length === 0) {
+    return { ok: false, error: 'Add an appearance or a photo first, so there is something to draw them from.' };
+  }
+  const who = clip(c.name, 60) || 'one person';
+  const refLines = opts.refs.map((kind, i) => (kind === 'face'
+    ? refIdentityLine(opts.style, i + 1, who, 'face')
+    : `Image ${i + 1} is ${who} standing: the same person, the same clothes and shoes, the same build`));
+  return {
+    ok: true,
+    prompt: join([
+      opts.style === 'comic' ? portraitStyleLine('comic') : 'Photorealistic full-length photograph, natural skin and fabric, real camera',
+      `One person, ${who}, whole: from the top of the head to the soles of the shoes, with a little empty space all round, nothing cut off`,
+      POSE[opts.view],
+      ...refLines,
+      c.age.trim() && `Age: ${clip(c.age, 60)}`,
+      role && `Role: ${role}`,
+      look,
+      'Fully dressed in the ordinary clothes and shoes they would wear on any day',
+      `The camera is level at ${opts.eyes.toFixed(2)} metres, several steps back, with no distortion`,
+      'Soft, even, neutral light from all sides, no hard shadows, no coloured light',
+      'Cut out cleanly on a fully transparent background: no ground, no shadow, no backdrop, nothing beside them',
+      clip(opts.contentNotes, 200) && `Boundaries: ${clip(opts.contentNotes, 200)}`,
+      minor && 'Fully clothed, non-sexual, no suggestive pose',
+      'No text, no watermark, nobody else'
+    ])
+  };
+}
+
+/** Walking on the spot, so the clip can be carried across the scene. */
+export function walkPrompt(backing: string): string {
+  return [
+    'The person walks on the spot at an easy, steady pace, like on a treadmill, seen exactly from the side and facing right the whole time.',
+    'Each leg swings forward and back in turn, the feet stay on the same level, the arms swing naturally, the head stays steady.',
+    'They stay in the middle of the frame at the same size, the whole body in view from head to shoes.',
+    'Their face, hair, clothes and shoes do not change.',
+    `The camera does not move. Behind and under them is only plain, flat, even ${backing}: no floor, no shadow, no texture.`,
+    'One continuous shot that ends in the same step it starts in, so it loops.'
+  ].join(' ');
+}
+
+// ---------- making them ----------
+
+function draw(image: HTMLImageElement, maxHeight: number): { canvas: HTMLCanvasElement; pixels: Pixels } {
+  const scale = Math.min(1, maxHeight / image.naturalHeight);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  if (!g) throw new AIError('Image processing is not available in this browser.');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return { canvas, pixels: g.getImageData(0, 0, canvas.width, canvas.height) };
+}
+
+function toBlob(canvas: HTMLCanvasElement, type: string, quality: number): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new AIError('The finished picture could not be saved.'))), type, quality);
+  });
+}
+
+function crop(canvas: HTMLCanvasElement, box: Box): HTMLCanvasElement {
+  const out = document.createElement('canvas');
+  out.width = box.w;
+  out.height = box.h;
+  out.getContext('2d')?.drawImage(canvas, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h);
+  return out;
+}
+
+/**
+ * The picture with nothing behind the subject. A model that ignored that gets it taken out.
+ * `keep` can drop the parts that don't belong before it is judged.
+ */
+async function cutOut(made: ScenePicture, maxHeight: number, signal?: AbortSignal, keep?: (p: Pixels) => Pixels) {
+  const read = (image: HTMLImageElement) => {
+    const drawn = draw(image, maxHeight);
+    if (!keep) return drawn;
+    const pixels = keep(drawn.pixels);
+    drawn.canvas.getContext('2d')?.putImageData(new ImageData(new Uint8ClampedArray(pixels.data), pixels.width, pixels.height), 0, 0);
+    return { canvas: drawn.canvas, pixels };
+  };
+  const first = read(made.image);
+  if (isSeeThrough(first.pixels)) return { ...first, cost: made.cost };
+  const clean = await removeBackground({ provider: made.provider, image: made.image, signal });
+  const second = clean ? read(clean.image) : null;
+  if (!clean || !second || !isSeeThrough(second.pixels)) {
+    throw new AIError(`${made.model} put a background behind this picture and it could not be taken out. Try again, or pick an image model that makes see-through backgrounds.`);
+  }
+  return { ...second, cost: made.cost + clean.cost };
+}
+
+export async function makePlaceArt(opts: MakeOptions & { place: Location; eyes: number }): Promise<MadeArt> {
+  const refs: SceneImageRef[] = opts.place.portrait
+    ? [{ name: opts.place.name || 'this place', dataUrl: opts.place.portrait, kind: 'place' }]
+    : [];
+  const made = await requestScenePicture({
+    world: opts.world, prompt: placePrompt({ ...opts, photo: refs.length > 0 }), refs, shape: 'wide', extras: { size: '2K' },
+    adults: true, signal: opts.signal, onNote: opts.onNote
+  });
+  if (made.image.naturalWidth < made.image.naturalHeight * 1.3) {
+    throw new AIError(`${made.model} can’t make wide pictures, so there is no room to walk. Pick another image model for Play in Settings.`);
+  }
+  const { canvas } = draw(made.image, 1440);
+  return { blob: await toBlob(canvas, 'image/jpeg', 0.9), model: made.model, cost: made.cost };
+}
+
+/** `day` is the finished day picture. */
+export async function makeNightArt(opts: MakeOptions & { place: Location; day: string }): Promise<MadeArt> {
+  const made = await requestScenePicture({
+    world: opts.world, prompt: nightPrompt(opts), refs: [{ name: 'the place by day', dataUrl: opts.day, kind: 'place' }], refPx: 2048,
+    shape: 'wide', extras: { size: '2K' }, adults: true, signal: opts.signal, onNote: opts.onNote
+  });
+  const { canvas } = draw(made.image, 1440);
+  return { blob: await toBlob(canvas, 'image/jpeg', 0.9), model: made.model, cost: made.cost };
+}
+
+export async function makeFrontArt(opts: MakeOptions & { place: Location; day: string }): Promise<MadeArt> {
+  const made = await requestScenePicture({
+    world: opts.world, prompt: frontPrompt(opts), refs: [{ name: 'the place', dataUrl: opts.day, kind: 'place' }],
+    shape: 'wide', extras: { clear: true, size: '1.5K' }, adults: true, signal: opts.signal, onNote: opts.onNote
+  });
+  return finishFront(made, opts.signal);
+}
+
+/** Keep what stands at the bottom edge, and turn it down if it would hide the people behind it. */
+export async function finishFront(made: ScenePicture, signal?: AbortSignal): Promise<MadeArt> {
+  const cut = await cutOut(made, 900, signal, groundedOnly);
+  if (!middleIsClear(cut.pixels)) throw new AIError(`${made.model} put things in the middle, where they would hide people. Try again.`);
+  return { blob: await toBlob(cut.canvas, 'image/webp', 0.9), model: made.model, cost: cut.cost };
+}
+
+/** Someone full length with nothing behind them. The side view also sees how they stand and dress. */
+export async function makePersonArt(opts: MakeOptions & {
+  character: Character; view: PersonView; eyes: number;
+  /** Their finished standing picture, for the side view. */
+  standing?: string | null;
+}): Promise<MadeArt> {
+  const face = faceRefFor(opts.character, opts.style);
+  const name = opts.character.name.trim() || 'them';
+  const refs: SceneImageRef[] = [
+    ...(face ? [{ name, dataUrl: face, kind: 'face' as const }] : []),
+    ...(opts.standing && opts.view === 'side' ? [{ name, dataUrl: opts.standing, kind: 'face' as const }] : [])
+  ];
+  const built = personPrompt({
+    ...opts, contentNotes: opts.world.ai.contentNotes,
+    refs: [...(face ? ['face' as const] : []), ...(opts.standing && opts.view === 'side' ? ['standing' as const] : [])]
+  });
+  if (!built.ok) throw new AIError(built.error);
+  const made = await requestScenePicture({
+    world: opts.world, prompt: built.prompt, refs, shape: 'tall', extras: { clear: true, size: '1.5K' },
+    adults: !subjectAgeReading(opts.character).minor, signal: opts.signal, onNote: opts.onNote
+  });
+  const cut = await cutOut(made, 1600, opts.signal);
+  const box = figureBox(cut.pixels);
+  if (!box || box.h < cut.pixels.height * 0.3) throw new AIError('Nobody could be made out in the finished picture. Try again.');
+  if (box.y + box.h >= cut.pixels.height - 1 && box.w > box.h * 0.6) {
+    throw new AIError(`${made.model} left part of them out of the picture. Try again.`);
+  }
+  return { blob: await toBlob(crop(cut.canvas, box), 'image/webp', 0.92), model: made.model, cost: cut.cost, feet: feetOf(cut.pixels, box) };
+}
+
+// ---------- walking ----------
+
+const WALK_CLIP: ClipWant = { ratios: ['9:16', '2:3', '3:4', '1:1'], resolutions: ['720p', '768p', '480p'], seconds: 2 };
+const FRAME = { w: 720, h: 1280, top: 0.12, bottom: 0.92 };
+
+/** The first frame of a walking clip: their side view on a flat colour nothing they wear shares. */
+export async function walkFrame(side: Blob): Promise<{ frame: string; backing: { name: string; colour: Rgb } }> {
+  const url = URL.createObjectURL(side);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const { canvas, pixels } = draw(img, 1200);
+    const backing = backingFor(pixels);
+    const out = document.createElement('canvas');
+    out.width = FRAME.w;
+    out.height = FRAME.h;
+    const g = out.getContext('2d');
+    if (!g) throw new AIError('Image processing is not available in this browser.');
+    g.fillStyle = `rgb(${backing.colour.map((c) => Math.round(c * 255)).join(',')})`;
+    g.fillRect(0, 0, FRAME.w, FRAME.h);
+    g.imageSmoothingQuality = 'high';
+    const high = Math.min(FRAME.h * (FRAME.bottom - FRAME.top), (FRAME.w * 0.86 * canvas.height) / canvas.width);
+    const wide = (high * canvas.width) / canvas.height;
+    g.drawImage(canvas, (FRAME.w - wide) / 2, FRAME.h * FRAME.bottom - high, wide, high);
+    return { frame: out.toDataURL('image/jpeg', 0.95), backing };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Moments looked at in a finished clip: enough to count quick steps. */
+const LOOKS = 36;
+
+/** Read a finished clip: the colour really behind them, where they are in the frame, and their pace. */
+export async function readWalk(blob: Blob, backing: Rgb): Promise<Pick<MadeArt, 'backing' | 'body' | 'pace'>> {
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = 'auto';
+  const url = URL.createObjectURL(blob);
+  const next = (event: string) => new Promise<void>((resolve, reject) => {
+    video.addEventListener(event, () => resolve(), { once: true });
+    video.addEventListener('error', () => reject(new AIError('The finished clip could not be played.')), { once: true });
+  });
+  try {
+    const ready = next('loadeddata');
+    video.src = url;
+    await ready;
+    const w = 180;
+    const h = Math.round((w * video.videoHeight) / video.videoWidth);
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const g = canvas.getContext('2d', { willReadFrequently: true });
+    if (!g) return { backing, body: { x: 0.5, top: FRAME.top, bottom: FRAME.bottom } };
+    const seconds = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 2;
+    const seen: Array<{ box: Box; pixels: Pixels }> = [];
+    let real: Rgb = backing;
+    for (let i = 0; i < LOOKS; i++) {
+      const there = next('seeked');
+      video.currentTime = ((i + 0.5) / LOOKS) * seconds;
+      await there;
+      g.drawImage(video, 0, 0, w, h);
+      const frame = g.getImageData(0, 0, w, h);
+      if (i === 0) {
+        real = cornerColour(frame);
+        if (chromaGap(real, backing) > 0.2) throw new AIError('The clip lost its plain background, so they can’t be cut out of it. Try again.');
+      }
+      const pixels = withoutBacking(frame, real);
+      const box = figureBox(pixels);
+      if (box) seen.push({ box, pixels });
+    }
+    if (seen.length < LOOKS / 2) throw new AIError('Nobody could be made out in the finished clip. Try again.');
+    const middle = (list: number[]) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+    const tall = middle(seen.map((s) => s.box.h));
+    const pace = paceOf(seen.map((s) => footSpread(s.pixels, s.box, tall)), seconds);
+    return {
+      backing: real,
+      body: {
+        x: middle(seen.map((s) => (s.box.x + s.box.w / 2) / w)),
+        top: middle(seen.map((s) => s.box.y / h)),
+        bottom: middle(seen.map((s) => (s.box.y + s.box.h) / h))
+      },
+      ...(pace ? { pace } : {})
+    };
+  } finally {
+    video.removeAttribute('src');
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
+const chromaGap = (a: Rgb, b: Rgb) => {
+  const [ax, ay] = chroma(...a);
+  const [bx, by] = chroma(...b);
+  return Math.hypot(ax - bx, ay - by);
+};
+
+function cornerColour(p: Pixels): Rgb {
+  const total = [0, 0, 0];
+  let n = 0;
+  for (const [x0, y0] of [[2, 2], [p.width - 14, 2], [2, Math.round(p.height * 0.3)], [p.width - 14, Math.round(p.height * 0.3)]]) {
+    for (let y = y0; y < y0 + 12; y++) {
+      for (let x = x0; x < x0 + 12; x++) {
+        for (let k = 0; k < 3; k++) total[k] += p.data[(y * p.width + x) * 4 + k];
+        n++;
+      }
+    }
+  }
+  return [total[0] / n / 255, total[1] / n / 255, total[2] / n / 255];
+}
+
+/** The same pixels with everything close to the backing colour made see-through. */
+function withoutBacking(p: Pixels, backing: Rgb): Pixels {
+  const data = new Uint8ClampedArray(p.data);
+  for (let i = 0; i < data.length; i += 4) {
+    if (chromaGap([data[i] / 255, data[i + 1] / 255, data[i + 2] / 255], backing) < 0.18) data[i + 3] = 0;
+  }
+  return { data, width: p.width, height: p.height };
+}
+
+/** A looping clip of them walking on the spot, from their finished side view. */
+export async function makeWalkArt(opts: {
+  side: Blob; pick?: LivingAvatarModel | null; signal?: AbortSignal; onStatus?: (s: LivingAvatarStatus) => void;
+}): Promise<MadeArt> {
+  const pick = opts.pick ?? ordinaryClipModel();
+  if (!pick) throw new AIError('Walking clips need an OpenRouter or Venice key. Add one in Settings.');
+  const { frame, backing } = await walkFrame(opts.side);
+  const made = await makeClip({ pick, prompt: walkPrompt(backing.name), frame, want: WALK_CLIP, signal: opts.signal, onStatus: opts.onStatus });
+  return { blob: made.blob, model: made.model, cost: made.cost ?? 0, ...await readWalk(made.blob, backing.colour) };
+}

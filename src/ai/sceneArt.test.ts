@@ -1,0 +1,176 @@
+import { describe, expect, it } from 'vitest';
+import type { Pixels } from '../play/cutout';
+import { lightMapOf, mixShade, shadeAt } from '../play/light';
+import type { Character, Location, World } from '../types';
+import { emptyCharacter, emptyLocation } from '../worldOps';
+import { openRouterImageBody, pictureExtrasFor, type ImageModelOptions } from './image';
+import { everydayLook, frontPrompt, nightPrompt, personPrompt, placePrompt, walkPrompt } from './sceneArt';
+import { ordinaryClipModel, pickVideoShape, VENICE_ADULT_VIDEO_MODEL } from './video';
+
+const world = { id: 'w', title: 'Saltmere', line: 'A harbour town, the present day.', ai: { contentNotes: '' } } as unknown as World;
+const place = (o: Partial<Location> = {}) => emptyLocation('w', { name: 'Cooper’s Quay', summary: 'A cobbled quayside.', ...o });
+const person = (o: Partial<Character> = {}) => emptyCharacter('w', { name: 'Mara', age: '34', appearance: 'Tall, grey eyes.', ...o });
+
+describe('asking for a place', () => {
+  it('sets the camera at the player\'s own eyes, level, with clear ground in front and nobody there', () => {
+    const p = placePrompt({ world, place: place(), style: 'realistic', eyes: 1.41, photo: false });
+    expect(p).toContain('1.41 metres above the ground');
+    expect(p).toMatch(/perfectly level/);
+    expect(p).toMatch(/bottom third is open, flat ground/);
+    expect(p).toMatch(/no people/);
+    expect(p).not.toContain('Image 1');
+    expect(placePrompt({ world, place: place(), style: 'realistic', eyes: 1.6, photo: true })).toContain('Image 1');
+  });
+
+  it('knows inside from outside', () => {
+    const inside = placePrompt({ world, place: place({ name: 'The Long Room' }), style: 'realistic', eyes: 1.6, photo: false });
+    expect(inside).toMatch(/far wall/);
+    expect(inside).toMatch(/flat floor/);
+    expect(nightPrompt({ place: place({ name: 'The Long Room' }), style: 'realistic' })).toMatch(/windows are dark/);
+    expect(nightPrompt({ place: place(), style: 'realistic' })).toMatch(/street lamps/);
+  });
+
+  it('never sends the place\'s secrets or what is happening there today', () => {
+    const p = [
+      placePrompt({ world, place: place({ secrets: 'a body under the boards', hidden: 'smugglers', history: 'the fire of 1911', currentState: 'police tape' }), style: 'realistic', eyes: 1.6, photo: false }),
+      frontPrompt({ place: place({ secrets: 'a body under the boards' }), style: 'realistic' })
+    ].join(' ');
+    expect(p).not.toMatch(/body under|smugglers|1911|police/);
+  });
+});
+
+describe('asking for a person', () => {
+  const ask = (c: Character, view: 'standing' | 'side' = 'standing', refs: Array<'face' | 'standing'> = []) =>
+    personPrompt({ character: c, style: 'realistic', view, eyes: 1.6, refs });
+
+  it('asks for the whole figure in everyday clothes with nothing behind it', () => {
+    const p = ask(person({ looks: { clothing: 'long grey coat, brown boots' } }));
+    if (!p.ok) throw new Error(p.error);
+    expect(p.prompt).toMatch(/top of the head to the soles/);
+    expect(p.prompt).toMatch(/long grey coat, brown boots/);
+    expect(p.prompt).toMatch(/Fully dressed/);
+    expect(p.prompt).toMatch(/transparent background/);
+  });
+
+  it('leaves the adult parts of a card out, and anything unfit written elsewhere on it', () => {
+    const c = person({
+      appearance: 'Tall, grey eyes, often topless, black hair.', role: 'erotic dancer',
+      looks: { clothing: 'silk robe, lingerie, bare feet', bust: 'full breasts', hips: 'wide hips', intimate: 'private' },
+      state: { ...person().state, wearing: 'only a towel' }
+    });
+    expect(everydayLook(c)).toBe('Tall, grey eyes, black hair. Usually wears: silk robe, bare feet.');
+    const p = ask(c);
+    if (!p.ok) throw new Error(p.error);
+    expect(p.prompt).not.toMatch(/topless|lingerie|breasts|hips|private|towel|erotic/i);
+  });
+
+  it('refuses a sexual card for someone under 18, and says so', () => {
+    expect(ask(person({ age: '15', appearance: 'Topless.' }))).toMatchObject({ ok: false });
+    const ordinary = ask(person({ age: '15', appearance: 'Freckles, school blazer.' }));
+    expect(ordinary.ok && ordinary.prompt).toMatch(/Fully clothed, non-sexual/);
+  });
+
+  it('needs something to go by', () => {
+    expect(ask(person({ appearance: '', role: '' })).ok).toBe(false);
+    expect(ask(person({ appearance: '', role: '' }), 'standing', ['face']).ok).toBe(true);
+  });
+
+  it('names each picture it sends, in order', () => {
+    const p = ask(person(), 'side', ['face', 'standing']);
+    if (!p.ok) throw new Error(p.error);
+    expect(p.prompt.indexOf('Image 1')).toBeLessThan(p.prompt.indexOf('Image 2'));
+    expect(p.prompt).toMatch(/Image 2 is Mara standing/);
+    expect(p.prompt).toMatch(/in profile, facing the right edge/);
+    expect(walkPrompt('green')).toMatch(/flat, even green/);
+  });
+});
+
+describe('picture options', () => {
+  const seedream: ImageModelOptions = { aspect_ratio: ['16:9', '21:9'], resolution: ['1K', '1.5K', '2K'], background: ['auto', 'transparent'], output_format: ['png', 'jpeg'] };
+
+  it('sends only what the model lists', () => {
+    expect(pictureExtrasFor(seedream, { clear: true, size: '1.5K' })).toEqual({ background: 'transparent', output_format: 'png', resolution: '1.5K' });
+    // Gemini lists no output format, and GPT Image has no sizes.
+    expect(pictureExtrasFor({ background: ['transparent'], resolution: ['1K', '2K', '4K'] }, { clear: true, size: '1.5K' })).toEqual({ background: 'transparent', resolution: '2K' });
+    expect(pictureExtrasFor({ background: ['auto', 'opaque'], output_format: ['png'] }, { clear: true, size: '2K' })).toEqual({});
+    expect(pictureExtrasFor(null, { clear: true, size: '2K' })).toEqual({});
+  });
+
+  it('asks Seedream for exact pixels when wide, since its sizes go by the long side', () => {
+    const id = 'bytedance-seed/seedream-5-5';
+    expect(pictureExtrasFor(seedream, { size: '2K' }, 'wide', id)).toEqual({ size: '3136x1344' });
+    expect(pictureExtrasFor(seedream, { size: '1.5K', clear: true }, 'wide', id)).toEqual({ background: 'transparent', output_format: 'png', resolution: '1.5K' });
+    expect(pictureExtrasFor(seedream, { size: '2K' }, 'tall', id)).toEqual({ resolution: '2K' });
+  });
+
+  it('asks for the widest shape a model has when it lacks 21:9', () => {
+    expect(pictureExtrasFor({ aspect_ratio: ['1:1', '16:9'] }, {}, 'wide')).toEqual({ aspect_ratio: '16:9' });
+    expect(pictureExtrasFor(seedream, {}, 'wide')).toEqual({});
+    expect(openRouterImageBody({ model: 'm', prompt: 'p', shape: 'wide' }).aspect_ratio).toBe('21:9');
+    expect(openRouterImageBody({ model: 'm', prompt: 'p', shape: 'wide', extras: { aspect_ratio: '16:9' } }).aspect_ratio).toBe('16:9');
+    expect(openRouterImageBody({ model: 'm', prompt: 'p', shape: 'wide', extras: { background: 'transparent' }, plain: true })).toEqual({ model: 'm', prompt: 'p' });
+  });
+});
+
+describe('walking clips', () => {
+  it('never use the adult video model, whoever is walking', () => {
+    const venice = { id: 'v', kind: 'openai' as const, label: 'Venice', baseUrl: 'https://api.venice.ai/api/v1', apiKey: 'k' };
+    expect(ordinaryClipModel({ providers: [venice] })?.model).not.toBe(VENICE_ADULT_VIDEO_MODEL);
+    expect(ordinaryClipModel({ providers: [venice], videoModel: { providerId: 'v', model: VENICE_ADULT_VIDEO_MODEL } })?.model).not.toBe(VENICE_ADULT_VIDEO_MODEL);
+    expect(ordinaryClipModel({ providers: [] })).toBeNull();
+  });
+
+  it('ask for their own shape, and living portraits keep theirs', () => {
+    const info = { id: 'm', supported_durations: [2, 4, 8], supported_resolutions: ['480p', '720p'], supported_aspect_ratios: ['9:16', '3:4', '16:9'] };
+    expect(pickVideoShape(info)).toEqual({ duration: 4, resolution: '480p', aspect_ratio: '3:4' });
+    expect(pickVideoShape(info, { ratios: ['9:16'], resolutions: ['720p'], seconds: 2 })).toEqual({ duration: 2, resolution: '720p', aspect_ratio: '9:16' });
+  });
+});
+
+describe('the place\'s light on a person', () => {
+  const paint = (colour: (x: number, y: number) => [number, number, number]): Pixels => {
+    const width = 160;
+    const height = 69;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) data.set([...colour(x, y), 255], (y * width + x) * 4);
+    return { data, width, height };
+  };
+  const at = (p: Pixels, x: number) => shadeAt(lightMapOf(p), x, 0.9, 0.5, 160 / 69);
+
+  it('leaves someone about as they are in daylight and dims them at night', () => {
+    const day = at(paint(() => [125, 125, 125]), 1.16);
+    const night = at(paint(() => [28, 32, 48]), 1.16);
+    expect(day.gain[1]).toBeGreaterThan(0.95);
+    expect(day.gain[1]).toBeLessThan(1.1);
+    expect(night.gain[1]).toBeLessThan(0.62);
+    expect(night.gain[1]).toBeGreaterThan(0.25);
+    expect(night.gain[2]).toBeGreaterThan(night.gain[0]);
+  });
+
+  it('warms and brightens them beside a lamp, from the side it is on', () => {
+    const lamp = paint((x) => (x > 100 && x < 125 ? [255, 190, 110] : [24, 26, 36]));
+    const beside = at(lamp, 1.35);
+    const away = at(lamp, 0.4);
+    expect(beside.gain[0]).toBeGreaterThan(away.gain[0]);
+    expect(beside.gain[0] / beside.gain[2]).toBeGreaterThan(away.gain[0] / away.gain[2]);
+    expect(beside.lean).toBeGreaterThan(0.2);
+    expect(at(lamp, 1.9).lean).toBeLessThan(-0.2);
+  });
+
+  it('only lifts the darks a little, and mixes evenly between two times of day', () => {
+    const pale = at(paint(() => [200, 200, 200]), 1);
+    expect(Math.max(...pale.black)).toBeLessThan(0.1);
+    const half = mixShade({ gain: [1, 1, 1], lean: 0, black: [0, 0, 0], vivid: 1 }, { gain: [0, 0, 0], lean: 1, black: [0.1, 0.1, 0.1], vivid: 0.5 }, 0.5);
+    expect(half).toEqual({ gain: [0.5, 0.5, 0.5], lean: 0.5, black: [0.05, 0.05, 0.05], vivid: 0.75 });
+  });
+
+  it('quiets their colours where the place\'s own are quiet, and more in the dark', () => {
+    const sunny = at(paint(() => [190, 130, 70]), 1);
+    const grey = at(paint(() => [125, 125, 130]), 1);
+    const dark = at(paint(() => [22, 22, 26]), 1);
+    expect(sunny.vivid).toBeCloseTo(1);
+    expect(grey.vivid).toBeLessThan(0.85);
+    expect(dark.vivid).toBeLessThan(grey.vivid);
+    expect(dark.vivid).toBeGreaterThan(0.5);
+  });
+});
