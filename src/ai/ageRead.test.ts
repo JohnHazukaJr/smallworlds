@@ -140,6 +140,20 @@ describe('an age said as "a boy of twelve"', () => {
   });
 });
 
+describe('an age right after a name', () => {
+  it('is read in a scene, in figures or in words', () => {
+    for (const text of ['Kit, 15, waves from the pier.', 'Ada and her brother (Kit, 9) by the stove.', 'Beside her stands Mina, sixteen, in a grey coat.', 'A picture of Kit, 17.']) {
+      expect(sceneNamesMinor(text), text).toBe(true);
+    }
+  });
+
+  it('is not a grown-up’s, a count or some other number', () => {
+    for (const text of ['Ada, 34, waits by the door.', 'Cole, forty, laughs.', 'One, two, three, and they lift.', 'Ten, eleven, twelve bells.', 'On the Quay, 12 men haul a rope.', 'Ada, one hand on the rail, looks out.']) {
+      expect(sceneNamesMinor(text), text).toBe(false);
+    }
+  });
+});
+
 describe('teens who are 18 or 19', () => {
   it('lets a stated adult age settle any teen word', () => {
     for (const age of ['late teens, 18', '18, a teen', '19-year-old teenager', 'nineteen, late teens']) {

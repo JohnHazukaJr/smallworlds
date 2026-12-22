@@ -215,6 +215,16 @@ function youngOf(s: string): Array<{ word: string; at: number }> {
 /** "a 15-year-old", "sixteen years old", "aged 14": an age written into a scene. */
 const WRITTEN_AGE = /\b(?:(\d{1,2}|[a-z]+)[\s-]*(?:years?|yrs?)[\s-]*olds?|(\d{1,2})\s*y\/?o|aged?\s+(\d{1,2}|[a-z]+))\b/g;
 
+/** "Kit, 15, waves": an age right after a name. */
+const NAMED_AGE = /(\p{Lu}[\p{L}'’-]+),\s+(\d{1,2}|[a-z]+)(?=\s*(?:[,.;:!?)]|$))/gu;
+function namedMinor(text: string): boolean {
+  return [...text.matchAll(NAMED_AGE)].some(([, name, age]) => {
+    if (/^\d+$/.test(age)) return Number(age) >= 1 && Number(age) < 18;
+    // In words only from ten on, and not in a count: "One, two, three", "Ten, eleven".
+    return (UNITS[age] ?? 0) >= 10 && UNITS[age] < 18 && UNITS[name.toLowerCase()] === undefined;
+  });
+}
+
 /** After a written age: it is a thing, not a person. */
 const AGED_THING = /^\s*(whisk|scotch|bourbon|wine|brandy|rum|port|cognac|bottle|car|truck|ship|boat|house|building|tree|scar|photo|letter|map|sword|coat)/;
 
@@ -232,7 +242,7 @@ export function sceneNamesMinor(text: string): boolean {
     if (value === undefined || value < 1 || value >= 18) continue;
     if (!AGED_THING.test(s.slice((m.index ?? 0) + m[0].length))) return true;
   }
-  if (/\bunder[\s-]?(age|18|eighteen)\b/.test(s) || youngOf(s).length > 0) return true;
+  if (/\bunder[\s-]?(age|18|eighteen)\b/.test(s) || youngOf(s).length > 0 || namedMinor(text)) return true;
   for (const m of s.matchAll(MINOR_WORDS)) {
     const at = m.index ?? 0;
     if (ADJECTIVE_AFTER[m[0]]?.test(s.slice(at + m[0].length))) continue;
