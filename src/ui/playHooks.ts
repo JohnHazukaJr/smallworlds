@@ -1,0 +1,133 @@
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import type { StreamMeta } from '../ai/engine';
+import { NOTHING_READ, readOn, type Reading } from '../play/reading';
+import { PlayScene } from '../play/scene';
+import { useReducedMotion } from './LivingClip';
+import type { StageLine } from './StageView';
+
+/** The reply as it is written, straight from the story screen. */
+export interface PlayStream {
+  sinkRef: RefObject<(text: string, meta: StreamMeta) => void>;
+  linesOf: (partial: string, meta: StreamMeta) => StageLine[];
+  onHasText: (has: boolean) => void;
+}
+
+/** The finished reply takes a moment to come back from storage. Until then the written lines stay. */
+const HOLD_MS = 1200;
+
+/** The lines written so far, and whether a reply is still on its way to the page. */
+function useLiveLines(stream: PlayStream, active: boolean): { lines: StageLine[]; writing: boolean } {
+  const [lines, setLines] = useState<StageLine[]>([]);
+  const [writing, setWriting] = useState(active);
+  const latest = useRef({ stream, active });
+  latest.current = { stream, active };
+
+  useEffect(() => {
+    let frame = 0;
+    let pending: { text: string; meta: StreamMeta } | null = null;
+    const { sinkRef } = latest.current.stream;
+    sinkRef.current = (text, meta) => {
+      pending = { text, meta };
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const now = latest.current;
+        if (!pending || !now.active) return;
+        setLines(pending.text.trim() ? now.stream.linesOf(pending.text, pending.meta) : []);
+        now.stream.onHasText(pending.text.length > 0);
+      });
+    };
+    return () => {
+      sinkRef.current = () => {};
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (active) {
+      setLines([]);
+      setWriting(true);
+      return;
+    }
+    const done = window.setTimeout(() => {
+      setLines([]);
+      setWriting(false);
+    }, HOLD_MS);
+    return () => window.clearTimeout(done);
+  }, [active]);
+
+  return { lines, writing };
+}
+
+/** The reply, one line at a time from the first, starting while the rest is still being written. */
+export function useReading(saved: StageLine[], stream: PlayStream, streaming: boolean) {
+  const live = useLiveLines(stream, streaming);
+  const [reading, setReading] = useState<Reading>(NOTHING_READ);
+  const now = readOn(reading, {
+    keys: saved.map((l) => l.key), yours: saved.at(-1)?.yours === true, coming: live.lines.length, writing: live.writing
+  });
+  if (now !== reading) setReading(now);
+  const lines = now.live ? [...saved, ...live.lines] : saved;
+  const to = (at: number) => setReading((r) => ({ ...r, at }));
+  return {
+    lines,
+    at: now.at,
+    current: lines[now.at] as StageLine | undefined,
+    /** The line on screen is still being written. */
+    growing: now.live && streaming && now.at === lines.length - 1,
+    hasNext: now.at + 1 < lines.length,
+    next: () => { if (now.at + 1 < lines.length) to(now.at + 1); },
+    back: () => { if (now.at > 0) to(now.at - 1); }
+  };
+}
+
+/** A size that follows an element. */
+export function useBox(ref: RefObject<HTMLElement | null>): { w: number; h: number } {
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => setBox((had) => (had.w === el.clientWidth && had.h === el.clientHeight ? had : { w: el.clientWidth, h: el.clientHeight }));
+    read();
+    const watch = new ResizeObserver(read);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [ref]);
+  return box;
+}
+
+/** A scene drawn inside `host`, for as long as the component is there. Null until it can draw. */
+export function useScene(host: RefObject<HTMLElement | null>, onLost: () => void): PlayScene | null {
+  const [scene, setScene] = useState<PlayScene | null>(null);
+  const still = useReducedMotion();
+  const lost = useRef(onLost);
+  lost.current = onLost;
+  useEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    // A canvas of its own each time: one that was given back can't be drawn on again.
+    const canvas = document.createElement('canvas');
+    canvas.className = 'play-canvas';
+    canvas.setAttribute('aria-hidden', 'true');
+    el.prepend(canvas);
+    const made = PlayScene.create(canvas, { still, onLost: () => lost.current() });
+    if (!made) {
+      canvas.remove();
+      lost.current();
+      return;
+    }
+    const size = () => made.resize(el.clientWidth, el.clientHeight);
+    size();
+    const watch = new ResizeObserver(size);
+    watch.observe(el);
+    setScene(made);
+    return () => {
+      watch.disconnect();
+      setScene(null);
+      made.close();
+      canvas.remove();
+    };
+  }, [host]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { scene?.setStill(still); }, [scene, still]);
+  return scene;
+}

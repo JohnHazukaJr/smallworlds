@@ -24,7 +24,10 @@ const DESKTOP = { viewport: { width: 1280, height: 860 } };
 const DEVICES = {
   desktop: DESKTOP,
   phone: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 },
-  fold: { viewport: { width: 884, height: 1104 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }
+  // The regular Galaxy Z Fold8: 816 by 616 open, 416 by 657 on the cover, at 3x. Less the browser's own bars.
+  'fold8-open': { viewport: { width: 816, height: 528 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 },
+  'fold8-upright': { viewport: { width: 616, height: 728 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 },
+  'fold8-cover': { viewport: { width: 416, height: 569 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 }
 };
 
 // ---------- what runs in the page ----------
@@ -112,6 +115,53 @@ async function answers() {
   };
 }
 
+/**
+ * Stands in for the writing model, in the page so the words can come in slowly. `window.writer.reply`
+ * is what it writes next, a piece every `gap` milliseconds. Once it has written `hold` it waits for
+ * that to be cleared. `window.writer.asked` is what it was sent. The other model, which files what
+ * happened, only has ideas for the next move.
+ */
+function standInWriter() {
+  const real = window.fetch;
+  window.writer = { reply: '', gap: 0, hold: '', asked: [] };
+  window.fetch = async (input, init) => {
+    if (!String(input?.url ?? input).endsWith('/chat/completions')) return real(input, init);
+    const body = JSON.parse(init.body);
+    const writing = /kimi/.test(body.model);
+    const filed = { cast: [], facts: [], threads: [], memories: [], suggestions: ['Ask Ada about the ledger', '"I can explain."', 'Look out over the water'] };
+    const { asked } = window.writer;
+    const { reply, gap } = writing ? window.writer : { reply: JSON.stringify(filed), gap: 0 };
+    if (writing) asked.push(body.messages.map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content))).join('\n'));
+    if (!body.stream) return Response.json({ choices: [{ message: { content: reply }, finish_reason: 'stop' }] });
+    const say = (o) => new TextEncoder().encode(`data: ${typeof o === 'string' ? o : JSON.stringify(o)}\n\n`);
+    const stream = new ReadableStream({
+      async start(to) {
+        const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+        let written = '';
+        for (const piece of reply.match(/[\s\S]{1,12}/g) ?? []) {
+          if (init.signal?.aborted) return to.error(new DOMException('Aborted', 'AbortError'));
+          to.enqueue(say({ choices: [{ delta: { content: piece } }] }));
+          written += piece;
+          if (gap) await wait(gap);
+          while (writing && window.writer.hold && written.includes(window.writer.hold) && !init.signal?.aborted) await wait(20);
+        }
+        to.enqueue(say({ choices: [{ delta: {}, finish_reason: 'stop' }] }));
+        to.enqueue(say('[DONE]'));
+        to.close();
+      }
+    });
+    return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  };
+}
+
+/** A browser with no way to draw a scene. */
+function noDrawing() {
+  const real = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function getContext(kind, ...rest) {
+    return /webgl/.test(kind) ? null : real.call(this, kind, ...rest);
+  };
+}
+
 // ---------- the stand-in service ----------
 
 const SEEDREAM = {
@@ -171,6 +221,7 @@ const results = [];
 /** One profile: a page on a seeded world, with `step` to check things on it. */
 async function open(browser, base, label, device, art, clip, world, init) {
   const context = await browser.newContext(device);
+  await context.addInitScript(standInWriter);
   if (init) await context.addInitScript(init);
   const service = await standInService(context, art, clip);
   const page = await context.newPage();
@@ -199,14 +250,50 @@ async function open(browser, base, label, device, art, clip, world, init) {
   const read = (fn, arg) => page.evaluate(fn, arg);
   const close = async () => {
     await step('no page errors', async () => {
-      // The refusals are the stand-in's own: the browser logs every one.
-      const serious = errors.filter((e) => !/favicon|manifest|service worker|sw\.js|workbox|status of 402/i.test(e));
+      // The refusals are the stand-in's own, and so is the browser that can't draw: both get logged.
+      const serious = errors.filter((e) => !/favicon|manifest|service worker|sw\.js|workbox|status of 402|Error creating WebGL context/i.test(e));
       if (serious.length) throw new Error(serious.slice(0, 3).join(' | '));
     });
     await context.close();
   };
   return { page, context, service, seeded, step, shot, read, close, loaded, errors };
 }
+
+/** How much there is to see in part of the page: 0 is one flat colour. */
+async function detailIn(page, clip) {
+  const png = (await page.screenshot({ clip })).toString('base64');
+  return page.evaluate(async (data) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${data}`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0, 64, 64);
+    const { data: px } = g.getImageData(0, 0, 64, 64);
+    let sum = 0;
+    let squares = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const v = (px[i] + px[i + 1] + px[i + 2]) / 3;
+      sum += v;
+      squares += v * v;
+    }
+    const n = px.length / 4;
+    return Math.sqrt(Math.max(0, squares / n - (sum / n) ** 2));
+  }, png);
+}
+
+/** Nothing runs off the side of the screen. */
+const fits = async (page) => {
+  const over = await page.evaluate(() => {
+    const wide = document.documentElement.scrollWidth - innerWidth;
+    const out = [...document.querySelectorAll('.play-moves button, .play-text button, .play-corner button, .compose-air button, .compose-air textarea')]
+      .filter((el) => { const r = el.getBoundingClientRect(); return r.width && !el.closest('.play-ideas') && (r.right > innerWidth + 1 || r.left < -1); });
+    return { wide, out: out.map((el) => el.textContent || el.getAttribute('aria-label')) };
+  });
+  expect(over.wide <= 0 && over.out.length === 0, `runs off the screen: ${JSON.stringify(over)}`);
+};
 
 const keptKinds = async (worldId) => {
   const { db } = await import('/src/db.ts');
@@ -284,7 +371,8 @@ const GROUPS = {
       await page.getByRole('switch', { name: 'Walking clips' }).click();
       await page.getByRole('button', { name: 'Pictures of Ada' }).click();
       await page.getByRole('menuitem', { name: 'Make the rest' }).click();
-      await page.getByText('Has standing, walking').waitFor({ timeout: 25_000 });
+      // The service is asked every five seconds, and the clip is read frame by frame after that.
+      await page.getByText('Has standing, walking').waitFor({ timeout: 60_000 });
       const row = await read(async (id) => {
         const { db } = await import('/src/db.ts');
         const r = await db.sceneArt.get(`walk:${id}`);
@@ -316,12 +404,99 @@ const GROUPS = {
       expect(left === 0, `${left} left behind`);
     });
     await at.close();
+  },
+
+  ...Object.fromEntries(Object.keys(DEVICES).map((size) => [`playing:${size}`, (...with_) => playing(size, ...with_)])),
+
+  /** A browser that can't draw it shows the Stage, and says so. */
+  async broken(browser, base, art, clip) {
+    const at = await open(browser, base, 'broken', DESKTOP, art, clip, { playBeta: true, layout: 'play', pictures: true }, noDrawing);
+    await at.step('a browser that can’t draw it shows the Stage instead', async () => {
+      await at.page.getByText('Play couldn’t draw the scene here').waitFor({ timeout: 10_000 });
+      await at.page.locator('[data-stage]').waitFor({ timeout: 4000 });
+      expect(await at.page.getByRole('textbox', { name: /What do you do/ }).count() === 1, 'the text box stayed folded on the Stage');
+    });
+    await at.close();
   }
 };
 
+/** The scene itself: who is there, what they say, and what you do about it. */
+async function playing(size, browser, base, art, clip) {
+  const at = await open(browser, base, `playing:${size}`, DEVICES[size], art, clip, { playBeta: true, layout: 'play', pictures: true, clip: clip.toString('base64') });
+  const { page, step, shot, seeded } = at;
+  const { ada, cole } = seeded.ids;
+  const scene = page.locator('.play-scene');
+  const person = (id) => page.locator(`[data-person="${id}"]`);
+  const line = page.locator('.play-line');
+  const next = page.getByRole('button', { name: 'Next line' });
+  const field = page.locator('.play-field');
+
+  await step('the place is drawn, with the people who are there', async () => {
+    await page.locator('.play-scene[data-ready]').waitFor({ timeout: 15_000 });
+    await page.waitForTimeout(700);
+    await shot('opened');
+    const box = await scene.boundingBox();
+    const { width, height } = DEVICES[size].viewport;
+    expect(box.height > height * 0.42 && box.width > Math.min(width, 1000) * 0.98, `the scene is ${JSON.stringify(box)}`);
+    expect(await detailIn(page, box) > 15, 'the scene is blank');
+    expect(await scene.getAttribute('data-light') === 'day', `it is ${await scene.getAttribute('data-light')}`);
+    expect(await person(ada).count() === 1 && await person(cole).count() === 1, 'someone is missing');
+    await fits(page);
+  });
+  await step('the reply reads from its first line, one at a time', async () => {
+    await page.getByText('The tide is out and the stones are drying.').waitFor({ timeout: 4000 });
+    await next.click();
+    await line.getByText('You came back.').waitFor({ timeout: 3000 });
+    await next.click();
+    await line.getByText('Told you. Pay up.').waitFor({ timeout: 3000 });
+    expect(await next.count() === 0, 'there is more after the last line');
+    await page.waitForTimeout(500);
+    await shot('speaking');
+    await page.getByRole('button', { name: 'Previous line' }).click();
+    await line.getByText('You came back.').waitFor({ timeout: 3000 });
+  });
+  await step('the text box is folded away, and a line sent from it is answered as it is written', async () => {
+    expect(await page.locator('.compose-air').count() === 0, 'the text box is open');
+    await page.evaluate(() => {
+      Object.assign(window.writer, {
+        gap: 20, hold: '@Ada', reply: '@narration\nNight falls while she looks you over, and the lamps come on along the quay.\n@Ada\n"You took your time. I had the kettle on twice."\n@Cole\n"She did. I drank both."\n'
+      });
+    });
+    await field.click();
+    const text = page.getByRole('textbox', { name: /What do you do/ });
+    await text.fill('"I said I would."');
+    await fits(page);
+    await page.waitForTimeout(300);
+    await shot('writing');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ timeout: 6000 });
+    expect(await page.locator('.compose-air').count() === 0, 'the text box stayed open');
+    // The first line is there while the rest is still being written.
+    await line.getByText(/^Night falls while/).waitFor({ timeout: 8000 });
+    expect(await page.getByRole('button', { name: 'Stop', exact: true }).count() === 1, 'it stopped before the reply was done');
+    await page.evaluate(() => { window.writer.hold = ''; });
+    await next.waitFor({ timeout: 8000 });
+    await next.click();
+    await line.getByText(/You took your time/).waitFor({ timeout: 4000 });
+    await field.waitFor({ timeout: 12_000 });
+    await page.getByRole('group', { name: 'Ideas for your next move' }).waitFor({ timeout: 6000 });
+    await page.waitForTimeout(600);
+    expect(/You took your time/.test(await line.textContent()), `after it was saved the page went to: ${await line.textContent()}`);
+    await fits(page);
+    await next.click();
+    await line.getByText(/I drank both/).waitFor({ timeout: 3000 });
+  });
+  await step('night falls when the story says so', async () => {
+    await page.locator('.play-scene[data-light="night"]').waitFor({ timeout: 4000 });
+    await page.waitForTimeout(3200);
+    await shot('night');
+  });
+  await at.close();
+}
+
 // ---------- running them ----------
 
-const names = Object.keys(GROUPS).filter((n) => ONLY.length === 0 || ONLY.some((o) => n === o || n.startsWith(`${o}:`)));
+const names = Object.keys(GROUPS).filter((n) => ONLY.length === 0 || ONLY.some((o) => n.startsWith(o)));
 let stopServer = () => {};
 const giveUp = setTimeout(() => {
   console.log('Gave up after 150 s.');

@@ -188,6 +188,7 @@ export class PlayScene {
   private frontShown = 1;
 
   private css = { w: 1, h: 1 };
+  private sized = false;
   private quality = 1;
   private slowFrames = 0;
   private raf = 0;
@@ -381,6 +382,18 @@ export class PlayScene {
     this.invalidate();
   }
 
+  /** Everyone gone at once, for another place. */
+  clear() {
+    for (const id of [...this.people.keys()]) this.remove(id);
+    this.invalidate();
+  }
+
+  /** How tall someone looks where they stand, as a share of the picture's height. */
+  tallOf(id: string): number {
+    const person = this.people.get(id);
+    return person ? this.standing(person).tall : 0;
+  }
+
   /** Keep these people in view; `close` leans in, for talking. None shows the whole place. */
   watch(ids: string[], close = false) {
     this.watching = { ids, close };
@@ -447,14 +460,24 @@ export class PlayScene {
     });
   }
 
-  /** Where someone is on screen now. */
-  screenOf(id: string): OnScreen | null {
+  /** Stop someone where they are. */
+  stop(id: string) {
+    const person = this.people.get(id);
+    if (!person?.path) return;
+    // Without a clip they are between two spots: let them arrive.
+    if (person.path.steps) person.path.done();
+    this.invalidate();
+  }
+
+  /** Where someone is on screen now, or once the view and their walk have come to rest. */
+  screenOf(id: string, settled = false): OnScreen | null {
     const person = this.people.get(id);
     if (!person) return null;
-    const { row, tall, x } = this.standing(person);
-    const at = this.toScreen(x, row);
-    const top = this.toScreen(x, row - tall * (person.bust ? 1.02 : 1));
-    const { w } = viewSize(this.view.zoom, this.aspect, this.width);
+    const view = settled ? this.targetView() : this.view;
+    const { row, tall, x } = this.standing(person, settled && person.path ? person.path.to : person.at, view);
+    const at = this.toScreen(x, row, view);
+    const top = this.toScreen(x, row - tall * (person.bust ? 1.02 : 1), view);
+    const { w } = viewSize(view.zoom, this.aspect, this.width);
     return { x: at.x, top: top.y, bottom: at.y, width: ((tall * 0.4) / w) * this.css.w, shown: person.fade > 0.5 && !person.leaving };
   }
 
@@ -490,7 +513,11 @@ export class PlayScene {
     this.css = { w: cssWidth, h: cssHeight };
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * this.quality);
     this.renderer.setSize(cssWidth, cssHeight, false);
-    this.view = this.targetView();
+    // After the first time it glides to its new framing, as it does for everything else.
+    this.view = this.sized && !this.still ? clampView(this.view, this.aspect, this.width) : this.targetView();
+    this.sized = true;
+    // A canvas is wiped when its size changes, so it is drawn again before the page is shown.
+    if (!this.paused && !document.hidden) this.draw();
     this.invalidate();
   }
 
@@ -534,6 +561,8 @@ export class PlayScene {
     this.bendy.dispose();
     this.blank.dispose();
     this.renderer.dispose();
+    // Browsers keep only so many of these, so it is given back at once.
+    this.renderer.forceContextLoss();
   }
 
   // ---------- people ----------
@@ -603,8 +632,12 @@ export class PlayScene {
     video.addEventListener('loadeddata', () => {
       mesh.material.uniforms.uClipSize.value.set(video.videoWidth, video.videoHeight);
       clip.state = 'ready';
+      this.invalidate();
     }, { once: true });
-    video.addEventListener('error', () => { clip.state = 'broken'; }, { once: true });
+    video.addEventListener('error', () => {
+      clip.state = 'broken';
+      this.invalidate();
+    }, { once: true });
     video.src = walking.url;
     person.clip = clip;
   }
@@ -651,16 +684,16 @@ export class PlayScene {
     return this.css.w / this.css.h;
   }
 
-  private toScreen(x: number, row: number): { x: number; y: number } {
-    const { w, h } = viewSize(this.view.zoom, this.aspect, this.width);
-    return { x: ((x - this.view.x) / w + 0.5) * this.css.w, y: ((row - this.view.y) / h + 0.5) * this.css.h };
+  private toScreen(x: number, row: number, view: View): { x: number; y: number } {
+    const { w, h } = viewSize(view.zoom, this.aspect, this.width);
+    return { x: ((x - view.x) / w + 0.5) * this.css.w, y: ((row - view.y) / h + 0.5) * this.css.h };
   }
 
   /** Someone's feet row, height, and place across the picture as it is drawn. */
-  private standing(person: Person): { row: number; tall: number; x: number } {
-    const row = rowAt(person.at.depth, this.floor);
+  private standing(person: Person, at = person.at, view = this.view): { row: number; tall: number; x: number } {
+    const row = rowAt(at.depth, this.floor);
     const tall = figureHeight(row, this.floor, person.figure.metres, this.eyes);
-    return { row, tall, x: person.at.x + slideAt(row, this.view.x, this.width, this.floor) };
+    return { row, tall, x: at.x + slideAt(row, view.x, this.width, this.floor) };
   }
 
   private targetView(): View {

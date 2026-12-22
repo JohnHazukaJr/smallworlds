@@ -62,6 +62,17 @@ function noModel(world: World): string {
   return main.provider.kind === 'openai' ? '' : 'Play’s pictures need an image model from OpenRouter or Z.ai.';
 }
 
+/** What this scene could still have, leaving out what is on its way. */
+export function useMissingArt(world: World, place: Location | undefined, people: Character[], kept: KeptArt | undefined): ArtJob[] {
+  const jobs = useArtDesk((s) => s.jobs);
+  const walks = useSettings((s) => s.playOptions?.walks !== false);
+  if (!place || !kept) return [];
+  const style = rememberedPortraitStyle();
+  const onItsWay = new Set(jobs.filter((j) => j.worldId === world.id).map((j) => j.id));
+  return sceneJobs({ place, people: people.filter((c) => !undrawable(c, style)), walks })
+    .filter((j) => !kept.has(j.id) && !onItsWay.has(j.id));
+}
+
 // ---------- the bar ----------
 
 /** What the scene still needs, and how it is coming along. Shows nothing when there is nothing to say. */
@@ -79,10 +90,7 @@ export function PictureBar({ world, place, people, kept, onOpen }: {
   const mine = jobs.filter((j) => j.worldId === world.id);
   const making = mine.filter((j) => j.state !== 'failed');
   const failed = mine.find((j) => j.state === 'failed');
-  const style = rememberedPortraitStyle();
-  const drawable = people.filter((c) => !undrawable(c, style));
-  const missing = sceneJobs({ place: place ?? null, people: drawable, walks: options?.walks !== false })
-    .filter((j) => !kept.has(j.id) && !mine.some((m) => m.id === j.id));
+  const missing = useMissingArt(world, place, people, kept);
   // The side view is a step on the way to the walk, not something to list.
   const needed = missing.filter((j) => j.kind !== 'side');
   const opens = !!place && !kept.has(artId('place', place.id));

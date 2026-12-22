@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { parseSpeakSegments } from '../ai/dialogueFormat';
 import { CharacterProfile } from '../components/CharacterProfile';
@@ -20,6 +20,8 @@ export interface StageLine {
   portrait?: string | null;
   kind: string;
   text: string;
+  /** The player wrote it. */
+  yours?: boolean;
 }
 
 /** Someone standing on the Stage. */
@@ -64,7 +66,7 @@ function blurClass(px: number): string {
   return 'blur-xl';
 }
 
-function LineText({ line }: { line: StageLine }) {
+export function LineText({ line }: { line: StageLine }) {
   if (line.kind !== 'speak') return <span className="serif italic">{line.text}</span>;
   return (
     <span className="serif">
@@ -134,6 +136,8 @@ export function StageView({
   // Sheets go up to the story shell: inside the Stage they would sit under the header and composer.
   const [shell, setShell] = useState<Element | null>(null);
   useEffect(() => { setShell(rootRef.current?.closest('.story-world') ?? document.body); }, []);
+  const closeHistory = useCallback(() => setHistoryOpen(false), []);
+  const closeProfile = useCallback(() => setProfileId(null), []);
 
   // A reply reads from its first line, like a book: a new reply opens at the top and one
   // that grew opens at its first new line. Next steps on from there.
@@ -207,8 +211,6 @@ export function StageView({
   const standing = onStage(shown, speaking, spotlight);
 
   const current = lines[at];
-  const closeHistory = () => setHistoryOpen(false);
-  const profile = profileId ? cast.find((c) => c.id === profileId) : undefined;
 
   return (
     <div ref={rootRef} className="stage-view relative h-full min-h-0 overflow-hidden bg-canvas" data-stage>
@@ -329,28 +331,50 @@ export function StageView({
       </div>
 
       {shell && createPortal(<>
-      <Sheet open={historyOpen} onClose={() => setHistoryOpen(false)} narrow={narrow} width={560}>
-        <div className="flex flex-col gap-3 p-4">
-          <h2 className="m-0 text-sm font-semibold text-fg-muted">This chapter so far</h2>
-          {history.map((l) => <LineView key={l.key} line={l} tools={!streaming ? toolsFor?.(l, { onPicked: closeHistory }) : undefined} />)}
-        </div>
-      </Sheet>
-
-      <Sheet open={!!profile} onClose={() => setProfileId(null)} narrow={narrow} width={640}>
-        {profile && (
-          <div className="flex flex-col gap-3 p-4">
-            <div className="flex items-center gap-3">
-              <Face hue={profile.hue} size={48} portrait={(() => { const p = shown.find((x) => x.id === profile.id); return (p?.clipId ? p.photo : p?.face) ?? null; })()} clipId={shown.find((p) => p.id === profile.id)?.clipId} name={profile.name} />
-              <div className="min-w-0 flex-1">
-                <h2 className="m-0 truncate text-lg text-fg">{profile.name}</h2>
-                {profile.state.emotion.trim() && <p className="m-0 text-xs text-fg-muted">{profile.state.emotion}</p>}
-              </div>
-            </div>
-            <CharacterProfile c={profile} cast={cast} onEdit={() => onEditPerson(profile.id)} />
-          </div>
-        )}
-      </Sheet>
+        <HistorySheet open={historyOpen} onClose={closeHistory} narrow={narrow} history={history} streaming={streaming} toolsFor={toolsFor} />
+        <ProfileSheet id={profileId} onClose={closeProfile} narrow={narrow} people={shown} cast={cast} onEditPerson={onEditPerson} />
       </>, shell)}
     </div>
+  );
+}
+
+/** Every line of the chapter, with the menu for each. */
+export function HistorySheet({ open, onClose, narrow, history, streaming, toolsFor }: {
+  open: boolean;
+  onClose: () => void;
+} & Pick<StageProps, 'narrow' | 'history' | 'streaming' | 'toolsFor'>) {
+  if (!open) return null;
+  return (
+    <Sheet open onClose={onClose} narrow={narrow} width={560}>
+      <div className="flex flex-col gap-3 p-4">
+        <h2 className="m-0 text-sm font-semibold text-fg-muted">This chapter so far</h2>
+        {history.map((l) => <LineView key={l.key} line={l} tools={!streaming ? toolsFor?.(l, { onPicked: onClose }) : undefined} />)}
+      </div>
+    </Sheet>
+  );
+}
+
+/** What is known about someone in the scene. */
+export function ProfileSheet({ id, onClose, narrow, people, cast, onEditPerson }: {
+  id: string | null;
+  onClose: () => void;
+} & Pick<StageProps, 'narrow' | 'people' | 'cast' | 'onEditPerson'>) {
+  const profile = id ? cast.find((c) => c.id === id) : undefined;
+  const here = profile && people.find((p) => p.id === profile.id);
+  return (
+    <Sheet open={!!profile} onClose={onClose} narrow={narrow} width={640}>
+      {profile && (
+        <div className="flex flex-col gap-3 p-4">
+          <div className="flex items-center gap-3">
+            <Face hue={profile.hue} size={48} portrait={(here?.clipId ? here.photo : here?.face) ?? null} clipId={here?.clipId} name={profile.name} />
+            <div className="min-w-0 flex-1">
+              <h2 className="m-0 truncate text-lg text-fg">{profile.name}</h2>
+              {profile.state.emotion.trim() && <p className="m-0 text-xs text-fg-muted">{profile.state.emotion}</p>}
+            </div>
+          </div>
+          <CharacterProfile c={profile} cast={cast} onEdit={() => onEditPerson(profile.id)} />
+        </div>
+      )}
+    </Sheet>
   );
 }

@@ -1,15 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { PictureBar, PictureSheet, useKeptArt } from '../components/PlayPictures';
+import { PictureBar, PictureSheet, useKeptArt, useMissingArt } from '../components/PlayPictures';
+import { artId } from '../play/artRows';
 import type { Character, Location, World } from '../types';
+import { Button } from './kit';
+import { PlayRoom, type PlayStory } from './PlayRoom';
 import { StageView, type StageProps } from './StageView';
+import './play.css';
 
 /**
- * Play (beta): the story from inside the place, with the people who are there. It shows what the
- * Stage shows, and hands over to the Stage whenever it has nothing to draw from.
+ * Play (beta): the story from inside the place, with the people who are there. Whenever it has
+ * nothing to draw from, or can't draw, the Stage shows instead.
  */
-export default function PlayView({ stage, world, place, places, here }: {
+export default function PlayView({ stage, story, world, place, places, here }: {
   stage: StageProps;
+  story: PlayStory;
   world: World;
   place: Location | undefined;
   places: Location[];
@@ -18,17 +23,39 @@ export default function PlayView({ stage, world, place, places, here }: {
 }) {
   const kept = useKeptArt(world.id);
   const [picturesOpen, setPicturesOpen] = useState(false);
+  const [lost, setLost] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   // Sheets go up to the story shell, clear of the header and the composer.
   const [shell, setShell] = useState<Element | null>(null);
   useEffect(() => { setShell(rootRef.current?.closest('.story-world') ?? document.body); }, []);
   const people = useMemo(() => withPlayerFirst(here, stage.cast), [here, stage.cast]);
 
+  const drawn = !!place && !!kept?.has(artId('place', place.id)) && !lost;
+  const { onScene } = story;
+  useEffect(() => { onScene(drawn); }, [drawn, onScene]);
+  useEffect(() => () => onScene(false), [onScene]);
+  // The side view is a step on the way to the walk, not a picture to count.
+  const missing = useMissingArt(world, place, people, kept).filter((j) => j.kind !== 'side').length;
+
   return (
     <div ref={rootRef} data-play className="flex h-full min-h-0 flex-col">
       {kept && <PictureBar world={world} place={place} people={people} kept={kept} onOpen={() => setPicturesOpen(true)} />}
+      {lost && (
+        <div role="status" className="flex flex-wrap items-center gap-3 border-b border-line bg-surface px-4 py-2 text-sm text-fg">
+          <span>Play couldn’t draw the scene here, so this is the Stage.</span>
+          <Button size="sm" onClick={() => setLost(false)}>Try again</Button>
+        </div>
+      )}
       <div className="min-h-0 flex-1">
-        <StageView {...stage} />
+        {drawn && kept && place
+          ? (
+            <PlayRoom
+              stage={stage} story={story} place={place} kept={kept} missing={missing} shell={shell}
+              onPictures={() => setPicturesOpen(true)} onLost={() => setLost(true)}
+            />
+          )
+          // Until it is known what there is to draw, nothing: the Stage would only flash by.
+          : kept && <StageView {...stage} />}
       </div>
       {kept && shell && createPortal(
         <PictureSheet

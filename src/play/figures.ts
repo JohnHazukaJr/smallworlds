@@ -1,0 +1,80 @@
+import { artId, type SceneArt } from './artRows';
+import { playerSpot, seatPeople, spotAt, type Spot } from './floor';
+import type { PlayFigure } from './scene';
+
+/** Someone in the scene, as the story has them. */
+export interface PersonHere {
+  id: string;
+  /** How tall they are, from their card. */
+  metres: number;
+  /** Their main photo, for someone without a picture of them standing. */
+  photo?: string | null;
+  you?: boolean;
+}
+
+export interface Cast {
+  figures: PlayFigure[];
+  /** Which spot everyone has, to keep them there next time. */
+  seats: Map<string, number>;
+  /** People for whom there is no room on the floor. */
+  apart: string[];
+}
+
+const YOU_FACE = 1;
+
+/**
+ * Who stands where, with the pictures there are of them. The player starts at the front, left of the
+ * middle, and the others face them. A player without a picture of their own isn't drawn: they see
+ * the place through their character's eyes.
+ */
+export function castOf(
+  people: readonly PersonHere[], art: ReadonlyMap<string, SceneArt>, urlOf: (row: SceneArt) => string,
+  had: ReadonlyMap<string, number>, width: number
+): Cast {
+  const you = people.find((p) => p.you);
+  const others = people.filter((p) => !p.you);
+  const seats = seatPeople(others.map((p) => p.id), had);
+  const start = playerSpot(width);
+  const figure = (p: PersonHere, spot: Spot, facing: 1 | -1): PlayFigure => {
+    const standing = art.get(artId('standing', p.id));
+    const walk = art.get(artId('walk', p.id));
+    return {
+      id: p.id, metres: p.metres, spot, facing,
+      standing: standing?.feet ? { url: urlOf(standing), feet: standing.feet } : null,
+      portrait: p.photo ?? null,
+      walking: standing?.feet && walk?.backing && walk.body
+        ? { url: urlOf(walk), backing: walk.backing, body: walk.body, ...(walk.pace ? { pace: walk.pace } : {}) }
+        : null
+    };
+  };
+  const figures = others.flatMap((p) => {
+    const seat = seats.get(p.id);
+    if (seat === undefined) return [];
+    const spot = spotAt(seat, width);
+    return [figure(p, spot, spot.x >= start.x ? -1 : 1)];
+  });
+  if (you && art.get(artId('standing', you.id))?.feet) figures.unshift(figure(you, start, YOU_FACE));
+  return { figures, seats, apart: others.filter((p) => !seats.has(p.id)).map((p) => p.id) };
+}
+
+/** Whom the view keeps in sight, and whether it leans in on them. */
+export interface Focus {
+  ids: string[];
+  close: boolean;
+}
+
+/**
+ * Talking to someone, it closes in on the two of you, or on whoever answers instead. Otherwise it
+ * takes everyone in, except on a narrow screen, which can't: there it goes to whoever is speaking.
+ */
+export function focusOf(o: { drawn: readonly string[]; you: string | null; talking: string | null; speaking: string | null; narrow: boolean }): Focus {
+  const here = (id: string | null): id is string => !!id && o.drawn.includes(id);
+  const speaker = here(o.speaking) && o.speaking !== o.you ? o.speaking : null;
+  if (here(o.talking)) {
+    const other = speaker ?? o.talking;
+    return { ids: [...(here(o.you) ? [o.you] : []), other], close: true };
+  }
+  if (!o.narrow) return { ids: [...o.drawn], close: false };
+  if (speaker) return { ids: [speaker], close: false };
+  return { ids: here(o.you) ? [o.you] : o.drawn.slice(0, 1), close: false };
+}

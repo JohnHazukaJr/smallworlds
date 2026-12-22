@@ -1,0 +1,233 @@
+/*
+ * Play (beta). Loaded with PlayView only. The scene is drawn on a canvas; everything here lies over
+ * it or beside it. On a wide screen the words lie on the scene, on a narrow one under it.
+ */
+.play-room {
+  container: play / size;
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow: clip;
+  background: #0f0e0d;
+}
+.play-room[data-stacked] {
+  display: grid;
+  grid-template-rows: minmax(0, 63fr) minmax(0, 37fr);
+}
+
+/* What lies on the picture is dark whatever the app's theme, so the picture stays the bright thing. */
+.play-dark {
+  color-scheme: dark;
+  --color-fg: #f6f2ea;
+  --color-fg-muted: #cfc9bd;
+  --color-surface: #211f1b;
+  --color-surface-2: rgb(255 255 255 / 0.14);
+  --color-line: rgb(255 255 255 / 0.16);
+  --color-line-strong: rgb(255 255 255 / 0.3);
+  --color-accent: #e9d3a4;
+  --color-focus: #ffffff;
+  /* The older names for the same colours are worked out at the top of the page, so they are set again. */
+  --ink-heading: var(--color-fg);
+  --ink-muted: var(--color-fg-muted);
+  --paper: var(--color-fg);
+  --paper-muted: var(--color-fg-muted);
+  color: var(--color-fg);
+}
+
+.play-scene {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow: clip;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.play-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* Matches VEIL_MS in PlayRoom.tsx. */
+.play-veil {
+  position: absolute;
+  inset: 0;
+  background: #0f0e0d;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 260ms ease;
+}
+.play-veil[data-on] { opacity: 1; }
+
+/* ---------- people ---------- */
+
+/* Placed by PlayRoom each time the scene is drawn: over the person, as big as they look. */
+.play-person {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  visibility: hidden;
+}
+.play-person:focus-visible { outline: 2px solid #fff; outline-offset: 4px; border-radius: 12px; }
+.play-name {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgb(15 14 13 / 0.5);
+  color: #fff;
+  font: 500 var(--text-xs) / 1.4 var(--font-ui);
+  white-space: nowrap;
+  opacity: 0.86;
+  transition: opacity 150ms, background-color 150ms;
+}
+.play-person:hover .play-name,
+.play-person:focus-visible .play-name { opacity: 1; background: rgb(15 14 13 / 0.78); }
+/* Someone with no picture at all: their initial, at the height of their head. */
+.play-face { position: absolute; left: 50%; top: 0; transform: translateX(-50%); }
+
+/* ---------- on the scene ---------- */
+
+.play-corner { position: absolute; top: 12px; right: 12px; display: flex; align-items: center; gap: 8px; z-index: 3; }
+.play-corner .ui-control[data-chip],
+.play-menu > div > .ui-icon-btn { background: rgb(15 14 13 / 0.55); color: #fff; }
+.play-corner .ui-control[data-chip]:hover,
+.play-menu > div > .ui-icon-btn:hover { background: rgb(15 14 13 / 0.8); }
+.play-apart {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  margin: 0;
+  padding: 4px 10px;
+  max-width: 45%;
+  border-radius: var(--radius-md);
+  background: rgb(15 14 13 / 0.5);
+  color: #fff;
+  font: 400 var(--text-xs) / 1.4 var(--font-ui);
+}
+.play-panel {
+  position: absolute;
+  top: 60px;
+  right: 12px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(280px, calc(100% - 24px));
+  padding: 14px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-fg);
+  box-shadow: var(--shadow-lg);
+  font: 400 var(--text-sm) / 1.4 var(--font-ui);
+}
+.play-panel label { display: flex; flex-direction: column; gap: 6px; }
+.play-panel input[type='range'] { width: 100%; accent-color: var(--color-accent); }
+
+/* ---------- the words ---------- */
+
+.play-text {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: 14px 16px 10px;
+  background: var(--color-surface);
+  color: var(--color-fg);
+  border-top: 1px solid var(--color-line);
+}
+.play-line { display: flex; align-items: flex-start; gap: 14px; min-height: 0; flex: 1 1 auto; overflow: auto; }
+.play-line[data-more] { cursor: pointer; }
+/* On the scene it is a caption: words over a soft shade, with the ground still showing through. */
+.play-room:not([data-stacked]) .play-text {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 2;
+  max-height: 78cqh;
+  padding: min(56px, 9cqh) max(24px, calc(50% - 26rem)) 10px;
+  border: 0;
+  background: linear-gradient(to top, rgb(12 11 10 / 0.86), rgb(12 11 10 / 0.7) 45%, rgb(12 11 10 / 0.4) 75%, transparent);
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.6);
+  pointer-events: none;
+}
+.play-room:not([data-stacked]) .play-text > * { pointer-events: auto; }
+.play-speaker {
+  margin-right: 8px;
+  color: var(--color-accent);
+  font: 600 var(--text-xs) / 1.4 var(--font-ui);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.play-plate {
+  position: relative;
+  flex: none;
+  width: 60px;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+}
+.play-plate img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+
+/* ---------- the folded text box ---------- */
+
+.play-moves {
+  position: relative;
+  z-index: 4;
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--color-line);
+  background: var(--color-canvas);
+}
+.play-ideas {
+  display: flex;
+  gap: 8px;
+  flex: 1 1 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.play-ideas > :first-child { margin-left: auto; }
+.play-ideas > :last-child { margin-right: auto; }
+.play-field {
+  flex: 1 1 8rem;
+  max-width: 34rem;
+  min-height: 44px;
+  padding: 8px 14px;
+  overflow: hidden;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-fg-muted);
+  font: 400 var(--text-base) / 1.4 var(--font-read);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+.play-field:hover { border-color: var(--color-accent); }
+
+/* ---------- the open text box on a short screen ---------- */
+
+.play-short .compose-scroll { flex-flow: row wrap !important; align-items: center; }
+.play-short .compose-scroll > * { order: 3; flex: 1 1 100%; }
+.play-short .compose-to { order: 1; flex: 1 1 0; width: auto !important; min-width: 0; margin: 0 !important; scrollbar-width: none; }
+.play-short .compose-tools { order: 2; flex: 0 0 auto; width: auto !important; margin: 0 !important; }
+.play-short .compose-tools:first-child:last-child { margin-left: auto !important; }
+
+/* With the keyboard up there may only be room for the words. */
+@container play (max-height: 170px) {
+  .play-text { max-height: none !important; inset: 0 !important; padding-top: 8px !important; background: #0f0e0d !important; }
+  .play-corner { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .play-veil, .play-name { transition: none; }
+}

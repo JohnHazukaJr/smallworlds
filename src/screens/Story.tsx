@@ -54,6 +54,7 @@ import { goToInvite, maybeTextFirst, settleInvites } from '../ai/messages';
 import { maybeGroupFirst } from '../ai/groupChat';
 import { draftStories } from '../ai/stories';
 import { PlanBar } from '../components/PlanBar';
+import { PlayMoves } from '../components/PlayMoves';
 import { undoRedraft, type RedraftUndo } from '../ai/redraft';
 import { scenePiecesOf, validBeats } from '../ai/beatProtocol';
 import { hasWritingModel } from '../ai/models';
@@ -75,7 +76,7 @@ import { Face } from '../ui/Face';
 import { attributionRun, isDialogueBlock, lastSpokenBy } from '../ui/attribution';
 import { abortWriteNotice, NOTICE_ADD_MODEL, noticeNavAction } from '../ui/writeNotices';
 import { avatarStyle, speakerInk, MOODS, ACCENT_RGBA } from '../ui/theme';
-import { Button, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, choiceDialog, confirmDialog, IconButton, JournalIcon, Menu, MessageIcon, PlaceIcon, cx, toast, type MenuItem } from '../ui/kit';
+import { Button, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, choiceDialog, confirmDialog, IconButton, JournalIcon, LoadingView, Menu, MessageIcon, PlaceIcon, cx, toast, type MenuItem } from '../ui/kit';
 import { withoutLine } from '../turnLines';
 import { lookOf, Ornament, ThemeScope } from '../ui/worldLook';
 import {
@@ -87,6 +88,7 @@ import { latestReplyStart } from '../ui/presence';
 import { configuredImageModel } from '../ai/models';
 import { arrivals, autoPictureCount, momentCap, momentPassage, momentPictureDue } from '../momentPictures';
 import { resolveScrollBackdrop } from '../ui/scrollBackdrop';
+import type { PlayStory } from '../ui/PlayRoom';
 import { StageView, type StageLine, type StagePerson, type StageProps } from '../ui/StageView';
 
 /** Its own download, fetched when Play is opened. */
@@ -1215,10 +1217,16 @@ export function Story() {
   const [dateOpen, setDateOpen] = useState(false);
   const [displayOpen, setDisplayOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
+  /** Play is drawing its scene, so the text box folds away between moves. */
+  const [playDrawn, setPlayDrawn] = useState(false);
+  const playFolds = playMode && playDrawn;
+  const composeRef = useRef<HTMLTextAreaElement>(null);
   /** Short and wide (an open Fold or a phone on its side): the composer gets its own column beside the story. */
-  const side = composerBeside(width, height, !phone && !readMode && !figureMode) && !(readMode && !composerOpen);
+  const side = composerBeside(width, height, !phone && !readMode && !figureMode) && !((readMode || playFolds) && !composerOpen);
   /** Under the story on a short screen, rows of chips keep to one line and scroll sideways. */
   const oneLineRows = shortRows && !side;
+  /** Play on a short screen: whom it is said to and the tools share one row, so the scene keeps its height. */
+  const oneRow = playFolds && oneLineRows;
   /** A narrow composer: the text takes its own line and the buttons sit beneath it. */
   const stackInput = compactComposer || side;
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -1261,14 +1269,22 @@ export function Story() {
     });
   }, [episode?.id, activeLocation?.id]);
 
+  const typing = useRef(false);
+  typing.current = !!input.trim();
   useEffect(() => {
-    if (!readMode) {
+    if (!readMode && !playFolds) {
       setComposerOpen(true);
       setHudTucked(false);
-    } else {
+    } else if (!(playFolds && (typing.current || document.activeElement === composeRef.current))) {
+      // Play's scene can appear at any time, but not over someone who is writing.
       setComposerOpen(false);
     }
-  }, [readMode]);
+  }, [readMode, playFolds]);
+  /** Unfold the text box and put the cursor in it. */
+  const openComposer = () => {
+    flushSync(() => setComposerOpen(true));
+    composeRef.current?.focus();
+  };
 
   useEffect(() => {
     if (!readMode) return;
@@ -1434,6 +1450,7 @@ export function Story() {
     worldMove?: boolean
   ): Promise<{ status: 'ok' | 'error' | 'aborted'; beatsCompleted: number; remaining: number }> => {
     if (!world || !season || !episode) return { status: 'error', beatsCompleted: 0, remaining: 0 };
+    if (playFolds) setComposerOpen(false);
     setError('');
     setNotice('');
     // Undo would remove whatever is written next, so the offer ends here.
@@ -1533,6 +1550,7 @@ export function Story() {
       );
       if (result.status !== 'ok' && result.beatsCompleted === 0 && result.remaining === 0) {
         setInput(text);
+        setComposerOpen(true);
       }
     } finally {
       endStoryWrite(token);
@@ -2174,15 +2192,17 @@ export function Story() {
   let stageView: ReactNode = null;
   if (figureMode) {
     const chapterEntries = manuscript.filter((entry) => entry.episode.id === episode.id);
+    const lineOf = (b: ProseBlock, key: string): StageLine => ({
+      key,
+      ...(b.speakerId ? { speakerId: b.speakerId } : {}),
+      ...(b.speaker ? { speaker: b.speaker } : {}),
+      portrait: b.portrait ?? null,
+      kind: b.kind,
+      text: b.text
+    });
     const toLines = (entries: typeof chapterEntries): StageLine[] => entries.flatMap(({ turn, blocks }) =>
       blocks.map((b, bi) => ({
-        key: `${turn.id}:${bi}`,
-        turnId: turn.id,
-        ...(b.speakerId ? { speakerId: b.speakerId } : {}),
-        ...(b.speaker ? { speaker: b.speaker } : {}),
-        portrait: b.portrait ?? null,
-        kind: b.kind,
-        text: b.text
+        ...lineOf(b, `${turn.id}:${bi}`), turnId: turn.id, ...(turn.role === 'user' ? { yours: true } : {})
       })));
     const start = latestReplyStart(chapterEntries.map((entry) => entry.turn.role));
     const latestPicture = (episode.illustrations ?? []).reduce<ChapterIllustration | undefined>(
@@ -2276,12 +2296,24 @@ export function Story() {
       )
     };
     stageView = <StageView {...stage} />;
-    // The Stage stands in for Play while it loads, and if it ever breaks.
+    // The Stage stands in for Play if it can't load, and if it ever breaks.
     if (playMode) {
+      const story: PlayStory = {
+        episode,
+        turns,
+        stream: {
+          sinkRef: streamSink,
+          linesOf: (partial, meta) => sceneStreamBlocks(partial, meta, characters, guests, episode.id, world.id)
+            .map((b, i) => lineOf(b, `writing:${i}`)),
+          onHasText: onTailText
+        },
+        status: writing,
+        onScene: setPlayDrawn
+      };
       stageView = (
         <ErrorBoundary resetKey={episode.id} onHome={() => setLayout('stage')} fallback={stageView}>
-          <Suspense fallback={stageView}>
-            <PlayView stage={stage} world={world} place={activeLocation} places={locations} here={stageCast} />
+          <Suspense fallback={<LoadingView label="Opening the scene" />}>
+            <PlayView stage={stage} story={story} world={world} place={activeLocation} places={locations} here={stageCast} />
           </Suspense>
         </ErrorBoundary>
       );
@@ -3015,8 +3047,22 @@ export function Story() {
             Write
           </button>
         </div>
+      ) : playFolds && !composerOpen ? (
+        <PlayMoves
+          narrow={compactComposer}
+          prompt={compactComposer && !direct && !asCharacterId ? 'What do you do?' : composePrompt}
+          draft={input}
+          ideas={nextIdeas}
+          streaming={streaming}
+          canPass={turns.length > 0}
+          onOpen={openComposer}
+          onIdea={(idea) => { setInput(idea); openComposer(); }}
+          onContinue={() => void continueStory()}
+          onPass={() => void passTime()}
+          onStop={() => abortRef.current?.abort()}
+        />
       ) : (
-        <div className="compose-air" style={{
+        <div className={cx('compose-air', oneRow && 'play-short')} style={{
           position: 'relative', zIndex: 4,
           flexShrink: 0,
           // Options and the picture box need room of their own; on a short screen 45% left them none.
@@ -3044,7 +3090,7 @@ export function Story() {
               </button>
             </div>
           )}
-          <div style={{ maxWidth: '40rem', margin: '0 auto', width: '100%', display: 'flex', gap: 8 }}>
+          <div className="compose-tools" style={{ maxWidth: '40rem', margin: '0 auto', width: '100%', display: 'flex', gap: 8 }}>
             <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', minHeight: 32, padding: '4px 6px' }}
               onClick={() => setOptionsOpen((o) => !o)}>
               {optionsOpen ? 'Hide options' : 'Options'}
@@ -3056,6 +3102,7 @@ export function Story() {
               }}>
               {pictureOpen ? 'Hide picture' : 'Picture'}
             </button>
+            {playFolds && <Button variant="quiet" size="sm" className="ml-auto" onClick={() => setComposerOpen(false)}>Hide</Button>}
           </div>
           {pictureOpen && (
             <div style={{ maxWidth: '40rem', margin: '0 auto', width: '100%', display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -3169,7 +3216,7 @@ export function Story() {
           )}
           {/* Who it is said to, and the ideas, scroll with the options so a short screen keeps room for them all. */}
           {!direct && (
-            <div style={{
+            <div className="compose-to" style={{
               flexShrink: 0,
               maxWidth: '40rem', margin: '0 auto', width: '100%',
               display: 'flex', gap: 6, alignItems: 'center',
@@ -3210,14 +3257,14 @@ export function Story() {
               )}
             </div>
           )}
-          <div className="label" style={{
+          {!oneRow && <div className="label" style={{
             flexShrink: 0,
             maxWidth: '40rem', margin: '0 auto', width: '100%',
             fontSize: 'var(--text-xs)'
           }}>
             {composeStatus}
-          </div>
-          {!streaming && nextIdeas.length > 0 && (
+          </div>}
+          {!streaming && !oneRow && nextIdeas.length > 0 && (
             <div role="group" aria-label="Ideas for your next move" className="idea-row" style={{
               flexShrink: 0, display: 'flex', gap: 6,
               // On a phone the ideas scroll sideways in one line instead of stacking three rows.
@@ -3273,6 +3320,7 @@ export function Story() {
             padding: '4px 0'
           }}>
             <textarea
+              ref={composeRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {

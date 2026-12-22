@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { backingFor, cornersOf, feetOf, figureBox, groundedOnly, isSeeThrough, middleIsClear, type Pixels } from './cutout';
 import {
-  besideSpot, clampView, cornerAt, DEFAULT_FLOOR, depthAt, eyesOf, figureHeight, paceOf, PAN, playerSpot, rowAt, safeFloor,
+  besideSpot, clampView, cornerAt, DEFAULT_FLOOR, depthAt, eyesOf, figureHeight, NEAR_CAPTION, paceOf, PAN, playerSpot, rowAt, safeFloor,
   seatPeople, slideAt, spotAt, SPOTS_MAX, viewOf, viewSize, walkSeconds
 } from './floor';
-import { isIndoors, PLAIN_DAY, readSky, skyLook } from './sky';
+import { isIndoors, PLAIN_DAY, readSky, skyLook, skySources } from './sky';
 import { heightOf } from './stature';
 
 const WIDE = 21 / 9;
@@ -39,6 +39,16 @@ describe('sizes on the floor', () => {
     for (const depth of [0, 0.3, 1]) expect(depthAt(rowAt(depth, DEFAULT_FLOOR), DEFAULT_FLOOR)).toBeCloseTo(depth, 5);
     expect(depthAt(0.1, DEFAULT_FLOOR)).toBe(1);
     expect(depthAt(1, DEFAULT_FLOOR)).toBe(0);
+  });
+
+  it('stands everyone further up when a caption lies over the bottom', () => {
+    const plain = safeFloor(null);
+    const captioned = safeFloor({ near: NEAR_CAPTION });
+    expect(rowAt(0, captioned)).toBeCloseTo(NEAR_CAPTION);
+    expect(rowAt(1, captioned)).toBeLessThan(rowAt(0, captioned));
+    expect(figureHeight(rowAt(0, captioned), captioned, 1.7)).toBeLessThan(figureHeight(rowAt(0, plain), plain, 1.7));
+    for (const depth of [0, 0.5, 1]) expect(depthAt(rowAt(depth, captioned), captioned)).toBeCloseTo(depth, 5);
+    expect(safeFloor({ from: 5, near: NEAR_CAPTION }).from).toBeLessThan(NEAR_CAPTION);
   });
 
   it('repairs a floor that cannot be stood on', () => {
@@ -215,6 +225,15 @@ describe('time and weather from the story', () => {
   it('knows when the rain has stopped', () => {
     expect(readSky(['The rain has stopped and the gutters drip.'], { light: 'day', weather: 'rain' }).weather).toBe('clear');
     expect(readSky(['Clear skies all day, then rain.']).weather).toBe('rain');
+  });
+
+  it('believes the app\'s note over older lines, and newer lines over the note', () => {
+    const turns = [{ text: 'A bright morning.' }, { text: 'She pours the tea.' }, { text: 'Night falls over the harbour.' }];
+    const noted = turns[0].text.length + turns[1].text.length;
+    expect(skySources(turns, 'Late afternoon, light rain.', noted)).toEqual([turns[2].text, 'Late afternoon, light rain.', turns[1].text, turns[0].text]);
+    expect(readSky(skySources(turns, 'Late afternoon, light rain.', noted))).toEqual({ light: 'night', weather: 'rain' });
+    expect(readSky(skySources(turns, 'Late afternoon, light rain.', 999))).toEqual({ light: 'day', weather: 'rain' });
+    expect(readSky(skySources(turns.slice(0, 2), ' ', 0)).light).toBe('day');
   });
 
   it('knows a roof when it reads one', () => {

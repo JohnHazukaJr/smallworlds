@@ -11,6 +11,8 @@ export interface Floor {
   horizon: number;
   /** The row where the open ground begins. Everything above it is background. */
   from: number;
+  /** Feet of someone standing closest to us. Further up when words lie over the bottom of the scene. */
+  near?: number;
 }
 
 /** What the place pictures are asked for. Adjust changes it for one that came out differently. */
@@ -18,8 +20,10 @@ export const DEFAULT_FLOOR: Floor = { horizon: 0.42, from: 0.64 };
 
 /** Eye level when nobody's own is known: an average adult's, in metres. */
 export const DEFAULT_EYES = 1.6;
-/** Feet of someone standing closest to us. Just above the bottom edge, so shoes and shadow show. */
+/** The closest feet, unless a floor says otherwise. Just above the bottom edge, so shoes and shadow show. */
 const NEAREST_ROW = 0.95;
+/** The same with a caption over the bottom of the scene. */
+export const NEAR_CAPTION = 0.87;
 /** People further back stay at least this big beside someone at the front. */
 const FARTHEST_SIZE = 0.72;
 /** How much faster the closest ground slides than the background when the view moves sideways. */
@@ -31,7 +35,8 @@ export const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.ma
 export function safeFloor(floor: Partial<Floor> | null | undefined): Floor {
   const read = (n: number | undefined, fallback: number) => (typeof n === 'number' && Number.isFinite(n) ? n : fallback);
   const horizon = clamp(read(floor?.horizon, DEFAULT_FLOOR.horizon), 0.1, 0.7);
-  return { horizon, from: clamp(read(floor?.from, DEFAULT_FLOOR.from), horizon + 0.05, NEAREST_ROW - 0.08) };
+  const near = clamp(read(floor?.near, NEAREST_ROW), 0.8, NEAREST_ROW);
+  return { horizon, from: clamp(read(floor?.from, DEFAULT_FLOOR.from), horizon + 0.05, near - 0.08), ...(near < NEAREST_ROW ? { near } : {}) };
 }
 
 /**
@@ -44,14 +49,16 @@ export function eyesOf(metres: number | null | undefined): number {
 
 /** The row someone's feet are on. Depth 0 is closest to us, 1 is as far back as people stand. */
 export function rowAt(depth: number, floor: Floor): number {
-  const bySize = floor.horizon + (NEAREST_ROW - floor.horizon) * FARTHEST_SIZE;
-  const farthest = Math.min(NEAREST_ROW - 0.02, Math.max(floor.from + 0.02, bySize));
-  return NEAREST_ROW + (farthest - NEAREST_ROW) * clamp(depth, 0, 1);
+  const near = floor.near ?? NEAREST_ROW;
+  const bySize = floor.horizon + (near - floor.horizon) * FARTHEST_SIZE;
+  const farthest = Math.min(near - 0.02, Math.max(floor.from + 0.02, bySize));
+  return near + (farthest - near) * clamp(depth, 0, 1);
 }
 
 /** The depth whose row is nearest to this one: where a tap on the ground lands. */
 export function depthAt(row: number, floor: Floor): number {
-  return clamp((NEAREST_ROW - row) / (NEAREST_ROW - rowAt(1, floor)), 0, 1);
+  const near = rowAt(0, floor);
+  return clamp((near - row) / (near - rowAt(1, floor)), 0, 1);
 }
 
 /**

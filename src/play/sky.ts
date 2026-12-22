@@ -72,6 +72,22 @@ export function readSky(sources: ReadonlyArray<string | null | undefined>, befor
   return { light: light ?? before.light, weather: weather ?? before.weather };
 }
 
+/**
+ * What to read it from, newest first. The app keeps a note of the scene's light and air as it goes
+ * over the story, up to `noted` characters into the chapter: lines after that are newer than the
+ * note, and lines before it older.
+ */
+export function skySources(turns: ReadonlyArray<{ text: string }>, note: string | null | undefined, noted: number): string[] {
+  const older: string[] = [];
+  const newer: string[] = [];
+  let read = 0;
+  for (const { text } of turns) {
+    (read >= noted ? newer : older).unshift(text);
+    read += text.length;
+  }
+  return [...newer, ...(note?.trim() ? [note] : []), ...older];
+}
+
 // ---------- indoors ----------
 
 const INDOOR = /\b(?:rooms?|bedroom|bathroom|kitchen|hall(?:way)?|corridor|cellar|basement|attic|loft|parlou?r|lounge|lobby|foyer|office|study|librar(?:y|ies)|archive|shop|store|bookshop|bakery|caf[eé]|coffee shop|diner|restaurant|bar|pub|inn|tavern|club|hotel|motel|apartment|flat|suite|studio|house|home|cottage|cabin|hut|chapel|church|temple|cathedral|school|classroom|hospital|clinic|ward|gym|theat(?:re|er)|cinema|museum|gallery|warehouse|workshop|garage|factory|barn|stable|prison|cell|dungeon|crypt|vault|cave|tunnel|station|lab(?:oratory)?|bridge deck|hold|cockpit|train|carriage|tent|bathhouse|sauna|laundry|laundromat|salon|barbershop|surgery|courtroom|bank|post office|police station)\b/i;
