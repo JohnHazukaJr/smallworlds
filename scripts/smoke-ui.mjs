@@ -20,7 +20,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 
-const PORT = 5199;
+const PORT = Number(process.env.SMOKE_PORT || 5199);
 const BASE = `http://localhost:${PORT}/`;
 const SHOTS = process.env.SMOKE_SHOTS || '';
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -34,6 +34,10 @@ const DEVICES = {
   'galaxy-s8': { width: 360, height: 740, mobile: true },
   'pixel': { width: 412, height: 915, mobile: true },
   'phone-landscape': { width: 844, height: 390, mobile: true },
+  // The regular Galaxy Z Fold8, less the browser's own bars: open, open and upright, and its cover.
+  'fold8-open': { width: 816, height: 528, mobile: true },
+  'fold8-upright': { width: 616, height: 728, mobile: true },
+  'fold8-cover': { width: 416, height: 569, mobile: true },
   'z-fold-open': { width: 884, height: 1104, mobile: true },
   'z-fold-open-landscape': { width: 900, height: 616, mobile: true },
   'tablet': { width: 768, height: 1024, mobile: true },
@@ -166,17 +170,20 @@ async function run(browser, label, device) {
   /** What a reader can touch: on the book layout, the front page, not the next one pre-drawn underneath. */
   const visiblePage = async () => ((await page.locator('.book-face-front').count()) ? page.locator('.book-face-front') : page);
   /**
-   * The book opens on the latest page. A step about an earlier passage turns back to it first;
-   * on the scrolling layout everything is already in the page.
+   * The book opens on the latest page. A step about another passage turns to it first, back and then
+   * forward: a short page holds one passage, so the last step may have stopped before this one.
+   * On the scrolling layout everything is already in the page.
    */
   const bringToPage = async (text) => {
     if (!(await page.locator('.book-face-front').count())) return;
-    for (let i = 0; i < 40; i++) {
-      if (await page.locator('.book-face-front').getByText(text, { exact: false }).count()) return;
-      const back = page.getByRole('button', { name: 'Previous page' });
-      if (await back.isDisabled()) break;
-      await back.click();
-      await page.waitForTimeout(900);
+    for (const way of ['Previous page', 'Next page']) {
+      for (let i = 0; i < 40; i++) {
+        if (await page.locator('.book-face-front').getByText(text, { exact: false }).count()) return;
+        const turn = page.getByRole('button', { name: way });
+        if (await turn.isDisabled()) break;
+        await turn.click();
+        await page.waitForTimeout(900);
+      }
     }
     throw new Error(`no page shows ${text}`);
   };
@@ -227,12 +234,19 @@ async function run(browser, label, device) {
     await page.getByText(/Finesse · partial · 8/i).first().waitFor({ timeout: 4000 });
   });
   await step('kept versions: 2 / 2, flip back and forward', async () => {
-    await bringToPage('Read it again.');
-    await (await visiblePage()).getByText('2 / 2').first().waitFor({ timeout: 4000 });
+    // On a short page the control can sit on the page after its passage, so each is turned to.
+    const shows = async (text) => {
+      await page.getByText(text, { exact: false }).first().waitFor({ state: 'attached', timeout: 4000 });
+      await bringToPage(text);
+      await (await visiblePage()).getByText(text, { exact: false }).first().waitFor({ timeout: 4000 });
+    };
+    await shows('Read it again.');
+    await shows('2 / 2');
     await (await visiblePage()).getByRole('button', { name: 'Previous version' }).first().click();
-    await page.getByText(seeded.oldText).first().waitFor({ timeout: 4000 });
+    await shows(seeded.oldText);
+    await shows('1 / 2');
     await (await visiblePage()).getByRole('button', { name: 'Next version' }).first().click();
-    await page.getByText('Read it again.', { exact: false }).first().waitFor({ timeout: 4000 });
+    await shows('Read it again.');
   });
   await step('next-move ideas fill the input', async () => {
     const idea = page.getByRole('button', { name: 'Slip the ledger under my coat' });
@@ -279,7 +293,9 @@ async function run(browser, label, device) {
     await shot('rewound');
     if (await page.getByText('Nobody sends me.', { exact: false }).count()) throw new Error('later lines still shown');
     await page.getByRole('button', { name: 'Undo' }).click();
-    await page.getByText('Nobody sends me.', { exact: false }).first().waitFor({ timeout: 6000 });
+    await page.getByText('Nobody sends me.', { exact: false }).first().waitFor({ state: 'attached', timeout: 6000 });
+    await bringToPage('Nobody sends me.');
+    await (await visiblePage()).getByText('Nobody sends me.', { exact: false }).first().waitFor({ timeout: 6000 });
   });
   await step('journal lists and resolves a thread', async () => {
     await page.getByRole('button', { name: /^Journal$/ }).first().click();
@@ -377,8 +393,10 @@ try {
   process.exit(1);
 } catch { /* free */ }
 
+// EVAL_FROZEN, as Play's check has it: they share one cache of bundled packages, and two servers with
+// different settings rebuild it under each other. It also keeps a file saved mid-run out of the run.
 const server = spawn(`npx vite --port ${PORT} --strictPort`, {
-  shell: true, stdio: ['ignore', 'pipe', 'pipe']
+  shell: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, EVAL_FROZEN: '1' }
 });
 let serverLog = '';
 server.stdout.on('data', (d) => { serverLog += d; });
