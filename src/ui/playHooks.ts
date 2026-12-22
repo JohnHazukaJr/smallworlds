@@ -15,10 +15,11 @@ export interface PlayStream {
 /** The finished reply takes a moment to come back from storage. Until then the written lines stay. */
 const HOLD_MS = 1200;
 
-/** The lines written so far, and whether a reply is still on its way to the page. */
-function useLiveLines(stream: PlayStream, active: boolean): { lines: StageLine[]; writing: boolean } {
+/** The lines written so far, whether a reply is still on its way to the page, and which one, counting up. */
+function useLiveLines(stream: PlayStream, active: boolean): { lines: StageLine[]; writing: boolean; reply: number } {
   const [lines, setLines] = useState<StageLine[]>([]);
   const [writing, setWriting] = useState(active);
+  const [reply, setReply] = useState(0);
   const latest = useRef({ stream, active });
   latest.current = { stream, active };
 
@@ -49,6 +50,7 @@ function useLiveLines(stream: PlayStream, active: boolean): { lines: StageLine[]
     if (active) {
       setLines([]);
       setWriting(true);
+      setReply((n) => n + 1);
       return;
     }
     const done = window.setTimeout(() => {
@@ -58,7 +60,7 @@ function useLiveLines(stream: PlayStream, active: boolean): { lines: StageLine[]
     return () => window.clearTimeout(done);
   }, [active]);
 
-  return { lines, writing };
+  return { lines, writing, reply };
 }
 
 /** The reply, one line at a time from the first, starting while the rest is still being written. */
@@ -66,7 +68,8 @@ export function useReading(saved: StageLine[], stream: PlayStream, streaming: bo
   const live = useLiveLines(stream, streaming);
   const [reading, setReading] = useState<Reading>(NOTHING_READ);
   const now = readOn(reading, {
-    keys: saved.map((l) => l.key), yours: saved.at(-1)?.yours === true, coming: live.lines.length, writing: live.writing
+    keys: saved.map((l) => l.key), answered: !!saved.at(-1)?.turnId && !saved.at(-1)?.yours,
+    coming: live.lines.length, writing: live.writing, reply: live.reply
   });
   if (now !== reading) setReading(now);
   const lines = now.live ? [...saved, ...live.lines] : saved;
