@@ -73,6 +73,29 @@ export function useMissingArt(world: World, place: Location | undefined, people:
     .filter((j) => !kept.has(j.id) && !onItsWay.has(j.id));
 }
 
+/** The painted map of a world: the picture, how it is coming along, and what can be done about it. */
+export function useMapPicture(world: World, kept: KeptArt) {
+  const job = artJob('map', { id: world.id, name: world.title });
+  const going = useArtDesk((s) => s.jobs.find((j) => j.id === job.id));
+  const prices = usePrices(world, kept, true);
+  const row = kept.get(job.id);
+  return {
+    url: row ? artUrl(row) : null,
+    making: !!going && going.state !== 'failed',
+    problem: going?.state === 'failed' ? formatUserError(going.error) : '',
+    blocked: !!noModel(world),
+    price: prices && prices.map !== null ? priceText([job], prices) : '',
+    noPrice: prices && prices.map === null ? priceText([job], prices) : '',
+    make: () => void makeArt(world.id, [job]),
+    stop: () => stopArt(job.id),
+    dismiss: () => dismissArt(job.id),
+    remove: async () => {
+      const ok = await confirmDialog({ title: 'Delete the painted map?', body: 'It is only on this device. Painting it again costs money.', confirmLabel: 'Delete', tone: 'danger' });
+      if (ok) await deleteArt('map', world.id);
+    }
+  };
+}
+
 // ---------- the bar ----------
 
 /** What the scene still needs, and how it is coming along. Shows nothing when there is nothing to say. */
@@ -114,7 +137,7 @@ export function PictureBar({ world, place, people, kept, onOpen }: {
     return (
       <Bar busy>
         <span role="status">Making {jobTitle(now)}…{left > 0 && ` ${left} more to come.`}</span>
-        <Button size="sm" variant="quiet" onClick={stopArt}>Stop</Button>
+        <Button size="sm" variant="quiet" onClick={() => stopArt()}>Stop</Button>
       </Bar>
     );
   }
@@ -164,12 +187,16 @@ function Bar({ busy, children }: { busy?: boolean; children: React.ReactNode }) 
 
 // ---------- the sheet ----------
 
-type Owner = Named & { kind: 'place' | 'person'; picture: string | null; /** Why they can't be drawn. */ blocked: string | null };
+type Owner = Named & { kind: 'place' | 'person' | 'map'; picture: string | null; /** Why they can't be drawn. */ blocked: string | null };
 
 const PARTS: Record<Owner['kind'], ReadonlyArray<readonly [SceneArtKind, string]>> = {
   place: [['place', 'day'], ['night', 'night'], ['front', 'foreground']],
-  person: [['standing', 'standing'], ['walk', 'walking']]
+  person: [['standing', 'standing'], ['walk', 'walking']],
+  map: [['map', 'its picture']]
 };
+const jobsOf = (o: Owner, walks: boolean): ArtJob[] => (
+  o.kind === 'place' ? placeJobs(o) : o.kind === 'person' ? personJobs(o, walks) : [artJob('map', o)]
+);
 
 /** Everything with pictures for Play, or that could have them: here first, then the rest of the world. */
 export function PictureSheet({ open, onClose, narrow, world, place, people, places, cast, kept }: {
@@ -199,11 +226,12 @@ export function PictureSheet({ open, onClose, narrow, world, place, people, plac
   });
   const here = [...(place ? [placeOwner(place)] : []), ...people.map(personOwner)];
   const hereIds = new Set(here.map((o) => o.id));
-  const rest = [...places.map(placeOwner), ...cast.map(personOwner)].filter((o) => !hereIds.has(o.id));
+  const map: Owner = { id: world.id, name: 'The map', kind: 'map', picture: null, blocked: null };
+  const rest = [...(places.length > 1 ? [map] : []), ...places.map(placeOwner), ...cast.map(personOwner)].filter((o) => !hereIds.has(o.id));
 
   const busy = new Set(jobs.filter((j) => j.state !== 'failed').map((j) => j.id));
   const missingOf = (owners: Owner[]): ArtJob[] => owners.filter((o) => !o.blocked)
-    .flatMap((o) => (o.kind === 'place' ? placeJobs(o) : personJobs(o, walks)))
+    .flatMap((o) => jobsOf(o, walks))
     .filter((j) => !kept.has(j.id) && !busy.has(j.id));
   const make = (list: ArtJob[]) => void makeArt(world.id, list);
   const makeAll = async (list: ArtJob[]) => {
@@ -300,7 +328,7 @@ function PictureRow({ owner, kept, busy, missing, prices, canMake, onMake }: {
   const again = (kind: SceneArtKind) => onMake([artJob(kind, owner), ...madeFrom(kind).filter((k) => kept.has(artId(k, owner.id))).map((k) => artJob(k, owner))]);
   const remove = async () => {
     const ok = await confirmDialog({
-      title: `Delete ${owner.name}’s pictures for Play?`, body: 'They are only on this device. Making them again costs money.', confirmLabel: 'Delete', tone: 'danger'
+      title: `Delete ${owner.kind === 'map' ? 'the map' : owner.name}’s pictures for Play?`, body: 'They are only on this device. Making them again costs money.', confirmLabel: 'Delete', tone: 'danger'
     });
     if (!ok) return;
     await deleteArt(parts[0][0], owner.id);

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PictureBar, PictureSheet, useKeptArt, useMissingArt } from '../components/PlayPictures';
 import { artId } from '../play/artRows';
 import type { Character, Location, World } from '../types';
 import { Button } from './kit';
+import { MapSheet } from './MapSheet';
 import { PlayRoom, type PlayStory } from './PlayRoom';
 import { useTravel, WaysOutBar } from './PlayTravel';
 import { StageView, type StageProps } from './StageView';
@@ -24,6 +25,8 @@ export default function PlayView({ stage, story, world, place, places, here }: {
 }) {
   const kept = useKeptArt(world.id);
   const [picturesOpen, setPicturesOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
+  const closeMap = useCallback(() => setMapOpen(false), []);
   const [lost, setLost] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   // Sheets go up to the story shell, clear of the header and the composer.
@@ -51,13 +54,13 @@ export default function PlayView({ stage, story, world, place, places, here }: {
           <Button size="sm" onClick={() => setLost(false)}>Try again</Button>
         </div>
       )}
-      {kept && place && !drawn && <WaysOutBar here={place} travel={travel} narrow={stage.narrow} drawn={hasPicture} />}
+      {kept && place && !drawn && <WaysOutBar here={place} travel={travel} narrow={stage.narrow} drawn={hasPicture} onMap={() => setMapOpen(true)} />}
       <div className="min-h-0 flex-1">
         {drawn && kept && place
           ? (
             <PlayRoom
               stage={stage} story={story} place={place} kept={kept} missing={missing} shell={shell} travel={travel} hasPicture={hasPicture}
-              onPictures={() => setPicturesOpen(true)} onLost={() => setLost(true)}
+              onPictures={() => setPicturesOpen(true)} onMap={places.length > 1 ? () => setMapOpen(true) : undefined} onLost={() => setLost(true)}
             />
           )
           // Until it is known what there is to draw, nothing: the Stage would only flash by.
@@ -67,6 +70,12 @@ export default function PlayView({ stage, story, world, place, places, here }: {
         <PictureSheet
           open={picturesOpen} onClose={() => setPicturesOpen(false)} narrow={stage.narrow}
           world={world} place={place} people={people} places={places} cast={stage.cast} kept={kept}
+        />,
+        shell
+      )}
+      {kept && place && mapOpen && shell && createPortal(
+        <MapSheet
+          world={world} here={place} travel={travel} kept={kept} hasPicture={hasPicture} player={stage.cast.find((c) => c.isPlayer)} onClose={closeMap}
         />,
         shell
       )}

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Pixels } from '../play/cutout';
+import { areaPlan } from '../play/areaPlan';
 import { lightMapOf, mixShade, shadeAt } from '../play/light';
 import type { Character, Location, World } from '../types';
 import { emptyCharacter, emptyLocation } from '../worldOps';
 import { openRouterImageBody, pictureExtrasFor, pictureRate, type ImageModelOptions } from './image';
-import { everydayLook, frontPrompt, nightPrompt, personPrompt, placePrompt, walkClipModel, walkPrompt } from './sceneArt';
+import { everydayLook, frontPrompt, mapPrompt, nightPrompt, personPrompt, placePrompt, walkClipModel, walkPrompt } from './sceneArt';
 import { clipRate, ordinaryClipModel, pickVideoShape, VENICE_ADULT_VIDEO_MODEL } from './video';
 
 const world = { id: 'w', title: 'Saltmere', line: 'A harbour town, the present day.', ai: { contentNotes: '' } } as unknown as World;
@@ -36,6 +37,35 @@ describe('asking for a place', () => {
       frontPrompt({ place: place({ secrets: 'a body under the boards' }), style: 'realistic' })
     ].join(' ');
     expect(p).not.toMatch(/body under|smugglers|1911|police/);
+  });
+});
+
+describe('asking for the map', () => {
+  const area = [
+    place({ id: 'a', name: 'Cooper’s Quay', tagline: 'Where the boats tie up', hidden: 'smugglers', createdAt: 1 }),
+    place({ id: 'b', name: 'Gannet Point', summary: 'A white tower on the cliffs.', currentState: 'police tape', nearIds: ['a'], createdAt: 2 })
+  ];
+  const ask = (places: Location[], sent = true) => mapPrompt({ world, plan: areaPlan(places), style: 'realistic', sent });
+
+  it('names every place and where it is, and wants nothing written on it', () => {
+    const p = ask(area);
+    expect(p).toMatch(/1 is Cooper’s Quay, in the middle: Where the boats tie up; 2 is Gannet Point, /);
+    expect(p).toMatch(/exactly where its dot is on the plan/);
+    expect(p).toMatch(/no dots, no numbers, no drawn lines/);
+    expect(p).toMatch(/No letters, no labels/);
+    expect(p).toMatch(/no people/);
+    expect(p).not.toMatch(/smugglers|police/);
+  });
+
+  it('goes by the words alone for a model that takes no pictures', () => {
+    const p = ask(area, false);
+    expect(p).not.toMatch(/Image 1|dot/);
+    expect(p).toMatch(/exactly where the list says/);
+  });
+
+  it('takes the roof off a world of rooms', () => {
+    expect(ask([place({ id: 'k', name: 'The Kitchen', createdAt: 1 }), place({ id: 'h', name: 'The Hall', createdAt: 2 })])).toMatch(/roof taken off/);
+    expect(ask(area)).not.toMatch(/roof/);
   });
 });
 

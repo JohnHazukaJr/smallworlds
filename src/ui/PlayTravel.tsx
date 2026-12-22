@@ -5,7 +5,7 @@ import type { Character, Episode, Location } from '../types';
 import { whoIsWhere } from '../whoIsWhere';
 import { Sheet } from './bits';
 import { Face } from './Face';
-import { Button, CheckIcon, ChevronLeftIcon, ChevronRightIcon } from './kit';
+import { Button, CheckIcon, ChevronLeftIcon, ChevronRightIcon, MapIcon } from './kit';
 import type { StagePerson } from './StageView';
 
 /** Going from place to place in Play: the ways out of the scene, and who comes along. */
@@ -109,12 +109,15 @@ export function Exits({ here, travel, most }: { here: Location; travel: Travel; 
 }
 
 /** Before setting off: what is there, who you may find, and who comes along. */
-export function GoThere({ to, travel, drawn, onCancel }: {
+export function GoThere({ to, about, travel, drawn, onCancel }: {
   to: Location;
+  /** A line about it, where there is room for one. */
+  about?: string;
   travel: Travel;
   /** It has a picture, so Play can show it. */
   drawn: boolean;
-  onCancel: () => void;
+  /** Without this there is no way back to offer: the map stays as it is. */
+  onCancel?: () => void;
 }) {
   const { company, foundAt } = travel;
   const [along, setAlong] = useState<ReadonlySet<string>>(() => new Set(company.map((p) => p.id).filter((id) => travel.cameAlong.includes(id))));
@@ -131,6 +134,7 @@ export function GoThere({ to, travel, drawn, onCancel }: {
         <strong>{to.name.trim()}</strong>
         {within && <span>{within}</span>}
       </div>
+      {about && <p>{about}</p>}
       {found.length > 0 && <p>You may find {listed(found.map((c) => c.name.trim()))} there.</p>}
       {!drawn && <p>It has no pictures for Play yet, so the Stage shows there.</p>}
       {company.length > 0 && (
@@ -146,7 +150,7 @@ export function GoThere({ to, travel, drawn, onCancel }: {
         </div>
       )}
       <div className="flex items-center justify-end gap-2">
-        <Button variant="quiet" size="sm" onClick={onCancel}>Stay here</Button>
+        {onCancel && <Button variant="quiet" size="sm" onClick={onCancel}>Stay here</Button>}
         <Button variant="primary" size="sm" disabled={travel.busy} data-go onClick={() => travel.go(to, [...along])}>
           {along.size > 0 ? 'Go together' : company.length > 0 ? 'Go alone' : 'Go'}
         </Button>
@@ -185,7 +189,13 @@ export function ExitPanel({ travel, drawn }: { travel: Travel; drawn: (placeId: 
 }
 
 /** The ways out of a place that has no scene to show them in. */
-export function WaysOutBar({ here, travel, narrow, drawn }: { here: Location; travel: Travel; narrow: boolean; drawn: (placeId: string) => boolean }) {
+export function WaysOutBar({ here, travel, narrow, drawn, onMap }: {
+  here: Location;
+  travel: Travel;
+  narrow: boolean;
+  drawn: (placeId: string) => boolean;
+  onMap: () => void;
+}) {
   const { asking, cancel } = travel;
   const exits = waysOut(here, travel.places, travel.layout);
   if (exits.length === 0) return null;
@@ -196,6 +206,7 @@ export function WaysOutBar({ here, travel, narrow, drawn }: { here: Location; tr
         {exits.map(({ place }) => (
           <Button key={place.id} size="sm" className="shrink-0" disabled={travel.busy} onClick={() => travel.pick(place)}>{place.name.trim()}</Button>
         ))}
+        <Button size="sm" variant="quiet" className="shrink-0" onClick={onMap}><MapIcon size={16} />Map</Button>
       </div>
       <Sheet open={!!asking} onClose={cancel} narrow={narrow}>
         {asking && <GoThere key={asking.place.id} to={asking.place} travel={travel} drawn={drawn(asking.place.id)} onCancel={cancel} />}

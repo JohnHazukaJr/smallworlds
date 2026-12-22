@@ -10,11 +10,12 @@ const HOP_MS = 350;
 
 const apart = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, (a.depth - b.depth) * 0.35);
 
-/** Someone is typing or in a menu or sheet, so keys are not for the scene. */
+/** Someone is typing, or a menu, sheet or map is open, so keys are not for the scene. */
 export function keysTaken(e: KeyboardEvent): boolean {
   if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return true;
+  if (document.querySelector('.sheet-panel, [aria-modal="true"], dialog[open]')) return true;
   const t = e.target instanceof HTMLElement ? e.target : null;
-  return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !!t.closest('[role=menu], [role=dialog], .sheet-panel'));
+  return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !!t.closest('[role=menu], [role=dialog]'));
 }
 
 /**

@@ -93,3 +93,122 @@ export function sideOf(from: string, to: string, layout: ReadonlyMap<string, Map
   const [a, b] = [layout.get(from), layout.get(to)];
   return a && b && b.x < a.x ? -1 : 1;
 }
+
+// ---------- drawing it ----------
+
+/** The box the ways and height lines are drawn in. The same shape as the map. */
+export const MAP_BOX = { w: 1600, h: 900 };
+/** Two pins with their names under them need this much between them, on screen. */
+const PIN_PX = 96;
+
+/**
+ * How big to draw the map in a window this size: the whole of it when the pins stay clear of each
+ * other, else bigger than the window, to look around in.
+ */
+export function mapSize(view: { w: number; h: number }, layout: ReadonlyMap<string, MapPoint>): { w: number; h: number } {
+  const at = [...layout.values()];
+  const closest = at.reduce((least, a, i) => at.slice(i + 1).reduce((n, b) => Math.min(n, far(a, b)), least), Infinity);
+  const clear = Math.min(1600, Math.max(300, PIN_PX / Math.max(closest, 0.01)));
+  const whole = Math.min(view.h, view.w / MAP_WIDE);
+  const h = Math.floor(whole >= clear ? whole : Math.max(clear, Math.min(view.h, 460)));
+  return { w: Math.floor(h * MAP_WIDE), h };
+}
+
+/** The nearest spot on the map with room for a pin and its name. */
+export function onMap({ x, y }: MapPoint): MapPoint {
+  const within = (n: number, edge: number) => Math.round(Math.min(1 - edge, Math.max(edge, n)) * 1e4) / 1e4;
+  return { x: within(x, 0.04), y: within(y, 0.08) };
+}
+
+/** The place you come to by going one way on the map: the nearest of those that lie mostly that way. */
+export function placeToward(from: string, way: { x: number; y: number }, layout: ReadonlyMap<string, MapPoint>): string | null {
+  const start = layout.get(from);
+  if (!start) return null;
+  let best: string | null = null;
+  let least = Infinity;
+  for (const [id, at] of layout) {
+    const across = (at.x - start.x) * MAP_WIDE;
+    const down = at.y - start.y;
+    const ahead = across * way.x + down * way.y;
+    const aside = Math.abs(across * way.y) + Math.abs(down * way.x);
+    if (id === from || ahead <= 0 || aside > ahead * 1.05) continue;
+    const cost = ahead + aside * 2;
+    if (cost < least) {
+      least = cost;
+      best = id;
+    }
+  }
+  return best;
+}
+
+/** Every two places with a way between them, each pair once. */
+export function waysBetween(places: ReadonlyArray<Pick<Location, 'id' | 'parentId' | 'nearIds'>>): Array<{ a: string; b: string }> {
+  const ids = new Set(places.map((p) => p.id));
+  const out = new Map<string, { a: string; b: string }>();
+  for (const p of places) {
+    for (const to of [p.parentId, ...(p.nearIds ?? [])]) {
+      if (to && to !== p.id && ids.has(to)) out.set([p.id, to].sort().join(' '), { a: p.id, b: to });
+    }
+  }
+  return [...out.values()];
+}
+
+/** The way from one place to another as an SVG path in `MAP_BOX`, bent a little like a real one. */
+export function wayPath(a: MapPoint, b: MapPoint): string {
+  const [ax, ay, bx, by] = [a.x * MAP_BOX.w, a.y * MAP_BOX.h, b.x * MAP_BOX.w, b.y * MAP_BOX.h];
+  const bend = a.x + a.y < b.x + b.y ? 0.14 : -0.14;
+  const at = (n: number) => Math.round(n);
+  return `M${at(ax)} ${at(ay)}Q${at((ax + bx) / 2 - (by - ay) * bend)} ${at((ay + by) / 2 + (bx - ax) * bend)} ${at(bx)} ${at(by)}`;
+}
+
+/** The grid the height lines are read from, and the heights they are drawn at. */
+const GRID = { across: 100, down: 56 };
+const HEIGHTS = [0.22, 0.36, 0.5, 0.64, 0.78, 0.92, 1.06, 1.2];
+
+/** A smooth random hill and dale of the world's own, about 0 to 1. */
+function rolling(seed: string): (x: number, y: number) => number {
+  const corner = (i: number, j: number) => whim(seed, (i + 40) * 131 + (j + 40) * 17);
+  const ease = (t: number) => t * t * (3 - 2 * t);
+  const layer = (x: number, y: number) => {
+    const [i, j] = [Math.floor(x), Math.floor(y)];
+    const [u, v] = [ease(x - i), ease(y - j)];
+    const top = corner(i, j) * (1 - u) + corner(i + 1, j) * u;
+    return top * (1 - v) + (corner(i, j + 1) * (1 - u) + corner(i + 1, j + 1) * u) * v;
+  };
+  return (x, y) => layer(x * 4, y * 4) * 0.7 + layer(x * 9 + 20, y * 9 + 20) * 0.3;
+}
+
+/**
+ * Height lines for a map nobody has painted, as one SVG path in `MAP_BOX` for each height: hills
+ * where the places are, and a lie of the land that is the world's own.
+ */
+export function heightLines(places: readonly MapPoint[], seed: string): string[] {
+  const land = rolling(seed);
+  const { across, down } = GRID;
+  const height: number[] = [];
+  for (let j = 0; j <= down; j++) {
+    for (let i = 0; i <= across; i++) {
+      const at = { x: i / across, y: j / down };
+      const hill = places.reduce((n, p) => n + Math.exp(-(far(at, p) ** 2) / 0.03), 0);
+      height.push(land(at.x * MAP_WIDE, at.y) + Math.min(1, hill) * 0.5);
+    }
+  }
+  const px = (n: number) => Math.round(n * 10) / 10;
+  return HEIGHTS.map((level) => {
+    let d = '';
+    for (let j = 0; j < down; j++) {
+      for (let i = 0; i < across; i++) {
+        // The corners of one square, clockwise, and where the line crosses its sides.
+        const corners = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]].map(([x, y]) => ({ x, y, h: height[y * (across + 1) + x] - level }));
+        const cross = corners.flatMap((a, k) => {
+          const b = corners[(k + 1) % 4];
+          if (a.h > 0 === b.h > 0) return [];
+          const t = a.h / (a.h - b.h);
+          return [`${px(((a.x + (b.x - a.x) * t) / across) * MAP_BOX.w)} ${px(((a.y + (b.y - a.y) * t) / down) * MAP_BOX.h)}`];
+        });
+        for (let k = 0; k + 1 < cross.length; k += 2) d += `M${cross[k]}L${cross[k + 1]}`;
+      }
+    }
+    return d;
+  });
+}

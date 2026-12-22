@@ -175,9 +175,9 @@
 .play-with-name span { color: var(--color-fg-muted); }
 .play-corner { position: absolute; top: 12px; right: 12px; display: flex; align-items: center; gap: 8px; z-index: 3; }
 .play-corner .ui-control[data-chip],
-.play-menu > div > .ui-icon-btn { background: rgb(15 14 13 / 0.55); color: #fff; }
+.play-menu .ui-icon-btn { background: rgb(15 14 13 / 0.55); color: #fff; }
 .play-corner .ui-control[data-chip]:hover,
-.play-menu > div > .ui-icon-btn:hover { background: rgb(15 14 13 / 0.8); }
+.play-menu .ui-icon-btn:hover { background: rgb(15 14 13 / 0.8); }
 .play-apart {
   margin: 0;
   padding: 4px 10px;
@@ -284,10 +284,10 @@
 .play-exit:disabled { cursor: default; }
 .play-exit:disabled span { opacity: 0.45; }
 
-/* The name of a place you have just come to. */
+/* The name of a place you have just come to, clear of the buttons in the corner. */
 .play-title {
   position: absolute;
-  inset: 3% 76px auto;
+  inset: 3% 116px auto;
   z-index: 2;
   color: #fff;
   font: 400 clamp(1.5rem, min(6cqw, 9cqh), 2.75rem) / 1.2 var(--font-read);

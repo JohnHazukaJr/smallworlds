@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { rememberedPortraitStyle } from '../ai/portrait';
 import {
-  makeFrontArt, makeNightArt, makePersonArt, makePlaceArt, makeWalkArt, type MadeArt
+  makeFrontArt, makeMapArt, makeNightArt, makePersonArt, makePlaceArt, makeWalkArt, type MadeArt
 } from '../ai/sceneArt';
 import { blobToDataUrl, db, guardStorage } from '../db';
 import { AppError } from '../errors';
@@ -48,10 +48,10 @@ export async function makeArt(worldId: string, jobs: readonly ArtJob[]): Promise
   pump();
 }
 
-/** Stop making pictures. One already sent for may still be paid for. */
-export function stopArt(): void {
-  setJobs((now) => now.filter((j) => j.state !== 'waiting'));
-  for (const stop of running.values()) stop.abort();
+/** Stop making pictures, or only one of them. One already sent for may still be paid for. */
+export function stopArt(id?: string): void {
+  setJobs((now) => now.filter((j) => j.state !== 'waiting' || (!!id && j.id !== id)));
+  for (const [job, stop] of running) if (!id || job === id) stop.abort();
 }
 
 /** Clear what went wrong. */
@@ -109,15 +109,15 @@ async function makeOne(job: DeskJob, signal: AbortSignal): Promise<void> {
     if (!row) throw new AppError({ code: 'unknown', userMessage: 'That person is gone.' });
     return row;
   };
-  const make: Record<Exclude<SceneArtKind, 'map'>, () => Promise<MadeArt>> = {
+  const make: Record<SceneArtKind, () => Promise<MadeArt>> = {
     place: async () => makePlaceArt({ ...shared, place: await place(), eyes }),
     night: async () => makeNightArt({ ...shared, place: await place(), day: await blobToDataUrl(await kept('place')) }),
     front: async () => makeFrontArt({ ...shared, place: await place(), day: await blobToDataUrl(await kept('place')) }),
     standing: async () => makePersonArt({ ...shared, character: await person(), view: 'standing', eyes }),
     side: async () => makePersonArt({ ...shared, character: await person(), view: 'side', eyes, standing: await blobToDataUrl(await kept('standing')) }),
-    walk: async () => makeWalkArt({ side: await kept('side'), signal })
+    walk: async () => makeWalkArt({ side: await kept('side'), signal }),
+    map: async () => makeMapArt({ ...shared, places: await db.locations.where('worldId').equals(world.id).toArray() })
   };
-  if (job.kind === 'map') return;
   const made = await make[job.kind]();
   if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
   await keepArt({ worldId: world.id, ownerId: job.ownerId, kind: job.kind, ...made });

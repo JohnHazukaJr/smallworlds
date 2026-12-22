@@ -110,7 +110,8 @@ async function answers() {
   canvas.height = 1350;
   canvas.getContext('2d').drawImage(img, 200, 120, 504, 1200);
   return {
-    place: S.standInPlace(false), night: S.standInPlace(true), front: S.standInFront(), person: canvas.toDataURL('image/webp', 0.92),
+    place: S.standInPlace(false), night: S.standInPlace(true), front: S.standInFront(), map: S.standInPlace(false),
+    person: canvas.toDataURL('image/webp', 0.92),
     frames: S.standInWalkFrames(look)
   };
 }
@@ -196,7 +197,8 @@ async function standInService(context, art, clip) {
     if (path === '/videos/models') return json({ data: [VEO] });
     if (path === '/images') {
       const { prompt } = JSON.parse(request.postData() || '{}');
-      const what = /same picture at night/.test(prompt) ? 'night' : /foreground layer/.test(prompt) ? 'front' : /very wide picture/.test(prompt) ? 'place' : 'person';
+      const what = /same picture at night/.test(prompt) ? 'night' : /foreground layer/.test(prompt) ? 'front'
+        : /very wide picture/.test(prompt) ? 'place' : /whole area from high/.test(prompt) ? 'map' : 'person';
       asked.push(what);
       if (service.refuse) return json({ error: { message: service.refuse.message } }, service.refuse.status);
       const [head, data] = art[what].split(',');
@@ -288,7 +290,7 @@ async function detailIn(page, clip) {
 const fits = async (page) => {
   const over = await page.evaluate(() => {
     const wide = document.documentElement.scrollWidth - innerWidth;
-    const out = [...document.querySelectorAll('.play-moves button, .play-text button, .play-corner button, .play-exit, .play-go, .play-go button, .compose-air button, .compose-air textarea')]
+    const out = [...document.querySelectorAll('.play-moves button, .play-text button, .play-corner button, .play-exit, .play-go, .play-go button, .map-head button, .map-note, .map-note button, .map-card button, .compose-air button, .compose-air textarea')]
       .filter((el) => { const r = el.getBoundingClientRect(); return r.width && !el.closest('.play-ideas') && (r.right > innerWidth + 1 || r.left < -1); });
     return { wide, out: out.map((el) => el.textContent || el.getAttribute('aria-label')) };
   });
@@ -381,6 +383,20 @@ const GROUPS = {
       }, seeded.ids.ada);
       expect(row.type === 'video/webm' && row.body.bottom > 0.85 && row.backing[1] > 0.5 && row.cost === 0.12, JSON.stringify(row));
     });
+    await step('the map can be painted from the map itself, with the price first', async () => {
+      await page.getByRole('button', { name: 'Done' }).click();
+      await page.getByRole('button', { name: 'Map', exact: true }).click();
+      const map = page.getByRole('dialog', { name: 'Map' });
+      await map.getByText('about $0.04').waitFor({ timeout: 6000 });
+      await page.waitForTimeout(500);
+      await shot('map-plain');
+      expect(!service.asked.includes('map'), 'it was painted without asking');
+      await map.getByRole('button', { name: 'Paint this area' }).click();
+      await map.locator('.map-picture').waitFor({ timeout: 10_000 });
+      expect((await kept()).includes(`map:${seeded.worldId}`), 'it was not kept');
+      await page.keyboard.press('Escape');
+      await map.waitFor({ state: 'detached', timeout: 3000 });
+    });
     await step('a world file carries the pictures, and a copy of it brings them back', async () => {
       const out = await read(async (worldId) => {
         const { db, exportWorld, importWorlds, deleteWorld } = await import('/src/db.ts');
@@ -393,7 +409,7 @@ const GROUPS = {
         const back = await db.sceneArt.where('worldId').equals(worldId).toArray();
         return { synced: 'sceneArt' in plain, before, gone, back: back.length, sizes: back.every((r) => r.blob.size > 500), feet: back.filter((r) => r.kind === 'standing').every((r) => r.feet) };
       }, seeded.worldId);
-      expect(!out.synced && out.before === 8 && out.gone === 0 && out.back === 8 && out.sizes && out.feet, JSON.stringify(out));
+      expect(!out.synced && out.before === 9 && out.gone === 0 && out.back === 9 && out.sizes && out.feet, JSON.stringify(out));
     });
     await step('deleting someone deletes their pictures', async () => {
       const left = await read(async ({ worldId, ada }) => {
@@ -707,6 +723,105 @@ async function playing(size, browser, base, art, clip) {
     expect(home.place === quay && home.cast === before.cast && home.turns === before.turns && !home.walked, JSON.stringify(home));
     expect(await page.evaluate(() => window.writer.asked.length) === asked, 'something was written');
     expect(await person(ada).count() === 1 && await person(cole).count() === 1, 'someone is missing');
+  });
+  const map = page.getByRole('dialog', { name: 'Map' });
+  const pin = (id) => map.locator(`[data-place="${id}"]`);
+  /** The middle of a pin's photo, once the map has stopped gliding. */
+  const pinAt = async (id) => {
+    let was = null;
+    for (let i = 0; i < 40; i++) {
+      const box = await pin(id).locator('.map-pin-photo').boundingBox();
+      const now = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      if (was && Math.hypot(now.x - was.x, now.y - was.y) < 0.5) return now;
+      was = now;
+      await page.waitForTimeout(100);
+    }
+    throw new Error('the map never came to rest');
+  };
+  await step('the map shows every place, and only people you have met', async () => {
+    await settled();
+    if (touch) await page.getByRole('button', { name: 'Map', exact: true }).tap();
+    else {
+      await page.evaluate(() => document.activeElement?.blur?.());
+      await page.keyboard.press('m');
+    }
+    await map.waitFor({ timeout: 4000 });
+    expect(await map.locator('.map-pin').count() === 3, `${await map.locator('.map-pin').count()} places`);
+    expect(await pin(quay).getAttribute('aria-label') === 'The Quay, you are here', await pin(quay).getAttribute('aria-label'));
+    expect(!/Wren/.test(await map.textContent()), 'it gives away someone you have not met');
+    const { x, y } = await pinAt(quay);
+    const [ground, share] = [await map.locator('.map-ground').boundingBox(), await pin(quay).evaluate((el) => [parseFloat(el.style.getPropertyValue('--x')), parseFloat(el.style.getPropertyValue('--y'))])];
+    const off = Math.hypot(ground.x + (ground.width * share[0]) / 100 - x, ground.y + (ground.height * share[1]) / 100 - y);
+    expect(off < 2, `the pin stands ${off} px beside its spot`);
+    expect(await page.evaluate(([px, py]) => !!document.elementFromPoint(px, py)?.closest('[data-here]'), [x, y]), 'something lies over where you are');
+    await fits(page);
+    await page.waitForTimeout(300);
+    await shot('map');
+    if (touch) await pin(light).tap();
+    else {
+      // The arrow keys go from place to place, and Enter goes on to setting off.
+      const on = () => page.evaluate(() => document.activeElement?.getAttribute('data-place'));
+      for (let i = 0; i < 4 && await on() !== light; i++) {
+        const [from, to] = [await pinAt(await on()), await pinAt(light)];
+        const [across, down] = [to.x - from.x, to.y - from.y];
+        await page.keyboard.press(Math.abs(across) > Math.abs(down) ? (across > 0 ? 'ArrowRight' : 'ArrowLeft') : (down > 0 ? 'ArrowDown' : 'ArrowUp'));
+      }
+      await map.locator(`[data-place="${light}"][aria-pressed="true"]`).waitFor({ timeout: 2000 });
+      await page.keyboard.press('Enter');
+      expect(await page.evaluate(() => document.activeElement?.hasAttribute('data-go')), 'Enter did not go on to setting off');
+    }
+    await map.getByRole('button', { name: 'Go alone' }).waitFor({ timeout: 3000 });
+    const there = await pinAt(light);
+    expect(await page.evaluate(([px, py]) => !!document.elementFromPoint(px, py)?.closest('.map-pin'), [there.x, there.y]), 'the place you picked is out of view');
+    await fits(page);
+    await shot('map-picked');
+  });
+  await step('a place that is moved stays there, the others stay put, and the way to it changes sides', async () => {
+    const spots = () => read(async (ids) => (await (await import('/src/db.ts')).db.locations.bulkGet(ids)).map((p) => p.mapAt), [quay, office, light]);
+    await map.getByRole('button', { name: 'Map options' }).click();
+    await page.getByRole('menuitem', { name: 'Move places…' }).click();
+    // With where you are in the middle, there is room to both sides of it.
+    await pin(quay).click();
+    const [home, from, room] = [await pinAt(quay), await pinAt(light), await pinAt(office)];
+    // To the other side of where you are.
+    const to = { x: home.x + (from.x > home.x ? -70 : 70), y: home.y - 60 };
+    const box = await map.locator('.map-view').boundingBox();
+    expect(to.x > box.x && to.x < box.x + box.width, 'the other side is out of view');
+    if (touch) {
+      const drag = (type, p) => pin(light).dispatchEvent(type, { pointerId: 7, pointerType: 'touch', isPrimary: true, button: 0, buttons: 1, clientX: p.x, clientY: p.y, bubbles: true });
+      await pin(light).evaluate((el) => { el.setPointerCapture = () => undefined; });
+      await drag('pointerdown', from);
+      await drag('pointermove', { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 });
+      await drag('pointermove', to);
+      await drag('pointerup', to);
+    } else {
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 4 });
+      await page.mouse.move(to.x, to.y, { steps: 4 });
+      await page.mouse.up();
+    }
+    await page.waitForTimeout(400);
+    const now = await pinAt(light);
+    expect(Math.hypot(now.x - to.x, now.y - to.y) < 4, `it went to ${JSON.stringify(now)}, not ${JSON.stringify(to)}`);
+    const still = await pinAt(office);
+    expect(Math.hypot(still.x - room.x, still.y - room.y) < 2, 'another place moved too');
+    expect((await spots()).every(Boolean), JSON.stringify(await spots()));
+    await shot('map-moving');
+    await map.getByRole('button', { name: 'Done' }).click();
+    await map.getByRole('button', { name: 'Close the map' }).click();
+    await map.waitFor({ state: 'detached', timeout: 3000 });
+    const side = to.x > home.x ? 'right' : 'left';
+    await page.locator(`.play-exits[data-side="${side}"] [data-exit="${light}"]`).waitFor({ timeout: 4000 });
+  });
+  await step('you go from the map straight to the place', async () => {
+    await page.evaluate(() => { Object.assign(window.writer, { gap: 5, hold: '', reply: '@narration\nThe tower hums in the wind.\n@Wren\n"Shut the door."\n' }); });
+    await page.getByRole('button', { name: 'Map', exact: true }).click();
+    await pin(light).click();
+    await map.getByRole('button', { name: 'Go alone' }).click();
+    await map.waitFor({ state: 'detached', timeout: 3000 });
+    await line.getByText(/^The tower hums/).waitFor({ timeout: 15_000 });
+    expect((await chapter()).place === light, 'you are somewhere else');
   });
   await at.close();
 }

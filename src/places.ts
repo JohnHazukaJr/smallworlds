@@ -104,6 +104,29 @@ export function placesAround(current: Location | undefined, all: Location[], lim
   return picked.slice(0, limit);
 }
 
+/**
+ * Play: put one place somewhere else on the map. The others are kept where they are shown now:
+ * a map that made room by itself would move places nobody touched.
+ */
+export async function putPlaceOnMap(id: string, at: { x: number; y: number }, shown: ReadonlyMap<string, { x: number; y: number }>): Promise<void> {
+  const now = Date.now();
+  await guardStorage(() => db.transaction('rw', db.locations, async () => {
+    for (const place of await db.locations.bulkGet([...shown.keys()])) {
+      const spot = place && (place.id === id ? at : place.mapAt ? null : shown.get(place.id));
+      if (place && spot) await db.locations.update(place.id, { mapAt: { x: spot.x, y: spot.y }, updatedAt: now });
+    }
+  }));
+}
+
+/** Let the app lay the whole map out by itself again. */
+export async function layMapAgain(worldId: string): Promise<void> {
+  const now = Date.now();
+  await guardStorage(() => db.locations.where('worldId').equals(worldId).filter((p) => !!p.mapAt).modify((p) => {
+    delete p.mapAt;
+    p.updatedAt = now;
+  }));
+}
+
 /** Find a saved place by a name the model or the player wrote. */
 export function findPlaceByName(name: string, all: Location[]): Location | undefined {
   const key = name.trim().toLowerCase().replace(/^the\s+/, '');

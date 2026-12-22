@@ -12,6 +12,7 @@ const fake = vi.hoisted(() => {
       equals: (v: unknown) => {
         const query = (list: () => Row[]) => ({
           primaryKeys: async () => list().map((r) => r.id),
+          toArray: async () => list(),
           first: async () => list()[0],
           filter: (fn: (r: Row) => boolean) => query(() => list().filter(fn))
         });
@@ -41,11 +42,12 @@ vi.mock('../ai/sceneArt', () => {
     makeNightArt: (o: Opts) => fake.ask(`night:${o.place!.id}`, o),
     makeFrontArt: (o: Opts) => fake.ask(`front:${o.place!.id}`, o),
     makePersonArt: (o: Opts) => fake.ask(`${o.view}:${o.character!.id}`, o),
-    makeWalkArt: (o: Opts) => fake.ask('walk', o)
+    makeWalkArt: (o: Opts) => fake.ask('walk', o),
+    makeMapArt: (o: Opts) => fake.ask('map', o)
   };
 });
 
-import { sceneJobs } from '../play/artNeeds';
+import { artJob, sceneJobs } from '../play/artNeeds';
 import { deleteArt, dismissArt, keepArt, makeArt, stopArt, useArtDesk } from './artDesk';
 
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
@@ -100,6 +102,21 @@ describe('making a scene\'s pictures', () => {
     expect(useArtDesk.getState().jobs).toEqual([]);
     expect(kept()).toEqual(['front:q', 'night:q', 'place:q', 'side:m', 'standing:m', 'walk:m']);
     expect(fake.db.sceneArt.rows.get('standing:m')).toMatchObject({ worldId: 'w', ownerId: 'm', kind: 'standing', cost: 0.02, feet: { x: 0.5 } });
+  });
+
+  it('paints the map from every place, and stopping it leaves the rest alone', async () => {
+    const map = artJob('map', { id: 'w', name: 'Saltmere' });
+    await makeArt('w', [map, ...scene.slice(0, 1)]);
+    await settle();
+    expect(asked()).toEqual(['map', 'place:q']);
+    expect((fake.open.get('map')!.opts.places as Array<{ id: string }>).map((p) => p.id)).toEqual(['q']);
+    stopArt('map:w');
+    await settle();
+    expect(states()).toEqual({ 'place:q': 'making' });
+    await makeArt('w', [map]);
+    await settle();
+    await answer('map');
+    expect(fake.db.sceneArt.rows.get('map:w')).toMatchObject({ kind: 'map', ownerId: 'w', worldId: 'w' });
   });
 
   it('looks from the player\'s own height', async () => {

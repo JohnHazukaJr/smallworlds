@@ -8,7 +8,7 @@
  *   node scripts/look-test.mjs show stand-ins                   # free: the same with drawn pictures
  *   node scripts/look-test.mjs finish front:quay raw/x.png      # free: finish a layer already paid for
  *
- * Pieces: place, night, front (of a place); portrait, standing, side, walk (of a person).
+ * Pieces: place, night, front (of a place); portrait, standing, side, walk (of a person); map (of an area).
  * `standing:mara@gpt` makes the piece with another model (MODELS below) and keeps it apart.
  *
  * Paid calls use EVAL_API_KEY from .env.eval.local. Every finished file is kept in
@@ -45,6 +45,24 @@ const PLACES = {
     summary: 'A low, oak-beamed room with a stone fireplace, a long bar along the far wall and a few plain tables pushed back.',
     atmosphere: 'Wood smoke, worn floorboards, brass lamps.', features: 'Small leaded windows onto the harbour.'
   }
+};
+/** Areas for the map. `in` is the place each one is inside, and `near` what is close by. */
+const AREAS = {
+  town: [
+    { name: 'Cooper’s Quay', tagline: 'Where the fishing boats tie up', summary: 'A cobbled quayside.' },
+    { name: 'Harbour Office', tagline: 'A small brick office with a flagpole', in: 0 },
+    { name: 'The Long Room', tagline: 'An old timbered inn', in: 0 },
+    { name: 'Gannet Point Lighthouse', tagline: 'A white tower on the rocks', near: [0] },
+    { name: 'St Aldhelm’s Church', tagline: 'A grey stone church on the hill', near: [2] },
+    { name: 'The Old Mill', tagline: 'A water mill where the river comes down' },
+    { name: 'Sallow Beach', tagline: 'A long empty beach with dunes', near: [3] }
+  ],
+  house: [
+    { name: 'The Kitchen', tagline: 'A big farmhouse kitchen with a range', near: [1] },
+    { name: 'The Hall', tagline: 'A panelled entrance hall with a staircase', near: [2, 3] },
+    { name: 'The Library', tagline: 'Two walls of books and a fireplace' },
+    { name: 'The Blue Bedroom', tagline: 'A bedroom with a four-poster bed' }
+  ]
 };
 const PEOPLE = {
   mara: {
@@ -123,7 +141,7 @@ async function keyUsage(key) {
 }
 
 /** Runs in the page: one piece, with the app's own code. */
-async function makeInPage({ kind, who, place, person, models, key, inputs, eyes }) {
+async function makeInPage({ kind, who, place, person, area, models, key, inputs, eyes }) {
   const { useSettings } = await import('/src/store/settings.ts');
   const id = 'look';
   useSettings.setState({
@@ -159,6 +177,11 @@ async function makeInPage({ kind, who, place, person, models, key, inputs, eyes 
     return pack(await art.makePersonArt({ ...base, character: c, view: kind, eyes, standing: inputs.standing ?? null }));
   }
   if (kind === 'walk') return pack(await art.makeWalkArt({ side: await asBlob(inputs.side) }));
+  if (kind === 'map') {
+    const places = area.map((a, i) => emptyLocation('look', { name: a.name, tagline: a.tagline, summary: a.summary ?? '', id: `${who}-${i}`, createdAt: i }));
+    area.forEach((a, i) => Object.assign(places[i], { parentId: a.in === undefined ? null : places[a.in].id, nearIds: (a.near ?? []).map((n) => places[n].id) }));
+    return pack(await art.makeMapArt({ ...base, places }));
+  }
   throw new Error(`unknown piece ${kind}:${who}`);
 }
 
@@ -212,7 +235,7 @@ async function make(pieces) {
       const started = Date.now();
       try {
         const made = await page.evaluate(makeInPage, {
-          kind, who, place: PLACES[who], person: PEOPLE[who], models, key, inputs, eyes: 1.57
+          kind, who, place: PLACES[who], person: PEOPLE[who], area: AREAS[who], models, key, inputs, eyes: 1.57
         });
         const ext = made.type.includes('webp') ? 'webp' : made.type.includes('png') ? 'png' : made.type.startsWith('video') ? 'mp4' : 'jpg';
         writeFileSync(file(piece, ext), Buffer.from(made.base64, 'base64'));

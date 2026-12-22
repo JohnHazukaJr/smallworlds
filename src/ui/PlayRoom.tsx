@@ -12,7 +12,7 @@ import { artUrl } from '../store/artDesk';
 import type { Episode, Location, Turn } from '../types';
 import { characterPortraits } from '../worldOps';
 import { Face } from './Face';
-import { Button, cx, Menu, Spin } from './kit';
+import { Button, cx, IconButton, MapIcon, Menu, Spin } from './kit';
 import { keysTaken, useFeet } from './playFeet';
 import { useBox, useReading, useScene, type PlayStream } from './playHooks';
 import { AdjustView, TalkingTo, Words } from './PlayParts';
@@ -72,7 +72,7 @@ const BUBBLE_MOST = 0.5;
  * The place you are in, drawn, with the people who are there. What they say is read a line at a
  * time from the first.
  */
-export function PlayRoom({ stage, story, place, kept, missing, shell, travel, hasPicture, onPictures, onLost }: {
+export function PlayRoom({ stage, story, place, kept, missing, shell, travel, hasPicture, onPictures, onMap, onLost }: {
   stage: StageProps;
   story: PlayStory;
   place: Location;
@@ -84,6 +84,8 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, travel, ha
   /** Where sheets go, clear of the header and the text box. */
   shell: Element | null;
   onPictures: () => void;
+  /** Open the map. Missing when there is only one place. */
+  onMap?: () => void;
   onLost: () => void;
 }) {
   const roomRef = useRef<HTMLDivElement>(null);
@@ -364,7 +366,7 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, travel, ha
     if (spot) go(spot);
   };
 
-  // Space or Enter reads on, and Escape steps back from a talk.
+  // Space or Enter reads on, Escape steps back from a talk, and M opens the map.
   const sheetOpen = historyOpen || !!profileId || adjusting || !!travel.asking;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -373,6 +375,10 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, travel, ha
         e.preventDefault();
         onTalk(null);
         return;
+      }
+      if (onMap && e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        return onMap();
       }
       if ((e.key !== ' ' && e.key !== 'Enter') || (e.target instanceof HTMLElement && e.target.tagName === 'BUTTON')) return;
       e.preventDefault();
@@ -439,10 +445,12 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, travel, ha
         </div>
         <div className="play-corner play-dark" data-over>
           {missing > 0 && box.w >= 640 && <Button size="sm" variant="quiet" data-chip onClick={onPictures}>{missing} {missing === 1 ? 'picture' : 'pictures'} missing</Button>}
+          {onMap && !partner && <span className="play-menu"><IconButton label="Map" onClick={onMap}><MapIcon size={20} /></IconButton></span>}
           <span className="play-menu">
             <Menu
               label="Scene"
               items={[
+                ...(onMap ? [{ label: 'Map…', onSelect: onMap }] : []),
                 { label: missing > 0 ? `Pictures (${missing} missing)…` : 'Pictures…', onSelect: onPictures },
                 { label: 'Adjust the view…', onSelect: () => setAdjusting(true) }
               ]}

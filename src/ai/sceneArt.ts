@@ -11,13 +11,15 @@ import {
 import { pastPrice, type ArtPrices } from '../play/artNeeds';
 import type { SceneArt, SceneArtKind } from '../play/artRows';
 import { paceOf } from '../play/floor';
+import { areaPlan, whereabouts, type AreaPlan } from '../play/areaPlan';
 import { isIndoors, type Rgb } from '../play/sky';
 import type { Character, Location, World } from '../types';
 import { useSettings } from '../store/settings';
 import { faceRefFor } from '../worldOps';
 import { AIError } from './client';
 import {
-  quotePicture, removeBackground, requestScenePicture, type ImageSizeKind, type PictureExtras, type SceneImageRef, type ScenePicture
+  imageModelAcceptsRefs, quotePicture, removeBackground, requestScenePicture, type ImageSizeKind, type PictureExtras,
+  type SceneImageRef, type ScenePicture
 } from './image';
 import { configuredImageModel } from './models';
 import {
@@ -50,7 +52,7 @@ const ASK: Record<PictureKind, { shape: ImageSizeKind; extras: PictureExtras; re
   front: { shape: 'wide', extras: { clear: true, size: '1.5K' }, refs: 1 },
   standing: { shape: 'tall', extras: { clear: true, size: '1.5K' }, refs: 1 },
   side: { shape: 'tall', extras: { clear: true, size: '1.5K' }, refs: 2 },
-  map: { shape: 'landscape', extras: { size: '2K' }, refs: 0 }
+  map: { shape: 'landscape', extras: { size: '2K' }, refs: 1 }
 };
 const askFor = (kind: PictureKind) => ({ shape: ASK[kind].shape, extras: ASK[kind].extras });
 
@@ -125,6 +127,33 @@ export function frontPrompt(opts: { place: Location; style: PortraitStyle }): st
     'They stand in the far left and far right bottom corners, cut off by the edges of the picture, no higher than the lower third',
     'The whole middle and the whole top of the picture are completely empty and transparent',
     'The same materials and the same even light as image 1. Cut out cleanly on a fully transparent background, with no ground, no shadow and no backdrop',
+    NOBODY
+  ]);
+}
+
+/**
+ * The whole area from the air. The plan sent along says where everything lies, so what is painted
+ * comes out under the pins.
+ */
+export function mapPrompt(opts: { world: World; plan: AreaPlan; style: PortraitStyle; sent: boolean }): string {
+  const { marks, rooms } = opts.plan;
+  const list = marks.map((m) => `${m.n} is ${m.name}, ${whereabouts(m.at)}${m.look ? `: ${m.look}` : ''}`).join('; ');
+  return join([
+    portraitStyleLine(opts.style),
+    opts.sent && `Image 1 is a plan of ${rooms ? 'a building' : 'an area'}, seen from above. Each numbered dot marks where something is, and the lines are the ways between them`,
+    rooms
+      ? 'Make a picture of the whole building from high above, looking steeply down, with its roof taken off so every room can be seen, like a finely made model'
+      : 'Make a picture of the whole area from high in the air, looking steeply down, wide enough to take in all of it',
+    `What is there: ${list}`,
+    `Each of them lies exactly ${opts.sent ? 'where its dot is on the plan' : 'where the list says'} and is easy to recognise from above`,
+    rooms
+      ? 'Walls and passages join the rooms, and the ground around the building fills the rest of the picture to its edges'
+      : 'The land, water, streets, fields or whatever belongs there fills all the space between them, right to the edges of the picture',
+    clip(opts.world.line, 200),
+    'Even, soft daylight, true colours, everything in focus',
+    opts.sent && 'Nothing of the plan itself is in the picture: no dots, no numbers, no drawn lines',
+    'No letters, no labels, no frame, no compass',
+    clip(opts.world.ai.contentNotes, 200) && `Boundaries: ${clip(opts.world.ai.contentNotes, 200)}`,
     NOBODY
   ]);
 }
@@ -274,6 +303,55 @@ export async function makePlaceArt(opts: MakeOptions & { place: Location; eyes: 
   }
   const { canvas } = draw(made.image, 1440);
   return { blob: await toBlob(canvas, 'image/jpeg', 0.9), model: made.model, cost: made.cost };
+}
+
+/** The plan as a picture model can follow it: a numbered dot for each place, and the ways as lines. */
+function drawPlan(plan: AreaPlan): string {
+  const [w, h] = [1280, 720];
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const g = canvas.getContext('2d');
+  if (!g) throw new AIError('Image processing is not available in this browser.');
+  g.fillStyle = '#ece9e0';
+  g.fillRect(0, 0, w, h);
+  g.strokeStyle = '#a9a292';
+  g.lineWidth = 9;
+  g.lineCap = 'round';
+  for (const [a, b] of plan.ways) {
+    g.beginPath();
+    g.moveTo(a.x * w, a.y * h);
+    g.lineTo(b.x * w, b.y * h);
+    g.stroke();
+  }
+  g.font = '700 30px sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  for (const m of plan.marks) {
+    g.fillStyle = '#2f4f73';
+    g.beginPath();
+    g.arc(m.at.x * w, m.at.y * h, 28, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#ffffff';
+    g.fillText(String(m.n), m.at.x * w, m.at.y * h + 2);
+  }
+  return canvas.toDataURL('image/jpeg', 0.92);
+}
+
+export async function makeMapArt(opts: MakeOptions & { places: readonly Location[] }): Promise<MadeArt> {
+  const plan = areaPlan(opts.places);
+  if (plan.marks.length === 0) throw new AIError('There are no places with a name yet, so there is nothing to draw.');
+  const main = configuredImageModel(opts.world);
+  const sent = !!main && imageModelAcceptsRefs(main.provider, main.model);
+  const made = await requestScenePicture({
+    world: opts.world, prompt: mapPrompt({ ...opts, plan, sent }), refs: sent ? [{ name: 'the plan', dataUrl: drawPlan(plan), kind: 'place' }] : [],
+    ...askFor('map'), adults: true, signal: opts.signal, onNote: opts.onNote
+  });
+  if (made.image.naturalWidth < made.image.naturalHeight * 1.3) {
+    throw new AIError(`${made.model} can’t make wide pictures, so the map would not fit. Pick another image model for Play in Settings.`);
+  }
+  const { canvas } = draw(made.image, 1152);
+  return { blob: await toBlob(canvas, 'image/jpeg', 0.88), model: made.model, cost: made.cost };
 }
 
 /** `day` is the finished day picture. */

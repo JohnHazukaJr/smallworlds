@@ -52,6 +52,9 @@ export const PeopleIcon = (p: IconProps) => (
 export const PlaceIcon = (p: IconProps) => (
   <Icon {...p}><path d="M12 21s-6-5.6-6-11a6 6 0 0112 0c0 5.4-6 11-6 11z" /><circle cx="12" cy="10" r="2.2" /></Icon>
 );
+export const MapIcon = (p: IconProps) => (
+  <Icon {...p}><path d="M3.5 6.5L9 4l6 2.5L20.5 4v13.5L15 20l-6-2.5L3.5 20z" /><path d="M9 4v13.5M15 6.5V20" /></Icon>
+);
 export const SettingsIcon = (p: IconProps) => (
   <Icon {...p}><circle cx="12" cy="12" r="3" /><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8" /></Icon>
 );
