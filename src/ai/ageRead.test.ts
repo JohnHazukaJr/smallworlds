@@ -115,6 +115,31 @@ describe('veniceGenerateRequest', () => {
   });
 });
 
+describe('an age said as "a boy of twelve"', () => {
+  it('is a child in a scene, whoever they belong to', () => {
+    for (const text of [
+      'A boy of twelve sells papers on the corner.', 'She nods at a girl of 14 with a basket.', 'A lad of no more than ten holds the horse.',
+      'Her son of nine watches from the stairs.', 'A youth of about sixteen opens the gate.', 'With them is a girl of three.'
+    ]) expect(sceneNamesMinor(text), text).toBe(true);
+  });
+
+  it('is not any other number, or a grown-up', () => {
+    for (const text of ['A girl of eighteen pours the wine.', 'A lad of 20 rows them out.', 'He is the son of two kings.', 'She is a girl of one of the old families.', 'The boys of the harbour are out at sea.']) {
+      expect(sceneNamesMinor(text), text).toBe(false);
+    }
+  });
+
+  it('is about the person on a card, unless it is someone they know', () => {
+    const reads = (appearance: string, age = '') => subjectAgeReading({ age, appearance }).minor;
+    expect(reads('A boy of twelve who sells papers.')).toBe(true);
+    expect(reads('A girl of fifteen.', '25')).toBe(true);
+    expect(reads('She has the body of a girl of twelve.', '25')).toBe(true);
+    for (const theirs of ['Mother of a boy of twelve.', 'Has a daughter of nine.', 'Raising a girl of six alone.', 'His son of four has the same eyes.', 'The son of two kings.']) {
+      expect(reads(theirs, '34'), theirs).toBe(false);
+    }
+  });
+});
+
 describe('teens who are 18 or 19', () => {
   it('lets a stated adult age settle any teen word', () => {
     for (const age of ['late teens, 18', '18, a teen', '19-year-old teenager', 'nineteen, late teens']) {

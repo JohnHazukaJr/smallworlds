@@ -195,6 +195,23 @@ export function readAge(age: string): AgeReading {
   return { minor: false, adult: ADULT_WORDS.test(s) };
 }
 
+/** "A boy of twelve", "a girl of 14 or so": an age, said of someone young. */
+const YOUNG_OF = /\b(boy|girl|lad|laddie|lass|lassie|youth|youngster|urchin|child|kid|son|daughter|brother|sister|nephew|niece|grandson|granddaughter)\s+of\s+(?:(?:about|around|maybe|perhaps|barely|only|just|no more than|not yet|nearly|almost|some)\s+)*(\d{1,2}|[a-z]+)\b/g;
+/** After a very small number it is an age only when the phrase ends there: not "a son of two kings". */
+const AGE_ENDS = /^\s*(?:$|[.,;:!?)"”]|(?:or|and|who|with|in|on|at|asleep|sleeping|years?|yrs?|summers?|winters?)\b)/;
+/** Before "a girl of twelve": what they look like, so it is about them after all. */
+const LOOK_OF = /\b(?:looks?|body|face|frame|figure|build|size|height)\s+(?:of|like)\s+(?:an?|the)\s+$/;
+
+/** Everyone under 18 whose age is told that way, by the word for them and where it stands. */
+function youngOf(s: string): Array<{ word: string; at: number }> {
+  return [...s.matchAll(YOUNG_OF)].flatMap((m) => {
+    const at = m.index ?? 0;
+    const value = /^\d+$/.test(m[2]) ? Number(m[2]) : UNITS[m[2]];
+    if (value === undefined || value < 1 || value >= 18) return [];
+    return value < 5 && !AGE_ENDS.test(s.slice(at + m[0].length)) ? [] : [{ word: m[1], at }];
+  });
+}
+
 /** "a 15-year-old", "sixteen years old", "aged 14": an age written into a scene. */
 const WRITTEN_AGE = /\b(?:(\d{1,2}|[a-z]+)[\s-]*(?:years?|yrs?)[\s-]*olds?|(\d{1,2})\s*y\/?o|aged?\s+(\d{1,2}|[a-z]+))\b/g;
 
@@ -215,7 +232,7 @@ export function sceneNamesMinor(text: string): boolean {
     if (value === undefined || value < 1 || value >= 18) continue;
     if (!AGED_THING.test(s.slice((m.index ?? 0) + m[0].length))) return true;
   }
-  if (/\bunder[\s-]?(age|18|eighteen)\b/.test(s)) return true;
+  if (/\bunder[\s-]?(age|18|eighteen)\b/.test(s) || youngOf(s).length > 0) return true;
   for (const m of s.matchAll(MINOR_WORDS)) {
     const at = m.index ?? 0;
     if (ADJECTIVE_AFTER[m[0]]?.test(s.slice(at + m[0].length))) continue;
@@ -226,6 +243,8 @@ export function sceneNamesMinor(text: string): boolean {
   return readsAsChild(s);
 }
 
+/** Always somebody's: on a card they are about someone else. */
+const RELATED = /^(?:son|daughter|brother|sister|nephew|niece|grandson|granddaughter)$/;
 /** Words that describe a child outright, not a teenager who may be 18 or 19. */
 const CHILD_WORDS = /\b(child|children|kid|kids|toddler|infant|preteen|pre-teen|prepubescent|pre-pubescent|tween|childlike|child-like|little (girl|boy)|grade[- ]schooler|elementary school(er)?)\b/g;
 const SPELLED_UNDER_18 = new Set(Object.entries(UNITS).filter(([, v]) => v >= 1 && v < 18).map(([w]) => w));
@@ -249,6 +268,11 @@ export function readsAsChild(text: string): boolean {
       const after = s.slice((m.index ?? 0) + m[0].length);
       if (!/^\s*(years? (younger|older))/.test(after)) return true;
     }
+  }
+  for (const { word, at } of youngOf(s)) {
+    // "Has a daughter of nine", "mother of a boy of twelve": someone they know.
+    const before = s.slice(Math.max(0, at - 40), at);
+    if (LOOK_OF.test(before) || (!RELATED.test(word) && !RELATION_BEFORE.test(before))) return true;
   }
   for (const m of s.matchAll(CHILD_WORDS)) {
     const at = m.index ?? 0;
