@@ -3,8 +3,8 @@ import { createPortal } from 'react-dom';
 import { PictureBar, PictureSheet, useKeptArt, useMissingArt } from '../components/PlayPictures';
 import { artId } from '../play/artRows';
 import type { Character, Location, World } from '../types';
-import { Button } from './kit';
 import { MapSheet } from './MapSheet';
+import { PlayNotice } from './PlayNotice';
 import { PlayRoom, type PlayStory } from './PlayRoom';
 import { useTravel, WaysOutBar } from './PlayTravel';
 import { StageView, type StageProps } from './StageView';
@@ -49,10 +49,7 @@ export default function PlayView({ stage, story, world, place, places, here }: {
     <div ref={rootRef} data-play className="flex h-full min-h-0 flex-col">
       {kept && <PictureBar world={world} place={place} people={people} kept={kept} onOpen={() => setPicturesOpen(true)} />}
       {lost && (
-        <div role="status" className="flex flex-wrap items-center gap-3 border-b border-line bg-surface px-4 py-2 text-sm text-fg">
-          <span>Play couldn’t draw the scene here, so this is the Stage.</span>
-          <Button size="sm" onClick={() => setLost(false)}>Try again</Button>
-        </div>
+        <PlayNotice action="Try again" onAction={() => setLost(false)}>Play couldn’t draw the scene here, so this is the Stage.</PlayNotice>
       )}
       {kept && place && !drawn && <WaysOutBar here={place} travel={travel} narrow={stage.narrow} drawn={hasPicture} onMap={() => setMapOpen(true)} />}
       <div className="min-h-0 flex-1">

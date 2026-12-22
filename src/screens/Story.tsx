@@ -67,7 +67,7 @@ import type {
   Location, Turn, TurnLength,
   WorldLook, WorldOrnament
 } from '../types';
-import { AppError, classifyError, formatUserError } from '../errors';
+import { AppError, classifyError, formatUserError, logAppError } from '../errors';
 import {
   Chip, ErrorNote, Mono, Sheet, Spinner,
   bookStageOpen, composerBeside, phoneChrome, sheetsFromBottom, shortStoryChrome, tuckSceneHudOnScroll, useViewport
@@ -91,11 +91,15 @@ import { latestReplyStart } from '../ui/presence';
 import { configuredImageModel } from '../ai/models';
 import { arrivals, autoPictureCount, momentCap, momentPassage, momentPictureDue } from '../momentPictures';
 import { resolveScrollBackdrop } from '../ui/scrollBackdrop';
+import { PlayUnfetched } from '../ui/PlayNotice';
 import type { PlayStory } from '../ui/PlayRoom';
 import { StageView, type StageLine, type StagePerson, type StageProps } from '../ui/StageView';
 
 /** Its own download, fetched when Play is opened. */
-const PlayView = lazy(() => import('../ui/PlayView'));
+const PlayView = lazy(() => import('../ui/PlayView').catch((e: unknown) => {
+  logAppError(e, 'play download');
+  return { default: PlayUnfetched };
+}));
 
 // ---------- prose rendering ----------
 
