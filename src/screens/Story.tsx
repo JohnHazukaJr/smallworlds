@@ -37,7 +37,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { onSceneMoved, placeTree, placeWhereLine, resolveScenePlace, setScenePlace, undoSceneMove, type SceneMove } from '../places';
 import {
   AVATAR_MAX, AVATAR_MIN, AVATAR_STEP,
-  DEFAULT_DISPLAY, moodFromHue, storyAvatarHeight, useApp,
+  DEFAULT_DISPLAY, moodFromHue, shownLayout, storyAvatarHeight, useApp,
   type DialogueStyle, type MoodId, type StoryLayout
 } from '../store/app';
 import { draftPassagePicture, generateChapterPicture } from '../ai/image';
@@ -970,8 +970,13 @@ export function Story() {
   })));
   useSettings((s) => s.proseModel);
   const M = MOODS[mood];
-  const readMode = layout === 'read';
-  const stageMode = layout === 'stage';
+  const playOn = useSettings((s) => s.playBeta === true);
+  const shown = shownLayout(layout, playOn);
+  const readMode = shown === 'read';
+  const stageMode = shown === 'stage';
+  const playMode = shown === 'play';
+  /** The people stand in the place, and the reply is read a line at a time. */
+  const figureMode = stageMode || playMode;
   // On a phone the portrait gives way to the text: at most 48px, so a line keeps its measure.
   const avatarPx = band === 'compact' ? Math.min(48, storyAvatarHeight(display.avatarSize)) : storyAvatarHeight(display.avatarSize);
   const fontPx = readMode ? display.textSize + 1 : display.textSize;
@@ -1207,7 +1212,7 @@ export function Story() {
   const [displayOpen, setDisplayOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   /** Short and wide (an open Fold or a phone on its side): the composer gets its own column beside the story. */
-  const side = composerBeside(width, height, !phone && !readMode && !stageMode) && !(readMode && !composerOpen);
+  const side = composerBeside(width, height, !phone && !readMode && !figureMode) && !(readMode && !composerOpen);
   /** Under the story on a short screen, rows of chips keep to one line and scroll sideways. */
   const oneLineRows = shortRows && !side;
   /** A narrow composer: the text takes its own line and the buttons sit beneath it. */
@@ -2161,9 +2166,9 @@ export function Story() {
     };
   };
 
-  // The Stage: built only when it is the layout, from what the page already holds.
+  // The Stage and Play: built only when one of them is the layout, from what the page already holds.
   let stageView: ReactNode = null;
-  if (stageMode) {
+  if (figureMode) {
     const chapterEntries = manuscript.filter((entry) => entry.episode.id === episode.id);
     const toLines = (entries: typeof chapterEntries): StageLine[] => entries.flatMap(({ turn, blocks }) =>
       blocks.map((b, bi) => ({
@@ -2473,6 +2478,9 @@ export function Story() {
     : '';
 
   const look = lookOf(world);
+  const layouts: Array<[StoryLayout, string]> = [
+    ['write', 'Write'], ['read', 'Read'], ['stage', 'Stage'], ...(playOn ? [['play', 'Play'] as [StoryLayout, string]] : [])
+  ];
   return (
     <WorldLookContext.Provider value={look}>
     <ThemeScope
@@ -2522,15 +2530,15 @@ export function Story() {
             </Button>
           ) : !narrow && (
             <div role="group" aria-label="Layout" className="flex rounded-md border border-line p-0.5 mr-1">
-              {([['write', 'Write'], ['read', 'Read'], ['stage', 'Stage']] as const).map(([id, label]) => (
+              {layouts.map(([id, label]) => (
                 <button
                   key={id}
                   type="button"
-                  aria-pressed={layout === id}
-                  onClick={() => setLayout(id as StoryLayout)}
+                  aria-pressed={shown === id}
+                  onClick={() => setLayout(id)}
                   className={cx(
                     'ui-control h-7 px-3 rounded-sm border-0 text-xs cursor-pointer transition-colors duration-150',
-                    layout === id ? 'bg-surface-2 text-fg font-medium' : 'bg-transparent text-fg-muted hover:text-fg'
+                    shown === id ? 'bg-surface-2 text-fg font-medium' : 'bg-transparent text-fg-muted hover:text-fg'
                   )}
                 >
                   {label}
@@ -2556,6 +2564,8 @@ export function Story() {
               ...(readMode ? [{ label: 'Leave read mode', onSelect: () => setLayout('write') }] : []),
               ...(!stageMode && (narrow || readMode) ? [{ label: 'Stage', onSelect: () => setLayout('stage') }] : []),
               ...(stageMode ? [{ label: 'Leave stage', onSelect: () => setLayout('write') }] : []),
+              ...(playOn && !playMode && (narrow || readMode) ? [{ label: 'Play', onSelect: () => setLayout('play') }] : []),
+              ...(playMode ? [{ label: 'Leave Play', onSelect: () => setLayout('write') }] : []),
               { label: 'Edit world', onSelect: () => { setWorldEditOpen(true); setHudTucked(false); } },
               { label: 'Text and layout', onSelect: () => setDisplayOpen(true) },
               { label: 'Characters', separated: true, onSelect: () => go('cast') },
@@ -2577,7 +2587,7 @@ export function Story() {
           gridTemplateRows: 'minmax(0, 1fr)'
         }}
       >
-        {stageMode ? stageView : book ? (
+        {figureMode ? stageView : book ? (
           <BookStage
             episodeId={episode.id}
             reveal={pageReveal}
@@ -2608,7 +2618,7 @@ export function Story() {
             )}
           />
         ) : null}
-        {!book && !stageMode && (
+        {!book && !figureMode && (
         <section ref={scrollRef} style={{ overflow: 'auto', minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
 
           <div

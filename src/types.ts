@@ -1062,6 +1062,8 @@ export interface AppSettings {
   messagesBeta?: boolean;
   /** People may write first now and then. Unset means on, once Messages is on. */
   messagesFirst?: boolean;
+  /** Beta: the Play layout, where you stand in the scene (see src/play). Unset means off. */
+  playBeta?: boolean;
 }
 
 /** One row an applied change touched, and how to put it back. */

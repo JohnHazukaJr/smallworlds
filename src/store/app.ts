@@ -75,15 +75,22 @@ export function storyAvatarHeight(size: unknown): number {
 
 /**
  * Write = full chrome + composer; Read = distraction-free; Stage = the people present
- * standing in the place, the latest reply in a box below. Director is always an overlay.
+ * standing in the place, the latest reply in a box below; Play = you stand in the place with
+ * them (beta). Director is always an overlay.
  */
-export type StoryLayout = 'write' | 'read' | 'stage';
+export type StoryLayout = 'write' | 'read' | 'stage' | 'play';
 
-/** Map legacy persisted layout ids onto write|read|stage. Missing → Read (the scene is the default). */
+/** Map legacy persisted layout ids onto the ones there are. Missing → Read (the scene is the default). */
 export function normalizeStoryLayout(raw: unknown): StoryLayout {
   if (raw === 'write') return 'write';
   if (raw === 'stage') return 'stage';
+  if (raw === 'play') return 'play';
   return 'read';
+}
+
+/** The layout on screen. Play shows only while its switch is on; the Stage stands in for it. */
+export function shownLayout(layout: StoryLayout, playOn: boolean): StoryLayout {
+  return layout === 'play' && !playOn ? 'stage' : layout;
 }
 
 /** Map a location plate hue to the closest story mood (8 climates). */

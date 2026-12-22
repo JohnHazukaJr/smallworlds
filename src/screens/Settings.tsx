@@ -378,6 +378,16 @@ function BetaFeatures() {
           </div>
         )}
       </div>
+      <div className="craft-row flex flex-col gap-3 p-4">
+        <p className="m-0 text-xs leading-relaxed text-fg-muted">
+          Play: a fourth story layout, beside Write, Read and Stage. You stand in the place with the people who are
+          there, and the story underneath stays the same.
+        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <Toggle on={s.playBeta === true} onClick={() => s.setPlayBeta(s.playBeta !== true)} label="Play (beta)" />
+          <span className="text-sm">Play (beta)</span>
+        </div>
+      </div>
     </Section>
   );
 }

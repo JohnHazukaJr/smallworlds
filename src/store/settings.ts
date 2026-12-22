@@ -44,6 +44,7 @@ interface SettingsStore extends AppSettings {
   setLivingAvatars: (on: boolean) => void;
   setMessagesBeta: (on: boolean) => void;
   setMessagesFirst: (on: boolean) => void;
+  setPlayBeta: (on: boolean) => void;
   /** Replace settings from a device restore (does not touch vault ciphertext). */
   hydrateFromBackup: (s: AppSettings) => void;
 }
@@ -66,6 +67,7 @@ export const useSettings = create<SettingsStore>()(
       livingAvatars: true,
       messagesBeta: false,
       messagesFirst: true,
+      playBeta: false,
       vaultPersistError: '',
       clearVaultPersistError: () => set({ vaultPersistError: '' }),
       addProvider: (p) => {
@@ -130,6 +132,7 @@ export const useSettings = create<SettingsStore>()(
       setLivingAvatars: (livingAvatars) => set({ livingAvatars }),
       setMessagesBeta: (messagesBeta) => set({ messagesBeta }),
       setMessagesFirst: (messagesFirst) => set({ messagesFirst }),
+      setPlayBeta: (playBeta) => set({ playBeta }),
       hydrateFromBackup: (s) => set({
         providers: s.providers,
         proseModel: s.proseModel,
@@ -145,7 +148,8 @@ export const useSettings = create<SettingsStore>()(
         videoModel: s.videoModel ?? null,
         livingAvatars: s.livingAvatars ?? true,
         messagesBeta: s.messagesBeta ?? false,
-        messagesFirst: s.messagesFirst ?? true
+        messagesFirst: s.messagesFirst ?? true,
+        playBeta: s.playBeta ?? false
       })
     }),
     {
@@ -167,7 +171,8 @@ export const useSettings = create<SettingsStore>()(
         videoModel: s.videoModel ?? null,
         livingAvatars: s.livingAvatars ?? true,
         messagesBeta: s.messagesBeta ?? false,
-        messagesFirst: s.messagesFirst ?? true
+        messagesFirst: s.messagesFirst ?? true,
+        playBeta: s.playBeta ?? false
         // vaultPersistError is session-only — not persisted
       })
     }
@@ -199,6 +204,7 @@ export function settingsSnapshot(): AppSettings {
     videoModel: s.videoModel ?? null,
     livingAvatars: s.livingAvatars ?? true,
     messagesBeta: s.messagesBeta ?? false,
-    messagesFirst: s.messagesFirst ?? true
+    messagesFirst: s.messagesFirst ?? true,
+    playBeta: s.playBeta ?? false
   };
 }
