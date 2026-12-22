@@ -1064,6 +1064,15 @@ export interface AppSettings {
   messagesFirst?: boolean;
   /** Beta: the Play layout, where you stand in the scene (see src/play). Unset means off. */
   playBeta?: boolean;
+  playOptions?: PlayOptions;
+}
+
+/** Choices for the Play layout. */
+export interface PlayOptions {
+  /** Make a walking clip along with someone's picture. Unset means yes. */
+  walks?: boolean;
+  /** Make missing pictures by itself on arriving somewhere. Unset means no: each one costs money. */
+  auto?: boolean;
 }
 
 /** One row an applied change touched, and how to put it back. */

@@ -10,6 +10,7 @@
     "test": "vitest run",
     "smoke": "node scripts/smoke-ui.mjs",
     "smoke:storage": "node scripts/smoke-storage.mjs",
+    "smoke:play": "node scripts/smoke-play.mjs",
     "eval": "node scripts/eval-npc.mjs",
     "preview": "vite preview",
     "typecheck": "tsc -b",

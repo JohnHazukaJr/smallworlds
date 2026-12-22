@@ -121,6 +121,8 @@ export interface VideoModelInfo {
   supported_durations?: number[];
   supported_resolutions?: string[];
   supported_aspect_ratios?: string[];
+  /** Prices in US dollars, by the second or by the token. */
+  pricing_skus?: Record<string, string>;
 }
 
 export interface VideoShape {
@@ -156,6 +158,15 @@ export function pickVideoShape(info?: VideoModelInfo | null, want: ClipWant = PO
     ...(resolution ? { resolution } : {}),
     ...(aspect_ratio ? { aspect_ratio } : {})
   };
+}
+
+/** What a silent clip of this shape costs in US dollars, for a model priced by the second. */
+export function clipRate(info: VideoModelInfo | null, shape: VideoShape): number | null {
+  const skus = info?.pricing_skus ?? {};
+  const size = shape.resolution ? `_${shape.resolution}` : '';
+  const key = [`duration_seconds_without_audio${size}`, 'duration_seconds_without_audio', `duration_seconds${size}`, 'duration_seconds']
+    .find((k) => Number(skus[k]) > 0);
+  return key && shape.duration ? Number(skus[key]) * shape.duration : null;
 }
 
 export function openRouterVideoBody(opts: {
@@ -366,6 +377,13 @@ export async function quoteLivingAvatar(pick: LivingAvatarModel, signal?: AbortS
   } catch {
     return null;
   }
+}
+
+/** What a clip will cost in US dollars, or null when that can't be said beforehand. Free to ask. */
+export async function quoteClip(pick: LivingAvatarModel, want: ClipWant, signal?: AbortSignal): Promise<number | null> {
+  if (pick.route === 'venice') return quoteLivingAvatar(pick, signal);
+  const info = await openRouterModelInfo(pick.provider, pick.model, signal);
+  return clipRate(info, pickVideoShape(info, want));
 }
 
 async function viaVenice(

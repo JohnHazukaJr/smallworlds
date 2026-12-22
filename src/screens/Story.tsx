@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import {
   turnChapterOver, draftColdOpenNarration,
@@ -45,6 +45,7 @@ import { rememberedPortraitStyle, rememberPortraitStyle, type PortraitStyle } fr
 import type { SceneSpeaker } from '../ai/sceneReply';
 import { checkChipDetail, checkChipText } from '../mechanics';
 import { altPosition, editAltPatch } from '../turnAlts';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import { JournalSheet } from '../components/JournalSheet';
 import { SequelSheet } from '../components/SequelSheet';
 import { MessagesPhone } from '../components/MessagesPhone';
@@ -86,7 +87,10 @@ import { latestReplyStart } from '../ui/presence';
 import { configuredImageModel } from '../ai/models';
 import { arrivals, autoPictureCount, momentCap, momentPassage, momentPictureDue } from '../momentPictures';
 import { resolveScrollBackdrop } from '../ui/scrollBackdrop';
-import { StageView, type StageLine, type StagePerson } from '../ui/StageView';
+import { StageView, type StageLine, type StagePerson, type StageProps } from '../ui/StageView';
+
+/** Its own download, fetched when Play is opened. */
+const PlayView = lazy(() => import('../ui/PlayView'));
 
 // ---------- prose rendering ----------
 
@@ -2237,42 +2241,51 @@ export function Story() {
         />
       );
     };
-    stageView = (
-      <StageView
-        toolsFor={stageTools}
-        backdrop={backdrop.kind === 'image' ? backdrop.src : undefined}
-        dim={display.imageDim}
-        blur={display.imageBlur}
-        stain={<PageStain mood={mood} />}
-        people={people}
-        lines={toLines(chapterEntries.slice(start))}
-        history={toLines(chapterEntries)}
-        streaming={streaming}
-        narrow={narrow}
-        cast={characters}
-        onEditPerson={(id) => openCast(id)}
-        tail={(
-          <StreamTail
-            sinkRef={streamSink}
-            active={streaming}
-            scrollRef={scrollRef}
-            followRef={followScroll}
-            pinRef={scrollPin}
-            onHasText={onTailText}
-            characters={characters}
-            guests={guests}
-            episodeId={episode.id}
-            worldId={world.id}
-            accent={M.accent}
-            prose={M.prose}
-            fontPx={fontPx}
-            avatarPx={avatarPx}
-            dialogueStyle="prose"
-            opening={turns.length === 0}
-          />
-        )}
-      />
-    );
+    const stage: StageProps = {
+      toolsFor: stageTools,
+      backdrop: backdrop.kind === 'image' ? backdrop.src : undefined,
+      dim: display.imageDim,
+      blur: display.imageBlur,
+      stain: <PageStain mood={mood} />,
+      people,
+      lines: toLines(chapterEntries.slice(start)),
+      history: toLines(chapterEntries),
+      streaming,
+      narrow,
+      cast: characters,
+      onEditPerson: (id) => openCast(id),
+      tail: (
+        <StreamTail
+          sinkRef={streamSink}
+          active={streaming}
+          scrollRef={scrollRef}
+          followRef={followScroll}
+          pinRef={scrollPin}
+          onHasText={onTailText}
+          characters={characters}
+          guests={guests}
+          episodeId={episode.id}
+          worldId={world.id}
+          accent={M.accent}
+          prose={M.prose}
+          fontPx={fontPx}
+          avatarPx={avatarPx}
+          dialogueStyle="prose"
+          opening={turns.length === 0}
+        />
+      )
+    };
+    stageView = <StageView {...stage} />;
+    // The Stage stands in for Play while it loads, and if it ever breaks.
+    if (playMode) {
+      stageView = (
+        <ErrorBoundary resetKey={episode.id} onHome={() => setLayout('stage')} fallback={stageView}>
+          <Suspense fallback={stageView}>
+            <PlayView stage={stage} world={world} place={activeLocation} places={locations} here={stageCast} />
+          </Suspense>
+        </ErrorBoundary>
+      );
+    }
   }
   const bookPieces: BookPiece[] = [];
   if (book) {

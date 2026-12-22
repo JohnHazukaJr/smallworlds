@@ -3,9 +3,9 @@ import type { Pixels } from '../play/cutout';
 import { lightMapOf, mixShade, shadeAt } from '../play/light';
 import type { Character, Location, World } from '../types';
 import { emptyCharacter, emptyLocation } from '../worldOps';
-import { openRouterImageBody, pictureExtrasFor, type ImageModelOptions } from './image';
-import { everydayLook, frontPrompt, nightPrompt, personPrompt, placePrompt, walkPrompt } from './sceneArt';
-import { ordinaryClipModel, pickVideoShape, VENICE_ADULT_VIDEO_MODEL } from './video';
+import { openRouterImageBody, pictureExtrasFor, pictureRate, type ImageModelOptions } from './image';
+import { everydayLook, frontPrompt, nightPrompt, personPrompt, placePrompt, walkClipModel, walkPrompt } from './sceneArt';
+import { clipRate, ordinaryClipModel, pickVideoShape, VENICE_ADULT_VIDEO_MODEL } from './video';
 
 const world = { id: 'w', title: 'Saltmere', line: 'A harbour town, the present day.', ai: { contentNotes: '' } } as unknown as World;
 const place = (o: Partial<Location> = {}) => emptyLocation('w', { name: 'Cooper’s Quay', summary: 'A cobbled quayside.', ...o });
@@ -112,7 +112,41 @@ describe('picture options', () => {
   });
 });
 
+describe('prices said beforehand', () => {
+  const row = (billable: string, cost_usd: number, variant?: string, unit = 'image') => ({ billable, unit, cost_usd, ...(variant ? { variant } : {}) });
+
+  it('add up from a maker\'s own list, as these really cost on 21 December 2026', () => {
+    const seedream = [row('output_image', 0.02), row('output_image', 0.035, 'high_resolution'), row('output_image', 0.079, 'ultra_high_resolution'), row('input_image', 0.008)];
+    expect(pictureRate(seedream, 0, '2K')).toBeCloseTo(0.035); // a place
+    expect(pictureRate(seedream, 1, '2K')).toBeCloseTo(0.043); // the same at night
+    expect(pictureRate(seedream, 1, '1.5K')).toBeCloseTo(0.028); // a person
+    expect(pictureRate(seedream, 2, '1.5K')).toBeCloseTo(0.036); // from the side
+    expect(clipRate({ id: 'veo', pricing_skus: { duration_seconds_with_audio: '0.08', duration_seconds_without_audio: '0.05', duration_seconds_without_audio_720p: '0.03' } }, { duration: 4, resolution: '720p' })).toBeCloseTo(0.12);
+  });
+
+  it('take the dearer quality when a model has several, and the size asked for', () => {
+    const grok = [row('input_image', 0.01), row('output_image', 0.04, 'low_1k'), row('output_image', 0.06, 'low_2k'), row('output_image', 0.08, 'medium_2k')];
+    expect(pictureRate(grok, 1, '2K')).toBeCloseTo(0.09);
+    expect(pictureRate(grok, 0)).toBeNull();
+  });
+
+  it('are left unsaid for models priced by the token', () => {
+    expect(pictureRate([row('output_image', 0.00003, undefined, 'token')], 1, '2K')).toBeNull();
+    expect(clipRate({ id: 'seedance', pricing_skus: { video_tokens: '0.0000107' } }, { duration: 4, resolution: '720p' })).toBeNull();
+    expect(clipRate(null, { duration: 4 })).toBeNull();
+  });
+});
+
 describe('walking clips', () => {
+  it('use the model they were tried out with, unless the player picked one', () => {
+    const router = { id: 'o', kind: 'openai' as const, label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'k' };
+    type Settings = NonNullable<Parameters<typeof walkClipModel>[0]>;
+    const model = (videoModel: Settings['videoModel']) => walkClipModel({ providers: [router], videoModel } as Settings)?.model;
+    expect(model(null)).toBe('google/veo-3.1-lite');
+    expect(model({ providerId: 'o', model: 'alibaba/wan-3.0' })).toBe('alibaba/wan-3.0');
+    expect(model({ providerId: 'o', model: 'bytedance/seedance-2.5' })).toBe('bytedance/seedance-2.5');
+  });
+
   it('never use the adult video model, whoever is walking', () => {
     const venice = { id: 'v', kind: 'openai' as const, label: 'Venice', baseUrl: 'https://api.venice.ai/api/v1', apiKey: 'k' };
     expect(ordinaryClipModel({ providers: [venice] })?.model).not.toBe(VENICE_ADULT_VIDEO_MODEL);

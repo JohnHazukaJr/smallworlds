@@ -1,0 +1,320 @@
+/**
+ * Play (beta): making the pictures a scene is drawn from. A slim bar says what is missing and what
+ * it costs, and a sheet lists every place and person. Nothing is made until a button is pressed,
+ * unless the player asked for new ones to be made along the way.
+ */
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { configuredImageModel } from '../ai/models';
+import { rememberedPortraitStyle, rememberPortraitStyle, type PortraitStyle } from '../ai/portrait';
+import { artPrices, undrawable } from '../ai/sceneArt';
+import { db } from '../db';
+import { formatUserError } from '../errors';
+import {
+  artJob, jobTitle, personJobs, placeJobs, priceText, sceneJobs, type ArtJob, type ArtPrices, type Named
+} from '../play/artNeeds';
+import { artId, madeFrom, type SceneArt, type SceneArtKind } from '../play/artRows';
+import { artUrl, deleteArt, dismissArt, makeArt, stopArt, useArtDesk } from '../store/artDesk';
+import { useSettings } from '../store/settings';
+import type { Character, Location, World } from '../types';
+import { Sheet, Toggle } from '../ui/bits';
+import { Button, ChoiceGroup, confirmDialog, Menu, Spin, toast, type MenuItem } from '../ui/kit';
+import { characterPortraits } from '../worldOps';
+
+export type KeptArt = ReadonlyMap<string, SceneArt>;
+
+/** Every picture this world has for Play, by id. Undefined until they are read. */
+export function useKeptArt(worldId: string): KeptArt | undefined {
+  const rows = useLiveQuery(() => db.sceneArt.where('worldId').equals(worldId).toArray(), [worldId]);
+  return useMemo(() => (rows ? new Map(rows.map((r) => [r.id, r])) : undefined), [rows]);
+}
+
+const NO_PRICES: ArtPrices = { place: null, night: null, front: null, standing: null, side: null, walk: null, map: null };
+/** After this long the buttons work without a price rather than waiting for one. */
+const PRICE_WAIT_MS = 5000;
+
+/** What each kind of picture costs with the models picked now. Null while that is being looked up. */
+function usePrices(world: World, kept: KeptArt | undefined, wanted: boolean): ArtPrices | null {
+  const [prices, setPrices] = useState<{ key: string; of: ArtPrices } | null>(null);
+  const image = useSettings((s) => world.imageModel ?? s.imageModel);
+  const video = useSettings((s) => s.videoModel);
+  const key = [world.id, image?.providerId, image?.model, video?.model, kept?.size].join('|');
+  useEffect(() => {
+    if (!wanted || !kept) return;
+    let live = true;
+    const show = (of: ArtPrices) => { if (live) setPrices((had) => (had?.key === key && of === NO_PRICES ? had : { key, of })); };
+    const late = window.setTimeout(() => show(NO_PRICES), PRICE_WAIT_MS);
+    void artPrices(world, [...kept.values()]).catch(() => NO_PRICES).then((of) => { window.clearTimeout(late); show(of); });
+    return () => {
+      live = false;
+      window.clearTimeout(late);
+    };
+  }, [key, wanted]); // eslint-disable-line react-hooks/exhaustive-deps
+  return prices?.key === key ? prices.of : null;
+}
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Whether a picture can be made at all, and what to say when it can't. */
+function noModel(world: World): string {
+  const main = configuredImageModel(world);
+  if (!main) return 'Pick an image model in Settings, and Play can make its pictures.';
+  return main.provider.kind === 'openai' ? '' : 'Play’s pictures need an image model from OpenRouter or Z.ai.';
+}
+
+// ---------- the bar ----------
+
+/** What the scene still needs, and how it is coming along. Shows nothing when there is nothing to say. */
+export function PictureBar({ world, place, people, kept, onOpen }: {
+  world: World;
+  place: Location | undefined;
+  /** Everyone in the scene, the player first. */
+  people: Character[];
+  kept: KeptArt;
+  onOpen: () => void;
+}) {
+  const jobs = useArtDesk((s) => s.jobs);
+  const note = useArtDesk((s) => s.note);
+  const options = useSettings((s) => s.playOptions);
+  const mine = jobs.filter((j) => j.worldId === world.id);
+  const making = mine.filter((j) => j.state !== 'failed');
+  const failed = mine.find((j) => j.state === 'failed');
+  const style = rememberedPortraitStyle();
+  const drawable = people.filter((c) => !undrawable(c, style));
+  const missing = sceneJobs({ place: place ?? null, people: drawable, walks: options?.walks !== false })
+    .filter((j) => !kept.has(j.id) && !mine.some((m) => m.id === j.id));
+  // The side view is a step on the way to the walk, not something to list.
+  const needed = missing.filter((j) => j.kind !== 'side');
+  const opens = !!place && !kept.has(artId('place', place.id));
+  const prices = usePrices(world, kept, missing.length > 0);
+  const blocked = noModel(world);
+
+  // Each one is tried once by itself. After a failure the player decides.
+  const tried = useRef(new Set<string>());
+  const auto = options?.auto === true && !blocked;
+  const autoKey = auto ? missing.map((j) => j.id).join('|') : '';
+  useEffect(() => {
+    if (!autoKey) return;
+    const fresh = missing.filter((j) => !tried.current.has(j.id));
+    fresh.forEach((j) => tried.current.add(j.id));
+    if (fresh.length) void makeArt(world.id, fresh);
+  }, [autoKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (making.length > 0) {
+    const now = making.find((j) => j.state === 'making') ?? making[0];
+    const left = making.length - 1;
+    return (
+      <Bar busy>
+        <span role="status">Making {jobTitle(now)}…{left > 0 && ` ${left} more to come.`}</span>
+        <Button size="sm" variant="quiet" onClick={stopArt}>Stop</Button>
+      </Bar>
+    );
+  }
+  if (failed) {
+    return (
+      <Bar>
+        <span role="alert">Couldn’t make {jobTitle(failed)}. {formatUserError(failed.error)}</span>
+        <Button size="sm" onClick={() => void makeArt(world.id, mine.filter((j) => j.state === 'failed'))}>Try again</Button>
+        <Button size="sm" variant="quiet" onClick={() => dismissArt()}>Dismiss</Button>
+      </Bar>
+    );
+  }
+  if (note) {
+    return (
+      <Bar>
+        <span role="status">{note}</span>
+        <Button size="sm" variant="quiet" onClick={() => useArtDesk.setState({ note: '' })}>Dismiss</Button>
+      </Bar>
+    );
+  }
+  if (!place || !opens) return null;
+  if (blocked) return <Bar><span>{blocked}</span></Bar>;
+  const others = needed.filter((j) => j.kind === 'standing').length;
+  return (
+    <Bar>
+      <span>
+        Play needs pictures of {place.name.trim() || 'this place'}
+        {others > 0 && ` and the ${count(others, 'person', 'people')} here`}.
+      </span>
+      <Button size="sm" variant="primary" loading={!prices} onClick={() => void makeArt(world.id, missing)}>
+        Make {count(needed.length, 'picture', 'pictures')}
+      </Button>
+      <Button size="sm" variant="quiet" onClick={onOpen}>Choose…</Button>
+      {prices && <span className="text-fg-muted">{priceText(missing, prices)}</span>}
+    </Bar>
+  );
+}
+
+function Bar({ busy, children }: { busy?: boolean; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-surface px-4 py-2 text-sm text-fg">
+      {busy && <Spin />}
+      {children}
+    </div>
+  );
+}
+
+// ---------- the sheet ----------
+
+type Owner = Named & { kind: 'place' | 'person'; picture: string | null; /** Why they can't be drawn. */ blocked: string | null };
+
+const PARTS: Record<Owner['kind'], ReadonlyArray<readonly [SceneArtKind, string]>> = {
+  place: [['place', 'day'], ['night', 'night'], ['front', 'foreground']],
+  person: [['standing', 'standing'], ['walk', 'walking']]
+};
+
+/** Everything with pictures for Play, or that could have them: here first, then the rest of the world. */
+export function PictureSheet({ open, onClose, narrow, world, place, people, places, cast, kept }: {
+  open: boolean;
+  onClose: () => void;
+  narrow: boolean;
+  world: World;
+  place: Location | undefined;
+  people: Character[];
+  places: Location[];
+  cast: Character[];
+  kept: KeptArt;
+}) {
+  const [style, setStyle] = useState<PortraitStyle>(rememberedPortraitStyle);
+  const options = useSettings((s) => s.playOptions);
+  const setOptions = useSettings((s) => s.setPlayOptions);
+  const walks = options?.walks !== false;
+  const prices = usePrices(world, kept, open);
+  const jobs = useArtDesk((s) => s.jobs);
+  const blocked = noModel(world);
+  if (!open) return null;
+
+  const placeOwner = (l: Location): Owner => ({ id: l.id, name: l.name.trim() || 'Unnamed place', kind: 'place', picture: l.portrait ?? null, blocked: null });
+  const personOwner = (c: Character): Owner => ({
+    id: c.id, name: `${c.name.trim() || 'Someone'}${c.isPlayer ? ' (you)' : ''}`, kind: 'person',
+    picture: characterPortraits(c)[0] ?? null, blocked: undrawable(c, style)
+  });
+  const here = [...(place ? [placeOwner(place)] : []), ...people.map(personOwner)];
+  const hereIds = new Set(here.map((o) => o.id));
+  const rest = [...places.map(placeOwner), ...cast.map(personOwner)].filter((o) => !hereIds.has(o.id));
+
+  const busy = new Set(jobs.filter((j) => j.state !== 'failed').map((j) => j.id));
+  const missingOf = (owners: Owner[]): ArtJob[] => owners.filter((o) => !o.blocked)
+    .flatMap((o) => (o.kind === 'place' ? placeJobs(o) : personJobs(o, walks)))
+    .filter((j) => !kept.has(j.id) && !busy.has(j.id));
+  const make = (list: ArtJob[]) => void makeArt(world.id, list);
+  const makeAll = async (list: ArtJob[]) => {
+    const n = list.filter((j) => j.kind !== 'side').length;
+    const ok = await confirmDialog({
+      title: `Make ${count(n, 'picture', 'pictures')}?`,
+      body: `For every place and person in this world: ${prices ? priceText(list, prices) : 'the price isn’t known yet'}. You can stop at any time.`,
+      confirmLabel: 'Make them'
+    });
+    if (ok) make(list);
+  };
+  const list = (title: string, owners: Owner[], all: 'button' | 'ask') => {
+    const missing = missingOf(owners);
+    const shown = missing.filter((j) => j.kind !== 'side').length;
+    if (!owners.length) return null;
+    return (
+      <section aria-label={title} className="flex flex-col gap-2">
+        <h3 className="m-0 text-sm font-semibold text-fg-muted">{title}</h3>
+        <ul className="m-0 flex list-none flex-col gap-1 p-0">
+          {owners.map((o) => (
+            <PictureRow
+              key={o.id} owner={o} kept={kept} busy={busy} missing={missingOf([o])} prices={prices} canMake={!blocked} onMake={make}
+            />
+          ))}
+        </ul>
+        {missing.length > 0 && !blocked && (
+          <div className="flex flex-wrap items-center gap-3">
+            <Button size="sm" variant={all === 'button' ? 'primary' : 'secondary'} loading={!prices} onClick={() => (all === 'button' ? make(missing) : void makeAll(missing))}>
+              Make {all === 'button' ? 'what’s missing here' : 'all of these'} ({shown})
+            </Button>
+            {prices && <span className="text-xs text-fg-muted">{priceText(missing, prices)}</span>}
+          </div>
+        )}
+      </section>
+    );
+  };
+
+  return (
+    <Sheet open onClose={onClose} narrow={narrow} width={520} footer={<Button onClick={onClose}>Done</Button>}>
+      <div className="flex flex-col gap-1">
+        <h2 className="m-0 text-lg font-semibold text-fg">Pictures for Play</h2>
+        <p className="m-0 text-sm text-fg-muted">
+          Made once from the photo and the words on each card, then kept on this device. Everyone wears everyday clothes.
+          They cost what your image model charges.
+        </p>
+      </div>
+      {blocked && <p role="alert" className="m-0 text-sm text-fg">{blocked}</p>}
+      <ChoiceGroup
+        size="sm" label="Picture style" value={style}
+        options={[{ id: 'realistic', label: 'Realistic' }, { id: 'comic', label: 'Comic' }]}
+        onChange={(id) => { setStyle(id); rememberPortraitStyle(id); }}
+      />
+      <div className="flex flex-col gap-2">
+        <Choice on={walks} onChange={(on) => setOptions({ walks: on })} label="Walking clips" note="A short clip of each person walking. Without one, they fade from spot to spot." />
+        <Choice on={options?.auto === true} onChange={(on) => setOptions({ auto: on })} label="Make new ones as I go" note="Whenever you arrive somewhere or meet someone without pictures. Each one costs money." />
+      </div>
+      {list('Here now', here, 'button')}
+      {list('Everywhere else', rest, 'ask')}
+    </Sheet>
+  );
+}
+
+function Choice({ on, onChange, label, note }: { on: boolean; onChange: (on: boolean) => void; label: string; note: string }) {
+  return (
+    <div className="flex items-start gap-3">
+      <Toggle on={on} onClick={() => onChange(!on)} label={label} />
+      <span className="flex min-w-0 flex-col">
+        <span className="text-sm text-fg">{label}</span>
+        <span className="text-xs text-fg-muted">{note}</span>
+      </span>
+    </div>
+  );
+}
+
+function PictureRow({ owner, kept, busy, missing, prices, canMake, onMake }: {
+  owner: Owner;
+  kept: KeptArt;
+  busy: ReadonlySet<string>;
+  missing: ArtJob[];
+  prices: ArtPrices | null;
+  canMake: boolean;
+  onMake: (jobs: ArtJob[]) => void;
+}) {
+  const parts = PARTS[owner.kind];
+  const has = parts.filter(([kind]) => kept.has(artId(kind, owner.id)));
+  const making = parts.some(([kind]) => busy.has(artId(kind, owner.id)));
+  const first = kept.get(artId(parts[0][0], owner.id));
+  const thumb = first ? artUrl(first) : owner.picture;
+  const status = making ? 'Being made…'
+    : has.length ? `Has ${has.map(([, label]) => label).join(', ')}`
+      : owner.blocked ?? 'No pictures yet';
+
+  /** One again, with whatever was made from it, so they still match. */
+  const again = (kind: SceneArtKind) => onMake([artJob(kind, owner), ...madeFrom(kind).filter((k) => kept.has(artId(k, owner.id))).map((k) => artJob(k, owner))]);
+  const remove = async () => {
+    const ok = await confirmDialog({
+      title: `Delete ${owner.name}’s pictures for Play?`, body: 'They are only on this device. Making them again costs money.', confirmLabel: 'Delete', tone: 'danger'
+    });
+    if (!ok) return;
+    await deleteArt(parts[0][0], owner.id);
+    toast('Deleted.');
+  };
+  const price = prices && missing.length ? priceText(missing, prices) : '';
+  const items: MenuItem[] = [
+    ...(missing.length && !owner.blocked ? [{ label: has.length ? 'Make the rest' : 'Make them', disabled: !canMake || making, onSelect: () => onMake(missing) }] : []),
+    ...has.map(([kind, label]) => ({ label: `Make ${label} again`, disabled: !canMake || making || !!owner.blocked, onSelect: () => again(kind) })),
+    ...(has.length ? [{ label: 'Delete', danger: true, separated: true, disabled: making, onSelect: () => void remove() }] : [])
+  ];
+  return (
+    <li className="flex items-center gap-3 py-1">
+      {thumb
+        ? <img src={thumb} alt="" className="size-12 shrink-0 rounded-md bg-surface-2 object-cover object-top" />
+        : <span aria-hidden="true" className="size-12 shrink-0 rounded-md bg-surface-2" />}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-sm text-fg">{owner.name}</span>
+        <span className="text-xs text-fg-muted">{status}{price && !making && !owner.blocked && ` · ${price}`}</span>
+      </span>
+      {making && <Spin />}
+      {items.length > 0 && <Menu label={`Pictures of ${owner.name}`} items={items} />}
+    </li>
+  );
+}

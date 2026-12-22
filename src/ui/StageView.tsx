@@ -94,14 +94,7 @@ function LineView({ line, tools }: { line: StageLine; tools?: ReactNode }) {
   );
 }
 
-/**
- * The visual-novel layout: the place behind, the people present standing in it, and the
- * latest reply in a box at the bottom, one line at a time. The speaker steps forward.
- * Read and Write are untouched; this only shows what the story already holds.
- */
-export function StageView({
-  backdrop, dim, blur, stain, people, lines, history, streaming, tail, narrow, cast, onEditPerson, toolsFor
-}: {
+export interface StageProps {
   backdrop?: string;
   dim: number;
   blur: number;
@@ -116,7 +109,16 @@ export function StageView({
   onEditPerson: (id: string) => void;
   /** The menu for one line (edit, delete, rewind…). `onPicked` closes the History sheet first. */
   toolsFor?: (line: StageLine, opts: { onPicked: () => void; above?: boolean }) => ReactNode;
-}) {
+}
+
+/**
+ * The visual-novel layout: the place behind, the people present standing in it, and the
+ * latest reply in a box at the bottom, one line at a time. The speaker steps forward.
+ * Read and Write are untouched; this only shows what the story already holds.
+ */
+export function StageView({
+  backdrop, dim, blur, stain, people, lines, history, streaming, tail, narrow, cast, onEditPerson, toolsFor
+}: StageProps) {
   const key = replyKey(lines.map((l) => l.key));
   const [index, setIndex] = useState(0);
   const [all, setAll] = useState(false);

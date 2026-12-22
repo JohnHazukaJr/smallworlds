@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { isHostedProvider, presetFor, VENICE_ADULT_EDIT_MODEL } from '../ai/providers';
 import { formatUserError, logAppError } from '../errors';
-import type { AppSettings, ModelRef, ProviderConfig } from '../types';
+import type { AppSettings, ModelRef, PlayOptions, ProviderConfig } from '../types';
 
 // Checked via localStorage directly to avoid a circular import with security/vault.ts.
 const vaultEnabled = () => !!localStorage.getItem('small-worlds-vault');
@@ -45,6 +45,7 @@ interface SettingsStore extends AppSettings {
   setMessagesBeta: (on: boolean) => void;
   setMessagesFirst: (on: boolean) => void;
   setPlayBeta: (on: boolean) => void;
+  setPlayOptions: (patch: PlayOptions) => void;
   /** Replace settings from a device restore (does not touch vault ciphertext). */
   hydrateFromBackup: (s: AppSettings) => void;
 }
@@ -68,6 +69,7 @@ export const useSettings = create<SettingsStore>()(
       messagesBeta: false,
       messagesFirst: true,
       playBeta: false,
+      playOptions: {},
       vaultPersistError: '',
       clearVaultPersistError: () => set({ vaultPersistError: '' }),
       addProvider: (p) => {
@@ -133,6 +135,7 @@ export const useSettings = create<SettingsStore>()(
       setMessagesBeta: (messagesBeta) => set({ messagesBeta }),
       setMessagesFirst: (messagesFirst) => set({ messagesFirst }),
       setPlayBeta: (playBeta) => set({ playBeta }),
+      setPlayOptions: (patch) => set((s) => ({ playOptions: { ...s.playOptions, ...patch } })),
       hydrateFromBackup: (s) => set({
         providers: s.providers,
         proseModel: s.proseModel,
@@ -149,7 +152,8 @@ export const useSettings = create<SettingsStore>()(
         livingAvatars: s.livingAvatars ?? true,
         messagesBeta: s.messagesBeta ?? false,
         messagesFirst: s.messagesFirst ?? true,
-        playBeta: s.playBeta ?? false
+        playBeta: s.playBeta ?? false,
+        playOptions: s.playOptions ?? {}
       })
     }),
     {
@@ -172,7 +176,8 @@ export const useSettings = create<SettingsStore>()(
         livingAvatars: s.livingAvatars ?? true,
         messagesBeta: s.messagesBeta ?? false,
         messagesFirst: s.messagesFirst ?? true,
-        playBeta: s.playBeta ?? false
+        playBeta: s.playBeta ?? false,
+        playOptions: s.playOptions ?? {}
         // vaultPersistError is session-only — not persisted
       })
     }
@@ -205,6 +210,7 @@ export function settingsSnapshot(): AppSettings {
     livingAvatars: s.livingAvatars ?? true,
     messagesBeta: s.messagesBeta ?? false,
     messagesFirst: s.messagesFirst ?? true,
-    playBeta: s.playBeta ?? false
+    playBeta: s.playBeta ?? false,
+    playOptions: s.playOptions ?? {}
   };
 }

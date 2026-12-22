@@ -8,16 +8,24 @@
 import {
   backingFor, chroma, feetOf, figureBox, footSpread, groundedOnly, isSeeThrough, middleIsClear, type Box, type Feet, type Pixels
 } from '../play/cutout';
+import { pastPrice, type ArtPrices } from '../play/artNeeds';
+import type { SceneArt, SceneArtKind } from '../play/artRows';
 import { paceOf } from '../play/floor';
 import { isIndoors, type Rgb } from '../play/sky';
 import type { Character, Location, World } from '../types';
+import { useSettings } from '../store/settings';
 import { faceRefFor } from '../worldOps';
 import { AIError } from './client';
-import { removeBackground, requestScenePicture, type SceneImageRef, type ScenePicture } from './image';
+import {
+  quotePicture, removeBackground, requestScenePicture, type ImageSizeKind, type PictureExtras, type SceneImageRef, type ScenePicture
+} from './image';
+import { configuredImageModel } from './models';
 import {
   minorRefusalMessage, portraitStyleLine, refIdentityLine, subjectAgeReading, unfitForMinor, visualLooks, type PortraitStyle
 } from './portrait';
-import { makeClip, ordinaryClipModel, type ClipWant, type LivingAvatarModel, type LivingAvatarStatus } from './video';
+import {
+  makeClip, OPENROUTER_VIDEO_MODELS, ordinaryClipModel, quoteClip, type ClipWant, type LivingAvatarModel, type LivingAvatarStatus
+} from './video';
 
 /** One finished piece, ready to keep. */
 export interface MadeArt {
@@ -32,6 +40,19 @@ export interface MadeArt {
   body?: { x: number; top: number; bottom: number };
   pace?: number;
 }
+
+type PictureKind = Exclude<SceneArtKind, 'walk'>;
+
+/** The shape and size each picture is asked for, and the most pictures sent along with it. */
+const ASK: Record<PictureKind, { shape: ImageSizeKind; extras: PictureExtras; refs: number }> = {
+  place: { shape: 'wide', extras: { size: '2K' }, refs: 1 },
+  night: { shape: 'wide', extras: { size: '2K' }, refs: 1 },
+  front: { shape: 'wide', extras: { clear: true, size: '1.5K' }, refs: 1 },
+  standing: { shape: 'tall', extras: { clear: true, size: '1.5K' }, refs: 1 },
+  side: { shape: 'tall', extras: { clear: true, size: '1.5K' }, refs: 2 },
+  map: { shape: 'landscape', extras: { size: '2K' }, refs: 0 }
+};
+const askFor = (kind: PictureKind) => ({ shape: ASK[kind].shape, extras: ASK[kind].extras });
 
 interface MakeOptions {
   world: World;
@@ -172,6 +193,12 @@ export function personPrompt(opts: {
   };
 }
 
+/** Why nobody could draw this person, or null when they can be drawn. */
+export function undrawable(character: Character, style: PortraitStyle): string | null {
+  const built = personPrompt({ character, style, view: 'standing', eyes: 1.6, refs: faceRefFor(character, style) ? ['face'] : [] });
+  return built.ok ? null : built.error;
+}
+
 /** Walking on the spot, so the clip can be carried across the scene. */
 export function walkPrompt(backing: string): string {
   return [
@@ -239,7 +266,7 @@ export async function makePlaceArt(opts: MakeOptions & { place: Location; eyes: 
     ? [{ name: opts.place.name || 'this place', dataUrl: opts.place.portrait, kind: 'place' }]
     : [];
   const made = await requestScenePicture({
-    world: opts.world, prompt: placePrompt({ ...opts, photo: refs.length > 0 }), refs, shape: 'wide', extras: { size: '2K' },
+    world: opts.world, prompt: placePrompt({ ...opts, photo: refs.length > 0 }), refs, ...askFor('place'),
     adults: true, signal: opts.signal, onNote: opts.onNote
   });
   if (made.image.naturalWidth < made.image.naturalHeight * 1.3) {
@@ -253,7 +280,7 @@ export async function makePlaceArt(opts: MakeOptions & { place: Location; eyes: 
 export async function makeNightArt(opts: MakeOptions & { place: Location; day: string }): Promise<MadeArt> {
   const made = await requestScenePicture({
     world: opts.world, prompt: nightPrompt(opts), refs: [{ name: 'the place by day', dataUrl: opts.day, kind: 'place' }], refPx: 2048,
-    shape: 'wide', extras: { size: '2K' }, adults: true, signal: opts.signal, onNote: opts.onNote
+    ...askFor('night'), adults: true, signal: opts.signal, onNote: opts.onNote
   });
   const { canvas } = draw(made.image, 1440);
   return { blob: await toBlob(canvas, 'image/jpeg', 0.9), model: made.model, cost: made.cost };
@@ -262,7 +289,7 @@ export async function makeNightArt(opts: MakeOptions & { place: Location; day: s
 export async function makeFrontArt(opts: MakeOptions & { place: Location; day: string }): Promise<MadeArt> {
   const made = await requestScenePicture({
     world: opts.world, prompt: frontPrompt(opts), refs: [{ name: 'the place', dataUrl: opts.day, kind: 'place' }],
-    shape: 'wide', extras: { clear: true, size: '1.5K' }, adults: true, signal: opts.signal, onNote: opts.onNote
+    ...askFor('front'), adults: true, signal: opts.signal, onNote: opts.onNote
   });
   return finishFront(made, opts.signal);
 }
@@ -292,7 +319,7 @@ export async function makePersonArt(opts: MakeOptions & {
   });
   if (!built.ok) throw new AIError(built.error);
   const made = await requestScenePicture({
-    world: opts.world, prompt: built.prompt, refs, shape: 'tall', extras: { clear: true, size: '1.5K' },
+    world: opts.world, prompt: built.prompt, refs, ...askFor(opts.view),
     adults: !subjectAgeReading(opts.character).minor, signal: opts.signal, onNote: opts.onNote
   });
   const cut = await cutOut(made, 1600, opts.signal);
@@ -307,6 +334,15 @@ export async function makePersonArt(opts: MakeOptions & {
 // ---------- walking ----------
 
 const WALK_CLIP: ClipWant = { ratios: ['9:16', '2:3', '3:4', '1:1'], resolutions: ['720p', '768p', '480p'], seconds: 2 };
+/** Tried and good at this: it keeps the plain colour behind them, and costs the least. */
+const WALK_MODEL = 'google/veo-3.1-lite';
+
+/** Which model makes walking clips: the player's own pick, or the one they were tried out with. */
+export function walkClipModel(settings = useSettings.getState()): LivingAvatarModel | null {
+  const pick = ordinaryClipModel(settings);
+  const chosen = settings.videoModel?.model === pick?.model;
+  return pick && !chosen && pick.model === OPENROUTER_VIDEO_MODELS[0] ? { ...pick, model: WALK_MODEL } : pick;
+}
 const FRAME = { w: 720, h: 1280, top: 0.12, bottom: 0.92 };
 
 /** The first frame of a walking clip: their side view on a flat colour nothing they wear shares. */
@@ -430,9 +466,32 @@ function withoutBacking(p: Pixels, backing: Rgb): Pixels {
 export async function makeWalkArt(opts: {
   side: Blob; pick?: LivingAvatarModel | null; signal?: AbortSignal; onStatus?: (s: LivingAvatarStatus) => void;
 }): Promise<MadeArt> {
-  const pick = opts.pick ?? ordinaryClipModel();
+  const pick = opts.pick ?? walkClipModel();
   if (!pick) throw new AIError('Walking clips need an OpenRouter or Venice key. Add one in Settings.');
   const { frame, backing } = await walkFrame(opts.side);
   const made = await makeClip({ pick, prompt: walkPrompt(backing.name), frame, want: WALK_CLIP, signal: opts.signal, onStatus: opts.onStatus });
   return { blob: made.blob, model: made.model, cost: made.cost ?? 0, ...await readWalk(made.blob, backing.colour) };
+}
+
+// ---------- prices ----------
+
+/**
+ * What each kind of picture will cost: what earlier ones from the same model really cost, else the
+ * price its maker publishes. Null for a kind when neither is known.
+ */
+export async function artPrices(world: World, kept: readonly SceneArt[]): Promise<ArtPrices> {
+  const picture = configuredImageModel(world);
+  const clipModel = walkClipModel();
+  const priceOf = async (kind: SceneArtKind): Promise<number | null> => {
+    const model = kind === 'walk' ? clipModel : picture;
+    if (!model) return null;
+    const paid = pastPrice(kept, kind, model.model);
+    if (paid !== null) return paid;
+    if (kind === 'walk') return clipModel ? quoteClip(clipModel, WALK_CLIP) : null;
+    const { shape, extras, refs } = ASK[kind];
+    return quotePicture(model, shape, extras, refs);
+  };
+  const kinds = [...Object.keys(ASK), 'walk'] as SceneArtKind[];
+  const prices = await Promise.all(kinds.map(priceOf));
+  return Object.fromEntries(kinds.map((k, i) => [k, prices[i]])) as ArtPrices;
 }

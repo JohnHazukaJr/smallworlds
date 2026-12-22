@@ -6,6 +6,8 @@ interface Props {
   /** Changing this clears the error, e.g. when the screen changes. */
   resetKey: string;
   onHome: () => void;
+  /** Shown in place of the message, for a part of a page that has something else to show. */
+  fallback?: ReactNode;
   children: ReactNode;
 }
 
@@ -41,6 +43,7 @@ export class ErrorBoundary extends Component<Props, State> {
   render() {
     const { error } = this.state;
     if (!error) return this.props.children;
+    if (this.props.fallback !== undefined) return this.props.fallback;
     return (
       <div role="alert" className="flex flex-col gap-4 max-w-lg px-6 py-12">
         <h1 className="m-0 font-display font-normal text-2xl text-fg">Something went wrong on this page.</h1>

@@ -456,6 +456,58 @@ export async function imageModelOptions(provider: ProviderConfig, model: string)
   }
 }
 
+/** One line of a picture model's price list, as OpenRouter publishes it. */
+export interface PictureRate {
+  /** What is charged for: `output_image`, `input_image`, `input_reference`. */
+  billable: string;
+  unit: string;
+  cost_usd: number;
+  /** Only for this size or quality, such as `high_resolution` or `low_2k`. */
+  variant?: string;
+}
+
+/**
+ * What one picture costs in US dollars with `refs` pictures sent along, for a model priced by the
+ * picture. Null when it is priced another way, such as by the token.
+ */
+export function pictureRate(rates: readonly PictureRate[], refs: number, size?: string): number | null {
+  const each = (what: RegExp): number | null => {
+    const rows = rates.filter((r) => what.test(r.billable) && /^(?:image|request)$/.test(r.unit) && Number.isFinite(r.cost_usd));
+    const sized = rows.filter((r) => !!size && (r.variant === 'high_resolution' ? '2k' : r.variant?.split('_').pop()) === size.toLowerCase());
+    const fits = sized.length ? sized : rows.filter((r) => !r.variant);
+    // A model with several qualities may use any of them: say the highest price, not the lowest.
+    return fits.length ? Math.max(...fits.map((r) => r.cost_usd)) : null;
+  };
+  const picture = each(/^output_image$/);
+  return picture === null ? null : picture + refs * (each(/^input_(?:image|reference)$/) ?? 0);
+}
+
+const modelRates = new Map<string, Promise<PictureRate[]>>();
+
+/** What one picture will cost with this model, or null when that can't be said beforehand. Free to ask. */
+export async function quotePicture(
+  pick: { provider: ProviderConfig; model: string }, shape: ImageSizeKind, want: PictureExtras, refs: number
+): Promise<number | null> {
+  if (!isOpenRouterHost(pick.provider.baseUrl)) return null;
+  const url = `${pick.provider.baseUrl.replace(/\/$/, '')}/images/models/${pick.model}/endpoints`;
+  let rates = modelRates.get(url);
+  if (!rates) {
+    rates = providerFetch(url, { method: 'GET' }).then(async (res) => {
+      if (!res.ok) throw new AIError(`Could not read the picture prices (${res.status}).`, res.status);
+      const pricing = (await res.json())?.endpoints?.[0]?.pricing;
+      return Array.isArray(pricing) ? pricing as PictureRate[] : [];
+    });
+    modelRates.set(url, rates);
+    rates.catch(() => modelRates.delete(url));
+  }
+  try {
+    const extras = pictureExtrasFor(await imageModelOptions(pick.provider, pick.model), want, shape, pick.model);
+    return pictureRate(await rates, refs, extras.size ? '2K' : extras.resolution);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * One OpenRouter picture request, in its documented shape. Reference photos go in
  * `input_references` and the shape in `aspect_ratio`; the OpenAI-style `image` and `images`

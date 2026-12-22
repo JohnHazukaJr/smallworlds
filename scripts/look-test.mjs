@@ -14,10 +14,9 @@
  * Paid calls use EVAL_API_KEY from .env.eval.local. Every finished file is kept in
  * eval-results/look/, so nothing is paid for twice, and it stops at LOOK_MAX dollars in all.
  */
-import { execSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chromium } from 'playwright';
+import { withPlayBrowser } from './playBrowser.mjs';
 import { clipFromFrames } from './standInClip.mjs';
 
 const PORT = Number(process.env.LOOK_PORT || 5197);
@@ -92,43 +91,7 @@ function watchdog(seconds) {
 
 // ---------- server ----------
 
-async function withApp(run) {
-  const server = spawn(`npx vite --port ${PORT} --strictPort`, { shell: true, stdio: 'ignore', env: { ...process.env, EVAL_FROZEN: '1' } });
-  const stop = () => {
-    try {
-      if (process.platform === 'win32') execSync(`taskkill /pid ${server.pid} /T /F`, { stdio: 'ignore' });
-      else server.kill();
-    } catch { /* already gone */ }
-  };
-  stopServer = stop;
-  at('starting the dev server');
-  try {
-    const end = Date.now() + 40_000;
-    for (;;) {
-      try { if ((await fetch(BASE)).ok) break; } catch { /* not up yet */ }
-      if (Date.now() > end) throw new Error('dev server did not start');
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    // The computer's own graphics card where the test browser can reach it: drawing in software is slow.
-    const browser = await chromium.launch({
-      args: process.platform === 'win32' ? ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
-    });
-    try {
-      // The first import of three makes the dev server bundle it, which reloads the page once.
-      at('warming up');
-      const warm = await browser.newPage();
-      await warm.goto(BASE);
-      await warm.evaluate(() => Promise.all([import('/src/play/scene.ts'), import('/src/ai/sceneArt.ts')])).catch(() => undefined);
-      await warm.waitForTimeout(800);
-      await warm.close();
-      await run(browser);
-    } finally {
-      await browser.close();
-    }
-  } finally {
-    stop();
-  }
-}
+const withApp = (run) => withPlayBrowser({ port: PORT, at, onStop: (stop) => { stopServer = stop; } }, run);
 
 async function openPage(browser, opts) {
   at('opening the app');
