@@ -55,9 +55,11 @@ async function seed({ playBeta, layout, pictures, clip }) {
   const ada = person('Ada', { role: 'registrar', age: '34', hue: 200, appearance: 'Tall, silver streak in black hair, long grey coat.' });
   const cole = person('Cole', { role: 'fisherman', age: '46', hue: 30, appearance: 'Broad, 1.9 m, brown beard.' });
   const wren = person('Wren', { role: 'keeper', age: '52', hue: 120, appearance: 'Short, white hair, oilskin.' });
-  const quay = emptyLocation(world.id, { name: 'The Quay', summary: 'A cobbled quayside.', atmosphere: 'Wet stone.' });
-  const office = emptyLocation(world.id, { name: 'Harbour Office', summary: 'A small office with a stove.', parentId: quay.id });
-  const light = emptyLocation(world.id, { name: 'The Lighthouse', summary: 'A white tower on the point.' });
+  // The first place made lies in the middle of the map, with room on every side to move another to.
+  const made = Date.now() - 90_000;
+  const quay = emptyLocation(world.id, { name: 'The Quay', summary: 'A cobbled quayside.', atmosphere: 'Wet stone.', createdAt: made });
+  const office = emptyLocation(world.id, { name: 'Harbour Office', summary: 'A small office with a stove.', parentId: quay.id, createdAt: made + 1 });
+  const light = emptyLocation(world.id, { name: 'The Lighthouse', summary: 'A white tower on the point.', createdAt: made + 2 });
   Object.assign(wren.state, { location: 'The Lighthouse' });
   await db.locations.bulkAdd([{ ...quay, nearIds: [light.id] }, office, light]);
   await db.characters.bulkAdd([ada, cole, wren]);
@@ -227,6 +229,7 @@ async function open(browser, base, label, device, art, clip, world, init) {
   if (init) await context.addInitScript(init);
   const service = await standInService(context, art, clip);
   const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
   const errors = [];
   const loaded = [];
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
