@@ -77,7 +77,7 @@ import { endedAsking, pressesPlayer, settledAsks, trimAsking } from './askedAlre
 import { AUTHOR_PLAN_TOKENS, splitAuthorReply, type TurnSize } from './authorPlan';
 import { withDirection } from './directions';
 import { addAltPatch, switchAltPatch } from '../turnAlts';
-import { cleanSuggestions, dueEventsLine, timePassCue } from '../worldMove';
+import { cleanSuggestions, dueEventsLine, timePassCue, walkCue } from '../worldMove';
 import { isDeparted, parseCharacterImportance } from './characterWeight';
 import { escapeRe } from './escapeRe';
 import { arrivedSpeakers, characterFitsPlace, namedNewcomer, openingFittingIds, rosterChangeNotice, stageSceneCast } from './sceneFit';
@@ -101,6 +101,7 @@ import { adultLooksShape, hasLooks, mergeLooks } from '../looks';
 import {
   announceSceneMove, ensurePlacesMigrated, placesAround, placeWhereLine, planSceneMove, resolveScenePlace, setScenePlace
 } from '../places';
+import { freshWalk, undoWalkAfter } from '../travel';
 import { intimateAllowed } from './portrait';
 import { sceneNamesMinor } from './ageRead';
 import {
@@ -855,12 +856,13 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     const newbie = namedNewcomer(plainMove, known);
     if (newbie) {
       const guest: EpisodeGuest = { id: uid(), name: newbie, brief: 'Named on this line.' };
-      const guests = [...(ctx.episode.guests ?? []), guest];
-      await guardStorage(() => db.episodes.update(ctx.episode.id, {
-        guests,
-        updatedAt: Date.now()
-      }));
-      ctx.episode = { ...ctx.episode, guests };
+      const scene = {
+        guests: [...(ctx.episode.guests ?? []), guest],
+        // Once the scene has moved, walk-ons are only here when they are listed.
+        ...(ctx.episode.activeGuestIds ? { activeGuestIds: [...ctx.episode.activeGuestIds, guest.id] } : {})
+      };
+      await guardStorage(() => db.episodes.update(ctx.episode.id, { ...scene, updatedAt: Date.now() }));
+      ctx.episode = { ...ctx.episode, ...scene };
       sceneMutated = true;
       notes.push(`${newbie} is here — you named them.`);
     }
@@ -889,6 +891,21 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     const day = episodeSceneDay(ctx.episode, worldCalendar(opts.world));
     worldCue = timePassCue(dueEventsLine(ctx.calendarEvents ?? [], day));
     progress('time passes…');
+  }
+  // Play: they walked here after the last line, which only the chapter's note knows. Continue
+  // then writes them arriving; anything else happens once they are there.
+  let walked = '';
+  const walk = injectionReply ? undefined : freshWalk(ctx.episode, ctx.turns, !!userTurnId || !!opts.keepExistingUserTurn);
+  if (walk) {
+    const here = [...inScene, ...sceneGuests()].filter((p) => p.name.trim());
+    const arriving = opts.mode === 'continue' && !plainMove && !worldCue;
+    const cue = walkCue({
+      from: walk.from, to: placeName, back: !!placeLoc && walk.before.locationId === placeLoc.id,
+      company: here.filter((p) => walk.with.includes(p.id)).map((p) => p.name.trim()),
+      met: here.some((p) => !walk.with.includes(p.id)), arriving
+    });
+    if (arriving) worldCue = cue;
+    else walked = cue;
   }
   // Who the move is most for. A hint to the author, not a script: anyone here may speak.
   const picked = injectionReply
@@ -1006,6 +1023,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       narrationOnly: injectionReply,
       ...(checkOrder ? { checkDirective: checkOrder } : {}),
       ...(worldCue ? { worldMove: worldCue } : {}),
+      ...(walked ? { walked } : {}),
       authorPlan
     });
     let local = '';
@@ -2963,6 +2981,8 @@ export async function rewindTo(turn: Turn): Promise<RewindUndo | null> {
   const recall = people.map((p) => ({ id: p.id, memories: p.memories, state: p.state }));
   const startedAt = Date.now();
   const effects = await rewindStory(turn.worldId, turn.episodeId, removed);
+  // A walk is not a line, so one taken after this line is undone with what came of it.
+  if (effects) await undoWalkAfter(turn.episodeId, turn.id);
   await tombstoneAndDeleteTurns(removed);
   if (!effects) await forgetMemoriesSince(removed, turn.episodeId);
   await finalizeChapterMemory(turn.episodeId);

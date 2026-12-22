@@ -5,6 +5,7 @@ import { artId } from '../play/artRows';
 import type { Character, Location, World } from '../types';
 import { Button } from './kit';
 import { PlayRoom, type PlayStory } from './PlayRoom';
+import { useTravel, WaysOutBar } from './PlayTravel';
 import { StageView, type StageProps } from './StageView';
 import './play.css';
 
@@ -30,7 +31,11 @@ export default function PlayView({ stage, story, world, place, places, here }: {
   useEffect(() => { setShell(rootRef.current?.closest('.story-world') ?? document.body); }, []);
   const people = useMemo(() => withPlayerFirst(here, stage.cast), [here, stage.cast]);
 
-  const drawn = !!place && !!kept?.has(artId('place', place.id)) && !lost;
+  const hasPicture = (placeId: string) => !!kept?.has(artId('place', placeId));
+  const drawn = !!place && hasPicture(place.id) && !lost;
+  const travel = useTravel({
+    episode: story.episode, here: place, places, cast: stage.cast, company: stage.people, met: story.met, writing: stage.streaming, onGo: story.onGo
+  });
   const { onScene } = story;
   useEffect(() => { onScene(drawn); }, [drawn, onScene]);
   useEffect(() => () => onScene(false), [onScene]);
@@ -46,11 +51,12 @@ export default function PlayView({ stage, story, world, place, places, here }: {
           <Button size="sm" onClick={() => setLost(false)}>Try again</Button>
         </div>
       )}
+      {kept && place && !drawn && <WaysOutBar here={place} travel={travel} narrow={stage.narrow} drawn={hasPicture} />}
       <div className="min-h-0 flex-1">
         {drawn && kept && place
           ? (
             <PlayRoom
-              stage={stage} story={story} place={place} kept={kept} missing={missing} shell={shell}
+              stage={stage} story={story} place={place} kept={kept} missing={missing} shell={shell} travel={travel} hasPicture={hasPicture}
               onPictures={() => setPicturesOpen(true)} onLost={() => setLost(true)}
             />
           )

@@ -40,6 +40,17 @@ describe('who stands where', () => {
     expect(later.figures[0].spot).toEqual(first.figures[1].spot);
   });
 
+  it('has whoever just arrived come in from the side they came from', () => {
+    const art = kept(row('standing', 'you', { feet: FEET }));
+    const { figures } = castOf([you, ada, cole], art, url, new Map(), WIDE, { ids: ['you', 'ada'], from: 1 });
+    expect(figures.map((f) => [f.id, f.enters])).toEqual([['you', 1], ['ada', 1], ['cole', undefined]]);
+    // They stop a few steps in, looking into the place.
+    expect(figures[0].spot.x).toBeGreaterThan(WIDE / 2 + 0.2);
+    for (const other of figures.slice(1)) expect(Math.abs(other.spot.x - figures[0].spot.x)).toBeGreaterThan(0.14);
+    expect(figures[0].facing).toBe(-1);
+    expect(castOf([you], art, url, new Map(), WIDE, { ids: ['you'], from: -1 }).figures[0].facing).toBe(1);
+  });
+
   it('says who has no room', () => {
     const crowd = Array.from({ length: 10 }, (_, i) => ({ id: `p${i}`, metres: 1.7 }));
     expect(castOf(crowd, kept(), url, new Map(), WIDE).apart).toEqual(['p8', 'p9']);

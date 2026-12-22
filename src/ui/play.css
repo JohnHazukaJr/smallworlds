@@ -25,6 +25,8 @@
   --color-line: rgb(255 255 255 / 0.16);
   --color-line-strong: rgb(255 255 255 / 0.3);
   --color-accent: #e9d3a4;
+  --color-accent-strong: #f3e4c3;
+  --color-on-accent: #1d1a14;
   --color-focus: #ffffff;
   /* The older names for the same colours are worked out at the top of the page, so they are set again. */
   --ink-heading: var(--color-fg);
@@ -203,8 +205,98 @@
   box-shadow: var(--shadow-lg);
   font: 400 var(--text-sm) / 1.4 var(--font-ui);
 }
+/* Before setting off: beside the way out, clear of the words along the bottom. */
+.play-go {
+  top: 12px;
+  right: auto;
+  gap: 10px;
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  animation: play-say 160ms ease-out;
+}
+.play-go[data-side='left'] { left: 12px; }
+.play-go[data-side='right'] { right: 12px; }
+.play-go p { margin: 0; color: var(--color-fg-muted); }
+.play-go-head { display: flex; flex-direction: column; }
+.play-go-head strong { font: 500 var(--text-lg) / 1.3 var(--font-read); }
+.play-go-head span { color: var(--color-fg-muted); font-size: var(--text-xs); }
+.play-along { display: flex; flex-wrap: wrap; gap: 6px; }
+.play-along-title { flex: 1 0 100%; color: var(--color-fg-muted); font-size: var(--text-xs); }
+.play-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 4px 12px 4px 6px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: 500 var(--text-sm) / 1.2 var(--font-ui);
+  cursor: pointer;
+}
+.play-chip[aria-pressed='true'] { border-color: var(--color-accent); background: var(--color-surface-2); }
 .play-panel label { display: flex; flex-direction: column; gap: 6px; }
 .play-panel input[type='range'] { width: 100%; accent-color: var(--color-accent); }
+
+/* ---------- ways out ---------- */
+
+.play-exits {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  translate: 0 -50%;
+}
+.play-exits[data-side='left'] { left: 0; align-items: flex-start; }
+.play-exits[data-side='right'] { right: 0; align-items: flex-end; }
+/* As tall as a thumb, though it looks slimmer. */
+.play-exit {
+  display: flex;
+  align-items: center;
+  min-height: 46px;
+  max-width: min(12rem, 40cqw);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #fff;
+  font: 500 var(--text-xs) / 1.3 var(--font-ui);
+  cursor: pointer;
+}
+.play-exit span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 7px 10px;
+  background: rgb(15 14 13 / 0.55);
+  transition: background-color 150ms, opacity 150ms;
+}
+.play-exits[data-side='left'] .play-exit span { padding-left: 6px; border-radius: 0 999px 999px 0; }
+.play-exits[data-side='right'] .play-exit span { padding-right: 6px; border-radius: 999px 0 0 999px; }
+.play-exit b { min-width: 0; overflow: hidden; font-weight: inherit; text-overflow: ellipsis; white-space: nowrap; }
+.play-exit svg { flex: none; }
+.play-exit:hover span,
+.play-exit:focus-visible span { background: rgb(15 14 13 / 0.85); }
+.play-exit:focus-visible { outline: none; }
+.play-exit:focus-visible span { box-shadow: 0 0 0 2px #fff; }
+.play-exit:disabled { cursor: default; }
+.play-exit:disabled span { opacity: 0.45; }
+
+/* The name of a place you have just come to. */
+.play-title {
+  position: absolute;
+  inset: 3% 76px auto;
+  z-index: 2;
+  color: #fff;
+  font: 400 clamp(1.5rem, min(6cqw, 9cqh), 2.75rem) / 1.2 var(--font-read);
+  text-align: center;
+  text-shadow: 0 2px 16px rgb(0 0 0 / 0.65);
+  pointer-events: none;
+  animation: play-title 3.2s ease both;
+}
+@keyframes play-title { 0%, 100% { opacity: 0; } 18%, 72% { opacity: 1; } }
 
 /* ---------- the words ---------- */
 
@@ -309,7 +401,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .play-veil, .play-name { transition: none; }
+  .play-veil, .play-name, .play-exit span { transition: none; }
+  .play-go { animation: none; }
   .play-bubble, .play-mark::after, .play-dots i { animation: none; }
   .play-mark { display: none; }
 }

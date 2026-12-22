@@ -288,7 +288,7 @@ async function detailIn(page, clip) {
 const fits = async (page) => {
   const over = await page.evaluate(() => {
     const wide = document.documentElement.scrollWidth - innerWidth;
-    const out = [...document.querySelectorAll('.play-moves button, .play-text button, .play-corner button, .compose-air button, .compose-air textarea')]
+    const out = [...document.querySelectorAll('.play-moves button, .play-text button, .play-corner button, .play-exit, .play-go, .play-go button, .compose-air button, .compose-air textarea')]
       .filter((el) => { const r = el.getBoundingClientRect(); return r.width && !el.closest('.play-ideas') && (r.right > innerWidth + 1 || r.left < -1); });
     return { wide, out: out.map((el) => el.textContent || el.getAttribute('aria-label')) };
   });
@@ -424,18 +424,18 @@ const GROUPS = {
 async function playing(size, browser, base, art, clip) {
   const at = await open(browser, base, `playing:${size}`, DEVICES[size], art, clip, { playBeta: true, layout: 'play', pictures: true, clip: clip.toString('base64') });
   const { page, step, shot, read, seeded } = at;
-  const { player, ada, cole } = seeded.ids;
+  const { player, ada, cole, wren, quay, office, light } = seeded.ids;
   const touch = !!DEVICES[size].hasTouch;
   const scene = page.locator('.play-scene');
   const person = (id) => page.locator(`[data-person="${id}"]`);
   const line = page.locator('.play-line');
   const next = page.getByRole('button', { name: 'Next line' });
   const field = page.locator('.play-field');
-  /** Where someone stands on screen once they have come to rest: the middle of their feet. */
+  /** Where someone stands on screen once they are there and have come to rest: the middle of their feet. */
   const restingAt = async (id) => {
     let was = null;
     for (let i = 0; i < 60; i++) {
-      const box = await person(id).boundingBox();
+      const box = await person(id).isVisible() ? await person(id).boundingBox() : null;
       const now = box && { x: box.x + box.width / 2, y: box.y + box.height, tall: box.height };
       if (now && was && Math.hypot(now.x - was.x, now.y - was.y) < 1) return now;
       was = now;
@@ -602,6 +602,93 @@ async function playing(size, browser, base, art, clip) {
       expect(right === after.x > before.x, 'you went the other way');
     });
   }
+
+  // ---------- from place to place ----------
+
+  /** The chapter as it is saved: where it is, who is in it, and how much has been written. */
+  const chapter = () => read(async ({ episodeId, people }) => {
+    const { db } = await import('/src/db.ts');
+    const e = await db.episodes.get(episodeId);
+    const at = Object.fromEntries((await db.characters.bulkGet(people)).map((c) => [c.name, c.state.location]));
+    return { place: e.locationId, title: e.title, cast: [...e.castIds].sort().join(), turns: await db.turns.where('episodeId').equals(episodeId).count(), at, walked: e.walkedFrom ?? null };
+  }, { episodeId: seeded.episodeId, people: [ada, cole, wren] });
+  const cast = (...ids) => ids.sort().join();
+  const exit = (name) => page.getByRole('button', { name: `Go to ${name}`, exact: true });
+  const askedLast = () => page.evaluate(() => window.writer.asked.at(-1));
+  const settled = () => read(async () => (await import('/src/ai/engine.ts')).waitForPostTurn());
+  let lastLine = '';
+  await step('a way out asks who comes along, and whoever is there is walked in on', async () => {
+    await field.waitFor({ timeout: 12_000 });
+    await settled();
+    const before = await chapter();
+    lastLine = await read(async (id) => (await (await import('/src/db.ts')).db.turns.where('episodeId').equals(id).sortBy('createdAt')).at(-1).id, seeded.episodeId);
+    await exit('The Lighthouse').click();
+    const ask = page.getByRole('dialog', { name: 'Go to The Lighthouse' });
+    await ask.waitFor({ timeout: 3000 });
+    expect(!/Wren/.test(await ask.textContent()), 'it gives away someone you have not met');
+    await fits(page);
+    await page.waitForTimeout(250);
+    await shot('leaving-ask');
+    await ask.getByRole('button', { name: 'Cole' }).click();
+    await page.evaluate(() => {
+      Object.assign(window.writer, { gap: 10, hold: '', reply: '@narration\nThe lamp turns over your heads, and someone is trimming the wick.\n@Wren\n"Mind the stair. It bites."\n' });
+    });
+    await ask.getByRole('button', { name: 'Go together' }).click();
+    await page.waitForTimeout(700);
+    await shot('leaving');
+    await line.getByText(/^The lamp turns/).waitFor({ timeout: 15_000 });
+    await person(wren).waitFor({ state: 'attached', timeout: 8000 });
+    await shot('arriving');
+    expect(await person(ada).count() === 0 && await person(cole).count() === 1, 'the wrong people came along');
+    const cue = await askedLast();
+    expect(/has just walked from The Quay to The Lighthouse with Cole\./.test(cue), 'the writer was not told where you came from');
+    await field.waitFor({ timeout: 12_000 });
+    await settled();
+    const after = await chapter();
+    expect(after.place === light && after.cast === cast(player, cole, wren) && after.turns === before.turns + 1, JSON.stringify(after));
+    expect(after.at.Ada === 'The Quay' && after.at.Cole === 'The Lighthouse', `they are at ${JSON.stringify(after.at)}`);
+    await restingAt(player);
+    await shot('arrived');
+    await fits(page);
+  });
+  await step('rewinding to before you left brings the place and the people back, and undoing that goes there again', async () => {
+    const away = await chapter();
+    const rewind = async (undo) => read(async ({ id, undo }) => {
+      const { db } = await import('/src/db.ts');
+      const engine = await import('/src/ai/engine.ts');
+      if (undo) await engine.undoRewind(window.rewound);
+      else window.rewound = await engine.rewindTo(await db.turns.get(id));
+    }, { id: lastLine, undo });
+    await rewind(false);
+    await person(ada).waitFor({ state: 'attached', timeout: 8000 });
+    const back = await chapter();
+    expect(back.place === quay && back.title === 'The Quay' && back.cast === cast(player, ada, cole) && !back.walked, JSON.stringify(back));
+    expect(!back.at.Cole && !back.at.Ada && back.at.Wren === 'The Lighthouse', `they are at ${JSON.stringify(back.at)}`);
+    await rewind(true);
+    expect(JSON.stringify(await chapter()) === JSON.stringify(away), `it came back as ${JSON.stringify(await chapter())}`);
+    await rewind(false);
+    await person(ada).waitFor({ state: 'attached', timeout: 8000 });
+    await page.locator('.play-scene[data-ready]').waitFor({ timeout: 8000 });
+  });
+  await step('an empty place writes nothing, and back home it is as if you never left', async () => {
+    const before = await chapter();
+    const asked = await page.evaluate(() => window.writer.asked.length);
+    await exit('Harbour Office').click();
+    await page.getByRole('dialog', { name: 'Go to Harbour Office' }).getByRole('button', { name: 'Go alone' }).click();
+    // No pictures of it: the Stage shows, with the way back.
+    await page.locator('[data-stage]').waitFor({ timeout: 8000 });
+    await page.locator('[data-stage] p').getByText('A small office with a stove.').waitFor({ timeout: 4000 });
+    await page.waitForTimeout(400);
+    await shot('no-pictures');
+    const there = await chapter();
+    expect(there.place === office && there.cast === player && there.turns === before.turns && there.walked, JSON.stringify(there));
+    await page.getByRole('group', { name: 'Ways out' }).getByRole('button', { name: 'The Quay' }).click();
+    await page.locator('.play-scene[data-ready]').waitFor({ timeout: 10_000 });
+    const home = await chapter();
+    expect(home.place === quay && home.cast === before.cast && home.turns === before.turns && !home.walked, JSON.stringify(home));
+    expect(await page.evaluate(() => window.writer.asked.length) === asked, 'something was written');
+    expect(await person(ada).count() === 1 && await person(cole).count() === 1, 'someone is missing');
+  });
   await at.close();
 }
 

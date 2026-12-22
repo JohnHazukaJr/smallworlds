@@ -21,25 +21,34 @@ export interface Cast {
 }
 
 const YOU_FACE = 1;
+/** How far from the middle the player stops when they have just come in: in front of nobody's spot. */
+const JUST_IN = 0.34;
+
+/** Who has just come in, and from which side. */
+export interface Arrival {
+  ids: readonly string[];
+  from: 1 | -1;
+}
 
 /**
  * Who stands where, with the pictures there are of them. The player starts at the front, left of the
- * middle, and the others face them. A player without a picture of their own isn't drawn: they see
- * the place through their character's eyes.
+ * middle, or a few steps in when they have just arrived, and the others face them. A player without a
+ * picture of their own isn't drawn: they see the place through their character's eyes.
  */
 export function castOf(
   people: readonly PersonHere[], art: ReadonlyMap<string, SceneArt>, urlOf: (row: SceneArt) => string,
-  had: ReadonlyMap<string, number>, width: number
+  had: ReadonlyMap<string, number>, width: number, arrival?: Arrival | null
 ): Cast {
   const you = people.find((p) => p.you);
   const others = people.filter((p) => !p.you);
   const seats = seatPeople(others.map((p) => p.id), had);
-  const start = playerSpot(width);
+  const comes = (p: PersonHere | undefined) => (p && arrival?.ids.includes(p.id) ? arrival.from : undefined);
+  const start = { ...playerSpot(width), ...(comes(you) ? { x: width / 2 + (comes(you) ?? 0) * JUST_IN } : {}) };
   const figure = (p: PersonHere, spot: Spot, facing: 1 | -1): PlayFigure => {
     const standing = art.get(artId('standing', p.id));
     const walk = art.get(artId('walk', p.id));
     return {
-      id: p.id, metres: p.metres, spot, facing,
+      id: p.id, metres: p.metres, spot, facing, ...(comes(p) ? { enters: comes(p) } : {}),
       standing: standing?.feet ? { url: urlOf(standing), feet: standing.feet } : null,
       portrait: p.photo ?? null,
       walking: standing?.feet && walk?.backing && walk.body
@@ -53,7 +62,7 @@ export function castOf(
     const spot = spotAt(seat, width);
     return [figure(p, spot, spot.x >= start.x ? -1 : 1)];
   });
-  if (you && art.get(artId('standing', you.id))?.feet) figures.unshift(figure(you, start, YOU_FACE));
+  if (you && art.get(artId('standing', you.id))?.feet) figures.unshift(figure(you, start, comes(you) === 1 ? -1 : YOU_FACE));
   return { figures, seats, apart: others.filter((p) => !seats.has(p.id)).map((p) => p.id) };
 }
 

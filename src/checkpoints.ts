@@ -6,6 +6,7 @@
  */
 
 import { db, guardStorage, uid } from './db';
+import { titleAfterMove } from './places';
 import { tombstoneFor } from './worldRows';
 import { threadsToReopen, type ReopenedThread } from './threadPass';
 import type { Character, ContinuityFact, Episode, OpenThread } from './types';
@@ -18,7 +19,7 @@ const PERSON_FIELDS = ['state', 'memories', 'inventory', 'relationships', 'goals
 export const SCENE_FIELDS = ['castIds', 'guests', 'activeGuestIds'] as const;
 /** Changed by the after-passes: saved when they are about to run. */
 const STORY_FIELDS = [
-  'location', 'locationId', 'sceneLedger', 'atmosphereNote', 'plotTargets', 'suggestions', 'currentsAt', 'directions'
+  'location', 'locationId', 'sceneLedger', 'atmosphereNote', 'plotTargets', 'suggestions', 'currentsAt', 'directions', 'walkedFrom'
 ] as const;
 
 type PersonField = typeof PERSON_FIELDS[number];
@@ -136,7 +137,13 @@ async function restoreStory(episodeId: string, snap: StorySnapshot): Promise<voi
   for (const person of snap.people) {
     await db.characters.update(person.id, { ...restorePatch<Character, PersonField>(person, PERSON_FIELDS), updatedAt: now });
   }
-  await db.episodes.update(episodeId, { ...restorePatch<Episode, EpisodeField>(snap.episode, [...SCENE_FIELDS, ...STORY_FIELDS]), updatedAt: now });
+  const row = await db.episodes.get(episodeId);
+  const place = snap.episode.location ?? '';
+  await db.episodes.update(episodeId, {
+    ...restorePatch<Episode, EpisodeField>(snap.episode, [...SCENE_FIELDS, ...STORY_FIELDS]),
+    ...(row && row.location !== place ? { title: titleAfterMove(row, place) } : {}),
+    updatedAt: now
+  });
   for (const place of snap.places) {
     await db.locations.update(place.id, { currentState: place.currentState, updatedAt: now });
   }

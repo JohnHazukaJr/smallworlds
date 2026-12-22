@@ -209,6 +209,13 @@ export async function ensurePlacesMigrated(worldId: string): Promise<void> {
 
 // ---------- the chapter's place ----------
 
+/** The chapter's title once it is set in `name`. One that only named the old place goes along. */
+export function titleAfterMove(episode: Pick<Episode, 'title' | 'location'>, name: string, oldName = ''): string {
+  const title = episode.title?.trim() ?? '';
+  const wasPlace = !title || title === oldName.trim() || title === episode.location.trim();
+  return wasPlace && name.trim() ? name.trim() : episode.title;
+}
+
 /**
  * Move a chapter to a place (or to none). The display name follows, and a
  * chapter title that only named the old place follows too.
@@ -219,12 +226,10 @@ export async function setScenePlace(episodeId: string, placeId: string | null): 
   const place = placeId ? await db.locations.get(placeId) : undefined;
   const old = episode.locationId ? await db.locations.get(episode.locationId) : undefined;
   const name = place?.name.trim() ?? '';
-  const title = episode.title?.trim() ?? '';
-  const titleWasPlace = !title || (!!old && title === old.name.trim()) || title === episode.location.trim();
   const patch: Partial<Episode> = {
     locationId: place?.id ?? null,
     location: name,
-    ...(titleWasPlace && name ? { title: name } : {}),
+    title: titleAfterMove(episode, name, old?.name),
     updatedAt: Date.now()
   };
   await db.episodes.update(episodeId, patch);

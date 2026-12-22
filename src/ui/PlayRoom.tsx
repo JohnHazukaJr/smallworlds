@@ -4,8 +4,8 @@ import type { KeptArt } from '../components/PlayPictures';
 import { db } from '../db';
 import { artId } from '../play/artRows';
 import { bubbleAt, bubbleOn, type BubblePlace } from '../play/bubble';
-import { castOf, focusOf, type Cast, type PersonHere } from '../play/figures';
-import { eyesOf, NEAR_CAPTION, safeFloor, type Floor } from '../play/floor';
+import { castOf, focusOf, type Arrival, type Cast, type PersonHere } from '../play/figures';
+import { eyesOf, NEAR_CAPTION, safeFloor, type Floor, type Spot } from '../play/floor';
 import { isIndoors, readSky, skyLook, skySources } from '../play/sky';
 import { heightOf } from '../play/stature';
 import { artUrl } from '../store/artDesk';
@@ -16,6 +16,7 @@ import { Button, cx, Menu, Spin } from './kit';
 import { keysTaken, useFeet } from './playFeet';
 import { useBox, useReading, useScene, type PlayStream } from './playHooks';
 import { AdjustView, TalkingTo, Words } from './PlayParts';
+import { ExitPanel, Exits, type Travel } from './PlayTravel';
 import { speakerAt } from './presence';
 import { HistorySheet, ProfileSheet, type StageLine, type StageProps } from './StageView';
 
@@ -34,11 +35,18 @@ export interface PlayStory {
   onTalk: (id: string | null) => void;
   /** Whether the reply has been read to its end, so it is the player's turn. */
   onRead: (all: boolean) => void;
+  /** Everyone the player has met, by id. */
+  met: ReadonlySet<string>;
+  /** Walk to another place with these people. False when that couldn't be done. */
+  onGo: (placeId: string, withIds: readonly string[]) => Promise<boolean>;
 }
 
 const NOBODY: Cast = { figures: [], seats: new Map(), apart: [] };
 /** How long the scene takes to go dark before another place is shown. Matches play.css. */
 const VEIL_MS = 260;
+/** They are seen walking off for at most this long before that. */
+const WALK_OFF_MS = 1400;
+const wait = (ms: number) => new Promise<void>((done) => { window.setTimeout(done, ms); });
 /**
  * A narrow or upright screen has room for the words under the scene. A short one doesn't, so there
  * they lie on it: a Fold's cover (416 by 657) and its open screen on its side (816 by 616).
@@ -64,11 +72,13 @@ const BUBBLE_MOST = 0.5;
  * The place you are in, drawn, with the people who are there. What they say is read a line at a
  * time from the first.
  */
-export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures, onLost }: {
+export function PlayRoom({ stage, story, place, kept, missing, shell, travel, hasPicture, onPictures, onLost }: {
   stage: StageProps;
   story: PlayStory;
   place: Location;
   kept: KeptArt;
+  travel: Travel;
+  hasPicture: (placeId: string) => boolean;
   /** How many pictures this scene could still have. */
   missing: number;
   /** Where sheets go, clear of the header and the text box. */
@@ -99,20 +109,32 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
   const night = kept.get(artId('night', place.id));
   const front = kept.get(artId('front', place.id));
   const urls = [day, night, front].map((row) => (row ? artUrl(row) : null));
-  /** The place the scene shows now. Null while another one is on its way. */
+  /** The place the scene shows. */
   const [shown, setShown] = useState<string | null>(null);
+  /** It is dark: a place is on its way. */
+  const [dark, setDark] = useState(true);
   const seats = useRef<Cast['seats']>(new Map());
   const drawnPlace = useRef<string | null>(null);
+  /** Until they are out of the picture, while they leave for another place. */
+  const walkingOff = useRef<Promise<unknown> | null>(null);
+  /** Who comes in at the next place. */
+  const arrival = useRef<Arrival | null>(null);
+  /** The place whose name is up, for the moment after arriving there. */
+  const [titled, setTitled] = useState<string | null>(null);
   useEffect(() => {
     const [dayUrl, nightUrl, frontUrl] = urls;
     if (!scene || !dayUrl) return;
     let live = true;
-    const moved = drawnPlace.current !== place.id;
-    if (moved) setShown(null);
-    // Going somewhere else, the old place goes dark first.
-    const dark = moved && drawnPlace.current ? new Promise((r) => { window.setTimeout(r, VEIL_MS); }) : Promise.resolve();
-    void dark.then(async () => {
-      if (!live) return;
+    void (async () => {
+      const from = drawnPlace.current;
+      const moved = from !== place.id;
+      if (moved && from) {
+        await walkingOff.current;
+        if (!live) return;
+        setDark(true);
+        await wait(VEIL_MS);
+        if (!live) return;
+      }
       const ok = await scene.setPlace({ day: dayUrl, night: nightUrl, front: frontUrl, floor: day?.floor });
       if (!live) return;
       if (!ok) return onLost();
@@ -120,12 +142,17 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
         scene.clear();
         seats.current = new Map();
         drawnPlace.current = place.id;
+        walkingOff.current = null;
+        if (from) setTitled(place.id);
       }
       setShown(place.id);
-    });
+      setDark(false);
+    })();
     return () => { live = false; };
   }, [scene, place.id, ...urls]); // eslint-disable-line react-hooks/exhaustive-deps
-  const ready = !!scene && shown === place.id;
+  const ready = !!scene && !dark && shown === place.id;
+  /** On the way: what is said at the next place waits until they are there. */
+  const between = shown !== null && shown !== place.id;
 
   const [draft, setDraft] = useState<Floor | null>(null);
   const floor = draft ?? safeFloor(day?.floor);
@@ -151,7 +178,8 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
   const hereKey = here.map((p) => `${p.id} ${p.metres} ${p.photo?.length ?? 0} ${p.photo?.slice(-24) ?? ''}`).join('|');
   useEffect(() => {
     if (!ready) return;
-    const next = castOf(here, kept, artUrl, seats.current, scene.pictureWidth);
+    const next = castOf(here, kept, artUrl, seats.current, scene.pictureWidth, arrival.current);
+    arrival.current = null;
     seats.current = next.seats;
     scene.setPeople(next.figures);
     setCast(next);
@@ -161,10 +189,12 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
 
   // ---------- time and weather ----------
 
+  // Rain doesn't stop because you walked on, so until the new place has a note the old one's holds.
+  const air = story.episode.atmosphereNote ?? story.episode.walkedFrom?.before.atmosphereNote;
   const sky = useMemo(
     // The note is written by the pass that files what lasts, so that pass's mark says how old it is.
-    () => readSky(skySources(story.turns, story.episode.atmosphereNote, story.episode.liveCanonAtChars ?? 0)),
-    [story.turns, story.episode.atmosphereNote, story.episode.liveCanonAtChars]
+    () => readSky(skySources(story.turns, air, story.episode.liveCanonAtChars ?? 0)),
+    [story.turns, air, story.episode.liveCanonAtChars]
   );
   const indoors = isIndoors(place);
   useEffect(() => {
@@ -191,20 +221,52 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
 
   // ---------- your own feet ----------
 
+  /** The way out on the side they have come to with the arrow keys, ready for Enter. */
+  const onEdge = (side: 1 | -1 | 0) => {
+    const at = document.activeElement;
+    const exit = side && roomRef.current?.querySelector<HTMLElement>(`.play-exits[data-side="${side < 0 ? 'left' : 'right'}"] .play-exit`);
+    if (exit) exit.focus({ preventScroll: true });
+    else if (at instanceof HTMLElement && at.matches('.play-exit')) at.blur();
+  };
   const { go, mark } = useFeet({
-    scene: ready ? scene : null, you: youId, drawn, talking, onTalk, onStep: () => setOwnView(lineKey)
+    scene: ready ? scene : null, you: youId, drawn, talking, onTalk, onStep: () => setOwnView(lineKey), onEdge
   });
   const talkTo = (id: string) => {
+    if (!ready) return;
+    travel.cancel();
     setOwnView(lineKey);
     onTalk(id);
   };
+
+  // ---------- leaving ----------
+
+  const left = useRef<Array<{ id: string; spot: Spot }>>([]);
+  useEffect(() => {
+    if (!scene) return;
+    travel.scene.current = {
+      walkOff: (side, ids) => {
+        onTalk(null);
+        setOwnView(lineKey);
+        left.current = [...(youId ? [youId] : []), ...ids.filter((id) => drawn.includes(id))]
+          .flatMap((id) => { const spot = scene.spotOf(id); return spot ? [{ id, spot }] : []; });
+        walkingOff.current = Promise.race([Promise.all(left.current.map(({ id }) => scene.walkOff(id, side))), wait(WALK_OFF_MS)]);
+        arrival.current = { ids: [...(player ? [player.id] : []), ...ids], from: side === 1 ? -1 : 1 };
+      },
+      stay: () => {
+        walkingOff.current = null;
+        arrival.current = null;
+        for (const { id, spot } of left.current) void scene.walk(id, spot);
+      }
+    };
+    return () => { travel.scene.current = null; };
+  });
 
   // ---------- what lies over the scene ----------
 
   const speaker = current && byId.get(saidBy(current) ?? '');
   /** A line that is too long for a bubble, or whose bubble would hide a face. It goes along the bottom. */
   const [noRoomFor, setNoRoomFor] = useState<string | null>(null);
-  const sayer = current?.kind === 'speak' && bubbles && noRoomFor !== lineKey ? saidBy(current) : undefined;
+  const sayer = current?.kind === 'speak' && bubbles && !between && noRoomFor !== lineKey ? saidBy(current) : undefined;
   const bubbling = sayer && drawn.includes(sayer) ? sayer : null;
   const bubbleRef = useRef<HTMLDivElement>(null);
   const bubbleSide = useRef<{ for: string; side: BubblePlace['side'] } | null>(null);
@@ -293,6 +355,7 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
   };
   const onTapped = (e: React.MouseEvent<HTMLElement>) => {
     if (!scene || !ready || (e.target as Element).closest('button, [data-over]')) return;
+    if (travel.asking) return travel.cancel();
     const edge = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - edge.left;
     // With no body of your own, you look that way instead.
@@ -302,7 +365,7 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
   };
 
   // Space or Enter reads on, and Escape steps back from a talk.
-  const sheetOpen = historyOpen || !!profileId || adjusting;
+  const sheetOpen = historyOpen || !!profileId || adjusting || !!travel.asking;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (keysTaken(e) || sheetOpen) return;
@@ -330,7 +393,10 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
         onClickCapture={(e) => { if (dragged.current) e.stopPropagation(); }} onClick={onTapped}
       >
         {mark && <div key={mark.n} ref={markRef} className="play-mark" aria-hidden />}
-        <div className="play-veil" data-on={!ready || undefined} />
+        <div className="play-veil" data-on={dark || undefined} />
+        {titled === place.id && (
+          <div key={titled} className="play-title" aria-hidden onAnimationEnd={() => setTitled(null)}>{place.name.trim()}</div>
+        )}
         <div role="list" aria-label="Here now">
           {youId && (
             <div ref={keepTag(youId)} role="listitem" className="play-person" data-person={youId} data-said={bubbling === youId || undefined}>
@@ -383,6 +449,8 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
             />
           </span>
         </div>
+        {ready && !partner && !adjusting && !travel.asking && <Exits here={place} travel={travel} most={box.w >= 1000 && box.h >= 480 ? 3 : 2} />}
+        <ExitPanel travel={travel} drawn={hasPicture} />
         {adjusting && (
           <AdjustView
             floor={floor} onChange={setDraft}
@@ -399,16 +467,16 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
         <div role="log" aria-live="polite" className={cx('play-line', bubbling && 'sr-only')} data-more={reading.hasNext || undefined} onClick={reading.next}>
           {!current && !stage.streaming && <p className="m-0 text-sm text-fg-muted">Nothing here yet. Write the first turn.</p>}
           {/* A bubble already shows whoever says it, so here it is only kept for screen readers. */}
-          {current && <Words line={current} speaker={bubbling ? undefined : speaker} />}
+          {current && !between && <Words line={current} speaker={bubbling ? undefined : speaker} />}
         </div>
         <div className="flex items-center gap-1">
-          {lines.length > 1 && <span className="text-xs text-fg-muted">{at + 1}/{lines.length}</span>}
+          {!between && lines.length > 1 && <span className="text-xs text-fg-muted">{at + 1}/{lines.length}</span>}
           {waiting && <span role="status" className="flex items-center gap-2 text-xs text-fg-muted"><Spin /> {waiting}</span>}
           <span className="flex-1" />
-          {at > 0 && <Button variant="quiet" size="sm" onClick={reading.back} aria-label="Previous line">◂ Back</Button>}
+          {!between && at > 0 && <Button variant="quiet" size="sm" onClick={reading.back} aria-label="Previous line">◂ Back</Button>}
           <Button variant="quiet" size="sm" onClick={() => setHistoryOpen(true)}>History</Button>
-          {!stage.streaming && current?.turnId && stage.toolsFor?.(current, { onPicked: closeHistory, above: true })}
-          {reading.hasNext && <Button variant="secondary" size="sm" onClick={reading.next} aria-label="Next line">Next ▸</Button>}
+          {!between && !stage.streaming && current?.turnId && stage.toolsFor?.(current, { onPicked: closeHistory, above: true })}
+          {!between && reading.hasNext && <Button variant="secondary" size="sm" onClick={reading.next} aria-label="Next line">Next ▸</Button>}
         </div>
       </section>
 

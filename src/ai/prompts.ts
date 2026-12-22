@@ -1396,8 +1396,10 @@ export interface SceneReplyInput {
   rewrite?: { speakerName: string; prior: string };
   /** The settled outcome of a risky player move. The reply must honour it. */
   checkDirective?: string;
-  /** "Let time pass": the instruction for a turn the world takes on its own. */
+  /** "Let time pass", or an arrival: the instruction for a turn the world takes on its own. */
   worldMove?: string;
+  /** Play: the player walked here since the last passage. */
+  walked?: string;
   /** Ask for a private plan before the scene (see authorPlan.ts). */
   authorPlan?: boolean;
 }
@@ -1507,6 +1509,7 @@ export function sceneTurnCue(opts: {
   rewrite?: { speakerName: string; prior: string };
   checkDirective?: string;
   worldMove?: string;
+  walked?: string;
   authorPlan?: boolean;
   /** An adult world: Continue may stay inside an intimate scene. */
   mature?: boolean;
@@ -1552,7 +1555,7 @@ export function sceneTurnCue(opts: {
   // invites the model to open by saying it back. The author plans before writing (see authorPlan.ts). A settled check stays last: it is the
   // one thing the reply must not overrule.
   const plan = opts.authorPlan && !opts.rewrite && !opts.narrationOnly ? AUTHOR_PLAN_FORMAT : '';
-  return [rewrite, move, said, who, sceneLengthHint(opts.length), plan, outcome].filter(Boolean).join('\n\n');
+  return [rewrite, opts.walked?.trim(), move, said, who, sceneLengthHint(opts.length), plan, outcome].filter(Boolean).join('\n\n');
 }
 
 /**

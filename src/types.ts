@@ -248,6 +248,23 @@ export interface EpisodeGuest {
   brief: string;
   /** optional one-line speech note */
   voice?: string;
+  /** Play: the place they were left at. They are there when the player comes back. */
+  placeId?: string | null;
+}
+
+/** Play: the player has walked on since the chapter's latest line, and the writer doesn't know yet. */
+export interface WalkNote {
+  /** That line. Once there is a newer one, the walk is old news. */
+  afterTurnId: string;
+  /** The name of the place they came from. */
+  from: string;
+  /** Who came along, walk-ons among them. */
+  with: string[];
+  /** The scene as that line left it, to go back to when it is rewound to. */
+  before: Pick<Episode,
+    'location' | 'locationId' | 'castIds' | 'guests' | 'activeGuestIds' | 'sceneLedger' | 'atmosphereNote' | 'suggestions'>;
+  /** Whereabouts it changed. */
+  people: Array<{ id: string; was: string; now: string }>;
 }
 
 export interface EpisodeWrapBeat {
@@ -351,6 +368,7 @@ export interface Episode {
   currentsAt?: number;
   /** Next-move ideas for the player, written after the latest turn. Stale once a newer turn lands. */
   suggestions?: { afterTurnId: string; items: string[] };
+  walkedFrom?: WalkNote;
   /** The author's directions still in force: they hold on later turns until they have played out. */
   directions?: StoryDirection[];
   status: 'active' | 'ended';
@@ -792,6 +810,8 @@ export interface Location {
   residentIds?: string[];
   /** Places a short walk or ride away, by id. */
   nearIds?: string[];
+  /** Play: where it was dragged to on the map, as shares of its width and height. */
+  mapAt?: { x: number; y: number };
   /** Optional rules that hold here (laws, hazards). Not required. */
   rules: string[];
   /** Hidden: history and secrets the writer knows and reveals only when earned. */

@@ -46,6 +46,8 @@ export interface PlayFigure {
   /** All there is to go by without one: their head and shoulders. */
   portrait?: string | null;
   walking?: WalkingClip | null;
+  /** They come in from this side as the scene opens, rather than being there already. */
+  enters?: 1 | -1;
 }
 
 export interface PlacePictures {
@@ -101,7 +103,9 @@ const TURN_SECONDS = 0.24;
 /** The share of setting off in which the standing picture fades, after the walking one has come up over it. */
 const SWAP = 0.4;
 /** Nobody walks closer to the picture's side edges than this. */
-const SIDE = 0.08;
+export const SIDE = 0.08;
+/** This far past an edge someone is out of sight, in picture heights. */
+const OUT = 0.3;
 /** Nothing but breathing is going on: about this many milliseconds between pictures. */
 const IDLE_GAP = 38;
 /** Shoes sit this far into their shadow, as a share of their height. */
@@ -374,10 +378,10 @@ export class PlayScene {
       const had = this.people.get(figure.id);
       if (!had) {
         const person = this.newPerson(figure);
-        if (this.peopled && figure.standing && figure.walking && !this.still) {
+        if ((this.peopled || figure.enters) && figure.standing && figure.walking && !this.still) {
           person.entering = true;
           person.fadeTo = 0;
-          person.at = { x: this.nearerSide(figure.spot.x), depth: figure.spot.depth };
+          person.at = { x: figure.enters ? this.past(figure.enters) : this.nearerSide(figure.spot.x), depth: figure.spot.depth };
         }
         this.people.set(figure.id, person);
         void this.dress(figure.id);
@@ -407,6 +411,16 @@ export class PlayScene {
 
   private nearerSide(x: number): number {
     return x < this.width / 2 ? SIDE : this.width - SIDE;
+  }
+
+  private past(side: 1 | -1): number {
+    return side < 0 ? -OUT : this.width + OUT;
+  }
+
+  /** Walk off one side, out of the picture. They are still here until someone says otherwise. */
+  walkOff(id: string, side: 1 | -1): Promise<void> {
+    const at = this.spotOf(id);
+    return at ? this.walk(id, { x: this.past(side), depth: at.depth }, true) : Promise.resolve();
   }
 
   private sendOff(id: string, person: Person) {
@@ -488,11 +502,11 @@ export class PlayScene {
   }
 
   /** Move someone. They walk when there is a clip of it, and fade across when there isn't. */
-  walk(id: string, to: Spot): Promise<void> {
+  walk(id: string, to: Spot, out = false): Promise<void> {
     const person = this.people.get(id);
     if (!person) return Promise.resolve();
     person.path?.done();
-    const goal = { x: clamp(to.x, SIDE, this.width - SIDE), depth: clamp(to.depth, 0, 1) };
+    const goal = { x: out ? to.x : clamp(to.x, SIDE, this.width - SIDE), depth: clamp(to.depth, 0, 1) };
     if (Math.abs(goal.x - person.at.x) + Math.abs(goal.depth - person.at.depth) < 0.01) return Promise.resolve();
     if (Math.abs(goal.x - person.at.x) > 0.02) {
       person.facing = goal.x > person.at.x ? 1 : -1;

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { besideSpot, type Spot } from '../play/floor';
-import type { PlayScene } from '../play/scene';
+import { SIDE, type PlayScene } from '../play/scene';
 
 /** Still close enough to talk, in picture heights. */
 const EARSHOT = 0.5;
@@ -22,7 +22,7 @@ export function keysTaken(e: KeyboardEvent): boolean {
  * arrow keys, and the others turn to face them. Without a picture of the player the view looks
  * around instead.
  */
-export function useFeet({ scene, you, drawn, talking, onTalk, onStep }: {
+export function useFeet({ scene, you, drawn, talking, onTalk, onStep, onEdge }: {
   /** Null until the place can be walked in. */
   scene: PlayScene | null;
   you: string | null;
@@ -31,10 +31,12 @@ export function useFeet({ scene, you, drawn, talking, onTalk, onStep }: {
   onTalk: (id: string | null) => void;
   /** The player moved by hand, so the view is theirs. */
   onStep: () => void;
+  /** With the arrow keys they came to one side of the scene, or left it again (0). */
+  onEdge: (side: 1 | -1 | 0) => void;
 }): { go: (spot: Spot) => void; mark: { spot: Spot; n: number } | null } {
   const [mark, setMark] = useState<{ spot: Spot; n: number } | null>(null);
-  const now = useRef({ drawn, talking, onTalk, onStep });
-  now.current = { drawn, talking, onTalk, onStep };
+  const now = useRef({ drawn, talking, onTalk, onStep, onEdge });
+  now.current = { drawn, talking, onTalk, onStep, onEdge };
 
   const othersFaceYou = () => {
     const at = you && scene?.spotOf(you);
@@ -95,6 +97,7 @@ export function useFeet({ scene, you, drawn, talking, onTalk, onStep }: {
       now.current.onStep();
       // As far as there is room that way. Letting go of the key stops them.
       const roomX = across > 0 ? scene.pictureWidth - at.x : at.x;
+      now.current.onEdge(across && roomX < SIDE + 0.02 ? (across > 0 ? 1 : -1) : 0);
       const roomBack = (back > 0 ? 1 - at.depth : at.depth) / 1.4;
       const far = Math.min(across ? roomX : Infinity, back && roomBack > 0.02 ? roomBack : Infinity, walks ? Infinity : HOP);
       if (!Number.isFinite(far)) return;

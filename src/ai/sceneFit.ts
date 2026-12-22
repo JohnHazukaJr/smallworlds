@@ -85,7 +85,7 @@ function staffRole(role: string): boolean {
   return STAFF_ROLE.test(role);
 }
 
-function locationsMatch(charLoc: string, placeName: string): boolean {
+export function locationsMatch(charLoc: string, placeName: string): boolean {
   const a = stripArticle(charLoc);
   const b = stripArticle(placeName);
   if (a.length < 4 || b.length < 4) return false;

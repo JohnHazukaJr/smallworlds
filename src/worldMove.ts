@@ -25,6 +25,35 @@ export function timePassCue(due = ''): string {
   ].filter(Boolean).join(' ');
 }
 
+/**
+ * Play: the player has walked here since the last passage. `arriving` makes the turn their
+ * arrival; otherwise this only says so, ahead of what they do next.
+ */
+export function walkCue(walk: {
+  from: string;
+  to: string;
+  /** Who came along. */
+  company: string[];
+  /** The last passage was here too, before they went off to `from`. */
+  back: boolean;
+  /** Someone was here already. */
+  met: boolean;
+  arriving: boolean;
+}): string {
+  const way = [
+    walk.from && `from ${walk.from}`, `${walk.back ? 'back ' : ''}to ${walk.to}`,
+    walk.company.length > 0 && `with ${walk.company.join(' and ')}`
+  ].filter(Boolean).join(' ');
+  if (!walk.arriving) return `Since the last passage the player has walked ${way}, and is there now.`;
+  return [
+    `The player has just walked ${way}.`,
+    walk.met
+      ? 'Write them arriving: what meets them, and what whoever was already there is busy with.'
+      : 'Write them arriving, and what meets them there.',
+    'Stop where the player can act. Do not write the player\'s response.'
+  ].join(' ');
+}
+
 /** Clean the live pass's next-move ideas: short, distinct, at most three. */
 export function cleanSuggestions(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];

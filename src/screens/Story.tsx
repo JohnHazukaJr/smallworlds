@@ -7,7 +7,7 @@ import {
   endStoryWrite,
   canRewriteFromHere,
   finalizeChapterMemory,
-  regenerateBeat,
+  regenerateBeat, settlePostTurn,
   tryBeginStoryWrite, waitForPostTurn, writeTurn,
   WriteAbortedError, type StreamMeta
 } from '../ai/engine';
@@ -44,6 +44,8 @@ import { draftPassagePicture, generateChapterPicture } from '../ai/image';
 import { rememberedPortraitStyle, rememberPortraitStyle, type PortraitStyle } from '../ai/portrait';
 import type { SceneSpeaker } from '../ai/sceneReply';
 import { checkChipDetail, checkChipText } from '../mechanics';
+import { freshWalk, walkTo } from '../travel';
+import { metPeople } from '../whoIsWhere';
 import { altPosition, editAltPatch } from '../turnAlts';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { JournalSheet } from '../components/JournalSheet';
@@ -1057,6 +1059,11 @@ export function Story() {
   );
   const bookEntries = bookTurnsLive ?? [];
   const turns = episode ? bookEntries.filter((e) => e.episode.id === episode.id).map((e) => e.turn) : [];
+  /** Play only shows you people you have met. */
+  const met = useMemo(
+    () => metPeople(playMode ? [...pastEpisodes, ...(seasonEpisodes ?? [])] : [], playMode ? (bookTurnsLive ?? []).map((e) => e.turn) : []),
+    [playMode, pastEpisodes, seasonEpisodes, bookTurnsLive]
+  );
   const charactersLive = useLiveQuery(
     async () => (world ? db.characters.where('worldId').equals(world.id).toArray() : []),
     [world?.id]
@@ -1219,6 +1226,11 @@ export function Story() {
   const [composerOpen, setComposerOpen] = useState(false);
   /** Play is drawing its scene, so the text box folds away between moves. */
   const [playDrawn, setPlayDrawn] = useState(false);
+  const playSeen = useRef(false);
+  const onScene = useCallback((drawn: boolean) => {
+    playSeen.current = drawn;
+    setPlayDrawn(drawn);
+  }, []);
   const playFolds = playMode && playDrawn;
   /** In Play the ideas for a next move wait for the last line: they can give away what comes before it. */
   const [playRead, setPlayRead] = useState(true);
@@ -1262,12 +1274,15 @@ export function Story() {
     placeSeen.current = { episodeId, locationId };
     if (!activeLocation || !locationId || !prev.locationId) return;
     if (prev.episodeId !== episodeId || prev.locationId === locationId) return;
+    // Play has the name on the scene itself, once you are there.
+    if (playSeen.current) return;
     const parent = activeLocation.parentId ? locations.find((l) => l.id === activeLocation.parentId) : undefined;
     setPlaceCard({
       key: `${locationId}:${Date.now()}`,
       name: activeLocation.name,
       within: parent?.name,
-      line: firstSentence(activeLocation.atmosphere || activeLocation.summary, 110)
+      // After a walk the page itself says what the place is like.
+      line: episode && freshWalk(episode, turns) ? undefined : firstSentence(activeLocation.atmosphere || activeLocation.summary, 110)
     });
   }, [episode?.id, activeLocation?.id]);
 
@@ -1474,7 +1489,8 @@ export function Story() {
     setProgressLabel('Writing…');
     const controller = new AbortController();
     abortRef.current = controller;
-    const castBefore = [...episode.castIds];
+    // As it is now: after a walk the scene is not the one this page still shows.
+    const castBefore = (await db.episodes.get(episode.id).catch(() => undefined))?.castIds ?? episode.castIds;
     let size: string | null = null;
     try {
       await writeTurn({
@@ -1589,6 +1605,34 @@ export function Story() {
     } finally {
       endStoryWrite(token);
     }
+  };
+
+  /**
+   * Play: walk to another place. With someone there to walk in on, the arrival is written. An empty
+   * place is just there, and nothing is written until the player does something.
+   */
+  const walkOver = async (placeId: string, withIds: readonly string[]): Promise<boolean> => {
+    if (!world || !episode || streaming) return false;
+    const token = tryBeginStoryWrite();
+    if (!token) { setNotice(WRITE_BUSY_NOTE); return false; }
+    setError('');
+    setNotice('');
+    let meets: string[] | null = null;
+    try {
+      // The last reply's passes may still move people about.
+      await settlePostTurn();
+      meets = await walkTo(episode.id, placeId, withIds);
+      if (meets) setRewound(null);
+    } catch (e) {
+      setError(classifyError(e));
+    }
+    if (!meets?.length || !hasAI) {
+      endStoryWrite(token);
+      return !!meets;
+    }
+    // If this fails they are still there, and Continue writes the arrival.
+    void runNarration('continue', '', undefined, null, token).finally(() => endStoryWrite(token));
+    return true;
   };
 
   const lastTurnId = turns[turns.length - 1]?.id;
@@ -2218,7 +2262,11 @@ export function Story() {
       blocks.map((b, bi) => ({
         ...lineOf(b, `${turn.id}:${bi}`), turnId: turn.id, ...(turn.role === 'user' ? { yours: true } : {})
       })));
-    const start = latestReplyStart(chapterEntries.map((entry) => entry.turn.role));
+    // The page starts with the latest reply, or where the player last walked in.
+    const start = Math.max(
+      latestReplyStart(chapterEntries.map((entry) => entry.turn.role)),
+      chapterEntries.findIndex((entry) => entry.turn.id === episode.walkedFrom?.afterTurnId) + 1
+    );
     const latestPicture = (episode.illustrations ?? []).reduce<ChapterIllustration | undefined>(
       (best, p) => (!best || p.createdAt > best.createdAt ? p : best), undefined);
     const backdrop = resolveScrollBackdrop({
@@ -2275,6 +2323,10 @@ export function Story() {
         />
       );
     };
+    // Somewhere new, with nothing written there yet: what the place is like.
+    const outlook = freshWalk(episode, turns) && activeLocation
+      ? firstSentence(activeLocation.summary || activeLocation.atmosphere, 220) ?? `You are at ${activeLocation.name.trim()}.`
+      : null;
     const stage: StageProps = {
       toolsFor: stageTools,
       backdrop: backdrop.kind === 'image' ? backdrop.src : undefined,
@@ -2282,7 +2334,7 @@ export function Story() {
       blur: display.imageBlur,
       stain: <PageStain mood={mood} />,
       people,
-      lines: toLines(chapterEntries.slice(start)),
+      lines: outlook ? [{ key: `at:${activeLocation?.id}`, kind: 'narration', text: outlook }] : toLines(chapterEntries.slice(start)),
       history: toLines(chapterEntries),
       streaming,
       narrow,
@@ -2322,10 +2374,12 @@ export function Story() {
           onHasText: onTailText
         },
         status: writing,
-        onScene: setPlayDrawn,
+        onScene,
         talking: aimed?.toCharacterId ?? aimed?.toGuestId ?? null,
         onTalk: talkTo,
-        onRead: setPlayRead
+        onRead: setPlayRead,
+        met,
+        onGo: walkOver
       };
       stageView = (
         <ErrorBoundary resetKey={episode.id} onHome={() => setLayout('stage')} fallback={stageView}>
