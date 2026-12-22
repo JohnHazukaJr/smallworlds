@@ -29,8 +29,8 @@ export interface PlayStory {
   stream: PlayStream;
   /** What is going on before the first words arrive, such as "Writing…". */
   status: string | null;
-  /** Play is drawn, or no longer is. */
-  onScene: (shown: boolean) => void;
+  /** Play is drawn, has the Stage stand in for it, or is gone (null). */
+  onScene: (drawn: boolean | null) => void;
   /** Whom the player is talking to: what they say next is said to them. */
   talking: string | null;
   onTalk: (id: string | null) => void;
@@ -40,6 +40,10 @@ export interface PlayStory {
   met: ReadonlySet<string>;
   /** Walk to another place with these people. False when that couldn't be done. */
   onGo: (placeId: string, withIds: readonly string[]) => Promise<boolean>;
+  /** Say where the chapter happens, while it is in no saved place. */
+  onSettle: (placeId: string) => void;
+  /** Open the list of places. */
+  onPlaces: () => void;
   /** Picture the intimate moment the scene is in. */
   onCloseUp: () => void;
 }

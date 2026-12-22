@@ -6,7 +6,7 @@ import type { Character, Location, World } from '../types';
 import { MapSheet } from './MapSheet';
 import { PlayNotice } from './PlayNotice';
 import { PlayRoom, type PlayStory } from './PlayRoom';
-import { useTravel, WaysOutBar } from './PlayTravel';
+import { useTravel, WaysOutBar, WhereBar } from './PlayTravel';
 import { StageView, type StageProps } from './StageView';
 import './play.css';
 
@@ -41,7 +41,7 @@ export default function PlayView({ stage, story, world, place, places, here }: {
   });
   const { onScene } = story;
   useEffect(() => { onScene(drawn); }, [drawn, onScene]);
-  useEffect(() => () => onScene(false), [onScene]);
+  useEffect(() => () => onScene(null), [onScene]);
   // The side view is a step on the way to the walk, not a picture to count.
   const missing = useMissingArt(world, place, people, kept).filter((j) => j.kind !== 'side').length;
 
@@ -51,6 +51,7 @@ export default function PlayView({ stage, story, world, place, places, here }: {
       {lost && (
         <PlayNotice action="Try again" onAction={() => setLost(false)}>Play couldn’t draw the scene here, so this is the Stage.</PlayNotice>
       )}
+      {kept && !place && <WhereBar places={places} busy={stage.streaming} onPick={story.onSettle} onAdd={story.onPlaces} />}
       {kept && place && !drawn && <WaysOutBar here={place} travel={travel} narrow={stage.narrow} drawn={hasPicture} onMap={() => setMapOpen(true)} />}
       <div className="min-h-0 flex-1">
         {drawn && kept && place

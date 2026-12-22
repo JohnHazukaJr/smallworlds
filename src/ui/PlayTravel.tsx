@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { waysOut, type Exit } from '../play/exits';
 import { mapLayout, sideOf, type MapPoint } from '../play/mapLayout';
+import { placeTree } from '../places';
 import type { Character, Episode, Location } from '../types';
 import { whoIsWhere } from '../whoIsWhere';
 import { Sheet } from './bits';
@@ -184,6 +185,29 @@ export function ExitPanel({ travel, drawn }: { travel: Travel; drawn: (placeId: 
       }}
     >
       <GoThere key={asking.place.id} to={asking.place} travel={travel} drawn={drawn(asking.place.id)} onCancel={cancel} />
+    </div>
+  );
+}
+
+/** For a chapter that is in none of the saved places, which are all Play can draw: which one is it? */
+export function WhereBar({ places, busy, onPick, onAdd }: {
+  places: Location[];
+  busy: boolean;
+  onPick: (placeId: string) => void;
+  onAdd: () => void;
+}) {
+  const named = placeTree(places).flatMap(({ place }) => (place.name.trim() ? [place] : []));
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface px-4 py-2 text-sm text-fg">
+      <span>
+        Play draws the place you are in, and this chapter isn’t in {named.length > 0 ? 'one of your places yet. Where does it happen?' : 'a place yet.'}
+      </span>
+      <div role="group" aria-label="Where this happens" className="flex max-w-full items-center gap-2 overflow-x-auto">
+        {named.map((place) => (
+          <Button key={place.id} size="sm" className="shrink-0" disabled={busy} onClick={() => onPick(place.id)}>{place.name.trim()}</Button>
+        ))}
+        <Button size="sm" variant={named.length > 0 ? 'quiet' : 'primary'} className="shrink-0" onClick={onAdd}>Add a place…</Button>
+      </div>
     </div>
   );
 }

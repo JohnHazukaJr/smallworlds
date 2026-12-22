@@ -1229,19 +1229,21 @@ export function Story() {
   const [dateOpen, setDateOpen] = useState(false);
   const [displayOpen, setDisplayOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
-  /** Play is drawing its scene, so the text box folds away between moves. */
-  const [playDrawn, setPlayDrawn] = useState(false);
+  /** Whether Play is drawing its scene, or has the Stage stand in for it. Null while Play isn't there. */
+  const [playDrawn, setPlayDrawn] = useState<boolean | null>(null);
   const playSeen = useRef(false);
-  const onScene = useCallback((drawn: boolean) => {
-    playSeen.current = drawn;
+  const onScene = useCallback((drawn: boolean | null) => {
+    playSeen.current = drawn === true;
     setPlayDrawn(drawn);
   }, []);
-  const playFolds = playMode && playDrawn;
   /** In Play the ideas for a next move wait for the last line: they can give away what comes before it. */
   const [playRead, setPlayRead] = useState(true);
   const composeRef = useRef<HTMLTextAreaElement>(null);
   /** Short and wide (an open Fold or a phone on its side): the composer gets its own column beside the story. */
-  const side = composerBeside(width, height, !phone && !readMode && !figureMode) && !((readMode || playFolds) && !composerOpen);
+  const beside = composerBeside(width, height, !phone && !readMode && !figureMode);
+  /** Play folds the text box away between moves while its scene is drawn. On a small screen the Stage needs that room too. */
+  const playFolds = playMode && playDrawn !== null && (playDrawn || (shortRows && !beside));
+  const side = beside && !((readMode || playFolds) && !composerOpen);
   /** Under the story on a short screen, rows of chips keep to one line and scroll sideways. */
   const oneLineRows = shortRows && !side;
   /** Play on a short screen: whom it is said to and the tools share one row, so the scene keeps its height. */
@@ -1298,7 +1300,7 @@ export function Story() {
       setComposerOpen(true);
       setHudTucked(false);
     } else if (!(playFolds && (typing.current || document.activeElement === composeRef.current))) {
-      // Play's scene can appear at any time, but not over someone who is writing.
+      // Play can fold it at any time, but not away from someone who is writing.
       setComposerOpen(false);
     }
   }, [readMode, playFolds]);
@@ -2400,6 +2402,8 @@ export function Story() {
         onRead: setPlayRead,
         met,
         onGo: walkOver,
+        onSettle: (placeId) => void safeWrite(() => setScenePlace(episode.id, placeId), setError),
+        onPlaces: goLocations,
         onCloseUp: () => void pictureCloseUp()
       };
       stageView = (
@@ -3146,7 +3150,7 @@ export function Story() {
             : toName ? (compactComposer ? `Talk to ${toName}` : `What do you say to ${toName}?`)
               : compactComposer ? 'What do you do?' : composePrompt}
           draft={input}
-          ideas={playRead ? nextIdeas : []}
+          ideas={playRead || !playDrawn ? nextIdeas : []}
           streaming={streaming}
           canPass={turns.length > 0}
           onOpen={openComposer}

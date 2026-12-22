@@ -333,6 +333,12 @@ const fits = async (page) => {
   expect(over.wide <= 0 && over.out.length === 0, `runs off the screen: ${JSON.stringify(over)}`);
 };
 
+/** Whether something is really there to see: on the screen, with nothing lying over it. */
+const inView = (locator) => locator.evaluate((el) => {
+  const r = el.getBoundingClientRect();
+  return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+});
+
 /** A menu that is open: every entry is on the screen with nothing over it. */
 const menuFits = async (page) => {
   const hidden = await page.evaluate(() => [...document.querySelectorAll('[role=menu] [role=menuitem]')].flatMap((el) => {
@@ -367,6 +373,22 @@ const GROUPS = {
       await play.waitFor({ timeout: 6000 });
       expect((await play.getAttribute('aria-pressed')) === 'true', 'the saved choice of Play was lost');
       await page.locator('[data-play]').waitFor({ timeout: 8000 });
+    });
+    await step('a chapter that is in no place asks where it happens, and is drawn once it knows', async () => {
+      const { episodeId, ids } = at.seeded;
+      await page.locator('.play-scene[data-ready]').waitFor({ timeout: 15_000 });
+      await page.evaluate(async (id) => (await import('/src/db.ts')).db.episodes.update(id, { locationId: null, location: 'Moonlit pier' }), episodeId);
+      const where = page.getByRole('group', { name: 'Where this happens' });
+      await where.waitFor({ timeout: 4000 });
+      await page.locator('[data-stage]').waitFor({ timeout: 4000 });
+      expect((await where.getByRole('button').allTextContents()).join() === 'The Lighthouse,The Quay,Harbour Office,Add a place…', (await where.getByRole('button').allTextContents()).join());
+      await at.shot('nowhere');
+      await where.getByRole('button', { name: 'The Quay' }).click();
+      await page.locator('.play-scene[data-ready]').waitFor({ timeout: 10_000 });
+      const now = await page.evaluate(async (id) => (await import('/src/db.ts')).db.episodes.get(id), episodeId);
+      expect(now.locationId === ids.quay && now.location === 'The Quay' && !now.walkedFrom, JSON.stringify([now.locationId, now.location]));
+    });
+    await step('Write is as it was, with nothing of Play in it', async () => {
       await page.getByRole('button', { name: 'Write', exact: true }).first().click();
       await page.locator('[data-play]').waitFor({ state: 'detached', timeout: 4000 });
     });
@@ -809,9 +831,11 @@ async function playing(size, browser, base, art, clip) {
     await page.getByRole('dialog', { name: 'Go to Harbour Office' }).getByRole('button', { name: 'Go alone' }).click();
     // No pictures of it: the Stage shows, with the way back.
     await page.locator('[data-stage]').waitFor({ timeout: 8000 });
-    await page.locator('[data-stage] p').getByText('A small office with a stove.').waitFor({ timeout: 4000 });
+    const outlook = page.locator('[data-stage] p').getByText('A small office with a stove.');
+    await outlook.waitFor({ timeout: 4000 });
     await page.waitForTimeout(400);
     await shot('no-pictures');
+    expect(await inView(outlook) && await inView(page.locator('[data-stage]').getByRole('button', { name: 'History' })), 'the Stage has no room for its words');
     const there = await chapter();
     expect(there.place === office && there.cast === player && there.turns === before.turns && there.walked, JSON.stringify(there));
     await page.getByRole('group', { name: 'Ways out' }).getByRole('button', { name: 'The Quay' }).click();
