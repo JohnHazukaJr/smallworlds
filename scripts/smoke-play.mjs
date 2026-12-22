@@ -253,6 +253,13 @@ async function open(browser, base, label, device, art, clip, world, init) {
   };
   /** The app's own modules, for a look at what was really saved. */
   const read = (fn, arg) => page.evaluate(fn, arg);
+  /** A moment in which the page has really been drawn again: on a busy computer, time alone doesn't say so. */
+  const redrawn = (ms) => page.evaluate((least) => new Promise((done) => {
+    const from = performance.now();
+    let frames = 0;
+    const tick = () => (++frames >= 5 && performance.now() - from >= least ? done() : requestAnimationFrame(tick));
+    requestAnimationFrame(tick);
+  }), ms);
   const close = async () => {
     await step('no page errors', async () => {
       // The refusals are the stand-in's own, and so is the browser that can't draw: both get logged.
@@ -261,7 +268,7 @@ async function open(browser, base, label, device, art, clip, world, init) {
     });
     await context.close();
   };
-  return { page, context, service, seeded, step, shot, read, close, loaded, errors };
+  return { page, context, service, seeded, step, shot, read, redrawn, close, loaded, errors };
 }
 
 /** How much there is to see in part of the page: 0 is one flat colour. */
@@ -443,7 +450,7 @@ const GROUPS = {
 /** The scene itself: who is there, what they say, and what you do about it. */
 async function playing(size, browser, base, art, clip) {
   const at = await open(browser, base, `playing:${size}`, DEVICES[size], art, clip, { playBeta: true, layout: 'play', pictures: true, clip: clip.toString('base64') });
-  const { page, step, shot, read, seeded } = at;
+  const { page, step, shot, read, redrawn, seeded } = at;
   const { player, ada, cole, wren, quay, office, light } = seeded.ids;
   const touch = !!DEVICES[size].hasTouch;
   const scene = page.locator('.play-scene');
@@ -459,7 +466,7 @@ async function playing(size, browser, base, art, clip) {
       const now = box && { x: box.x + box.width / 2, y: box.y + box.height, tall: box.height };
       if (now && was && Math.hypot(now.x - was.x, now.y - was.y) < 1) return now;
       was = now;
-      await page.waitForTimeout(150);
+      await redrawn(150);
     }
     throw new Error('they never came to rest');
   };
@@ -471,9 +478,9 @@ async function playing(size, browser, base, art, clip) {
     for (let i = 0; i < 60; i++) {
       const now = await page.evaluate(() => [...document.querySelectorAll('.play-person')].map((el) => el.style.translate + el.style.width + el.style.visibility).join());
       same = now && now === was ? same + 1 : 0;
-      if (same === 3) return;
+      if (same === 2) return;
       was = now;
-      await page.waitForTimeout(120);
+      await redrawn(120);
     }
     throw new Error('the view never came to rest');
   };
@@ -737,7 +744,7 @@ async function playing(size, browser, base, art, clip) {
       const now = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
       if (was && Math.hypot(now.x - was.x, now.y - was.y) < 0.5) return now;
       was = now;
-      await page.waitForTimeout(100);
+      await redrawn(100);
     }
     throw new Error('the map never came to rest');
   };
