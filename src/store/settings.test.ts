@@ -2,7 +2,7 @@ import '../test/storagePolyfill';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSettings } from '../types';
 import { hasConfiguredModel, hasWritingModel } from '../ai/models';
-import { useSettings } from './settings';
+import { settingsSnapshot, useSettings } from './settings';
 
 const empty: AppSettings = {
   providers: [],
@@ -175,5 +175,27 @@ describe('hasWritingModel', () => {
       utilityModel: null
     });
     expect(hasWritingModel()).toBe(true);
+  });
+});
+
+describe('a device backup of the settings', () => {
+  afterEach(() => {
+    localStorage.removeItem('small-worlds-settings');
+    useSettings.setState({ ...empty, momentPictures: 0, playOptions: {}, vaultPersistError: '' });
+  });
+
+  it('brings every setting back, how many moments are pictured among them', () => {
+    useSettings.setState({ momentPictures: 2, playBeta: true, messagesFirst: false, playOptions: { walks: false } });
+    const backup = settingsSnapshot();
+    useSettings.setState({ momentPictures: 0, playBeta: false, messagesFirst: true, playOptions: {} });
+    useSettings.getState().hydrateFromBackup(JSON.parse(JSON.stringify(backup)));
+    expect(settingsSnapshot()).toEqual(backup);
+    expect(useSettings.getState()).toMatchObject({ momentPictures: 2, playBeta: true, messagesFirst: false, playOptions: { walks: false } });
+  });
+
+  it('fills in what an older backup does not have', () => {
+    useSettings.setState({ momentPictures: 3, livingAvatars: false });
+    useSettings.getState().hydrateFromBackup(empty);
+    expect(useSettings.getState()).toMatchObject({ momentPictures: 0, livingAvatars: true, playOptions: {}, backupImageModel: null });
   });
 });

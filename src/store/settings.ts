@@ -50,6 +50,27 @@ interface SettingsStore extends AppSettings {
   hydrateFromBackup: (s: AppSettings) => void;
 }
 
+/** Every setting this device keeps, which is also what a backup of it holds. */
+const everySetting = (s: AppSettings): AppSettings => ({
+  providers: s.providers,
+  proseModel: s.proseModel,
+  utilityModel: s.utilityModel,
+  imageModel: s.imageModel ?? null,
+  matureImageModel: s.matureImageModel ?? null,
+  backupImageModel: s.backupImageModel ?? null,
+  extraImageModel: s.extraImageModel ?? null,
+  matureDefault: s.matureDefault,
+  defaultVisibility: s.defaultVisibility,
+  contextWindowTokens: s.contextWindowTokens ?? null,
+  momentPictures: s.momentPictures ?? 0,
+  videoModel: s.videoModel ?? null,
+  livingAvatars: s.livingAvatars ?? true,
+  messagesBeta: s.messagesBeta ?? false,
+  messagesFirst: s.messagesFirst ?? true,
+  playBeta: s.playBeta ?? false,
+  playOptions: s.playOptions ?? {}
+});
+
 export const useSettings = create<SettingsStore>()(
   persist(
     (set) => ({
@@ -136,49 +157,15 @@ export const useSettings = create<SettingsStore>()(
       setMessagesFirst: (messagesFirst) => set({ messagesFirst }),
       setPlayBeta: (playBeta) => set({ playBeta }),
       setPlayOptions: (patch) => set((s) => ({ playOptions: { ...s.playOptions, ...patch } })),
-      hydrateFromBackup: (s) => set({
-        providers: s.providers,
-        proseModel: s.proseModel,
-        utilityModel: s.utilityModel,
-        imageModel: s.imageModel ?? null,
-        matureImageModel: s.matureImageModel ?? null,
-        backupImageModel: s.backupImageModel ?? null,
-        extraImageModel: s.extraImageModel ?? null,
-        matureDefault: s.matureDefault,
-        defaultVisibility: s.defaultVisibility,
-        contextWindowTokens: s.contextWindowTokens ?? null,
-        momentPictures: s.momentPictures ?? 0,
-        videoModel: s.videoModel ?? null,
-        livingAvatars: s.livingAvatars ?? true,
-        messagesBeta: s.messagesBeta ?? false,
-        messagesFirst: s.messagesFirst ?? true,
-        playBeta: s.playBeta ?? false,
-        playOptions: s.playOptions ?? {}
-      })
+      hydrateFromBackup: (s) => set(everySetting(s))
     }),
     {
       name: 'small-worlds-settings',
       // When the vault is enabled, API keys never touch disk in plaintext —
-      // only the encrypted copy in the vault does.
+      // only the encrypted copy in the vault does. vaultPersistError is session-only.
       partialize: (s) => ({
-        providers: vaultEnabled() ? s.providers.map((p) => ({ ...p, apiKey: '' })) : s.providers,
-        proseModel: s.proseModel,
-        utilityModel: s.utilityModel,
-        imageModel: s.imageModel,
-        matureImageModel: s.matureImageModel ?? null,
-        backupImageModel: s.backupImageModel ?? null,
-        extraImageModel: s.extraImageModel ?? null,
-        matureDefault: s.matureDefault,
-        defaultVisibility: s.defaultVisibility,
-        contextWindowTokens: s.contextWindowTokens ?? null,
-        momentPictures: s.momentPictures ?? 0,
-        videoModel: s.videoModel ?? null,
-        livingAvatars: s.livingAvatars ?? true,
-        messagesBeta: s.messagesBeta ?? false,
-        messagesFirst: s.messagesFirst ?? true,
-        playBeta: s.playBeta ?? false,
-        playOptions: s.playOptions ?? {}
-        // vaultPersistError is session-only — not persisted
+        ...everySetting(s),
+        providers: vaultEnabled() ? s.providers.map((p) => ({ ...p, apiKey: '' })) : s.providers
       })
     }
   )
@@ -195,22 +182,5 @@ export function resolveModel(ref: ModelRef | null): { provider: ProviderConfig; 
 /** Snapshot of settings suitable for device backup (keys included when unlocked / no vault). */
 export function settingsSnapshot(): AppSettings {
   const s = useSettings.getState();
-  return {
-    providers: s.providers.map((p) => ({ ...p })),
-    proseModel: s.proseModel,
-    utilityModel: s.utilityModel,
-    imageModel: s.imageModel ?? null,
-    matureImageModel: s.matureImageModel ?? null,
-    backupImageModel: s.backupImageModel ?? null,
-    extraImageModel: s.extraImageModel ?? null,
-    matureDefault: s.matureDefault,
-    defaultVisibility: s.defaultVisibility,
-    contextWindowTokens: s.contextWindowTokens ?? null,
-    videoModel: s.videoModel ?? null,
-    livingAvatars: s.livingAvatars ?? true,
-    messagesBeta: s.messagesBeta ?? false,
-    messagesFirst: s.messagesFirst ?? true,
-    playBeta: s.playBeta ?? false,
-    playOptions: s.playOptions ?? {}
-  };
+  return { ...everySetting(s), providers: s.providers.map((p) => ({ ...p })) };
 }
