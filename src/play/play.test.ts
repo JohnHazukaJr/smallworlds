@@ -98,6 +98,24 @@ describe('the view', () => {
   });
 });
 
+describe('talking', () => {
+  const two = [{ x: 1, row: 0.9, height: 0.52 }, { x: 1.3, row: 0.88, height: 0.48 }];
+  const headAt = (v: { y: number; zoom: number }, aspect: number) => {
+    const { h } = viewSize(v.zoom, aspect, WIDE);
+    return (0.9 - 0.52 - (v.y - h / 2)) / h;
+  };
+
+  it('leaves the room asked for over their heads, for what lies there', () => {
+    for (const aspect of [1, 1.5, 2.4]) {
+      const plain = viewOf(two, aspect, WIDE, { close: true });
+      const roomy = viewOf(two, aspect, WIDE, { close: true, above: 0.32 });
+      expect(roomy.zoom).toBe(plain.zoom);
+      expect(headAt(roomy, aspect)).toBeCloseTo(0.32, 2);
+      expect(headAt(plain, aspect)).toBeLessThan(0.32);
+    }
+  });
+});
+
 describe('what stands closest to us', () => {
   const crate = { w: 0.385, h: 0.25 };
   const ends = (aspect: number) => {
@@ -156,6 +174,16 @@ describe('spots', () => {
     expect(besideSpot(who, { x: 2.2, depth: 0 }, 0.5, WIDE).x).toBeGreaterThan(who.x);
     const edge = besideSpot({ x: 0.14, depth: 0 }, { x: 0.12, depth: 0 }, 0.5, WIDE);
     expect(edge.x).toBeGreaterThan(0.14);
+  });
+
+  it('goes round to the other side when someone is standing there', () => {
+    const who = { x: 1.2, depth: 0.4 };
+    const from = { x: 0.4, depth: 0 };
+    const near = besideSpot(who, from, 0.5, WIDE);
+    expect(besideSpot(who, from, 0.5, WIDE, [near]).x).toBeGreaterThan(who.x);
+    expect(besideSpot(who, from, 0.5, WIDE, [{ ...near, depth: 1 }])).toEqual(near);
+    const far = besideSpot(who, { x: 2, depth: 0 }, 0.5, WIDE);
+    expect(besideSpot(who, from, 0.5, WIDE, [near, far])).toEqual(near);
   });
 
   it('takes longer to walk further, within reason', () => {

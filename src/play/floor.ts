@@ -135,9 +135,9 @@ export interface Standing {
 
 /**
  * The view that takes these people in, with room beside and above them. `close` leans in on them,
- * for talking.
+ * for talking. `above` is how much of the screen to leave free over their heads, as a share of it.
  */
-export function viewOf(people: Standing[], aspect: number, width: number, opts: { close?: boolean } = {}): View {
+export function viewOf(people: Standing[], aspect: number, width: number, opts: { close?: boolean; above?: number } = {}): View {
   if (people.length === 0) return clampView({ x: width / 2, y: 0.5, zoom: 1 }, aspect, width);
   const half = (p: Standing) => p.height * 0.24;
   const left = Math.min(...people.map((p) => p.x - half(p)));
@@ -152,7 +152,7 @@ export function viewOf(people: Standing[], aspect: number, width: number, opts: 
   const zoomY = whole.h / (bottom - top + roomTop + (opts.close ? -0.14 : 0.05));
   const zoom = clamp(Math.min(zoomX, zoomY), 1, opts.close ? 1.7 : 1.25);
   const { h } = viewSize(zoom, aspect, width);
-  return clampView({ x: (left + right) / 2, y: top - roomTop + h / 2, zoom }, aspect, width);
+  return clampView({ x: (left + right) / 2, y: top - Math.max(roomTop, (opts.above ?? 0) * h) + h / 2, zoom }, aspect, width);
 }
 
 // ---------- spots ----------
@@ -213,13 +213,21 @@ export function spotAt(index: number, width: number): Spot {
   return { x: clamp(width / 2 + s.dx, EDGE, width - EDGE), depth: s.depth };
 }
 
-/** Where to stand to talk to someone: at arm's length, on the side you came from, a step nearer us. */
-export function besideSpot(who: Spot, from: Spot, height: number, width: number): Spot {
+/**
+ * Where to stand to talk to someone: at arm's length, a step nearer us, on the side you came from.
+ * The other side when that one is off the picture, or when someone else is standing there.
+ */
+export function besideSpot(who: Spot, from: Spot, height: number, width: number, others: readonly Spot[] = []): Spot {
   const gap = Math.max(0.2, height * 0.56);
-  const side = from.x <= who.x ? -1 : 1;
-  const near = who.x + side * gap;
-  const x = near < EDGE || near > width - EDGE ? who.x - side * gap : near;
-  return { x: clamp(x, EDGE, width - EDGE), depth: clamp(who.depth - 0.08, 0, 1) };
+  const depth = clamp(who.depth - 0.08, 0, 1);
+  const mine = from.x <= who.x ? -1 : 1;
+  const trouble = (side: number) => {
+    const x = who.x + side * gap;
+    const taken = others.some((o) => Math.abs(o.x - x) < gap * 0.6 && Math.abs(o.depth - depth) < 0.4);
+    return (x < EDGE || x > width - EDGE ? 4 : 0) + (taken ? 2 : 0) + (side === mine ? 0 : 1);
+  };
+  const side = trouble(-1) <= trouble(1) ? -1 : 1;
+  return { x: clamp(who.x + side * gap, EDGE, width - EDGE), depth };
 }
 
 // ---------- walking ----------

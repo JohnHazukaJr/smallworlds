@@ -3,8 +3,9 @@ import { createPortal } from 'react-dom';
 import type { KeptArt } from '../components/PlayPictures';
 import { db } from '../db';
 import { artId } from '../play/artRows';
+import { bubbleAt, bubbleOn, type BubblePlace } from '../play/bubble';
 import { castOf, focusOf, type Cast, type PersonHere } from '../play/figures';
-import { DEFAULT_FLOOR, eyesOf, NEAR_CAPTION, safeFloor, type Floor } from '../play/floor';
+import { eyesOf, NEAR_CAPTION, safeFloor, type Floor } from '../play/floor';
 import { isIndoors, readSky, skyLook, skySources } from '../play/sky';
 import { heightOf } from '../play/stature';
 import { artUrl } from '../store/artDesk';
@@ -12,10 +13,11 @@ import type { Episode, Location, Turn } from '../types';
 import { characterPortraits } from '../worldOps';
 import { Face } from './Face';
 import { Button, cx, Menu, Spin } from './kit';
-import { LivingClip } from './LivingClip';
+import { keysTaken, useFeet } from './playFeet';
 import { useBox, useReading, useScene, type PlayStream } from './playHooks';
+import { AdjustView, TalkingTo, Words } from './PlayParts';
 import { speakerAt } from './presence';
-import { HistorySheet, LineText, ProfileSheet, type StageProps } from './StageView';
+import { HistorySheet, ProfileSheet, type StageLine, type StageProps } from './StageView';
 
 /** What Play needs from the story screen beyond what the Stage gets. */
 export interface PlayStory {
@@ -27,6 +29,11 @@ export interface PlayStory {
   status: string | null;
   /** Play is drawn, or no longer is. */
   onScene: (shown: boolean) => void;
+  /** Whom the player is talking to: what they say next is said to them. */
+  talking: string | null;
+  onTalk: (id: string | null) => void;
+  /** Whether the reply has been read to its end, so it is the player's turn. */
+  onRead: (all: boolean) => void;
 }
 
 const NOBODY: Cast = { figures: [], seats: new Map(), apart: [] };
@@ -37,6 +44,21 @@ const VEIL_MS = 260;
  * they lie on it: a Fold's cover (416 by 657) and its open screen on its side (816 by 616).
  */
 const stacks = ({ w, h }: { w: number; h: number }) => h >= 460 && (w < 640 || w < h * 1.1);
+/** What lies along the bottom of the scene and, while you talk, the top. Bubbles keep clear of both. */
+const CONTROLS_PX = 60;
+const CHIP_PX = 66;
+/** Kept free over the heads of two people talking: a bubble of a few lines, or else only their names. */
+const BUBBLE_PX = 144;
+const NAME_PX = 32;
+/** Heads lower than this share of the scene would leave too little of the people. */
+const HEADROOM_MOST = 0.42;
+/**
+ * Whether speech goes in a bubble by whoever says it: with room for one over their head. A smaller
+ * scene, such as an open Fold's, always has the words along the bottom.
+ */
+const hasBubbles = ({ w, h }: { w: number; h: number }) => !stacks({ w, h }) && w >= 640 && h * HEADROOM_MOST >= CHIP_PX + BUBBLE_PX;
+/** A bubble taller than this share of the scene would hide it, so those words go along the bottom. */
+const BUBBLE_MOST = 0.5;
 
 /**
  * The place you are in, drawn, with the people who are there. What they say is read a line at a
@@ -63,6 +85,8 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
   const scene = useScene(sceneRef, onLost);
   const reading = useReading(stage.lines, story.stream, stage.streaming);
   const { current, lines, at } = reading;
+  const { talking, onTalk, onRead } = story;
+  useEffect(() => { onRead(!reading.hasNext); }, [reading.hasNext, onRead]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [profileId, setProfileId] = useState<string | null>(null);
   const [adjusting, setAdjusting] = useState(false);
@@ -151,10 +175,40 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
 
   const drawn = cast.figures.map((f) => f.id);
   const youId = player && drawn.includes(player.id) ? player.id : null;
-  const focus = focusOf({ drawn, you: youId, talking: null, speaking: speakerAt(lines, at) ?? null, narrow });
-  const focusKey = `${focus.close} ${focus.ids.join()}`;
-  useEffect(() => { if (ready) scene.watch(focus.ids, focus.close); }, [scene, ready, focusKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const byId = new Map(stage.people.map((p) => [p.id, p]));
+  /** Lines name walk-ons without saying who they are on the floor. */
+  const saidBy = (line: StageLine) => line.speakerId ?? stage.people.find((p) => p.name === line.speaker)?.id;
+  /** The line that was up when the player last walked or turned to someone. Until the next one, the view is theirs. */
+  const [ownView, setOwnView] = useState<string | null>(null);
+  const lineKey = current?.key ?? '';
+  const speaking = ownView === lineKey ? null : speakerAt(lines.map((l) => ({ speakerId: saidBy(l) })), at) ?? null;
+  const focus = focusOf({ drawn, you: youId, talking, speaking, narrow });
+  const bubbles = hasBubbles(box);
+  const headroom = (CHIP_PX + (bubbles ? BUBBLE_PX : NAME_PX)) / Math.max(1, stacked ? box.h * 0.63 : box.h);
+  const above = focus.close ? Math.min(HEADROOM_MOST, headroom) : 0;
+  const focusKey = `${focus.close} ${above.toFixed(2)} ${focus.ids.join()}`;
+  useEffect(() => { if (ready) scene.watch(focus.ids, focus.close, above); }, [scene, ready, focusKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ---------- your own feet ----------
+
+  const { go, mark } = useFeet({
+    scene: ready ? scene : null, you: youId, drawn, talking, onTalk, onStep: () => setOwnView(lineKey)
+  });
+  const talkTo = (id: string) => {
+    setOwnView(lineKey);
+    onTalk(id);
+  };
+
+  // ---------- what lies over the scene ----------
+
+  const speaker = current && byId.get(saidBy(current) ?? '');
+  /** A line that is too long for a bubble, or whose bubble would hide a face. It goes along the bottom. */
+  const [noRoomFor, setNoRoomFor] = useState<string | null>(null);
+  const sayer = current?.kind === 'speak' && bubbles && noRoomFor !== lineKey ? saidBy(current) : undefined;
+  const bubbling = sayer && drawn.includes(sayer) ? sayer : null;
+  const bubbleRef = useRef<HTMLDivElement>(null);
+  const bubbleSide = useRef<{ for: string; side: BubblePlace['side'] } | null>(null);
+  const markRef = useRef<HTMLDivElement>(null);
   /** Everyone's name, kept over their head as the view moves. */
   const tags = useRef(new Map<string, HTMLElement>());
   useLayoutEffect(() => {
@@ -162,21 +216,49 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
     // Whole screen pixels only: between two, the browser draws the edge of a tag twice.
     const fine = window.devicePixelRatio || 1;
     const px = (n: number) => `${Math.round(n * fine) / fine}px`;
-    const place = () => {
-      const width = sceneRef.current?.clientWidth ?? 0;
-      sceneRef.current?.toggleAttribute('data-ready', ready && scene.loaded);
+    const put = () => {
+      const host = sceneRef.current;
+      if (!host) return;
+      const room = { w: host.clientWidth, h: host.clientHeight };
+      const bubble = bubbleRef.current;
+      const size = bubble && { w: bubble.offsetWidth, h: bubble.offsetHeight };
+      host.toggleAttribute('data-ready', ready && scene.loaded);
       for (const [id, el] of tags.current) {
         const on = scene.screenOf(id);
-        const seen = !!on?.shown && on.x + on.width / 2 > 0 && on.x - on.width / 2 < width;
+        const seen = !!on?.shown && on.x + on.width / 2 > 0 && on.x - on.width / 2 < room.w;
         el.style.visibility = seen ? 'visible' : 'hidden';
         if (!on || !seen) continue;
         el.style.width = px(on.width);
         el.style.height = px(on.bottom - on.top);
-        el.style.transform = `translate(${px(on.x - on.width / 2)}, ${px(on.top)})`;
+        el.style.translate = `${px(on.x - on.width / 2)} ${px(on.top)}`;
       }
+      if (markRef.current && mark) {
+        const spot = scene.screenAt(mark.spot);
+        markRef.current.style.translate = `${px(spot.x)} ${px(spot.y)}`;
+      }
+      const who = bubbling ? scene.screenOf(bubbling) : null;
+      if (!bubble || !size || !who || !bubbling) return;
+      const free = { w: room.w, h: room.h - CONTROLS_PX, top: talking ? CHIP_PX : 0 };
+      // The side is picked for where everyone will be when the view has come to rest, and again when
+      // the words grow by a line.
+      const about = `${lineKey} ${focusKey} ${room.w} ${room.h} ${Math.ceil(size.h / 12)}`;
+      if (bubbleSide.current?.for !== about) {
+        const others = drawn.flatMap((id) => (id === bubbling ? [] : scene.screenOf(id, true) ?? []));
+        const best = bubbleAt(scene.screenOf(bubbling, true) ?? who, others, size, free, bubbleSide.current?.side);
+        bubbleSide.current = { for: about, side: best.side };
+        if (!best.clear || size.h > room.h * BUBBLE_MOST) {
+          setNoRoomFor(lineKey);
+          return;
+        }
+      }
+      const on = bubbleOn(bubbleSide.current.side, who, size, free);
+      bubble.dataset.side = on.side;
+      bubble.style.visibility = 'visible';
+      bubble.style.translate = `${px(on.left)} ${px(on.top)}`;
+      bubble.style.setProperty('--point', px(on.pointer));
     };
-    scene.onDraw = place;
-    place();
+    scene.onDraw = put;
+    put();
     return () => { scene.onDraw = null; };
   });
   const keepTag = (id: string) => (el: HTMLElement | null) => {
@@ -187,7 +269,12 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
   // ---------- looking around ----------
 
   const hand = useRef<{ x: number; moved: number } | null>(null);
-  const onDown = (e: React.PointerEvent) => { hand.current = { x: e.clientX, moved: 0 }; };
+  /** The press that just ended was a drag, so the click that follows it isn't a tap. */
+  const dragged = useRef(false);
+  const onDown = (e: React.PointerEvent) => {
+    hand.current = { x: e.clientX, moved: 0 };
+    dragged.current = false;
+  };
   const onMove = (e: React.PointerEvent<HTMLElement>) => {
     const grip = hand.current;
     if (!grip) {
@@ -200,14 +287,31 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
     grip.moved += Math.abs(step);
     if (grip.moved > 8) scene?.drag(step);
   };
-  const onUp = () => { hand.current = null; };
+  const onUp = () => {
+    dragged.current = (hand.current?.moved ?? 0) > 8;
+    hand.current = null;
+  };
+  const onTapped = (e: React.MouseEvent<HTMLElement>) => {
+    if (!scene || !ready || (e.target as Element).closest('button, [data-over]')) return;
+    const edge = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - edge.left;
+    // With no body of your own, you look that way instead.
+    if (!youId) return scene.drag(edge.width / 2 - x);
+    const spot = scene.groundAt(x, e.clientY - edge.top);
+    if (spot) go(spot);
+  };
 
-  // Space or Enter reads on, unless someone is typing or on a button.
+  // Space or Enter reads on, and Escape steps back from a talk.
+  const sheetOpen = historyOpen || !!profileId || adjusting;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(t.tagName))) return;
-      if (e.key !== ' ' && e.key !== 'Enter') return;
+      if (keysTaken(e) || sheetOpen) return;
+      if (e.key === 'Escape' && talking) {
+        e.preventDefault();
+        onTalk(null);
+        return;
+      }
+      if ((e.key !== ' ' && e.key !== 'Enter') || (e.target instanceof HTMLElement && e.target.tagName === 'BUTTON')) return;
       e.preventDefault();
       reading.next();
     };
@@ -215,36 +319,59 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const byId = new Map(stage.people.map((p) => [p.id, p]));
-  const speaker = current?.speakerId ? byId.get(current.speakerId) : undefined;
   const waiting = stage.streaming && !reading.growing && !reading.hasNext ? story.status : null;
+  const partner = talking ? byId.get(talking) : undefined;
 
   return (
     <div ref={roomRef} className="play-room" data-stacked={stacked || undefined}>
       <div
         ref={sceneRef} className="play-scene" data-light={sky.light} data-weather={sky.weather}
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onPointerLeave={onUp}
+        onClickCapture={(e) => { if (dragged.current) e.stopPropagation(); }} onClick={onTapped}
       >
+        {mark && <div key={mark.n} ref={markRef} className="play-mark" aria-hidden />}
         <div className="play-veil" data-on={!ready || undefined} />
         <div role="list" aria-label="Here now">
-          {youId && <div ref={keepTag(youId)} role="listitem" className="play-person" data-person={youId}><span className="play-name">You</span></div>}
+          {youId && (
+            <div ref={keepTag(youId)} role="listitem" className="play-person" data-person={youId} data-said={bubbling === youId || undefined}>
+              <span className="play-name">You</span>
+            </div>
+          )}
           {cast.figures.map((f) => {
             const p = byId.get(f.id);
             if (!p) return null;
             return (
               <div key={f.id} role="listitem">
                 <button
-                  ref={keepTag(f.id)} type="button" className="play-person" data-person={f.id}
-                  aria-label={`${p.name}${p.mood ? `, ${p.mood}` : ''}. Open their profile`} onClick={() => setProfileId(f.id)}
+                  ref={keepTag(f.id)} type="button" className="play-person" data-person={f.id} data-said={bubbling === f.id || undefined}
+                  aria-pressed={talking === f.id} aria-label={`Talk to ${p.name}${p.mood ? `, ${p.mood}` : ''}`} onClick={() => talkTo(f.id)}
                 >
-                  <span className="play-name">{p.name}</span>
+                  <span className="play-name">
+                    {p.name}
+                    {waiting && talking === f.id && <span className="play-dots" aria-hidden><i /><i /><i /></span>}
+                  </span>
                   {!f.standing && !f.portrait && <span className="play-face"><Face hue={p.hue} size={56} name={p.name} /></span>}
                 </button>
               </div>
             );
           })}
         </div>
-        <div className="play-corner play-dark">
+        {bubbling && current && (
+          <div key={lineKey} ref={bubbleRef} className="play-bubble play-dark" aria-hidden data-over onClick={reading.next}>
+            <Words line={current} speaker={speaker} />
+          </div>
+        )}
+        <div className="play-left play-dark" data-over>
+          {partner && <TalkingTo person={partner} onAbout={() => setProfileId(partner.id)} onBack={() => onTalk(null)} />}
+          {cast.apart.length > 0 && (
+            <p className="play-apart">
+              Also here: {cast.apart.flatMap((id) => byId.get(id) ?? []).map((p, i) => (
+                <span key={p.id}>{i > 0 && ', '}<button type="button" onClick={() => talkTo(p.id)}>{p.name}</button></span>
+              ))}
+            </p>
+          )}
+        </div>
+        <div className="play-corner play-dark" data-over>
           {missing > 0 && box.w >= 640 && <Button size="sm" variant="quiet" data-chip onClick={onPictures}>{missing} {missing === 1 ? 'picture' : 'pictures'} missing</Button>}
           <span className="play-menu">
             <Menu
@@ -256,9 +383,6 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
             />
           </span>
         </div>
-        {cast.apart.length > 0 && (
-          <p className="play-apart">Also here: {cast.apart.map((id) => byId.get(id)?.name).filter(Boolean).join(', ')}</p>
-        )}
         {adjusting && (
           <AdjustView
             floor={floor} onChange={setDraft}
@@ -272,17 +396,10 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
       </div>
 
       <section className={cx('play-text', !stacked && 'play-dark')} aria-label="The story">
-        <div role="log" aria-live="polite" className="play-line" data-more={reading.hasNext || undefined} onClick={reading.next}>
+        <div role="log" aria-live="polite" className={cx('play-line', bubbling && 'sr-only')} data-more={reading.hasNext || undefined} onClick={reading.next}>
           {!current && !stage.streaming && <p className="m-0 text-sm text-fg-muted">Nothing here yet. Write the first turn.</p>}
-          {current && (
-            <>
-              {speaker && <Plate hue={speaker.hue} name={speaker.name} photo={speaker.photo ?? speaker.face} clipId={speaker.clipId} />}
-              <p className="m-0 min-w-0 flex-1 text-base leading-relaxed text-fg">
-                {current.speaker && <span className="play-speaker">{current.speaker}</span>}
-                <LineText line={current} />
-              </p>
-            </>
-          )}
+          {/* A bubble already shows whoever says it, so here it is only kept for screen readers. */}
+          {current && <Words line={current} speaker={bubbling ? undefined : speaker} />}
         </div>
         <div className="flex items-center gap-1">
           {lines.length > 1 && <span className="text-xs text-fg-muted">{at + 1}/{lines.length}</span>}
@@ -299,40 +416,6 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, onPictures
         <HistorySheet open={historyOpen} onClose={closeHistory} narrow={stage.narrow} history={stage.history} streaming={stage.streaming} toolsFor={stage.toolsFor} />
         <ProfileSheet id={profileId} onClose={closeProfile} narrow={stage.narrow} people={stage.people} cast={stage.cast} onEditPerson={stage.onEditPerson} />
       </>, shell)}
-    </div>
-  );
-}
-
-/** Whoever is speaking: their living portrait when they have one. */
-function Plate({ hue, name, photo, clipId }: { hue: number; name: string; photo?: string | null; clipId?: string | null }) {
-  if (!photo) return <Face hue={hue} size={48} name={name} />;
-  return (
-    <span className="play-plate">
-      <img src={photo} alt="" />
-      <LivingClip clipId={clipId} />
-    </span>
-  );
-}
-
-/** For a place whose picture came out higher or lower than asked, so people would look too big or small. */
-function AdjustView({ floor, onChange, onDone }: { floor: Floor; onChange: (floor: Floor) => void; onDone: (keep: boolean) => void }) {
-  const set = (change: Partial<Floor>) => onChange(safeFloor({ ...floor, ...change }));
-  return (
-    <div className="play-panel" role="group" aria-label="Adjust the view" onPointerDown={(e) => e.stopPropagation()}>
-      <label>
-        <span>How tall people look</span>
-        <input type="range" min={-0.6} max={-0.2} step={0.005} value={-floor.horizon} onChange={(e) => set({ horizon: -Number(e.target.value) })} />
-      </label>
-      <label>
-        <span>Where the ground starts</span>
-        <input type="range" min={-0.85} max={-0.35} step={0.005} value={-floor.from} onChange={(e) => set({ from: -Number(e.target.value) })} />
-      </label>
-      <div className="flex items-center gap-2">
-        <Button variant="quiet" size="sm" onClick={() => onChange(DEFAULT_FLOOR)}>Reset</Button>
-        <span className="flex-1" />
-        <Button variant="quiet" size="sm" onClick={() => onDone(false)}>Cancel</Button>
-        <Button variant="primary" size="sm" onClick={() => onDone(true)}>Keep</Button>
-      </div>
     </div>
   );
 }

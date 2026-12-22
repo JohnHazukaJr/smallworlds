@@ -47,6 +47,21 @@ describe('where a line goes', () => {
     expect(bubbleAt(near, [other], SIZE, BOX, 'right').side).not.toBe('right');
   });
 
+  it('keeps clear of what lies along the top, and goes beside them for it', () => {
+    const who = someone(600, 160);
+    expect(bubbleAt(who, [], SIZE, BOX).side).toBe('above');
+    const p = bubbleAt(who, [], SIZE, { ...BOX, top: 66 });
+    expect(p.side).not.toBe('above');
+    expect(p.top).toBeGreaterThanOrEqual(66);
+    expect(p.clear).toBe(true);
+  });
+
+  it('says so when every place would cover a face', () => {
+    const crowd = [someone(300, 60), someone(520, 70), someone(760, 60), someone(960, 64)];
+    expect(bubbleAt(someone(640, 60), crowd, SIZE, BOX).clear).toBe(false);
+    expect(bubbleAt(someone(640, 60), [], SIZE, BOX).clear).toBe(true);
+  });
+
   it('still answers on a screen smaller than the bubble', () => {
     const p = bubbleAt(someone(150, 40, 200), [], SIZE, { w: 300, h: 210 });
     expect(Number.isFinite(p.left) && Number.isFinite(p.top) && Number.isFinite(p.pointer)).toBe(true);

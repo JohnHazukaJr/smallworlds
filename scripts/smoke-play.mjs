@@ -423,13 +423,26 @@ const GROUPS = {
 /** The scene itself: who is there, what they say, and what you do about it. */
 async function playing(size, browser, base, art, clip) {
   const at = await open(browser, base, `playing:${size}`, DEVICES[size], art, clip, { playBeta: true, layout: 'play', pictures: true, clip: clip.toString('base64') });
-  const { page, step, shot, seeded } = at;
-  const { ada, cole } = seeded.ids;
+  const { page, step, shot, read, seeded } = at;
+  const { player, ada, cole } = seeded.ids;
+  const touch = !!DEVICES[size].hasTouch;
   const scene = page.locator('.play-scene');
   const person = (id) => page.locator(`[data-person="${id}"]`);
   const line = page.locator('.play-line');
   const next = page.getByRole('button', { name: 'Next line' });
   const field = page.locator('.play-field');
+  /** Where someone stands on screen once they have come to rest: the middle of their feet. */
+  const restingAt = async (id) => {
+    let was = null;
+    for (let i = 0; i < 60; i++) {
+      const box = await person(id).boundingBox();
+      const now = box && { x: box.x + box.width / 2, y: box.y + box.height, tall: box.height };
+      if (now && was && Math.hypot(now.x - was.x, now.y - was.y) < 1) return now;
+      was = now;
+      await page.waitForTimeout(150);
+    }
+    throw new Error('they never came to rest');
+  };
 
   await step('the place is drawn, with the people who are there', async () => {
     await page.locator('.play-scene[data-ready]').waitFor({ timeout: 15_000 });
@@ -479,18 +492,116 @@ async function playing(size, browser, base, art, clip) {
     await next.click();
     await line.getByText(/You took your time/).waitFor({ timeout: 4000 });
     await field.waitFor({ timeout: 12_000 });
-    await page.getByRole('group', { name: 'Ideas for your next move' }).waitFor({ timeout: 6000 });
     await page.waitForTimeout(600);
     expect(/You took your time/.test(await line.textContent()), `after it was saved the page went to: ${await line.textContent()}`);
-    await fits(page);
+    const ideas = page.getByRole('group', { name: 'Ideas for your next move' });
+    expect(await ideas.count() === 0, 'ideas are offered before the last line');
     await next.click();
     await line.getByText(/I drank both/).waitFor({ timeout: 3000 });
+    await ideas.waitFor({ timeout: 6000 });
+    await fits(page);
   });
   await step('night falls when the story says so', async () => {
     await page.locator('.play-scene[data-light="night"]').waitFor({ timeout: 4000 });
     await page.waitForTimeout(3200);
     await shot('night');
   });
+  await step('tapping someone walks you over to them, and what you say is said to them', async () => {
+    // On a narrow screen whoever spoke last is in view, so that is who can be tapped.
+    await person(cole).click();
+    await page.getByRole('group', { name: 'Talking to Cole' }).waitFor({ timeout: 3000 });
+    const [you, him] = [await restingAt(player), await restingAt(cole)];
+    expect(Math.abs(you.x - him.x) < him.tall * 0.75 && Math.abs(you.x - him.x) > him.tall * 0.2, `you stand ${Math.abs(you.x - him.x)} from someone ${him.tall} tall`);
+    if (touch) {
+      expect(await page.locator('.compose-air').count() === 0, 'the text box covers the scene');
+      await page.getByRole('button', { name: /^(What do you say|Talk) to Cole/ }).and(field).click();
+    }
+    const text = page.getByRole('textbox', { name: /What do you do/ });
+    await text.waitFor({ timeout: 3000 });
+    expect(await text.evaluate((el) => el === document.activeElement), 'the cursor is not in the text box');
+    await text.fill('"You drank both?"');
+    await page.evaluate(() => {
+      Object.assign(window.writer, { gap: 20, hold: '@Cole', reply: '@narration\nHe does not look sorry.\n@Cole\n"They were going cold. I will not say sorry for a warm cup on a night like this."\n@Ada\n"He never does."\n' });
+    });
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await line.getByText('He does not look sorry.').waitFor({ timeout: 8000 });
+    await page.evaluate(() => { window.writer.hold = ''; });
+    const said = await read(async (id) => {
+      const { db } = await import('/src/db.ts');
+      return (await db.turns.where('episodeId').equals(id).sortBy('createdAt')).filter((t) => t.role === 'user').at(-1);
+    }, seeded.episodeId);
+    expect(said.toCharacterId === cole, `it was said to ${JSON.stringify(said)}`);
+    await next.waitFor({ timeout: 8000 });
+    await next.click();
+    await line.getByText(/going cold/).waitFor({ timeout: 4000 });
+    await restingAt(cole);
+    // Once the reply is saved, the page must still be on the line that was being read.
+    await field.waitFor({ timeout: 12_000 });
+    await page.waitForTimeout(1500);
+    expect(/going cold/.test(await line.textContent()), `the page went to: ${await line.textContent()}`);
+    await shot('talking');
+    const { width, height } = await scene.boundingBox();
+    const beside = await page.locator('.play-bubble').count() === 1;
+    expect(beside === (width >= 640 && height >= 500), beside ? 'a bubble on a screen with no room for it' : 'no bubble');
+    const [chip, tag] = [await page.locator('.play-with').boundingBox(), await person(player).locator('.play-name').boundingBox()];
+    expect(tag.y > chip.y + chip.height - 2 || tag.x > chip.x + chip.width, 'the chip lies over your name');
+    if (beside) {
+      const bubble = await page.locator('.play-bubble').boundingBox();
+      const face = await person(cole).boundingBox();
+      const over = Math.min(bubble.x + bubble.width, face.x + face.width * 0.68) - Math.max(bubble.x, face.x + face.width * 0.32);
+      const down = Math.min(bubble.y + bubble.height, face.y + face.height * 0.14) - Math.max(bubble.y, face.y);
+      expect(over < 4 || down < 4, `the bubble covers his face: ${JSON.stringify({ bubble, face })}`);
+      expect(bubble.x >= 0 && bubble.x + bubble.width <= DEVICES[size].viewport.width, 'the bubble runs off the screen');
+    }
+    await fits(page);
+  });
+  await step('you step back, and walk where you tap', async () => {
+    await field.waitFor({ timeout: 12_000 });
+    if (touch) await page.getByRole('button', { name: 'Step back' }).click();
+    else {
+      await scene.focus().catch(() => undefined);
+      await page.keyboard.press('Escape');
+    }
+    await page.getByRole('group', { name: 'Talking to Cole' }).waitFor({ state: 'detached', timeout: 3000 });
+    const before = await restingAt(player);
+    // Open ground, with nothing lying over it, near the side they are further from.
+    const spot = await page.evaluate((from) => {
+      const scene = document.querySelector('.play-scene');
+      const box = scene.getBoundingClientRect();
+      const right = from < box.x + box.width / 2;
+      for (let y = 0.94; y > 0.6; y -= 0.03) {
+        for (const share of [0.06, 0.1, 0.14, 0.2]) {
+          const at = { x: box.x + box.width * (right ? 1 - share : share), y: box.y + box.height * y };
+          const top = document.elementFromPoint(at.x, at.y);
+          if (scene.contains(top) && !top.closest('button, [data-over]')) return { ...at, right };
+        }
+      }
+      return null;
+    }, before.x);
+    expect(spot, 'there is no open ground to tap');
+    if (touch) await page.touchscreen.tap(spot.x, spot.y);
+    else await page.mouse.click(spot.x, spot.y);
+    await page.locator('.play-mark').waitFor({ state: 'attached', timeout: 2000 });
+    await page.waitForTimeout(250);
+    await shot('walking');
+    const after = await restingAt(player);
+    // The view may have moved along, so where they stand is measured against someone standing still.
+    const still = await restingAt(ada).catch(() => null);
+    expect(Math.abs(after.x - before.x) > 30 || (still && Math.abs(after.x - spot.x) < 60), `you went from ${before.x} to ${after.x}, tapping ${spot.x}`);
+  });
+  if (!touch) {
+    await step('the arrow keys walk you for as long as they are held', async () => {
+      const before = await restingAt(player);
+      const right = before.x < 700;
+      await page.keyboard.down(right ? 'ArrowRight' : 'ArrowLeft');
+      await page.waitForTimeout(700);
+      await page.keyboard.up(right ? 'ArrowRight' : 'ArrowLeft');
+      const after = await restingAt(player);
+      const went = Math.abs(after.x - before.x);
+      expect(went > 30 && went < 700, `you went ${went}`);
+      expect(right === after.x > before.x, 'you went the other way');
+    });
+  }
   await at.close();
 }
 

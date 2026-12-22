@@ -33,7 +33,9 @@ function useLiveLines(stream: PlayStream, active: boolean): { lines: StageLine[]
         frame = 0;
         const now = latest.current;
         if (!pending || !now.active) return;
-        setLines(pending.text.trim() ? now.stream.linesOf(pending.text, pending.meta) : []);
+        // It is emptied when the reply is saved or begun again. The written lines stay up until the
+        // saved ones, or new words, are here: without them the page would jump back to the start.
+        if (pending.text.trim()) setLines(now.stream.linesOf(pending.text, pending.meta));
         now.stream.onHasText(pending.text.length > 0);
       });
     };

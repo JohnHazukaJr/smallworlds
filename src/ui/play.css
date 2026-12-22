@@ -69,6 +69,8 @@
   visibility: hidden;
 }
 .play-person:focus-visible { outline: 2px solid #fff; outline-offset: 4px; border-radius: 12px; }
+/* Their bubble says who it is. */
+.play-person[data-said] .play-name { opacity: 0; }
 .play-name {
   position: absolute;
   left: 50%;
@@ -85,28 +87,105 @@
 }
 .play-person:hover .play-name,
 .play-person:focus-visible .play-name { opacity: 1; background: rgb(15 14 13 / 0.78); }
+/* Whoever you spoke to is about to answer. */
+.play-dots { display: inline-flex; gap: 3px; margin-left: 6px; }
+.play-dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: play-dot 1.1s infinite; }
+.play-dots i:nth-child(2) { animation-delay: 160ms; }
+.play-dots i:nth-child(3) { animation-delay: 320ms; }
+@keyframes play-dot { 0%, 70%, 100% { opacity: 0.35; } 35% { opacity: 1; } }
 /* Someone with no picture at all: their initial, at the height of their head. */
 .play-face { position: absolute; left: 50%; top: 0; transform: translateX(-50%); }
 
 /* ---------- on the scene ---------- */
 
+/* Where you are walking to. Placed by PlayRoom, middle on the spot. */
+.play-mark { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+.play-mark::after {
+  content: '';
+  position: absolute;
+  left: -26px;
+  top: -9px;
+  width: 52px;
+  height: 18px;
+  border: 2px solid rgb(255 255 255 / 0.85);
+  border-radius: 50%;
+  animation: play-mark 700ms ease-out forwards;
+}
+@keyframes play-mark { from { opacity: 1; scale: 0.4; } to { opacity: 0; scale: 1; } }
+
+/* What someone says, beside or above their head. Placed by PlayRoom, which also points it at them. */
+.play-bubble {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: max-content;
+  max-width: min(24rem, 34cqw);
+  padding: 12px 16px 12px 12px;
+  border-radius: 18px;
+  background: rgb(20 18 16 / 0.9);
+  box-shadow: 0 8px 30px rgb(0 0 0 / 0.35);
+  visibility: hidden;
+  cursor: pointer;
+  animation: play-say 180ms ease-out;
+}
+@keyframes play-say { from { opacity: 0; scale: 0.96; } }
+.play-bubble::after {
+  content: '';
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: inherit;
+  rotate: 45deg;
+  clip-path: polygon(0 0, 100% 100%, 0 100%);
+}
+.play-bubble[data-side='above']::after { left: calc(var(--point) - 6px); bottom: -5px; rotate: -45deg; }
+.play-bubble[data-side='right']::after { left: -5px; top: calc(var(--point) - 6px); }
+.play-bubble[data-side='left']::after { right: -5px; top: calc(var(--point) - 6px); rotate: -135deg; }
+.play-bubble .play-speaker { display: block; margin: 0 0 2px; }
+
+.play-left {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: calc(100% - 80px);
+}
+.play-with {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px 6px 4px 5px;
+  border-radius: var(--radius-lg);
+  background: rgb(15 14 13 / 0.62);
+}
+.play-with-name { display: flex; flex-direction: column; min-width: 0; margin: 0 6px; font: 400 var(--text-xs) / 1.35 var(--font-ui); }
+.play-with-name strong { font-weight: 600; font-size: var(--text-sm); }
+.play-with-name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.play-with-name span { color: var(--color-fg-muted); }
 .play-corner { position: absolute; top: 12px; right: 12px; display: flex; align-items: center; gap: 8px; z-index: 3; }
 .play-corner .ui-control[data-chip],
 .play-menu > div > .ui-icon-btn { background: rgb(15 14 13 / 0.55); color: #fff; }
 .play-corner .ui-control[data-chip]:hover,
 .play-menu > div > .ui-icon-btn:hover { background: rgb(15 14 13 / 0.8); }
 .play-apart {
-  position: absolute;
-  top: 14px;
-  left: 14px;
   margin: 0;
   padding: 4px 10px;
-  max-width: 45%;
+  max-width: 22rem;
   border-radius: var(--radius-md);
   background: rgb(15 14 13 / 0.5);
   color: #fff;
-  font: 400 var(--text-xs) / 1.4 var(--font-ui);
+  font: 400 var(--text-xs) / 1.6 var(--font-ui);
 }
+.play-apart button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .play-panel {
   position: absolute;
   top: 60px;
@@ -153,7 +232,8 @@
   text-shadow: 0 1px 3px rgb(0 0 0 / 0.6);
   pointer-events: none;
 }
-.play-room:not([data-stacked]) .play-text > * { pointer-events: auto; }
+/* Only the words and buttons themselves are in the way of the ground behind them. */
+.play-room:not([data-stacked]) .play-text :is(p, button, .play-plate, .face-glass) { pointer-events: auto; }
 .play-speaker {
   margin-right: 8px;
   color: var(--color-accent);
@@ -230,4 +310,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .play-veil, .play-name { transition: none; }
+  .play-bubble, .play-mark::after, .play-dots i { animation: none; }
+  .play-mark { display: none; }
 }

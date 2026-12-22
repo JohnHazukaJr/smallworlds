@@ -1220,6 +1220,8 @@ export function Story() {
   /** Play is drawing its scene, so the text box folds away between moves. */
   const [playDrawn, setPlayDrawn] = useState(false);
   const playFolds = playMode && playDrawn;
+  /** In Play the ideas for a next move wait for the last line: they can give away what comes before it. */
+  const [playRead, setPlayRead] = useState(true);
   const composeRef = useRef<HTMLTextAreaElement>(null);
   /** Short and wide (an open Fold or a phone on its side): the composer gets its own column beside the story. */
   const side = composerBeside(width, height, !phone && !readMode && !figureMode) && !((readMode || playFolds) && !composerOpen);
@@ -1284,6 +1286,18 @@ export function Story() {
   const openComposer = () => {
     flushSync(() => setComposerOpen(true));
     composeRef.current?.focus();
+  };
+  /** Play: walk up to someone, so what is said next is said to them. Null steps back. */
+  const talkTo = (id: string | null) => {
+    if (!id) {
+      setSpeakTo(null);
+      return;
+    }
+    setDirect(false);
+    setAsCharacterId(null);
+    setSpeakTo({ kind: episode?.guests?.some((g) => g.id === id) ? 'guest' : 'cast', id });
+    // On a touch screen the box stays folded: it would hide half the scene and bring up the keyboard.
+    if (!streaming && window.matchMedia('(pointer: fine)').matches) openComposer();
   };
 
   useEffect(() => {
@@ -2308,7 +2322,10 @@ export function Story() {
           onHasText: onTailText
         },
         status: writing,
-        onScene: setPlayDrawn
+        onScene: setPlayDrawn,
+        talking: aimed?.toCharacterId ?? aimed?.toGuestId ?? null,
+        onTalk: talkTo,
+        onRead: setPlayRead
       };
       stageView = (
         <ErrorBoundary resetKey={episode.id} onHome={() => setLayout('stage')} fallback={stageView}>
@@ -3050,9 +3067,11 @@ export function Story() {
       ) : playFolds && !composerOpen ? (
         <PlayMoves
           narrow={compactComposer}
-          prompt={compactComposer && !direct && !asCharacterId ? 'What do you do?' : composePrompt}
+          prompt={direct || asCharacterId ? composePrompt
+            : toName ? (compactComposer ? `Talk to ${toName}` : `What do you say to ${toName}?`)
+              : compactComposer ? 'What do you do?' : composePrompt}
           draft={input}
-          ideas={nextIdeas}
+          ideas={playRead ? nextIdeas : []}
           streaming={streaming}
           canPass={turns.length > 0}
           onOpen={openComposer}

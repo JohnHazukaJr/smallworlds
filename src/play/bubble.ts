@@ -23,6 +23,11 @@ export interface BubblePlace {
   pointer: number;
 }
 
+/** The part of the scene bubbles may lie on. `top` is its first free row, when something lies above. */
+export interface Room extends Size {
+  top?: number;
+}
+
 const GAP = 14;
 const EDGE = 12;
 /** A head is about a seventh of someone's height. */
@@ -40,31 +45,34 @@ function overlap(a: Rect, b: Rect): number {
   return Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
 }
 
-function placeAt(side: BubblePlace['side'], who: Body, size: Size, box: Size): BubblePlace {
+/** On that side of them, wherever they are now: for following someone who moves. */
+export function bubbleOn(side: BubblePlace['side'], who: Body, size: Size, box: Room): BubblePlace {
   const head = (who.bottom - who.top) * HEAD;
+  const highest = Math.max(EDGE, box.top ?? 0);
   if (side === 'above') {
     const left = clamp(who.x - size.w / 2, EDGE, box.w - size.w - EDGE);
-    return { side, left, top: Math.max(EDGE, who.top - GAP - size.h), pointer: clamp(who.x - left, 24, size.w - 24) };
+    return { side, left, top: Math.max(highest, who.top - GAP - size.h), pointer: clamp(who.x - left, 24, size.w - 24) };
   }
   const away = who.width * 0.3 + GAP;
   const left = side === 'right' ? who.x + away : who.x - away - size.w;
   const mouth = who.top + head * 0.7;
-  const top = clamp(mouth - size.h * 0.4, EDGE, box.h - size.h - EDGE);
+  const top = clamp(mouth - size.h * 0.4, highest, box.h - size.h - EDGE);
   return { side, left: clamp(left, EDGE, box.w - size.w - EDGE), top, pointer: clamp(mouth - top, 20, size.h - 20) };
 }
 
 /**
  * Above them when there is room, else to one side. Covering a face, theirs or anyone's, is what it
- * avoids most. `was` is the side it is on now: it keeps to it unless another is clearly better, so
- * it doesn't hop about while people walk.
+ * avoids most: `clear` says whether it managed to. `was` is the side it is on now: it keeps to it
+ * unless another is clearly better, so it doesn't hop about while people walk.
  */
-export function bubbleAt(who: Body, others: readonly Body[], size: Size, box: Size, was?: BubblePlace['side']): BubblePlace {
+export function bubbleAt(who: Body, others: readonly Body[], size: Size, box: Room, was?: BubblePlace['side']): BubblePlace & { clear: boolean } {
   const faces = [who, ...others].map(faceOf);
-  const cost = (p: BubblePlace) => {
+  const covered = (p: BubblePlace) => {
     const r: Rect = { left: p.left, top: p.top, right: p.left + size.w, bottom: p.top + size.h };
-    const covered = faces.reduce((n, f) => n + overlap(r, f) / Math.max(1, (f.right - f.left) * (f.bottom - f.top)), 0);
-    return covered * 10 + (p.side === 'above' ? 0 : 1) - (p.side === was ? 2 : 0);
+    return faces.reduce((n, f) => n + overlap(r, f) / Math.max(1, (f.right - f.left) * (f.bottom - f.top)), 0);
   };
-  const places = (['above', 'right', 'left'] as const).map((side) => placeAt(side, who, size, box));
-  return places.reduce((best, p) => (cost(p) < cost(best) ? p : best));
+  const cost = (p: BubblePlace) => covered(p) * 10 + (p.side === 'above' ? 0 : 1) - (p.side === was ? 2 : 0);
+  const places = (['above', 'right', 'left'] as const).map((side) => bubbleOn(side, who, size, box));
+  const best = places.reduce((a, b) => (cost(b) < cost(a) ? b : a));
+  return { ...best, clear: covered(best) < 0.02 };
 }

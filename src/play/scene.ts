@@ -81,6 +81,8 @@ interface Person {
   pixels: number;
   bust: boolean;
   facing: 1 | -1;
+  /** On their way to looking the other way. */
+  turn: { to: 1 | -1; at: number } | null;
   fade: number;
   fadeTo: number;
   /** 0 standing, 1 walking. */
@@ -89,10 +91,17 @@ interface Person {
   shade: Shade | null;
   path: { from: Spot; to: Spot; at: number; seconds: number; steps: boolean; done: () => void } | null;
   leaving: boolean;
+  /** Waiting at the side for their clip, to walk in with. */
+  entering: boolean;
   loading: symbol | null;
 }
 
 const FADE_SECONDS = 0.28;
+const TURN_SECONDS = 0.24;
+/** The share of setting off in which the standing picture fades, after the walking one has come up over it. */
+const SWAP = 0.4;
+/** Nobody walks closer to the picture's side edges than this. */
+const SIDE = 0.08;
 /** Nothing but breathing is going on: about this many milliseconds between pictures. */
 const IDLE_GAP = 38;
 /** Shoes sit this far into their shadow, as a share of their height. */
@@ -178,7 +187,7 @@ export class PlayScene {
   private placePixels = 1000;
 
   private view: View = { x: 21 / 18, y: 0.5, zoom: 1 };
-  private watching: { ids: string[]; close: boolean } = { ids: [], close: false };
+  private watching: { ids: string[]; close: boolean; above: number } = { ids: [], close: false, above: 0 };
   private nudge = 0;
   private lean = 0;
   private leanTo = 0;
@@ -197,6 +206,8 @@ export class PlayScene {
   private dirty = true;
   private paused = false;
   private closed = false;
+  /** People have been put here, so whoever comes next arrives. */
+  private peopled = false;
 
   /** Runs after each picture is drawn, to keep labels over people. */
   onDraw: (() => void) | null = null;
@@ -352,39 +363,73 @@ export class PlayScene {
   }
 
   /**
-   * Who is here. New people fade in where they stand and people no longer listed fade out.
-   * Someone already here keeps their spot: moving them is `walk`.
+   * Who is here. The first people are simply there. Whoever comes later walks in from the side and
+   * whoever goes walks out, when there is a clip of it; without one they fade. Someone already here
+   * keeps their spot: moving them is `walk`.
    */
   setPeople(figures: PlayFigure[]) {
     const now = new Set(figures.map((f) => f.id));
-    for (const [id, person] of this.people) {
-      if (now.has(id)) continue;
-      person.leaving = true;
-      person.fadeTo = 0;
-      if (this.still) this.remove(id);
-    }
+    for (const [id, person] of [...this.people]) if (!now.has(id) && !person.leaving) this.sendOff(id, person);
     for (const figure of figures) {
       const had = this.people.get(figure.id);
       if (!had) {
-        this.people.set(figure.id, this.newPerson(figure));
+        const person = this.newPerson(figure);
+        if (this.peopled && figure.standing && figure.walking && !this.still) {
+          person.entering = true;
+          person.fadeTo = 0;
+          person.at = { x: this.nearerSide(figure.spot.x), depth: figure.spot.depth };
+        }
+        this.people.set(figure.id, person);
         void this.dress(figure.id);
         continue;
       }
       const before = had.figure;
       had.figure = figure;
-      had.leaving = false;
-      had.fadeTo = 1;
-      if (!had.path) had.facing = figure.facing;
+      if (had.leaving) {
+        had.leaving = false;
+        had.fadeTo = 1;
+        void this.walk(figure.id, figure.spot).then(() => this.face(figure.id, figure.facing));
+      }
       if (before.standing?.url !== figure.standing?.url || before.portrait !== figure.portrait || before.walking?.url !== figure.walking?.url) {
         void this.dress(figure.id);
       }
     }
+    if (figures.length > 0) this.peopled = true;
     this.invalidate();
   }
 
   /** Everyone gone at once, for another place. */
   clear() {
     for (const id of [...this.people.keys()]) this.remove(id);
+    this.peopled = false;
+    this.invalidate();
+  }
+
+  private nearerSide(x: number): number {
+    return x < this.width / 2 ? SIDE : this.width - SIDE;
+  }
+
+  private sendOff(id: string, person: Person) {
+    person.leaving = true;
+    if (this.still) return this.remove(id);
+    if (person.clip?.state !== 'ready' || person.entering) {
+      person.fadeTo = 0;
+      return;
+    }
+    void this.walk(id, { x: this.nearerSide(person.at.x), depth: person.at.depth }).then(() => {
+      if (person.leaving) person.fadeTo = 0;
+      this.invalidate();
+    });
+  }
+
+  /** Their clip is in, or won't come: in they walk, or there they are. */
+  private letIn(person: Person) {
+    if (!person.entering) return;
+    const { id, spot, facing } = person.figure;
+    person.entering = false;
+    person.fadeTo = person.leaving ? 0 : 1;
+    if (person.clip?.state === 'ready') void this.walk(id, spot).then(() => this.face(id, facing));
+    else person.at = { ...spot };
     this.invalidate();
   }
 
@@ -394,9 +439,12 @@ export class PlayScene {
     return person ? this.standing(person).tall : 0;
   }
 
-  /** Keep these people in view; `close` leans in, for talking. None shows the whole place. */
-  watch(ids: string[], close = false) {
-    this.watching = { ids, close };
+  /**
+   * Keep these people in view; `close` leans in, for talking, with `above` of the screen's height
+   * free over their heads. None shows the whole place.
+   */
+  watch(ids: string[], close = false, above = 0) {
+    this.watching = { ids, close, above };
     this.nudge = 0;
     this.invalidate();
   }
@@ -415,11 +463,24 @@ export class PlayScene {
     this.invalidate();
   }
 
+  /** Have someone look left or right. Someone on the move looks where they are going. */
   face(id: string, facing: 1 | -1) {
     const person = this.people.get(id);
     if (!person || person.path) return;
-    person.facing = facing;
+    if ((person.turn?.to ?? person.facing) === facing) return;
+    if (this.still) person.facing = facing;
+    else person.turn = { to: facing, at: 0 };
     this.invalidate();
+  }
+
+  /** Whether someone walks from spot to spot, or can only fade. */
+  walks(id: string): boolean {
+    return this.people.get(id)?.clip?.state === 'ready' && !this.still;
+  }
+
+  /** Whether someone is on their way somewhere. */
+  isMoving(id: string): boolean {
+    return !!this.people.get(id)?.path;
   }
 
   spotOf(id: string): Spot | null {
@@ -431,9 +492,12 @@ export class PlayScene {
     const person = this.people.get(id);
     if (!person) return Promise.resolve();
     person.path?.done();
-    const goal = { x: clamp(to.x, 0.08, this.width - 0.08), depth: clamp(to.depth, 0, 1) };
+    const goal = { x: clamp(to.x, SIDE, this.width - SIDE), depth: clamp(to.depth, 0, 1) };
     if (Math.abs(goal.x - person.at.x) + Math.abs(goal.depth - person.at.depth) < 0.01) return Promise.resolve();
-    if (Math.abs(goal.x - person.at.x) > 0.02) person.facing = goal.x > person.at.x ? 1 : -1;
+    if (Math.abs(goal.x - person.at.x) > 0.02) {
+      person.facing = goal.x > person.at.x ? 1 : -1;
+      person.turn = null;
+    }
     if (this.still) {
       person.at = goal;
       this.invalidate();
@@ -481,6 +545,12 @@ export class PlayScene {
     return { x: at.x, top: top.y, bottom: at.y, width: ((tall * 0.4) / w) * this.css.w, shown: person.fade > 0.5 && !person.leaving };
   }
 
+  /** Where a spot on the ground is on screen. */
+  screenAt(spot: Spot): { x: number; y: number } {
+    const row = rowAt(spot.depth, this.floor);
+    return this.toScreen(spot.x + slideAt(row, this.view.x, this.width, this.floor), row, this.view);
+  }
+
   /** The spot on the ground under a point on screen, or null when it isn't ground. */
   groundAt(cssX: number, cssY: number): Spot | null {
     const { w, h } = viewSize(this.view.zoom, this.aspect, this.width);
@@ -488,7 +558,7 @@ export class PlayScene {
     const row = this.view.y + (cssY / this.css.h - 0.5) * h;
     if (row < this.floor.from - 0.02) return null;
     const depth = depthAt(row, this.floor);
-    return { x: clamp(x - slideAt(rowAt(depth, this.floor), this.view.x, this.width, this.floor), 0.08, this.width - 0.08), depth };
+    return { x: clamp(x - slideAt(rowAt(depth, this.floor), this.view.x, this.width, this.floor), SIDE, this.width - SIDE), depth };
   }
 
   /** Whoever is drawn under a point on screen, nearest first. */
@@ -528,10 +598,13 @@ export class PlayScene {
         this.remove(id);
         continue;
       }
+      this.letIn(person);
       if (person.path) {
         person.at = { ...person.path.to };
         person.path.done();
       }
+      if (person.turn) person.facing = person.turn.to;
+      person.turn = null;
       person.fade = 1;
       person.fadeTo = 1;
       person.stride = 0;
@@ -576,7 +649,7 @@ export class PlayScene {
     for (const ch of figure.id) seed = (seed * 31 + ch.charCodeAt(0)) % 997;
     return {
       figure, at: { ...figure.spot }, still: null, clip: null, shadow, aspect: 0.4, pixels: 1000, bust: false, facing: figure.facing,
-      fade: 0, fadeTo: 1, stride: 0, phase: (seed / 997) * Math.PI * 2, shade: null, path: null, leaving: false, loading: null
+      turn: null, fade: 0, fadeTo: 1, stride: 0, phase: (seed / 997) * Math.PI * 2, shade: null, path: null, leaving: false, entering: false, loading: null
     };
   }
 
@@ -603,6 +676,7 @@ export class PlayScene {
     }
     this.dropClip(person);
     if (full && walking) this.addClip(person, walking);
+    else this.letIn(person);
     person.loading = null;
     this.invalidate();
   }
@@ -632,10 +706,12 @@ export class PlayScene {
     video.addEventListener('loadeddata', () => {
       mesh.material.uniforms.uClipSize.value.set(video.videoWidth, video.videoHeight);
       clip.state = 'ready';
+      this.letIn(person);
       this.invalidate();
     }, { once: true });
     video.addEventListener('error', () => {
       clip.state = 'broken';
+      this.letIn(person);
       this.invalidate();
     }, { once: true });
     video.src = walking.url;
@@ -703,7 +779,7 @@ export class PlayScene {
       const row = rowAt(person.at.depth, this.floor);
       return [{ x: person.at.x, row, height: figureHeight(row, this.floor, person.figure.metres, this.eyes) }];
     });
-    const view = viewOf(who, this.aspect, this.width, { close: this.watching.close });
+    const view = viewOf(who, this.aspect, this.width, this.watching);
     // A far drag can't build up past the edge, so dragging back answers at once.
     const wanted = clampView({ ...view, x: view.x + this.nudge }, this.aspect, this.width);
     this.nudge = clamp(this.nudge, -this.width, this.width);
@@ -735,7 +811,7 @@ export class PlayScene {
     if (Math.abs(to.x - this.view.x) + Math.abs(to.y - this.view.y) + Math.abs(to.zoom - this.view.zoom) > 0.0006) return true;
     if (Math.abs(this.sky.night - this.skyTo.night) + Math.abs(this.sky.exposure - this.skyTo.exposure) > 0.004) return true;
     if (this.sky.rain + this.sky.snow > 0.01 || Math.abs(this.soft - this.softTarget()) > 0.02) return true;
-    return [...this.people.values()].some((p) => !!p.path || p.stride > 0.01 || Math.abs(p.fade - p.fadeTo) > 0.01);
+    return [...this.people.values()].some((p) => !!p.path || !!p.turn || p.stride > 0.01 || Math.abs(p.fade - p.fadeTo) > 0.01);
   }
 
   private loop = (now: number) => {
@@ -790,6 +866,11 @@ export class PlayScene {
         person.stride = Math.max(0, person.stride - dt * 7);
         if (person.clip && person.stride === 0 && !person.clip.video.paused) person.clip.video.pause();
         if (person.leaving && person.fade <= 0) this.remove(id);
+      }
+      if (person.turn) {
+        person.turn.at = Math.min(1, person.turn.at + dt / TURN_SECONDS);
+        if (person.turn.at >= 0.5) person.facing = person.turn.to;
+        if (person.turn.at >= 1) person.turn = null;
       }
     }
     const to = this.targetView();
@@ -888,6 +969,8 @@ export class PlayScene {
     };
 
     const walking = person.clip && person.figure.walking ? person.stride : 0;
+    // A picture can't turn round, so it thins out for a moment and comes back the other way.
+    const seen = person.turn ? person.fade * (0.15 + 0.85 * Math.abs(1 - person.turn.at * 2)) : person.fade;
     // Where each shoe is: from their middle, half its width, and above the ground, in their own heights.
     let soles: Array<[x: number, half: number, up: number]> = [[0, 0.11, 0]];
     if (person.still) {
@@ -895,7 +978,7 @@ export class PlayScene {
       if (person.bust) {
         const high = tall * 0.6;
         const wide = high * person.aspect;
-        light(person.still, [x - wide / 2, row - tall * 1.05, wide, high], person.fade, 0.6);
+        light(person.still, [x - wide / 2, row - tall * 1.05, wide, high], seen, 0.6);
         person.still.material.uniforms.uFlip.value = 0;
         person.still.material.uniforms.uLod.value = this.detail(person.pixels / high, onScreen);
       } else if (standing) {
@@ -903,7 +986,8 @@ export class PlayScene {
         const { feet } = standing;
         const side = flip ? -1 : 1;
         soles = feet.soles.map((s) => [(s.x - feet.x) * person.aspect * side, (s.w * person.aspect) / 2, s.up]);
-        light(person.still, [x - (flip ? 1 - feet.x : feet.x) * wide, row - tall * (1 - SINK), wide, tall], person.fade * (1 - walking), 1);
+        // It only goes once the walking one is all there, or they would be see-through in between.
+        light(person.still, [x - (flip ? 1 - feet.x : feet.x) * wide, row - tall * (1 - SINK), wide, tall], seen * clamp((1 - walking) / SWAP, 0, 1), 1);
         person.still.material.uniforms.uLod.value = this.detail(person.pixels / tall, onScreen);
       }
     }
@@ -914,7 +998,9 @@ export class PlayScene {
       const high = tall / Math.max(0.2, walk.body.bottom - walk.body.top);
       const wide = (high * (video.videoWidth || 9)) / (video.videoHeight || 16);
       const middle = flip ? 1 - walk.body.x : walk.body.x;
-      light(person.clip.mesh, [x - middle * wide, row + tall * SINK - walk.body.bottom * high, wide, high], person.fade * walking, 0);
+      light(person.clip.mesh, [x - middle * wide, row + tall * SINK - walk.body.bottom * high, wide, high], person.fade * clamp(walking / (1 - SWAP), 0, 1), 0);
+      // Over the standing picture, never under it.
+      person.clip.mesh.renderOrder = order + 0.1;
       if (walking > 0.5) soles = [[0, 0.13, 0]];
     }
 
