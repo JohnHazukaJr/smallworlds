@@ -350,8 +350,9 @@ const GROUPS = {
     await step('the sheet lists everyone, and walking clips can be left out', async () => {
       await page.getByRole('button', { name: 'Choose…' }).click();
       await page.getByRole('heading', { name: 'Pictures for Play' }).waitFor({ timeout: 4000 });
-      await page.getByText('Rowan (you)').waitFor();
-      await page.getByText('The Lighthouse').waitFor();
+      const sheet = page.locator('.sheet-panel');
+      await sheet.getByText('Rowan (you)').waitFor();
+      await sheet.getByText('The Lighthouse').waitFor();
       await page.getByRole('switch', { name: 'Walking clips' }).click();
       await page.getByRole('button', { name: 'Make what’s missing here (6)' }).waitFor({ timeout: 4000 });
       await page.waitForTimeout(400);
@@ -442,6 +443,20 @@ async function playing(size, browser, base, art, clip) {
       await page.waitForTimeout(150);
     }
     throw new Error('they never came to rest');
+  };
+
+  /** Until the view and everyone in it have stopped moving. */
+  const still = async () => {
+    let was = '';
+    let same = 0;
+    for (let i = 0; i < 60; i++) {
+      const now = await page.evaluate(() => [...document.querySelectorAll('.play-person')].map((el) => el.style.translate + el.style.width + el.style.visibility).join());
+      same = now && now === was ? same + 1 : 0;
+      if (same === 3) return;
+      was = now;
+      await page.waitForTimeout(120);
+    }
+    throw new Error('the view never came to rest');
   };
 
   await step('the place is drawn, with the people who are there', async () => {
@@ -563,17 +578,21 @@ async function playing(size, browser, base, art, clip) {
       await page.keyboard.press('Escape');
     }
     await page.getByRole('group', { name: 'Talking to Cole' }).waitFor({ state: 'detached', timeout: 3000 });
+    await still();
     const before = await restingAt(player);
-    // Open ground, with nothing lying over it, near the side they are further from.
+    // Open ground, with nothing lying over it, near the side they are further from. A finger that
+    // lands just beside someone counts as tapping them, so it stays well clear of everyone.
     const spot = await page.evaluate((from) => {
       const scene = document.querySelector('.play-scene');
       const box = scene.getBoundingClientRect();
       const right = from < box.x + box.width / 2;
+      const taken = [...scene.querySelectorAll('button, [data-over]')].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
+      const clear = (at) => taken.every((r) => at.x < r.left - 24 || at.x > r.right + 24 || at.y < r.top - 24 || at.y > r.bottom + 24);
       for (let y = 0.94; y > 0.6; y -= 0.03) {
-        for (const share of [0.06, 0.1, 0.14, 0.2]) {
+        for (const share of [0.06, 0.1, 0.14, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]) {
           const at = { x: box.x + box.width * (right ? 1 - share : share), y: box.y + box.height * y };
           const top = document.elementFromPoint(at.x, at.y);
-          if (scene.contains(top) && !top.closest('button, [data-over]')) return { ...at, right };
+          if (scene.contains(top) && clear(at)) return { ...at, right };
         }
       }
       return null;
@@ -584,10 +603,10 @@ async function playing(size, browser, base, art, clip) {
     await page.locator('.play-mark').waitFor({ state: 'attached', timeout: 2000 });
     await page.waitForTimeout(250);
     await shot('walking');
+    await still();
     const after = await restingAt(player);
-    // The view may have moved along, so where they stand is measured against someone standing still.
-    const still = await restingAt(ada).catch(() => null);
-    expect(Math.abs(after.x - before.x) > 30 || (still && Math.abs(after.x - spot.x) < 60), `you went from ${before.x} to ${after.x}, tapping ${spot.x}`);
+    // The view may have moved along with them.
+    expect(Math.abs(after.x - before.x) > 30 || Math.abs(after.x - spot.x) < 60, `you went from ${before.x} to ${after.x}, tapping ${spot.x}`);
   });
   if (!touch) {
     await step('the arrow keys walk you for as long as they are held', async () => {
