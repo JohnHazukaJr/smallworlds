@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { cx } from './variants';
 import { IconButton } from './Button';
 import { MoreIcon } from './icons';
@@ -12,6 +12,11 @@ export interface MenuItem {
   /** A line above this item. */
   separated?: boolean;
 }
+
+/** The list opens over everything else on the page, so what the button is in can't cut it off. */
+const ON_TOP = typeof HTMLElement !== 'undefined' && 'popover' in HTMLElement.prototype;
+/** Pixels between the list and its button, and between it and the edge of the screen. */
+const GAP = 4;
 
 /**
  * An overflow menu: a button that opens a short list. Arrow keys move, Escape closes and returns
@@ -39,9 +44,33 @@ export function Menu({
     if (!open) return;
     const onDown = (e: PointerEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false); };
     document.addEventListener('pointerdown', onDown);
-    list.current?.querySelector<HTMLButtonElement>('[role=menuitem]:not([disabled])')?.focus();
+    list.current?.querySelector<HTMLButtonElement>('[role=menuitem]:not([disabled])')?.focus({ preventScroll: true });
     return () => document.removeEventListener('pointerdown', onDown);
   }, [open]);
+
+  // Beside its button, on the side asked for unless there is only room on the other.
+  useLayoutEffect(() => {
+    const [el, button] = [list.current, root.current];
+    if (!open || !ON_TOP || !el || !button) return;
+    el.showPopover();
+    const place = () => {
+      const at = button.getBoundingClientRect();
+      const [over, under] = [at.top - GAP * 2, window.innerHeight - at.bottom - GAP * 2];
+      el.style.maxHeight = '';
+      const up = side === 'above' ? over >= Math.min(el.offsetHeight, under) : under < Math.min(el.offsetHeight, over);
+      el.style.maxHeight = `${up ? over : under}px`;
+      el.style.top = `${up ? at.top - GAP - el.offsetHeight : at.bottom + GAP}px`;
+      const left = align === 'end' ? at.right - el.offsetWidth : at.left;
+      el.style.left = `${Math.max(GAP, Math.min(left, window.innerWidth - el.offsetWidth - GAP))}px`;
+    };
+    place();
+    window.addEventListener('scroll', place, { capture: true, passive: true });
+    window.addEventListener('resize', place);
+    return () => {
+      window.removeEventListener('scroll', place, { capture: true });
+      window.removeEventListener('resize', place);
+    };
+  }, [open, side, align, items.length]);
 
   const close = () => {
     setOpen(false);
@@ -69,11 +98,13 @@ export function Menu({
           ref={list}
           id={id}
           role="menu"
+          popover={ON_TOP ? 'manual' : undefined}
           onKeyDown={onKey}
           className={cx(
-            'absolute z-50 min-w-48 py-1 bg-surface border border-line rounded-md shadow-lg animate-fade',
-            side === 'above' ? 'bottom-full mb-1' : 'top-full mt-1',
-            align === 'end' ? 'right-0' : 'left-0'
+            'min-w-48 py-1 px-0 bg-surface border border-solid border-line rounded-md shadow-lg animate-fade',
+            ON_TOP ? 'fixed inset-auto m-0 overflow-y-auto' : cx(
+              'absolute z-50', side === 'above' ? 'bottom-full mb-1' : 'top-full mt-1', align === 'end' ? 'right-0' : 'left-0'
+            )
           )}
         >
           {items.map((item) => (
