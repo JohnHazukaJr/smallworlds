@@ -109,18 +109,7 @@ export async function importDevice(data: DeviceExport): Promise<string[]> {
   }
 
   // Settings: restore provider shells + model picks. Keys come from vault or plaintext.
-  useSettings.getState().hydrateFromBackup({
-    providers: data.settings.providers.map((p) => ({ ...p })),
-    proseModel: data.settings.proseModel,
-    utilityModel: data.settings.utilityModel,
-    imageModel: data.settings.imageModel ?? null,
-    matureImageModel: data.settings.matureImageModel ?? null,
-    backupImageModel: data.settings.backupImageModel ?? null,
-    extraImageModel: data.settings.extraImageModel ?? null,
-    matureDefault: data.settings.matureDefault,
-    defaultVisibility: data.settings.defaultVisibility,
-    contextWindowTokens: data.settings.contextWindowTokens ?? null
-  });
+  useSettings.getState().hydrateFromBackup({ ...data.settings, providers: data.settings.providers.map((p) => ({ ...p })) });
 
   if (data.vault) {
     // Leaves the app locked; unlocking with the backup's passphrase seals any plaintext rows.
