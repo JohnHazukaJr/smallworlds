@@ -171,6 +171,16 @@ function standInWriter() {
   };
 }
 
+/** Counts what the scene draws, in `window.drawn`. */
+function countDrawing() {
+  window.drawn = 0;
+  const real = WebGL2RenderingContext.prototype.drawElements;
+  WebGL2RenderingContext.prototype.drawElements = function drawElements(...rest) {
+    window.drawn++;
+    return real.apply(this, rest);
+  };
+}
+
 /** A browser with no way to draw a scene. */
 function noDrawing() {
   const real = HTMLCanvasElement.prototype.getContext;
@@ -461,6 +471,56 @@ const GROUPS = {
 
   ...Object.fromEntries(Object.keys(DEVICES).map((size) => [`playing:${size}`, (...with_) => playing(size, ...with_)])),
   ...Object.fromEntries(Object.keys(DEVICES).map((size) => [`close:${size}`, (...with_) => closeUps(size, ...with_)])),
+
+  /** Nothing is drawn that is on the screen already: for someone who asked for less motion, or in a hidden tab. */
+  async calm(browser, base, art, clip) {
+    const world = { playBeta: true, layout: 'play', pictures: true, clip: clip.toString('base64') };
+    const { page, step, shot, redrawn, close, seeded } = await open(browser, base, 'calm', { ...DEVICES.phone, reducedMotion: 'reduce' }, art, clip, world, countDrawing);
+    const drawnIn = async (ms) => {
+      const before = await page.evaluate(() => window.drawn);
+      await redrawn(ms);
+      return await page.evaluate(() => window.drawn) - before;
+    };
+    const youAt = () => page.locator(`[data-person="${seeded.ids.player}"]`).evaluate((el) => el.style.translate);
+    await step('with less motion asked for, the scene stands still', async () => {
+      await page.locator('.play-scene[data-ready]').waitFor({ timeout: 15_000 });
+      await redrawn(900);
+      expect(await page.evaluate(() => window.drawn) > 0, 'nothing was drawn at all');
+      expect(await drawnIn(600) === 0, 'it goes on being drawn');
+    });
+    await step('you are there at once instead of walking', async () => {
+      const box = await page.locator('.play-scene').boundingBox();
+      const before = await youAt();
+      await page.touchscreen.tap(box.x + box.width * 0.08, box.y + box.height * 0.9);
+      await redrawn(150);
+      const soon = await youAt();
+      await redrawn(700);
+      expect(soon !== before && soon === await youAt(), `from ${before} by ${soon} to ${await youAt()}`);
+    });
+    await step('rain hangs in the air', async () => {
+      const before = await page.evaluate(() => window.drawn);
+      await page.evaluate(async (id) => (await import('/src/db.ts')).db.episodes.update(id, { atmosphereNote: 'Heavy rain at dusk.' }), seeded.episodeId);
+      await page.waitForFunction((n) => window.drawn > n, before, { timeout: 5000 });
+      await redrawn(900);
+      await shot('rain');
+      expect(await drawnIn(600) === 0, 'the same drops are drawn again and again');
+    });
+    await step('with motion back it breathes, and rests while the tab is hidden', async () => {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await redrawn(300);
+      expect(await drawnIn(600) > 20, 'nothing moves');
+      const hide = (hidden) => page.evaluate((now) => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => now });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, hidden);
+      await hide(true);
+      await redrawn(100);
+      expect(await drawnIn(600) === 0, 'it is drawn while nobody can see it');
+      await hide(false);
+      expect(await drawnIn(600) > 20, 'it never woke up again');
+    });
+    await close();
+  },
 
   /** A browser that can't draw it shows the Stage, and says so. */
   async broken(browser, base, art, clip) {

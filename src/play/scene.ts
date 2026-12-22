@@ -824,7 +824,7 @@ export class PlayScene {
     const to = this.targetView();
     if (Math.abs(to.x - this.view.x) + Math.abs(to.y - this.view.y) + Math.abs(to.zoom - this.view.zoom) > 0.0006) return true;
     if (Math.abs(this.sky.night - this.skyTo.night) + Math.abs(this.sky.exposure - this.skyTo.exposure) > 0.004) return true;
-    if (this.sky.rain + this.sky.snow > 0.01 || Math.abs(this.soft - this.softTarget()) > 0.02) return true;
+    if ((!this.still && this.sky.rain + this.sky.snow > 0.01) || Math.abs(this.soft - this.softTarget()) > 0.02) return true;
     return [...this.people.values()].some((p) => !!p.path || !!p.turn || p.stride > 0.01 || Math.abs(p.fade - p.fadeTo) > 0.01);
   }
 
