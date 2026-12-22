@@ -239,6 +239,26 @@
 .play-panel label { display: flex; flex-direction: column; gap: 6px; }
 .play-panel input[type='range'] { width: 100%; accent-color: var(--color-accent); }
 
+/* ---------- a close-up ---------- */
+
+/* The scene goes dark around the people it closes in on. */
+.play-dim {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 60% 85% at 50% 55%, transparent 40%, rgb(10 7 6 / 0.74));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 1.2s ease;
+}
+.play-dim[data-on] { opacity: 1; }
+/* The whole picture, over a blurred copy of itself where its shape is not the scene's. */
+.play-close { position: absolute; inset: 0; z-index: 2; overflow: clip; background: #0f0e0d; cursor: pointer; animation: play-close 700ms ease both; }
+@keyframes play-close { from { opacity: 0; } }
+.play-close img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.play-close-haze { object-fit: cover; scale: 1.12; filter: blur(28px) brightness(0.5); }
+.play-close-picture { object-fit: contain; animation: play-drift 20s ease-out both; }
+@keyframes play-drift { from { scale: 1; } to { scale: 1.05; } }
+
 /* ---------- ways out ---------- */
 
 .play-exits {
@@ -401,7 +421,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .play-veil, .play-name, .play-exit span { transition: none; }
+  .play-veil, .play-dim, .play-name, .play-exit span { transition: none; }
+  .play-close, .play-close-picture { animation: none; }
   .play-go { animation: none; }
   .play-bubble, .play-mark::after, .play-dots i { animation: none; }
   .play-mark { display: none; }

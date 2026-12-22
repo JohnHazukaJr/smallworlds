@@ -9,10 +9,11 @@ import { eyesOf, NEAR_CAPTION, safeFloor, type Floor, type Spot } from '../play/
 import { isIndoors, readSky, skyLook, skySources } from '../play/sky';
 import { heightOf } from '../play/stature';
 import { artUrl } from '../store/artDesk';
-import type { Episode, Location, Turn } from '../types';
+import type { Episode, Location, Turn, World } from '../types';
 import { characterPortraits } from '../worldOps';
 import { Face } from './Face';
-import { Button, cx, IconButton, MapIcon, Menu, Spin } from './kit';
+import { Button, CloseIcon, cx, IconButton, MapIcon, Menu, Spin } from './kit';
+import { CloseUp, CloseUpMaking, useCloseUp } from './PlayCloseUp';
 import { keysTaken, useFeet } from './playFeet';
 import { useBox, useReading, useScene, type PlayStream } from './playHooks';
 import { AdjustView, TalkingTo, Words } from './PlayParts';
@@ -39,6 +40,8 @@ export interface PlayStory {
   met: ReadonlySet<string>;
   /** Walk to another place with these people. False when that couldn't be done. */
   onGo: (placeId: string, withIds: readonly string[]) => Promise<boolean>;
+  /** Picture the intimate moment the scene is in. */
+  onCloseUp: () => void;
 }
 
 const NOBODY: Cast = { figures: [], seats: new Map(), apart: [] };
@@ -72,9 +75,10 @@ const BUBBLE_MOST = 0.5;
  * The place you are in, drawn, with the people who are there. What they say is read a line at a
  * time from the first.
  */
-export function PlayRoom({ stage, story, place, kept, missing, shell, travel, hasPicture, onPictures, onMap, onLost }: {
+export function PlayRoom({ stage, story, world, place, kept, missing, shell, travel, hasPicture, onPictures, onMap, onLost }: {
   stage: StageProps;
   story: PlayStory;
+  world: World;
   place: Location;
   kept: KeptArt;
   travel: Travel;
@@ -214,7 +218,14 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, travel, ha
   const [ownView, setOwnView] = useState<string | null>(null);
   const lineKey = current?.key ?? '';
   const speaking = ownView === lineKey ? null : speakerAt(lines.map((l) => ({ speakerId: saidBy(l) })), at) ?? null;
-  const focus = focusOf({ drawn, you: youId, talking, speaking, narrow });
+  const close = useCloseUp({
+    world, episode: story.episode, turns: story.turns, cast: stage.cast, people: stage.people, lines, at, onMake: story.onCloseUp
+  });
+  const closeOn = close.on?.filter((id) => drawn.includes(id)) ?? [];
+  const focus = closeOn.length > 0 ? { ids: closeOn, close: true } : focusOf({ drawn, you: youId, talking, speaking, narrow });
+  // Under a picture there is nothing to draw.
+  const covered = !!close.picture;
+  useEffect(() => { scene?.setPaused(covered); }, [scene, covered]);
   const bubbles = hasBubbles(box);
   const headroom = (CHIP_PX + (bubbles ? BUBBLE_PX : NAME_PX)) / Math.max(1, stacked ? box.h * 0.63 : box.h);
   const above = focus.close ? Math.min(HEADROOM_MOST, headroom) : 0;
@@ -231,7 +242,7 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, travel, ha
     else if (at instanceof HTMLElement && at.matches('.play-exit')) at.blur();
   };
   const { go, mark } = useFeet({
-    scene: ready ? scene : null, you: youId, drawn, talking, onTalk, onStep: () => setOwnView(lineKey), onEdge
+    scene: ready && !covered ? scene : null, you: youId, drawn, talking, onTalk, onStep: () => setOwnView(lineKey), onEdge
   });
   const talkTo = (id: string) => {
     if (!ready) return;
@@ -268,7 +279,7 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, travel, ha
   const speaker = current && byId.get(saidBy(current) ?? '');
   /** A line that is too long for a bubble, or whose bubble would hide a face. It goes along the bottom. */
   const [noRoomFor, setNoRoomFor] = useState<string | null>(null);
-  const sayer = current?.kind === 'speak' && bubbles && !between && noRoomFor !== lineKey ? saidBy(current) : undefined;
+  const sayer = current?.kind === 'speak' && bubbles && !between && !covered && noRoomFor !== lineKey ? saidBy(current) : undefined;
   const bubbling = sayer && drawn.includes(sayer) ? sayer : null;
   const bubbleRef = useRef<HTMLDivElement>(null);
   const bubbleSide = useRef<{ for: string; side: BubblePlace['side'] } | null>(null);
@@ -366,11 +377,15 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, travel, ha
     if (spot) go(spot);
   };
 
-  // Space or Enter reads on, Escape steps back from a talk, and M opens the map.
+  // Space or Enter reads on, Escape goes back from a picture or a talk, and M opens the map.
   const sheetOpen = historyOpen || !!profileId || adjusting || !!travel.asking;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (keysTaken(e) || sheetOpen) return;
+      if (e.key === 'Escape' && covered) {
+        e.preventDefault();
+        return close.hide();
+      }
       if (e.key === 'Escape' && talking) {
         e.preventDefault();
         onTalk(null);
@@ -390,6 +405,8 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, travel, ha
 
   const waiting = stage.streaming && !reading.growing && !reading.hasNext ? story.status : null;
   const partner = talking ? byId.get(talking) : undefined;
+  /** While you talk, or under a picture, the map is in the menu instead. */
+  const mapButton = !!onMap && !partner && !covered;
 
   return (
     <div ref={roomRef} className="play-room" data-stacked={stacked || undefined}>
@@ -399,11 +416,12 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, travel, ha
         onClickCapture={(e) => { if (dragged.current) e.stopPropagation(); }} onClick={onTapped}
       >
         {mark && <div key={mark.n} ref={markRef} className="play-mark" aria-hidden />}
+        <div className="play-dim" data-on={closeOn.length > 0 || undefined} />
         <div className="play-veil" data-on={dark || undefined} />
         {titled === place.id && (
           <div key={titled} className="play-title" aria-hidden onAnimationEnd={() => setTitled(null)}>{place.name.trim()}</div>
         )}
-        <div role="list" aria-label="Here now">
+        <div role="list" aria-label="Here now" hidden={covered}>
           {youId && (
             <div ref={keepTag(youId)} role="listitem" className="play-person" data-person={youId} data-said={bubbling === youId || undefined}>
               <span className="play-name">You</span>
@@ -433,9 +451,11 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, travel, ha
             <Words line={current} speaker={speaker} />
           </div>
         )}
+        {close.picture && <CloseUp key={close.picture.id} picture={close.picture} onNext={reading.next} />}
         <div className="play-left play-dark" data-over>
           {partner && <TalkingTo person={partner} onAbout={() => setProfileId(partner.id)} onBack={() => onTalk(null)} />}
-          {cast.apart.length > 0 && (
+          {close.making && <CloseUpMaking />}
+          {cast.apart.length > 0 && !covered && (
             <p className="play-apart">
               Also here: {cast.apart.flatMap((id) => byId.get(id) ?? []).map((p, i) => (
                 <span key={p.id}>{i > 0 && ', '}<button type="button" onClick={() => talkTo(p.id)}>{p.name}</button></span>
@@ -444,20 +464,22 @@ export function PlayRoom({ stage, story, place, kept, missing, shell, travel, ha
           )}
         </div>
         <div className="play-corner play-dark" data-over>
-          {missing > 0 && box.w >= 640 && <Button size="sm" variant="quiet" data-chip onClick={onPictures}>{missing} {missing === 1 ? 'picture' : 'pictures'} missing</Button>}
-          {onMap && !partner && <span className="play-menu"><IconButton label="Map" onClick={onMap}><MapIcon size={20} /></IconButton></span>}
+          {missing > 0 && !covered && box.w >= 640 && <Button size="sm" variant="quiet" data-chip onClick={onPictures}>{missing} {missing === 1 ? 'picture' : 'pictures'} missing</Button>}
+          {covered && <span className="play-menu"><IconButton label="Back to the scene" onClick={close.hide}><CloseIcon size={20} /></IconButton></span>}
+          {mapButton && <span className="play-menu"><IconButton label="Map" onClick={onMap}><MapIcon size={20} /></IconButton></span>}
           <span className="play-menu">
             <Menu
               label="Scene"
               items={[
-                ...(onMap ? [{ label: 'Map…', onSelect: onMap }] : []),
+                ...(onMap && !mapButton ? [{ label: 'Map…', onSelect: onMap }] : []),
                 { label: missing > 0 ? `Pictures (${missing} missing)…` : 'Pictures…', onSelect: onPictures },
-                { label: 'Adjust the view…', onSelect: () => setAdjusting(true) }
+                ...(covered ? [] : [{ label: 'Adjust the view…', onSelect: () => setAdjusting(true) }]),
+                ...close.items
               ]}
             />
           </span>
         </div>
-        {ready && !partner && !adjusting && !travel.asking && <Exits here={place} travel={travel} most={box.w >= 1000 && box.h >= 480 ? 3 : 2} />}
+        {ready && !partner && !adjusting && !travel.asking && !covered && <Exits here={place} travel={travel} most={box.w >= 1000 && box.h >= 480 ? 3 : 2} />}
         <ExitPanel travel={travel} drawn={hasPicture} />
         {adjusting && (
           <AdjustView

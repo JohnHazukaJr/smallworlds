@@ -14,6 +14,7 @@ import {
   artJob, jobTitle, personJobs, placeJobs, priceText, sceneJobs, type ArtJob, type ArtPrices, type Named
 } from '../play/artNeeds';
 import { artId, madeFrom, type SceneArt, type SceneArtKind } from '../play/artRows';
+import { ageMissing } from '../play/closeUp';
 import { artUrl, deleteArt, dismissArt, makeArt, stopArt, useArtDesk } from '../store/artDesk';
 import { useSettings } from '../store/settings';
 import type { Character, Location, World } from '../types';
@@ -214,6 +215,9 @@ export function PictureSheet({ open, onClose, narrow, world, place, people, plac
   const options = useSettings((s) => s.playOptions);
   const setOptions = useSettings((s) => s.setPlayOptions);
   const walks = options?.walks !== false;
+  const closeUps = options?.closeUps !== false;
+  const young = ageMissing(people).map((c) => c.name.trim() || 'someone');
+  const unsaid = closeUps && young.length > 0 ? `${young.join(', ')} ${young.length > 1 ? 'are' : 'is'}` : '';
   const prices = usePrices(world, kept, open);
   const jobs = useArtDesk((s) => s.jobs);
   const blocked = noModel(world);
@@ -287,6 +291,12 @@ export function PictureSheet({ open, onClose, narrow, world, place, people, plac
       <div className="flex flex-col gap-2">
         <Choice on={walks} onChange={(on) => setOptions({ walks: on })} label="Walking clips" note="A short clip of each person walking. Without one, they fade from spot to spot." />
         <Choice on={options?.auto === true} onChange={(on) => setOptions({ auto: on })} label="Make new ones as I go" note="Whenever you arrive somewhere or meet someone without pictures. Each one costs money." />
+        {world.ai.mature && (
+          <Choice
+            on={closeUps} onChange={(on) => setOptions({ closeUps: on })} label="Close-ups"
+            note={`When a scene between adults turns intimate, it is shown as a picture. Each one costs what a chapter picture does. Photos you uploaded are never used for them.${unsaid ? ` None while ${unsaid} here: every card in the scene has to say 18 or over.` : ''}`}
+          />
+        )}
       </div>
       {list('Here now', here, 'button')}
       {list('Everywhere else', rest, 'ask')}

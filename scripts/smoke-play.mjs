@@ -33,7 +33,7 @@ const DEVICES = {
 // ---------- what runs in the page ----------
 
 /** A small world: a quay with an office on it and a lighthouse close by, and four people. */
-async function seed({ playBeta, layout, pictures, clip }) {
+async function seed({ playBeta, layout, pictures, clip, mature }) {
   const { db, uid } = await import('/src/db.ts');
   const { createWorld, emptyCharacter, emptyLocation } = await import('/src/worldOps.ts');
   const { useSettings } = await import('/src/store/settings.ts');
@@ -48,6 +48,7 @@ async function seed({ playBeta, layout, pictures, clip }) {
     playBeta
   });
   const world = await createWorld({ title: 'Smoke Quay', line: 'Fog and debts.', bible: 'A harbour town.', premise: 'Debts come due.' });
+  await db.worlds.update(world.id, { ai: { ...world.ai, mature: !!mature } });
   const episode = await db.episodes.where('worldId').equals(world.id).first();
   const player = await db.characters.where('worldId').equals(world.id).first();
   await db.characters.update(player.id, { name: 'Rowan', age: '30', appearance: 'Grey coat, brown hair, 1.72 m.' });
@@ -111,8 +112,21 @@ async function answers() {
   canvas.width = 900;
   canvas.height = 1350;
   canvas.getContext('2d').drawImage(img, 200, 120, 504, 1200);
+  // Two people close together, in their coats: what a close-up comes back as here.
+  const close = document.createElement('canvas');
+  close.width = 1280;
+  close.height = 720;
+  const pen = close.getContext('2d');
+  const other = new Image();
+  other.src = S.standInPerson({ coat: '#8a8d92', legs: '#3a3a40', hair: '#1d1b1e', skin: '#e2b79a' }).url;
+  const street = new Image();
+  street.src = S.standInPlace(true);
+  await Promise.all([other.decode(), street.decode()]);
+  pen.drawImage(street, 500, 0, 1100, 619, 0, 0, 1280, 720);
+  pen.drawImage(img, 300, 60, 640, 1524);
+  pen.drawImage(other, 540, 90, 600, 1429);
   return {
-    place: S.standInPlace(false), night: S.standInPlace(true), front: S.standInFront(), map: S.standInPlace(false),
+    place: S.standInPlace(false), night: S.standInPlace(true), front: S.standInFront(), map: S.standInPlace(false), close: close.toDataURL('image/jpeg', 0.9),
     person: canvas.toDataURL('image/webp', 0.92),
     frames: S.standInWalkFrames(look)
   };
@@ -122,16 +136,16 @@ async function answers() {
  * Stands in for the writing model, in the page so the words can come in slowly. `window.writer.reply`
  * is what it writes next, a piece every `gap` milliseconds. Once it has written `hold` it waits for
  * that to be cleared. `window.writer.asked` is what it was sent. The other model, which files what
- * happened, only has ideas for the next move.
+ * happened, only has ideas for the next move, and `window.writer.drawn` for what a picture shows.
  */
 function standInWriter() {
   const real = window.fetch;
-  window.writer = { reply: '', gap: 0, hold: '', asked: [] };
+  window.writer = { reply: '', gap: 0, hold: '', asked: [], drawn: 'Ada and Rowan stand close together by a stove, in lamplight, in their coats.' };
   window.fetch = async (input, init) => {
     if (!String(input?.url ?? input).endsWith('/chat/completions')) return real(input, init);
     const body = JSON.parse(init.body);
     const writing = /kimi/.test(body.model);
-    const filed = { cast: [], facts: [], threads: [], memories: [], suggestions: ['Ask Ada about the ledger', '"I can explain."', 'Look out over the water'] };
+    const filed = /description of a single still picture/.test(JSON.stringify(body.messages)) ? { prompt: window.writer.drawn } : { cast: [], facts: [], threads: [], memories: [], suggestions: ['Ask Ada about the ledger', '"I can explain."', 'Look out over the water'] };
     const { asked } = window.writer;
     const { reply, gap } = writing ? window.writer : { reply: JSON.stringify(filed), gap: 0 };
     if (writing) asked.push(body.messages.map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content))).join('\n'));
@@ -186,7 +200,8 @@ const VEO = {
 /** Answers for openrouter.ai, and a list of what was asked. Nothing leaves this computer. */
 async function standInService(context, art, clip) {
   const asked = [];
-  const service = { asked, refuse: null };
+  /** `hold` is a promise a close-up waits for. */
+  const service = { asked, refuse: null, hold: null };
   await context.route('https://openrouter.ai/**', async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname.replace('/api/v1', '');
@@ -200,8 +215,9 @@ async function standInService(context, art, clip) {
     if (path === '/images') {
       const { prompt } = JSON.parse(request.postData() || '{}');
       const what = /same picture at night/.test(prompt) ? 'night' : /foreground layer/.test(prompt) ? 'front'
-        : /very wide picture/.test(prompt) ? 'place' : /whole area from high/.test(prompt) ? 'map' : 'person';
+        : /very wide picture/.test(prompt) ? 'place' : /whole area from high/.test(prompt) ? 'map' : /by a stove/.test(prompt) ? 'close' : 'person';
       asked.push(what);
+      if (what === 'close') await service.hold;
       if (service.refuse) return json({ error: { message: service.refuse.message } }, service.refuse.status);
       const [head, data] = art[what].split(',');
       return json({ data: [{ b64_json: data, media_type: head.slice(5, head.indexOf(';')) }], usage: { cost: 0.03 } });
@@ -305,6 +321,16 @@ const fits = async (page) => {
     return { wide, out: out.map((el) => el.textContent || el.getAttribute('aria-label')) };
   });
   expect(over.wide <= 0 && over.out.length === 0, `runs off the screen: ${JSON.stringify(over)}`);
+};
+
+/** A menu that is open: every entry is on the screen with nothing over it. */
+const menuFits = async (page) => {
+  const hidden = await page.evaluate(() => [...document.querySelectorAll('[role=menu] [role=menuitem]')].flatMap((el) => {
+    const r = el.getBoundingClientRect();
+    const inside = r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth;
+    return inside && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) ? [] : [el.textContent];
+  }));
+  expect(hidden.length === 0, `out of reach in the menu: ${hidden.join(', ')}`);
 };
 
 const keptKinds = async (worldId) => {
@@ -434,6 +460,7 @@ const GROUPS = {
   },
 
   ...Object.fromEntries(Object.keys(DEVICES).map((size) => [`playing:${size}`, (...with_) => playing(size, ...with_)])),
+  ...Object.fromEntries(Object.keys(DEVICES).map((size) => [`close:${size}`, (...with_) => closeUps(size, ...with_)])),
 
   /** A browser that can't draw it shows the Stage, and says so. */
   async broken(browser, base, art, clip) {
@@ -832,6 +859,146 @@ async function playing(size, browser, base, art, clip) {
     await map.waitFor({ state: 'detached', timeout: 3000 });
     await line.getByText(/^The tower hums/).waitFor({ timeout: 15_000 });
     expect((await chapter()).place === light, 'you are somewhere else');
+  });
+  await at.close();
+}
+
+/** A scene that turns intimate, told and pictured with everybody in their coats. */
+async function closeUps(size, browser, base, art, clip) {
+  const at = await open(browser, base, `close:${size}`, DEVICES[size], art, clip, { playBeta: true, layout: 'play', pictures: true, mature: true });
+  const { page, step, shot, read, redrawn, service, seeded } = at;
+  const { ada } = seeded.ids;
+  const line = page.locator('.play-line');
+  const next = page.getByRole('button', { name: 'Next line' });
+  const picture = page.locator('.play-close-picture');
+  const dim = page.locator('.play-dim[data-on]');
+  const making = page.getByRole('status').filter({ hasText: 'Picturing this moment…' });
+  const menu = async (item) => {
+    await page.getByRole('button', { name: 'Scene', exact: true }).click();
+    await page.getByRole('menuitem', { name: item }).waitFor();
+    await menuFits(page);
+    await page.getByRole('menuitem', { name: item }).click();
+  };
+  const made = () => service.asked.filter((a) => a === 'close').length;
+  const kept = () => read(async (id) => {
+    const { db } = await import('/src/db.ts');
+    const last = (await db.turns.where('episodeId').equals(id).sortBy('createdAt')).at(-1).id;
+    return ((await db.episodes.get(id)).illustrations ?? []).map(({ closeUp, auto, afterTurnId }) => ({ closeUp, auto, last: afterTurnId === last }));
+  }, seeded.episodeId);
+  const until = async (what, fn) => {
+    for (let i = 0; i < 80; i++) {
+      if (await fn()) return;
+      await page.waitForTimeout(100);
+    }
+    throw new Error(what);
+  };
+  const settled = () => read(async () => (await import('/src/ai/engine.ts')).waitForPostTurn());
+  /** The story goes on with this, and it is read to the end when `through`. */
+  const goesOn = async (reply, first, through = true) => {
+    await page.evaluate((r) => { Object.assign(window.writer, { gap: 0, hold: '', reply: r }); }, reply);
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await line.getByText(first).waitFor();
+    await page.locator('.play-field').waitFor();
+    await settled();
+    for (let i = 0; through && i < 6 && await next.count(); i++) await next.click();
+  };
+  const CLOSER = '@narration\nAda unbuttons her coat by the stove.\n@Ada\n"It is warm in here."\n@narration\nThe lamplight is soft on her bare shoulders, and your hand rests at her waist.\n';
+  const QUIET = '@narration\nThe kettle ticks as it cools.\n@Cole\n"Rain by morning."\n';
+
+  await step('a moment that turns intimate is pictured by itself, once, and shows when you have read that far', async () => {
+    await page.locator('.play-scene[data-ready]').waitFor({ timeout: 15_000 });
+    await goesOn(QUIET, /^The kettle ticks/);
+    expect(made() === 0 && await dim.count() === 0, 'an ordinary reply was pictured');
+    await goesOn(CLOSER, /^Ada unbuttons/, false);
+    await until('it was never pictured', async () => (await kept()).length === 1);
+    expect(await picture.count() === 0 && await dim.count() === 0, 'it shows before you have read that far');
+    await next.click();
+    await next.click();
+    await picture.waitFor();
+    await page.waitForTimeout(900);
+    expect(JSON.stringify(await kept()) === JSON.stringify([{ closeUp: true, last: true }]) && made() === 1, `${made()} made, kept ${JSON.stringify(await kept())}`);
+    expect(/lamplight/.test(await line.textContent()) && await page.locator('.play-bubble').count() === 0, 'the words are not along the bottom');
+    expect(!(await page.locator('.play-name').first().isVisible()) && await page.locator('.play-exit').count() === 0, 'names or ways out lie over it');
+    const [over, scene] = [await page.locator('.play-close').boundingBox(), await page.locator('.play-scene').boundingBox()];
+    expect(Math.abs(over.width - scene.width) < 2 && Math.abs(over.height - scene.height) < 2, 'it does not fill the scene');
+    await fits(page);
+    await shot('close-up');
+  });
+  await step('a tap on it reads on, and you can go back to the scene and to it again', async () => {
+    await page.getByRole('button', { name: 'Previous line' }).click();
+    await line.getByText(/It is warm/).waitFor();
+    expect(await picture.count() === 1, 'reading back took it away');
+    await page.locator('.play-close').click({ position: { x: 40, y: 90 } });
+    await line.getByText(/lamplight/).waitFor();
+    await page.getByRole('button', { name: 'Back to the scene' }).click();
+    await picture.waitFor({ state: 'detached' });
+    // The scene leans in on the two of you.
+    expect(await dim.count() === 1, 'the scene did not close in');
+    await redrawn(1500);
+    await shot('leaning-in');
+    await fits(page);
+    await menu('Show the picture');
+    await picture.waitFor();
+    await page.keyboard.press('Escape');
+    await picture.waitFor({ state: 'detached' });
+  });
+  await step('it can be deleted, stopped while it is made, and made again', async () => {
+    await menu('Delete the picture…');
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    await until('it is still there', async () => (await kept()).length === 0);
+    let go = () => {};
+    service.hold = new Promise((r) => { go = r; });
+    await menu('Picture this moment');
+    await making.waitFor();
+    await redrawn(400);
+    await fits(page);
+    await shot('making');
+    await making.getByRole('button', { name: 'Stop' }).click();
+    await making.waitFor({ state: 'detached' });
+    go();
+    service.hold = null;
+    await page.waitForTimeout(500);
+    expect((await kept()).length === 0 && await picture.count() === 0, 'it came although it was stopped');
+    await menu('Picture this moment');
+    await picture.waitFor();
+    expect((await kept()).length === 1, JSON.stringify(await kept()));
+  });
+  await step('it goes when the moment has passed, and none comes with someone young there', async () => {
+    const before = made();
+    await goesOn(QUIET, /^The kettle ticks/);
+    expect(await picture.count() === 1, 'one quiet reply ended it');
+    await goesOn(QUIET, /^The kettle ticks/);
+    await picture.waitFor({ state: 'detached' });
+    expect(await dim.count() === 0, 'the view stayed close');
+    const guests = (list) => read(async ({ id, list: now }) => { await (await import('/src/db.ts')).db.episodes.update(id, { guests: now }); }, { id: seeded.episodeId, list });
+    await guests([{ id: 'pip', name: 'Pip', brief: 'a boy of twelve who sells papers' }]);
+    await goesOn(CLOSER, /^Ada unbuttons/);
+    await page.waitForTimeout(600);
+    expect(made() === before && await dim.count() === 0 && await picture.count() === 0, 'it was pictured, or the view closed in');
+    await menu('Picture this moment');
+    await page.getByText('Couldn’t picture that moment. Someone here, or spoken of, may be under 18.').waitFor();
+    expect(made() === before, 'it was sent for');
+    await guests([]);
+    // Nor when what it would show has someone young in it.
+    await page.evaluate(() => { window.writer.drawn = 'Ada and Rowan stand close together by a stove, and Pip, 12, watches.'; });
+    await menu('Picture this moment');
+    await making.waitFor({ state: 'detached' });
+    await page.waitForTimeout(300);
+    expect(made() === before && (await kept()).length === 1, 'it was sent for with a child in the picture');
+  });
+  await step('every card has to say 18 or over, and its switch turns it off', async () => {
+    await read(async (id) => { await (await import('/src/db.ts')).db.characters.update(id, { age: '' }); }, ada);
+    await dim.waitFor({ state: 'detached' });
+    await menu(/^Pictures/);
+    const sheet = page.locator('.sheet-panel');
+    await sheet.getByText(/None while Ada is here/).waitFor();
+    await shot('switch');
+    await sheet.getByRole('switch', { name: 'Close-ups' }).click();
+    await sheet.getByRole('button', { name: 'Done' }).click();
+    await page.getByRole('button', { name: 'Scene', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Adjust the view…' }).waitFor();
+    expect(await page.getByRole('menuitem', { name: /this moment/ }).count() === 0, 'it is offered although it is off');
+    await page.keyboard.press('Escape');
   });
   await at.close();
 }

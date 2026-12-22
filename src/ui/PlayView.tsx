@@ -59,7 +59,7 @@ export default function PlayView({ stage, story, world, place, places, here }: {
         {drawn && kept && place
           ? (
             <PlayRoom
-              stage={stage} story={story} place={place} kept={kept} missing={missing} shell={shell} travel={travel} hasPicture={hasPicture}
+              stage={stage} story={story} world={world} place={place} kept={kept} missing={missing} shell={shell} travel={travel} hasPicture={hasPicture}
               onPictures={() => setPicturesOpen(true)} onMap={places.length > 1 ? () => setMapOpen(true) : undefined} onLost={() => setLost(true)}
             />
           )

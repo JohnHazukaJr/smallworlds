@@ -60,13 +60,14 @@ import { PlayMoves } from '../components/PlayMoves';
 import { undoRedraft, type RedraftUndo } from '../ai/redraft';
 import { scenePiecesOf, validBeats } from '../ai/beatProtocol';
 import { hasWritingModel } from '../ai/models';
+import { makeCloseUp, wantsCloseUp } from '../store/closeUps';
 import { useSettings } from '../store/settings';
 import type {
   ChapterIllustration, Character, CheckResult, ComposeMode, Episode, EpisodeGuest,
   Location, Turn, TurnLength,
   WorldLook, WorldOrnament
 } from '../types';
-import { AppError, classifyError } from '../errors';
+import { AppError, classifyError, formatUserError } from '../errors';
 import {
   Chip, ErrorNote, Mono, Sheet, Spinner,
   bookStageOpen, composerBeside, phoneChrome, sheetsFromBottom, shortStoryChrome, tuckSceneHudOnScroll, useViewport
@@ -1461,10 +1462,24 @@ export function Story() {
         updatedAt: Date.now()
       });
     } catch (e) {
-      setNotice(`Couldn't picture that moment: ${classifyError(e)}`);
+      setNotice(`Couldn’t picture that moment. ${formatUserError(e)}`);
     } finally {
       momentBusyRef.current = false;
     }
+  };
+  /** Play: picture the intimate moment the scene is in. */
+  const pictureCloseUp = async () => {
+    if (!world || !episode) return;
+    try {
+      await makeCloseUp(world.id, episode.id, setNotice);
+    } catch (e) {
+      setNotice(`Couldn’t picture that moment. ${formatUserError(e)}`);
+    }
+  };
+  /** What a new reply gets by itself: in Play a close-up when it turns intimate, else a big moment's picture. */
+  const pictureReply = async (episodeId: string, size: string | null, castBefore: string[]) => {
+    if (world && playSeen.current && await wantsCloseUp(world.id, episodeId, size).catch(() => false)) return pictureCloseUp();
+    return pictureMoment(episodeId, size, castBefore);
   };
 
   /** Shared streaming runner behind write / rewrite / retry. */
@@ -1512,7 +1527,7 @@ export function Story() {
       });
       setTailHasText(false);
       setPageReveal((n) => n + 1);
-      void pictureMoment(episode.id, size, castBefore);
+      void pictureReply(episode.id, size, castBefore);
       if (size === 'big') void offerFirstText();
       else void offerDuringText();
       return { status: 'ok', beatsCompleted: 1, remaining: 0 };
@@ -2267,7 +2282,8 @@ export function Story() {
       latestReplyStart(chapterEntries.map((entry) => entry.turn.role)),
       chapterEntries.findIndex((entry) => entry.turn.id === episode.walkedFrom?.afterTurnId) + 1
     );
-    const latestPicture = (episode.illustrations ?? []).reduce<ChapterIllustration | undefined>(
+    // A close-up belongs to its moment, not behind everything that comes after.
+    const latestPicture = (episode.illustrations ?? []).filter((p) => !p.closeUp).reduce<ChapterIllustration | undefined>(
       (best, p) => (!best || p.createdAt > best.createdAt ? p : best), undefined);
     const backdrop = resolveScrollBackdrop({
       mode: display.scrollBackdrop,
@@ -2379,7 +2395,8 @@ export function Story() {
         onTalk: talkTo,
         onRead: setPlayRead,
         met,
-        onGo: walkOver
+        onGo: walkOver,
+        onCloseUp: () => void pictureCloseUp()
       };
       stageView = (
         <ErrorBoundary resetKey={episode.id} onHome={() => setLayout('stage')} fallback={stageView}>

@@ -301,6 +301,8 @@ export interface ChapterIllustration {
   afterTurnId?: string;
   /** Made on its own at a big moment, not asked for. Counts toward the chapter's cap. */
   auto?: true;
+  /** Made for a close-up in Play, where it fills the scene. */
+  closeUp?: true;
 }
 
 export interface Episode {
@@ -1093,6 +1095,8 @@ export interface PlayOptions {
   walks?: boolean;
   /** Make missing pictures by itself on arriving somewhere. Unset means no: each one costs money. */
   auto?: boolean;
+  /** Show an intimate moment as a picture of its own, in worlds that allow it. Unset means yes. */
+  closeUps?: boolean;
 }
 
 /** One row an applied change touched, and how to put it back. */

@@ -382,7 +382,9 @@ function BetaFeatures() {
         <p className="m-0 text-xs leading-relaxed text-fg-muted">
           Play: a fourth story layout, beside Write, Read and Stage. You stand in the place with the people who are
           there, and the story underneath stays the same. It is drawn from pictures your image model makes once, after
-          you have seen the price. They stay on this device and go into world files you download.
+          you have seen the price. They stay on this device and go into world files you download. In worlds with mature
+          content on, a scene between adults that turns intimate is shown as a picture, which has its own switch in
+          Play’s pictures.
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <Toggle on={s.playBeta === true} onClick={() => s.setPlayBeta(s.playBeta !== true)} label="Play (beta)" />
