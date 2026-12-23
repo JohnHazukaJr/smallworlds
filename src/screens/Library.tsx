@@ -15,6 +15,7 @@ import type { World } from '../types';
 import { stillBeingMade } from '../worldCreation';
 import { ErrorNote } from '../ui/bits';
 import { Button, confirmDialog, EmptyState, Menu, PageHeader, PlusIcon, toast } from '../ui/kit';
+import { SiteNotice } from '../ui/SiteNotice';
 import { Cover, deriveLook, lookOf } from '../ui/worldLook';
 import { downloadJson as download, fileSlug as slug } from '../ui/download';
 
@@ -138,6 +139,7 @@ export function Library() {
         onChange={(e) => { const f = e.target.files?.[0]; if (f) void onImportFile(f); e.target.value = ''; }}
       />
 
+      <div className="mb-6 empty:hidden"><SiteNotice /></div>
       {error && <div className="mb-6"><ErrorNote error={error} onDismiss={() => setError('')} /></div>}
 
       {empty && (

@@ -7,7 +7,7 @@
  *   SMOKE_SHOTS=dir npm run smoke:play                   # also save screenshots to dir
  *   SMOKE_VERBOSE=1 npm run smoke:play                   # each step as it runs, and longer errors
  *
- * Each group has a browser profile of its own, so they run side by side.
+ * Each group has a browser profile of its own, so a few run side by side.
  */
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,6 +19,8 @@ const SHOTS = process.env.SMOKE_SHOTS || '';
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const ONLY = (process.env.SMOKE_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean);
 const VERBOSE = !!process.env.SMOKE_VERBOSE;
+/** Groups at the same time. With all of them at once, each waits so long for the dev server that steps run out of time. */
+const AT_ONCE = Number(process.env.SMOKE_AT_ONCE || 6);
 
 const DESKTOP = { viewport: { width: 1280, height: 860 } };
 const DEVICES = {
@@ -261,7 +263,8 @@ async function open(browser, base, label, device, art, clip, world, init) {
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
   page.on('request', (r) => loaded.push(r.url()));
-  await page.goto(base);
+  // All of them open at once, and the dev server hands each its files one by one.
+  await page.goto(base, { timeout: 30_000 });
   await page.waitForFunction(() => document.querySelector('#root')?.childElementCount > 0, null, { timeout: 30_000 });
   const seeded = await page.evaluate(seed, world);
   const shot = async (name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label.replace(':', '-')}-${name}.png`) }); };
@@ -1105,9 +1108,14 @@ try {
     await page.close();
     const clip = await clipFromFrames(art.frames);
     if (!clip) throw new Error('No ffmpeg for the stand-in clip: run "npx playwright install ffmpeg".');
-    await Promise.all(names.map((name) => GROUPS[name](browser, base, art, clip).catch((e) => {
-      results.push({ name: `[${name}] could not finish`, ok: false, error: String(e?.message ?? e).split('\n')[0] });
-    })));
+    const waiting = [...names];
+    await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+      for (let name = waiting.shift(); name; name = waiting.shift()) {
+        await GROUPS[name](browser, base, art, clip).catch((e) => {
+          results.push({ name: `[${name}] could not finish`, ok: false, error: String(e?.message ?? e).split('\n')[0] });
+        });
+      }
+    }));
   });
 } catch (e) {
   results.push({ name: 'setup', ok: false, error: String(e?.message ?? e) });

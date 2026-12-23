@@ -41,7 +41,7 @@ try {
       await import('/src/db.ts'); await import('/src/sync/serialize.ts');
       await import('/src/security/vault.ts'); await import('/src/worldOps.ts');
       await import('/src/ai/engine.ts'); await import('/src/checkpoints.ts');
-      await import('/src/places.ts'); await import('/src/ai/redraft.ts');
+      await import('/src/places.ts'); await import('/src/ai/redraft.ts'); await import('/src/store/artDesk.ts');
     });
   } catch { /* reloaded */ }
   await page.waitForTimeout(3000);
@@ -96,6 +96,13 @@ try {
         return [a?.title, b.length, c.length];
       }), 8000, 'parallel sealed reads').catch((e) => e.message);
       ok(Array.isArray(parallel) && parallel[0] === 'Probe', `parallel sealed reads in one transaction finish (${JSON.stringify(parallel)})`);
+
+      // A finished picture for Play is saved in a transaction that reads its sealed owner.
+      const { keepArt } = await import('/src/store/artDesk.ts');
+      const owner = await db.characters.where('worldId').equals(w.id).first();
+      const pictures = await within(keepArt({ worldId: w.id, ownerId: owner.id, kind: 'standing', blob: new Blob(['x'], { type: 'image/webp' }), model: 'm', cost: 0 }), 8000, 'keeping a picture')
+        .then(() => db.sceneArt.where('worldId').equals(w.id).toArray(), (e) => e.message);
+      ok(pictures.length === 1 && pictures[0].blob?.size === 1, `with the vault on, a finished picture for Play is kept (${typeof pictures === 'string' ? pictures : pictures.length})`);
 
       // Device backup without a vault, onto a device with one.
       await within(ser.importDevice(plainBackup), 15000, 'restore');

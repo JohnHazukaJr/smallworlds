@@ -9,7 +9,9 @@ import { writesInFlight } from './security/writeGate';
 import { useVault } from './security/vault';
 import { hasStoragePressure, STORAGE_PRESSURE_EVENT } from './storage/quota';
 import { useApp } from './store/app';
+import { useSettings } from './store/settings';
 import { Mono, phoneChrome, tabBarInset, useViewport } from './ui/bits';
+import { loadPlay } from './ui/playCode';
 import { RAIL_WIDTH } from './ui/viewport';
 import { ConfirmHost, ToastHost } from './ui/kit';
 
@@ -41,6 +43,11 @@ export default function App() {
   useEffect(() => {
     void initAuth();
   }, [initAuth]);
+
+  const playOn = useSettings((s) => s.playBeta === true);
+  useEffect(() => {
+    if (playOn) loadPlay().catch(() => undefined);
+  }, [playOn]);
 
   useEffect(() => {
     if (!currentWorldId || vaultLocked) return;

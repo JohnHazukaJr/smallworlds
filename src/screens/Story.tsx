@@ -93,14 +93,15 @@ import { arrivals, autoPictureCount, momentCap, momentPassage, momentPictureDue 
 import { resolveScrollBackdrop } from '../ui/scrollBackdrop';
 import { PlayBroken, PlayUnfetched } from '../ui/PlayNotice';
 import type { PlayStory } from '../ui/PlayRoom';
+import { loadPlay } from '../ui/playCode';
 import { StageView, type StageLine, type StagePerson, type StageProps } from '../ui/StageView';
 
 /** After this long without Play's code the Stage takes over, rather than a wait without an end. */
 const PLAY_FETCH_MS = 20_000;
 
-/** Its own piece of the code, read when Play is opened. */
+/** Play, or why it can't be shown. */
 const PlayView = lazy(() => Promise.race([
-  import('../ui/PlayView'),
+  loadPlay(),
   new Promise<never>((_, reject) => { window.setTimeout(() => reject(new Error('Play’s code timed out')), PLAY_FETCH_MS); })
 ]).catch((e: unknown) => {
   logAppError(e, 'play download');

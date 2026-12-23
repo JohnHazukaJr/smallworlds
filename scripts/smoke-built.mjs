@@ -3,12 +3,14 @@
  * offline, which the dev server has neither of. Costs nothing.
  *
  *   npm run build && npm run smoke:built
+ *   SMOKE_BROWSER="C:/…/brave.exe" npm run smoke:built   # in a browser people really use
  *
  * The site stands behind a sign-in. When that runs out, every request is sent on to a sign-in page
- * on another site, while the offline copy goes on opening. A small server here does the same.
+ * on another site, while the offline copy goes on opening. And when a new version comes out, the
+ * offline copy is replaced behind whatever page is open. A small server here does both.
  */
 import { createServer } from 'node:http';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { chromium } from 'playwright';
 
@@ -26,23 +28,33 @@ const HEADERS = readFileSync(join(DIST, '_headers'), 'utf8').split(/\r?\n/).filt
   .map((l) => { const at = l.indexOf(':'); return [l.slice(0, at).trim(), l.slice(at + 1).trim()]; })
   .filter(([name]) => name !== 'Strict-Transport-Security');
 
+/** The code's file names, which every new version changes. */
+const CODE = readdirSync(join(DIST, 'assets')).filter((f) => f.endsWith('.js'));
+const LATER = '-later';
+const later = (file) => file.replace(/\.js$/, `${LATER}.js`);
+/** The same files as the next version would have them: the code under other names. */
+const asNextVersion = (text) => CODE.reduce((t, f) => t.replaceAll(f, later(f)), text).replaceAll('revision:"', 'revision:"later-');
+
 /** The host: a missing file is answered with the start page. `signedIn` false sends everyone away. */
 async function host({ withoutPlay = false } = {}) {
-  const state = { signedIn: true };
+  const state = { signedIn: true, nextVersion: false };
   const server = createServer((req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^[\\/]+/, '');
     if (!state.signedIn) {
       res.writeHead(302, { location: `http://127.0.0.1:${server.address().port}/sign-in` });
       return res.end();
     }
-    const gone = withoutPlay && /PlayView-.*\.js$/.test(path);
-    const file = join(DIST, path);
+    // Each version has its own code files, and only those.
+    const isCode = /^assets[\\/].*\.js$/.test(path);
+    const gone = (withoutPlay && /PlayView-.*\.js$/.test(path)) || (isCode && path.includes(LATER) !== state.nextVersion);
+    const file = join(DIST, path.replace(LATER, ''));
     const found = path && !path.startsWith('..') && !gone && extname(path) && existsSync(file) ? file : join(DIST, 'index.html');
     for (const [name, value] of HEADERS) res.setHeader(name, value);
     res.setHeader('content-type', TYPES[extname(found)] ?? 'application/octet-stream');
     let body = readFileSync(found);
     // An offline copy from before Play was in it.
     if (withoutPlay && path === 'sw.js') body = body.toString().replace(/\{[^{}]*PlayView-[^{}]*\},?/g, '');
+    if (state.nextVersion && /\.(?:js|html)$/.test(found)) body = asNextVersion(body.toString());
     res.end(body);
   });
   await new Promise((r) => { server.listen(0, r); });
@@ -135,6 +147,10 @@ async function check(name, browser, options, run) {
   }
 }
 
+/** From the shelf into the story. */
+const openWorld = (page) => page.getByRole('button', { name: 'Open Smoke Quay' }).click();
+const runs = (page) => page.evaluate(() => document.querySelector('script[type="module"][src]').getAttribute('src'));
+
 const drawn = async (page) => {
   await page.locator('.play-canvas').waitFor();
   await page.locator('[data-person="ada"]').waitFor();
@@ -143,6 +159,7 @@ const drawn = async (page) => {
 const giveUp = setTimeout(() => { console.log('Gave up after 90 s.'); process.exit(1); }, 90_000);
 giveUp.unref();
 const browser = await chromium.launch({
+  executablePath: process.env.SMOKE_BROWSER || undefined,
   args: process.platform === 'win32' ? ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
 });
 try {
@@ -155,6 +172,35 @@ try {
       site.state.signedIn = false;
       await play();
       await drawn(page);
+    }),
+    check('Play opens in a page that was there before a new version came out, and the shelf offers that version', browser, {}, async (page, site, play) => {
+      site.state.nextVersion = true;
+      await page.reload();
+      await page.getByText('A newer version of Small Worlds is ready.').waitFor();
+      if ((await runs(page)).includes(LATER)) throw new Error('the page was not the older one');
+      await openWorld(page);
+      await play();
+      await drawn(page);
+      await page.getByRole('button', { name: 'Worlds', exact: true }).click();
+      await page.getByRole('button', { name: 'Reload', exact: true }).click();
+      await page.waitForFunction((mark) => document.querySelector('script[type="module"][src]')?.getAttribute('src').includes(mark), LATER);
+      await openWorld(page);
+      await drawn(page);
+      await page.getByRole('button', { name: 'Worlds', exact: true }).click();
+      await page.getByRole('button', { name: 'Open Smoke Quay' }).waitFor();
+      if (await page.getByText('A newer version').count()) throw new Error('it offers the version it runs');
+    }),
+    check('signed out, the shelf offers the sign-in, and is itself again after it', browser, {}, async (page, site) => {
+      if (await page.getByText('has expired').count()) throw new Error('it asked for a sign-in too early');
+      site.state.signedIn = false;
+      await page.reload();
+      await page.getByText('Your sign-in to this site has expired.').waitFor();
+      site.state.signedIn = true;
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await page.waitForFunction(() => location.pathname === '/');
+      await page.getByRole('button', { name: 'Open Smoke Quay' }).waitFor();
+      await page.waitForTimeout(500);
+      if (await page.getByText('has expired').count()) throw new Error('it still asks for a sign-in');
     }),
     check('a drawing the browser takes back starts over by itself, once', browser, {}, async (page, _site, play) => {
       await play();
@@ -180,10 +226,10 @@ try {
       await asked;
       await page.waitForFunction(() => location.pathname === '/' && document.getElementById('root').children.length > 0);
     }),
-    check('without Play’s code but signed in, it offers a reload', browser, { withoutPlay: true }, async (page, _site, play) => {
+    check('without Play’s code but signed in, it says the page is out of date', browser, { withoutPlay: true }, async (page, _site, play) => {
       await play();
-      await page.getByText('Check your connection, then reload.').waitFor();
-      await page.waitForTimeout(500);
+      await page.getByText('Small Worlds was updated while this page was open.').waitFor();
+      await page.getByRole('button', { name: 'Reload', exact: true }).waitFor();
       if (await page.getByRole('button', { name: 'Sign in', exact: true }).count()) throw new Error('it asked for a sign-in');
     })
   ]);

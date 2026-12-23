@@ -6,7 +6,7 @@ import { artId } from '../play/artRows';
 import type { LostWhy } from '../play/scene';
 import type { Character, Location, World } from '../types';
 import { MapSheet } from './MapSheet';
-import { PlayNotice } from './PlayNotice';
+import { NoticeBar } from './NoticeBar';
 import { PlayRoom, type PlayStory } from './PlayRoom';
 import { useTravel, WaysOutBar, WhereBar } from './PlayTravel';
 import { StageView, type StageProps } from './StageView';
@@ -77,7 +77,7 @@ export default function PlayView({ stage, story, world, place, places, here }: {
     <div ref={rootRef} data-play className="flex h-full min-h-0 flex-col">
       {kept && <PictureBar world={world} place={place} people={people} kept={kept} onOpen={() => setPicturesOpen(true)} />}
       {lost === 'stopped' && (
-        <PlayNotice action="Try again" onAction={() => setLost(null)}>Play couldn’t draw the scene here, so this is the Stage.</PlayNotice>
+        <NoticeBar action="Try again" onAction={() => setLost(null)}>Play couldn’t draw the scene here, so this is the Stage.</NoticeBar>
       )}
       {kept && !place && <WhereBar places={places} busy={stage.streaming} onPick={story.onSettle} onAdd={story.onPlaces} />}
       {kept && place && !drawn && <WaysOutBar here={place} travel={travel} narrow={stage.narrow} drawn={hasPicture} onMap={() => setMapOpen(true)} />}
