@@ -91,12 +91,18 @@ import { latestReplyStart } from '../ui/presence';
 import { configuredImageModel } from '../ai/models';
 import { arrivals, autoPictureCount, momentCap, momentPassage, momentPictureDue } from '../momentPictures';
 import { resolveScrollBackdrop } from '../ui/scrollBackdrop';
-import { PlayUnfetched } from '../ui/PlayNotice';
+import { PlayBroken, PlayUnfetched } from '../ui/PlayNotice';
 import type { PlayStory } from '../ui/PlayRoom';
 import { StageView, type StageLine, type StagePerson, type StageProps } from '../ui/StageView';
 
-/** Its own download, fetched when Play is opened. */
-const PlayView = lazy(() => import('../ui/PlayView').catch((e: unknown) => {
+/** After this long without Play's code the Stage takes over, rather than a wait without an end. */
+const PLAY_FETCH_MS = 20_000;
+
+/** Its own piece of the code, read when Play is opened. */
+const PlayView = lazy(() => Promise.race([
+  import('../ui/PlayView'),
+  new Promise<never>((_, reject) => { window.setTimeout(() => reject(new Error('Play’s code timed out')), PLAY_FETCH_MS); })
+]).catch((e: unknown) => {
   logAppError(e, 'play download');
   return { default: PlayUnfetched };
 }));
@@ -988,6 +994,8 @@ export function Story() {
   const readMode = shown === 'read';
   const stageMode = shown === 'stage';
   const playMode = shown === 'play';
+  /** Counts up to start Play over after an error. */
+  const [playTry, setPlayTry] = useState(0);
   /** The people stand in the place, and the reply is read a line at a time. */
   const figureMode = stageMode || playMode;
   // On a phone the portrait gives way to the text: at most 48px, so a line keeps its measure.
@@ -2407,7 +2415,10 @@ export function Story() {
         onCloseUp: () => void pictureCloseUp()
       };
       stageView = (
-        <ErrorBoundary resetKey={episode.id} onHome={() => setLayout('stage')} fallback={stageView}>
+        <ErrorBoundary
+          resetKey={`${episode.id} ${playTry}`} onHome={() => setLayout('stage')}
+          fallback={<PlayBroken stage={stage} onRetry={() => setPlayTry((n) => n + 1)} />}
+        >
           <Suspense fallback={<LoadingView label="Opening the scene" />}>
             <PlayView stage={stage} story={story} world={world} place={activeLocation} places={locations} here={stageCast} />
           </Suspense>

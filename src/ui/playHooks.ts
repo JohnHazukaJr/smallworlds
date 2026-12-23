@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { StreamMeta } from '../ai/engine';
 import { NOTHING_READ, readOn, type Reading } from '../play/reading';
-import { PlayScene } from '../play/scene';
+import { PlayScene, type LostWhy } from '../play/scene';
 import { useReducedMotion } from './LivingClip';
 import type { StageLine } from './StageView';
 
@@ -102,7 +102,7 @@ export function useBox(ref: RefObject<HTMLElement | null>): { w: number; h: numb
 }
 
 /** A scene drawn inside `host`, for as long as the component is there. Null until it can draw. */
-export function useScene(host: RefObject<HTMLElement | null>, onLost: () => void): PlayScene | null {
+export function useScene(host: RefObject<HTMLElement | null>, onLost: (why: LostWhy, error?: unknown) => void): PlayScene | null {
   const [scene, setScene] = useState<PlayScene | null>(null);
   const still = useReducedMotion();
   const lost = useRef(onLost);
@@ -115,10 +115,9 @@ export function useScene(host: RefObject<HTMLElement | null>, onLost: () => void
     canvas.className = 'play-canvas';
     canvas.setAttribute('aria-hidden', 'true');
     el.prepend(canvas);
-    const made = PlayScene.create(canvas, { still, onLost: () => lost.current() });
+    const made = PlayScene.create(canvas, { still, onLost: (why, error) => lost.current(why, error) });
     if (!made) {
       canvas.remove();
-      lost.current();
       return;
     }
     const size = () => made.resize(el.clientWidth, el.clientHeight);

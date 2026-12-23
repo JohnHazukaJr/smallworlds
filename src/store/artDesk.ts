@@ -4,7 +4,7 @@ import {
   makeFrontArt, makeMapArt, makeNightArt, makePersonArt, makePlaceArt, makeWalkArt, type MadeArt
 } from '../ai/sceneArt';
 import { blobToDataUrl, db, guardStorage } from '../db';
-import { AppError } from '../errors';
+import { AppError, classifyError, logAppError } from '../errors';
 import { after, jobTitle, startable, withSources, type ArtJob } from '../play/artNeeds';
 import { artId, madeFrom, type SceneArt, type SceneArtKind } from '../play/artRows';
 import { eyesOf } from '../play/floor';
@@ -74,6 +74,7 @@ async function run(job: DeskJob, stop: AbortController): Promise<void> {
     setJobs((now) => now.filter((j) => j.id !== job.id));
   } catch (e) {
     const lost = after(job);
+    if (!stop.signal.aborted) logPicture(job, e);
     // A bad key or an empty balance would only fail the rest the same way.
     const status = (e as { status?: unknown } | null)?.status;
     const stopAll = status === 401 || status === 402;
@@ -85,6 +86,14 @@ async function run(job: DeskJob, stop: AbortController): Promise<void> {
     running.delete(job.id);
     pump();
   }
+}
+
+/** For the problem list: what was being made and what the service said, without anyone's name. */
+function logPicture(job: DeskJob, e: unknown): void {
+  const { code, detail, userMessage } = classifyError(e);
+  const said = detail || userMessage;
+  const name = job.name.trim();
+  logAppError(new AppError({ code, userMessage, detail: name ? said.replaceAll(name, '…') : said }), `play picture: ${job.kind}`);
 }
 
 /** One picture, from the cards as they are now, saved over the one before it. */

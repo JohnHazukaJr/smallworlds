@@ -167,6 +167,9 @@ const lerpRgb = (a: Rgb, b: Rgb, t: number): Rgb => [lerp(a[0], b[0], t), lerp(a
 /** How much of the way to go in `dt` seconds, whatever the frame rate. */
 const ease = (dt: number, speed: number) => 1 - Math.exp(-dt * speed);
 
+/** Why there is no scene: it could not start, the browser took the drawing back, or the place's picture can't be read. */
+export type LostWhy = 'start' | 'context' | 'picture';
+
 export class PlayScene {
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
@@ -213,19 +216,23 @@ export class PlayScene {
   /** People have been put here, so whoever comes next arrives. */
   private peopled = false;
 
+  /** What was wrong with the last place picture that could not be read. */
+  unread: unknown = null;
+
   /** Runs after each picture is drawn, to keep labels over people. */
   onDraw: (() => void) | null = null;
 
-  /** Null when this browser can't draw it. */
-  static create(canvas: HTMLCanvasElement, opts: { still: boolean; onLost: () => void }): PlayScene | null {
+  /** Null when this browser can't draw it; `onLost` has then heard why. */
+  static create(canvas: HTMLCanvasElement, opts: { still: boolean; onLost: (why: LostWhy, error?: unknown) => void }): PlayScene | null {
     try {
       return new PlayScene(canvas, opts.still, opts.onLost);
-    } catch {
+    } catch (e) {
+      opts.onLost('start', e);
       return null;
     }
   }
 
-  private constructor(private readonly canvas: HTMLCanvasElement, private still: boolean, private readonly onLost: () => void) {
+  private constructor(private readonly canvas: HTMLCanvasElement, private still: boolean, private readonly onLost: (why: LostWhy) => void) {
     this.renderer = new WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
     this.renderer.outputColorSpace = LinearSRGBColorSpace;
     this.renderer.sortObjects = true;
@@ -296,7 +303,10 @@ export class PlayScene {
     const token = Symbol('place');
     this.placeToken = token;
     const [day, night, front] = await Promise.all([
-      loadPicture(p.day).catch(() => null),
+      loadPicture(p.day).catch((e: unknown) => {
+        this.unread = e;
+        return null;
+      }),
       p.night ? loadPicture(p.night).catch(() => null) : null,
       p.front ? loadPicture(p.front).catch(() => null) : null
     ]);
@@ -807,7 +817,7 @@ export class PlayScene {
 
   private lost = (e: Event) => {
     e.preventDefault();
-    this.onLost();
+    this.onLost('context');
   };
 
   private wake = () => {

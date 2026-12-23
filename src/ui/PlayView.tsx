@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PictureBar, PictureSheet, useKeptArt, useMissingArt } from '../components/PlayPictures';
+import { logAppError } from '../errors';
 import { artId } from '../play/artRows';
+import type { LostWhy } from '../play/scene';
 import type { Character, Location, World } from '../types';
 import { MapSheet } from './MapSheet';
 import { PlayNotice } from './PlayNotice';
@@ -9,6 +11,10 @@ import { PlayRoom, type PlayStory } from './PlayRoom';
 import { useTravel, WaysOutBar, WhereBar } from './PlayTravel';
 import { StageView, type StageProps } from './StageView';
 import './play.css';
+
+/** Browsers take the drawing back now and then, mostly from a tab in the background. Once in this long it starts over by itself. */
+const RESTART_EVERY_MS = 60_000;
+const RESTART_WAIT_MS = 400;
 
 /**
  * Play (beta): the story from inside the place, with the people who are there. Whenever it has
@@ -27,7 +33,29 @@ export default function PlayView({ stage, story, world, place, places, here }: {
   const [picturesOpen, setPicturesOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const closeMap = useCallback(() => setMapOpen(false), []);
-  const [lost, setLost] = useState(false);
+  /** Nothing can be drawn: for a moment, until it starts over, or until the player says so. */
+  const [lost, setLost] = useState<'restarting' | 'stopped' | null>(null);
+  const restarted = useRef(-Infinity);
+  const onLost = useCallback((why: LostWhy, error?: unknown) => {
+    logAppError(error ?? new Error('The browser took the drawing back'), `play drawing: ${why}`);
+    const again = why === 'context' && performance.now() - restarted.current > RESTART_EVERY_MS;
+    if (again) restarted.current = performance.now();
+    setLost(again ? 'restarting' : 'stopped');
+  }, []);
+  useEffect(() => {
+    if (lost !== 'restarting') return;
+    let timer = 0;
+    const start = () => {
+      window.clearTimeout(timer);
+      if (!document.hidden) timer = window.setTimeout(() => setLost(null), RESTART_WAIT_MS);
+    };
+    start();
+    document.addEventListener('visibilitychange', start);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', start);
+    };
+  }, [lost]);
   const rootRef = useRef<HTMLDivElement>(null);
   // Sheets go up to the story shell, clear of the header and the composer.
   const [shell, setShell] = useState<Element | null>(null);
@@ -48,8 +76,8 @@ export default function PlayView({ stage, story, world, place, places, here }: {
   return (
     <div ref={rootRef} data-play className="flex h-full min-h-0 flex-col">
       {kept && <PictureBar world={world} place={place} people={people} kept={kept} onOpen={() => setPicturesOpen(true)} />}
-      {lost && (
-        <PlayNotice action="Try again" onAction={() => setLost(false)}>Play couldn’t draw the scene here, so this is the Stage.</PlayNotice>
+      {lost === 'stopped' && (
+        <PlayNotice action="Try again" onAction={() => setLost(null)}>Play couldn’t draw the scene here, so this is the Stage.</PlayNotice>
       )}
       {kept && !place && <WhereBar places={places} busy={stage.streaming} onPick={story.onSettle} onAdd={story.onPlaces} />}
       {kept && place && !drawn && <WaysOutBar here={place} travel={travel} narrow={stage.narrow} drawn={hasPicture} onMap={() => setMapOpen(true)} />}
@@ -58,7 +86,7 @@ export default function PlayView({ stage, story, world, place, places, here }: {
           ? (
             <PlayRoom
               stage={stage} story={story} world={world} place={place} kept={kept} missing={missing} shell={shell} travel={travel} hasPicture={hasPicture}
-              onPictures={() => setPicturesOpen(true)} onMap={places.length > 1 ? () => setMapOpen(true) : undefined} onLost={() => setLost(true)}
+              onPictures={() => setPicturesOpen(true)} onMap={places.length > 1 ? () => setMapOpen(true) : undefined} onLost={onLost}
             />
           )
           // Until it is known what there is to draw, nothing: the Stage would only flash by.

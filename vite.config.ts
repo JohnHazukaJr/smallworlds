@@ -69,18 +69,8 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
-        // Play brings a big drawing library. It is downloaded when Play is first opened, and kept from then on.
-        globIgnores: ['**/node_modules/**/*', '**/PlayView-*'],
-        runtimeCaching: [{
-          urlPattern: /\/assets\/PlayView-[\w-]+\.(?:js|css)$/,
-          handler: 'CacheFirst',
-          options: {
-            cacheName: 'play',
-            expiration: { maxEntries: 4 },
-            // Some hosts answer with the start page when a file is gone. That is not to be kept.
-            plugins: [{ cacheWillUpdate: async ({ response }) => (response.ok && !/html/.test(response.headers.get('content-type') ?? '') ? response : null) }]
-          }
-        }],
+        // Play is kept too, big as its drawing library is. Fetched later, it could belong to another
+        // version, or be refused: a host behind a sign-in answers with its sign-in page once that runs out.
         // API calls must never be cached; only same-origin app shell is.
         navigateFallbackDenylist: [/^\/api/]
       }

@@ -8,6 +8,7 @@ import { castOf, focusOf, type Arrival, type Cast, type PersonHere } from '../pl
 import { eyesOf, NEAR_CAPTION, safeFloor, type Floor, type Spot } from '../play/floor';
 import { isIndoors, readSky, skyLook, skySources } from '../play/sky';
 import { heightOf } from '../play/stature';
+import type { LostWhy } from '../play/scene';
 import { artUrl } from '../store/artDesk';
 import type { Episode, Location, Turn, World } from '../types';
 import { characterPortraits } from '../worldOps';
@@ -94,7 +95,7 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
   onPictures: () => void;
   /** Open the map. Missing when there is only one place. */
   onMap?: () => void;
-  onLost: () => void;
+  onLost: (why: LostWhy, error?: unknown) => void;
 }) {
   const roomRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<HTMLDivElement>(null);
@@ -147,7 +148,7 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
       }
       const ok = await scene.setPlace({ day: dayUrl, night: nightUrl, front: frontUrl, floor: day?.floor });
       if (!live) return;
-      if (!ok) return onLost();
+      if (!ok) return onLost('picture', new Error(`${String(scene.unread)} (${day?.blob.type || 'no type'}, ${day?.blob.size ?? 0} bytes)`));
       if (moved) {
         scene.clear();
         seats.current = new Map();
