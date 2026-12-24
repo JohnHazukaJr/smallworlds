@@ -280,3 +280,8 @@ dialog.world-reveal::backdrop {
 }
 .onboard-preview .cover { transition: box-shadow var(--dur-3) var(--ease-out); }
 .onboard-grid { grid-template-columns: minmax(0, 1fr) 17rem; }
+/* On an upright Fold the words need the width more than the cover does. */
+@media (max-width: 760px) {
+  .onboard-grid { grid-template-columns: minmax(0, 1fr); }
+  .onboard-preview { display: none; }
+}
