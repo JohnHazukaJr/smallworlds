@@ -5,7 +5,7 @@ import { captionOnPhoto } from './components/MessagesPhoto';
 import { imageSizeCandidates, openRouterImageBody } from './ai/image';
 import {
   DEFAULT_MEDIUM, chatIntimacy, hasTheirNumber, inviteDay, invitesMissed, leftOnRead, nextInvite, readInvite, standingUp, unansweredRun, memoryDue, messageContacts, noNumberYet, normalizeMedium, nothingToSay, parseReply, photoAllowed, repeatedHabits, threadWith,
-  typingPause, withYouNow, forwardable, forwardTargets, lastingStyle, laterAt, parseGroupReply, readSilence
+  typingPause, withYouNow, forwardable, forwardTargets, lastingStyle, laterAt, parseGroupReply, quoteOf, quotedIn, readSilence, voiceSeconds
 } from './messaging';
 import type { Character, ContinuityFact, Episode, Season, TextMessage, Turn, World } from './types';
 
@@ -68,6 +68,10 @@ describe('a reply as messages', () => {
   it('never shows the times that stand over messages in a prompt', () => {
     expect(said('(Tuesday, 2:11 PM.)\n\nhe DID\n\n(Today, 9:42 PM)\n\nwork was fine\n\n(Thursday, late evening.)\n\nyou?')).toEqual(['he DID', 'work was fine', 'you?']);
     expect(said('(7:30 works too)\n\n(today was a lot)\n\n(ok, bye)')).toEqual(['(7:30 works too)', '(today was a lot)', '(ok, bye)']);
+    // As GLM wrote them.
+    expect(said('[9:47 PM] night 💙\n\nbut the mystery isnt over')).toEqual(['night 💙', 'but the mystery isnt over']);
+    expect(said('hows your day been\n\n[Tuesday, 2:10 PM.] was already answered above. Now it\'s Thursday 9:40 PM, three messages need answering.]')).toEqual(['hows your day been']);
+    expect(said('[Mara puts the phone down]\n\n[redacted]\n\nok :]\n\nit says [closed]')).toEqual(['[redacted]', 'ok :]', 'it says [closed]']);
     expect(parseGroupReply('(Today, 9:42 PM.)\nMara: in\n(Today, 9:43 PM.)', [mara])).toEqual([{ senderId: 'mara', text: 'in' }]);
   });
 
@@ -94,9 +98,34 @@ describe('a reply as messages', () => {
   });
 
   it('reads a reaction, alone or with words, and leaves other brackets be', () => {
-    expect(parseReply('[react: thumbs up]', 'phone', 'Mara')).toEqual({ bubbles: [], reaction: 'thumbs' });
-    expect(parseReply('[react: heart]\n\nyou idiot', 'phone', 'Mara')).toEqual({ bubbles: [{ text: 'you idiot' }], reaction: 'heart' });
+    expect(parseReply('[react: thumbs up]', 'phone', 'Mara')).toEqual({ bubbles: [], reaction: '👍' });
+    expect(parseReply('[react: 😭]\n\nyou idiot', 'phone', 'Mara')).toEqual({ bubbles: [{ text: 'you idiot' }], reaction: '😭' });
+    expect(parseReply('[react: 🍑] ha', 'phone', 'Mara', true)).toEqual({ bubbles: [{ text: 'ha' }] });
     expect(said('it says [closed] on the door')).toEqual(['it says [closed] on the door']);
+  });
+
+  it('reads a voice message, one at most, and says it plainly where nothing can be spoken', () => {
+    expect(parseReply('[voice: ok so do not laugh.\nI am at the vet, with a gull]\n\nit bit me', 'phone', 'Mara').bubbles).toEqual([
+      { text: 'ok so do not laugh. I am at the vet, with a gull', voice: true }, { text: 'it bit me' }
+    ]);
+    expect(parseReply('[voice message: one] [voice: two]', 'phone', 'Mara').bubbles).toEqual([{ text: 'one', voice: true }, { text: 'two' }]);
+    expect(parseReply('[voice: "no it is ok, i just had to walk away"]', 'phone', 'Mara').bubbles).toEqual([{ text: 'no it is ok, i just had to walk away', voice: true }]);
+    // Cut off by the length limit.
+    expect(parseReply('hang on\n\n[voice: so the thing is', 'phone', 'Mara').bubbles).toEqual([{ text: 'hang on' }, { text: 'so the thing is', voice: true }]);
+    expect(parseReply('Dear Rowan,\n\n[voice: I miss you.]', 'letter', 'Mara').bubbles).toEqual([{ text: 'Dear Rowan,\n\nI miss you.' }]);
+    expect(voiceSeconds('no')).toBe(2);
+    expect(voiceSeconds('so I was thinking about what you said. and yes, I will come on Friday if it is not raining')).toBe(8);
+  });
+
+  it('reads which message is answered and which is taken back, on its own line or beside the words', () => {
+    expect(parseReply('[re: also have you got] it is in the hall\n\nand yes saturday', 'phone', 'Mara').bubbles).toEqual([
+      { text: 'it is in the hall', re: 'also have you got' }, { text: 'and yes saturday' }
+    ]);
+    expect(parseReply('[re: are you coming]\n\nyes', 'phone', 'Mara').bubbles).toEqual([{ text: 'yes', re: 'are you coming' }]);
+    expect(parseReply('i miss you\n\n[unsend]\n\nnvm', 'phone', 'Mara').bubbles).toEqual([{ text: 'i miss you', unsent: true }, { text: 'nvm' }]);
+    expect(parseReply('i miss you [unsend]', 'phone', 'Mara').bubbles).toEqual([{ text: 'i miss you', unsent: true }]);
+    // A letter once sent is sent.
+    expect(parseReply('[re: the boat] It sank. [unsend]', 'letter', 'Mara').bubbles).toEqual([{ text: 'It sank.' }]);
   });
 
   it('knows a person with nothing to say from one who says nothing much', () => {
@@ -108,6 +137,26 @@ describe('a reply as messages', () => {
   it('takes longer to type more, within reason', () => {
     expect(typingPause({ text: 'k' })).toBeLessThan(typingPause({ text: 'the mill flooded again' }));
     expect(typingPause({ text: 'x'.repeat(900) })).toBeLessThanOrEqual(2800);
+  });
+});
+
+describe('one message in particular', () => {
+  const thread = [msg('player', 'Are you coming Saturday?', 1), msg('them', 'maybe', 2), msg('player', 'also have you got my jacket', 3), msg('player', 'the green one', 4)];
+
+  it('is found by its first words, however they were typed', () => {
+    expect(quotedIn(thread, 'are you coming')).toEqual({ id: 'player-1', from: 'player', text: 'Are you coming Saturday?' });
+    expect(quotedIn(thread, 'Also have you got my jacket...')?.id).toBe('player-3');
+    expect(quotedIn(thread, 'where is my hat')).toBeUndefined();
+    expect(quotedIn([msg('player', 'Are you coming', 1, { unsent: { seen: true } }), thread[3]], 'are you coming')).toBeUndefined();
+  });
+
+  it('needs no quote when it was the last thing said', () => {
+    expect(quotedIn(thread, 'the green one')).toBeUndefined();
+  });
+
+  it('is quoted short, and a photo as a photo', () => {
+    expect(quoteOf(msg('player', 'x'.repeat(300), 1)).text).toHaveLength(160);
+    expect(quoteOf(msg('them', '', 2, { photo: { shows: 'the mill' }, senderId: 'jo' }))).toEqual({ id: 'them-2', from: 'them', senderId: 'jo', text: 'the mill', photo: true });
   });
 });
 
@@ -176,7 +225,7 @@ describe('no answer for now', () => {
 
   it('never shows as text, and beside words it means nothing', () => {
     expect(parseReply('gotta run [later: 6pm · work]\n\n[read]', 'phone', 'Mara').bubbles).toEqual([{ text: 'gotta run' }]);
-    expect(parseReply('[react: heart] [read]', 'phone', 'Mara')).toEqual({ bubbles: [], reaction: 'heart' });
+    expect(parseReply('[react: heart] [read]', 'phone', 'Mara')).toEqual({ bubbles: [], reaction: '❤️' });
   });
 
   it('ends some time today or the next day, and never at once', () => {
@@ -218,6 +267,7 @@ describe('the light memory', () => {
     expect(memoryDue([...thread, msg('player', 'see you', 3)])).toBe(true);
     expect(memoryDue([msg('player', 'a', 1), msg('player', 'b', 2), msg('player', 'c', 3)])).toBe(false);
     expect(memoryDue([...thread, msg('them', 'see you', 3)].map((m) => ({ ...m, remembered: true })))).toBe(false);
+    expect(memoryDue([...thread, msg('player', 'see you', 3, { unsent: { seen: false } })])).toBe(false);
   });
 
   it('reads one thread in order', () => {
@@ -363,8 +413,19 @@ describe('what the character knows', () => {
     const { system, messages } = buildMessagePrompt(scene, seen, thread, DEFAULT_MEDIUM);
     expect(system).toContain('cropped grey hair');
     expect(messages.map((m) => m.content).join('\n')).toContain('[photo: the flooded mill] look');
-    expect(messages.map((m) => m.content).join('\n')).toContain('(Rowan reacted to the photo: wow.)');
-    expect(messages.map((m) => m.content).join('\n')).toContain('[react: laugh]');
+    expect(messages.map((m) => m.content).join('\n')).toContain('(Rowan reacted to the photo: 😮.)');
+    expect(messages.map((m) => m.content).join('\n')).toContain('[react: 😂]');
+  });
+
+  it('is told of the extras a phone has, and only of those that could be used', () => {
+    const asks = (thread: TextMessage[], who = mara, medium = DEFAULT_MEDIUM) => buildMessagePrompt(scene, who, thread, medium).system;
+    const one = asks([msg('player', 'hey', 1)]);
+    expect(one).toContain('[voice: what they say]');
+    expect(one).toContain('[react: one emoji, any]');
+    expect(one).not.toContain('[re:');
+    expect(asks([msg('player', 'hey', 1), msg('player', 'you there', 2)])).toContain('[re: the first words of it]');
+    expect(asks([msg('player', 'hey', 1)], { ...mara, age: '15' } as Character)).toContain('[react: ❤️ or 😂 or 👍 or 😮 or 😢 or 🔥]');
+    expect(asks([msg('player', 'hey', 1)], mara, { ...DEFAULT_MEDIUM, style: 'letter' })).not.toMatch(/\[(?:voice|unsend|react|re)\b/);
   });
 
   it('tells them they were left on read, or answered late', () => {
@@ -492,6 +553,9 @@ describe('invites', () => {
     expect(readInvite('drinks · the Rusty Hook · Friday 8pm')).toEqual({ what: 'drinks', where: 'the Rusty Hook', when: 'Friday 8pm' });
     expect(readInvite('a walk | tomorrow')).toEqual({ what: 'a walk', where: '', when: 'tomorrow' });
     expect(readInvite('just this')).toBeUndefined();
+    // A place is not a time.
+    expect(readInvite('drinks · the Rusty Hook')).toBeUndefined();
+    expect(['now', 'lunch', 'next week', 'this evening', '8'].map((when) => readInvite(`coffee · ${when}`)?.when)).toEqual(['now', 'lunch', 'next week', 'this evening', '8']);
   });
 
   it('works out the day from the words, and unclear means tomorrow', () => {

@@ -40,7 +40,7 @@ import { sendToGroup } from '../ai/groupChat';
 import { sameDice } from '../test/dice';
 import { resetFakeDb, tables } from '../test/fakeDb';
 import { useSettings } from './settings';
-import { answer, hurry, lookAt, phoneLives, say, setDraft, stopAnswer, useTextDesk } from './textDesk';
+import { answer, hurry, lookAt, phoneLives, say, setDraft, stopAnswer, takeBack, useTextDesk } from './textDesk';
 
 const world = {
   id: 'w', title: 'Harbour', line: 'A harbour town.', bible: '', ai: { ...DEFAULT_AI }, activeSeasonId: 's',
@@ -78,7 +78,7 @@ beforeEach(async () => {
   vi.spyOn(Math, 'random').mockImplementation(sameDice(day));
   resetFakeDb();
   Object.assign(model, { says: [], to: {}, takes: 3000, asked: [], stopped: 0, filed: 0 });
-  useTextDesk.setState({ chats: {}, unshown: new Set(), errors: {}, drafts: {} });
+  useTextDesk.setState({ chats: {}, unshown: new Set(), fleeting: new Set(), errors: {}, drafts: {}, replying: {} });
   useSettings.setState({ messagesFirst: false });
   await tables.worlds.add(world as never);
   await tables.seasons.add({ id: 's', worldId: 'w', number: 1 } as never);
@@ -222,6 +222,80 @@ describe('an answer on its way', () => {
     expect(useTextDesk.getState().errors.mara).toBeUndefined();
     await watch('mara');
     expect(shown('mara').at(-1)).toBe('there');
+  });
+});
+
+describe('taking a message back', () => {
+  const lastOf = (id: string) => inChat(id).filter((m) => m.from === 'player').at(-1)!;
+
+  it('theirs is there to read, and then it is not', async () => {
+    model.says = ['i miss you [unsend]\n\nnvm'];
+    await text('mara', 'hey you');
+    const there: boolean[] = [];
+    for (let t = 0; coming('mara') && t < 60_000; t += 50) {
+      await forward(50);
+      const m = inChat('mara').find((x) => x.unsent);
+      if (m && !useTextDesk.getState().unshown.has(m.id)) there.push(useTextDesk.getState().fleeting.has(m.id));
+    }
+    expect(there[0]).toBe(true);
+    expect(there.filter(Boolean).length * 50).toBeGreaterThan(700);
+    expect(there.at(-1)).toBe(false);
+    expect(inChat('mara').slice(-2).map((m) => [m.text, !!m.unsent])).toEqual([['i miss you', true], ['nvm', false]]);
+  });
+
+  it('can still be read when the rest was hurried along', async () => {
+    model.says = ['i miss you [unsend]\n\nnvm'];
+    await text('mara', 'hey you');
+    hurry('mara');
+    while (!useTextDesk.getState().fleeting.size) await forward(50);
+    hurry('mara');
+    await forward(1500);
+    expect(useTextDesk.getState().fleeting.size).toBe(1);
+    await watch('mara');
+    expect(useTextDesk.getState().fleeting.size).toBe(0);
+  });
+
+  it('is gone at once if the player writes meanwhile', async () => {
+    model.says = ['i miss you [unsend]\n\nnvm', 'ok'];
+    await text('mara', 'hey you');
+    while (!useTextDesk.getState().fleeting.size) await forward(50);
+    await text('mara', 'what');
+    expect(useTextDesk.getState().fleeting.size).toBe(0);
+    await watch('mara');
+  });
+
+  it('the player\'s own, not read yet: nobody answers it, and what is left still gets an answer', async () => {
+    model.says = ['which one'];
+    await text('mara', 'i kissed Jo');
+    await forward(300);
+    await takeBack(world, 'mara', lastOf('mara'));
+    expect(coming('mara')).toBeUndefined();
+    expect(lastOf('mara').unsent).toEqual({ seen: false });
+    await forward(20_000);
+    expect(model.asked).toHaveLength(0);
+
+    await text('mara', 'are you home');
+    await forward(200);
+    await text('mara', 'i lied about the boat');
+    await forward(200);
+    await takeBack(world, 'mara', lastOf('mara'));
+    await watch('mara');
+    expect(model.asked).toHaveLength(1);
+    expect(model.asked[0]).toContain('are you home');
+    expect(model.asked[0]).not.toMatch(/kissed|lied/);
+    expect(shown('mara').at(-1)).toBe('which one');
+  });
+
+  it('read by then, they know, and their answer comes', async () => {
+    model.takes = 12_000;
+    model.says = ['wait what'];
+    await text('mara', 'i kissed Jo');
+    while (!coming('mara')?.seen) await forward(50);
+    await takeBack(world, 'mara', lastOf('mara'));
+    expect(lastOf('mara').unsent).toEqual({ seen: true });
+    await watch('mara');
+    expect(model.asked).toHaveLength(1);
+    expect(shown('mara').at(-1)).toBe('wait what');
   });
 });
 

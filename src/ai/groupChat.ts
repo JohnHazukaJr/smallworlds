@@ -8,16 +8,18 @@
 import { db, uid } from '../db';
 import { groupMightWrite } from '../firstTexts';
 import {
-  DEFAULT_MEDIUM, GROUP_MAX, GROUP_MIN, bothAdults, groupMembers, memoryDue, messageContacts, nothingToSay, parseGroupReply, threadWith, trackFiling
+  DEFAULT_MEDIUM, GROUP_MAX, GROUP_MIN, bothAdults, groupMembers, memoryDue, messageContacts, nothingToSay, parseGroupReply, quotedIn, threadWith,
+  trackFiling, wasRead
 } from '../messaging';
 import { addMemories } from '../npcMemory';
+import { REACTIONS } from '../reactions';
 import { minutesPass, sentNow } from '../storyTime';
-import type { Character, ChatGroup, MessagingMedium, TextMessage, World } from '../types';
+import type { Character, ChatGroup, MessagingMedium, TextMessage, TextQuote, World } from '../types';
 import { chatRecord, fitted, liveChat, splitChat, unanswered, withoutSexual } from './chatRead';
 import { streamChat, type ChatMessage } from './client';
 import { promptCharBudget } from './contextBudget';
 import {
-  REPLY_TIMEOUT_MS, ensureTextVoice, letPass, loadMessageScene, meanwhile, messagesOf, notePhoneUse, nowFor, peopleHere, playerError, readChatFiling,
+  REPLY_TIMEOUT_MS, ensureTextVoice, letPass, loadMessageScene, meanwhile, memoryLine, messagesOf, notePhoneUse, nowFor, peopleHere, playerError, readChatFiling,
   rulesOf, safeReply, whenWriting, type MessageScene
 } from './messages';
 import { contextWindowFor, proseModelFor } from './models';
@@ -53,12 +55,12 @@ export async function deleteGroup(world: World, groupId: string): Promise<void> 
   await db.worlds.update(world.id, { chatGroups: (fresh.chatGroups ?? []).filter((g) => g.id !== groupId), updatedAt: Date.now() });
 }
 
-export async function sendToGroup(world: World, groupId: string, text: string): Promise<void> {
+export async function sendToGroup(world: World, groupId: string, text: string, quote?: TextQuote): Promise<void> {
   const body = text.trim();
   if (!body) return;
   await db.messages.add({
     id: uid(), worldId: world.id, characterId: groupId, groupId, from: 'player', text: body, createdAt: Date.now(),
-    ...await sentNow(world.id), read: true
+    ...await sentNow(world.id), read: true, ...(quote ? { quote } : {})
   });
   await notePhoneUse(world, groupId);
 }
@@ -102,8 +104,8 @@ export function buildGroupPrompt(
   const minor = !members.every((c) => bothAdults(c, player));
   const thread = minor ? withoutSexual(chat) : chat;
   const { before, live } = splitChat(thread, opts.room);
-  const nameOf = (m: TextMessage) => (m.from === 'player' ? them
-    : scene.characters.find((c) => c.id === m.senderId)?.name.trim().split(/\s+/)[0] ?? 'Someone');
+  const firstName = (id?: string) => scene.characters.find((c) => c.id === id)?.name.trim().split(/\s+/)[0] ?? 'Someone';
+  const nameOf = (m: TextMessage) => (m.from === 'player' ? them : firstName(m.senderId));
   const bounds = scene.world.ai.contentNotes?.trim() ? `\nWorld-specific boundaries: ${scene.world.ai.contentNotes.trim()}` : '';
   const example = speakers[0]?.name.trim().split(/\s+/)[0] ?? 'Mara';
   const system = [
@@ -117,6 +119,10 @@ export function buildGroupPrompt(
       `Most texts are a few plain words, and nobody is performing.\n` +
       `- The story is there so that nothing they say is wrong; it comes up only when a message touches on it.\n` +
       `- Each types their own way. They do not all sound alike.\n` +
+      (medium.style === 'phone'
+        ? `- A reaction can be all someone sends, to the message just before it: "${example}: [react: ${minor ? REACTIONS.join(' or ') : 'one emoji, any'}]". ` +
+          `To show which message one answers, begin it with [re: the first words of it].\n`
+        : '') +
       `- What is said here is real: plans and promises count, and the story will hold them to it. It is words between people apart: ` +
       `nothing happens in the world through it.\n` +
       `- They call ${them} what they would call them. "The player" is only how these instructions say it.` +
@@ -124,14 +130,14 @@ export function buildGroupPrompt(
     `## Content\nA group chat: nothing sexual or explicit, in any message, whatever anyone asks.` +
       `${minor ? ' Someone in it is under 18: nothing romantic or suggestive either.' : ''}${bounds}`,
     ...rulesOf(scene, members),
-    whatTheyAllKnow(scene, speakers, members, them, thread.slice(-Math.max(6, unanswered(thread).length)).map((m) => m.text).join(' ')),
+    whatTheyAllKnow(scene, speakers, members, them, thread.filter(wasRead).slice(-Math.max(6, unanswered(thread).length)).map((m) => m.text).join(' ')),
     before.length ? `## This chat until now, oldest first\n${chatRecord(scene.world, before, scene.today, nameOf)}` : '',
     `## Who is in it\n${members.map((c) => memberCard(ownCard(c), scene.characters)).join('\n')}`,
     `## Right now\n${nowFor(scene, members).join('\n')}`
   ].filter(Boolean).join('\n\n');
 
   const { turns: messages, note } = liveChat(scene.world, live, scene.today, {
-    gap: '\n', them, say: (m, written) => (m.from === 'player' ? written : `${nameOf(m)}: ${written}`)
+    gap: '\n', them, nameOf: firstName, say: (m, written) => (m.from === 'player' ? written : `${nameOf(m)}: ${written}`)
   });
   if (opts.first) {
     note(
@@ -191,9 +197,9 @@ export async function replyInGroup(opts: {
       onDelta: whenWriting(opts.onWriting)
     });
     if (opts.first && nothingToSay(text)) return [];
-    const said = parseGroupReply(text, speakers)
+    const said = parseGroupReply(text, speakers, minor)
       .map((s) => ({ ...s, text: safeReply(s.text, speakers.find((c) => c.id === s.senderId) ?? { mustNotKnow: '' }) }))
-      .filter((s) => s.text && !textLooksSexual(s.text) && (!minor || !unfitForMinor(s.text)));
+      .filter((s) => (s.text ? !textLooksSexual(s.text) && (!minor || !unfitForMinor(s.text)) : s.react && !opts.first));
     if (!said.length) continue;
     if (opts.signal?.aborted) return [];
     // Whoever walked into the room meanwhile can say it themselves.
@@ -202,14 +208,32 @@ export async function replyInGroup(opts: {
     if (!kept.length || !(await db.worlds.get(world.id))?.chatGroups?.some((g) => g.id === group.id)) return [];
     if (!opts.first) await minutesPass(world.id, 1);
     const sent = await sentNow(world.id);
-    const now = Date.now();
-    const rows: TextMessage[] = kept.map((s, i) => ({
-      id: uid(), worldId: world.id, characterId: group.id, groupId: group.id, senderId: s.senderId, from: 'them',
-      text: s.text, createdAt: now + i, ...sent, read: false
-    }));
+    if (opts.signal?.aborted) return [];
+    const phone = medium.style === 'phone';
+    const rows: TextMessage[] = [];
+    /** What the next reaction is to: whatever was said just before it. */
+    let last = opts.first ? undefined : thread.filter((m) => !m.unsent).at(-1);
+    let reacted = false;
+    for (const s of kept) {
+      if (s.react && phone && last && last.senderId !== s.senderId) {
+        const reactions = [...(last.reactions ?? []).filter((r) => r.by !== s.senderId), { by: s.senderId, emoji: s.react }];
+        last.reactions = reactions;
+        reacted = true;
+        if (!rows.includes(last)) await db.messages.update(last.id, { reactions });
+      }
+      if (!s.text) continue;
+      const quote = phone && s.re ? quotedIn([...thread, ...rows], s.re) : undefined;
+      last = {
+        id: uid(), worldId: world.id, characterId: group.id, groupId: group.id, senderId: s.senderId, from: 'them',
+        text: s.text, createdAt: Date.now() + rows.length, ...sent, read: false,
+        ...(quote ? { quote } : {}), ...(phone && s.unsent ? { unsent: { seen: false } } : {})
+      };
+      rows.push(last);
+    }
+    if (!rows.length && !reacted) continue;
     if (opts.first) rows[0].first = { episodeId: opts.first.episodeId };
     opts.onRows?.(rows);
-    await db.messages.bulkAdd(rows);
+    if (rows.length) await db.messages.bulkAdd(rows);
     return rows;
   }
   if (opts.first) return [];
@@ -256,9 +280,9 @@ async function fileGroupChatNow(world: World, groupId: string): Promise<boolean>
   if (!scene.episode || !scene.season) return false;
   const player = scene.characters.find((c) => c.isPlayer);
   const them = player?.name.trim() || 'the player';
-  const newOnes = thread.filter((m) => !m.remembered);
+  const newOnes = thread.filter((m) => !m.remembered && wasRead(m));
   const nameOf = (id?: string) => scene.characters.find((c) => c.id === id)?.name.trim() ?? 'Someone';
-  const transcript = newOnes.map((m) => `${m.from === 'player' ? them : nameOf(m.senderId)}: ${clip(m.text, 400)}`).join('\n');
+  const transcript = newOnes.map((m) => `${m.from === 'player' ? them : nameOf(m.senderId)}: ${clip(memoryLine(m), 400)}`).join('\n');
   const members = groupMembers(group, scene.characters);
   const raw = await utilityCall<Record<string, unknown>>({
     world: fresh,

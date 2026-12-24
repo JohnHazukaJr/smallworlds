@@ -6,19 +6,17 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { deletePhoto, openPhoto } from '../ai/messages';
 import { dataUrlToBlob, db } from '../db';
-import { bothAdults, REACTION_WORD, REACTIONS, TEXT_VOICE_MAX } from '../messaging';
-import type { Character, MessagePhoto, MessagingStyle, TextMessage, TextReaction, World } from '../types';
+import { bothAdults, TEXT_VOICE_MAX } from '../messaging';
+import { REACTIONS, reactionFace, reactionName, readReaction } from '../reactions';
+import type { Character, MessagePhoto, MessagingStyle, TextMessage, World } from '../types';
 import { ClassifiedErrorNote } from '../ui/bits';
 import { downloadBlob, fileSlug } from '../ui/download';
+import { showActions } from '../ui/stayAtEnd';
 import { characterPortraits } from '../worldOps';
 
 /** What a photo is called in each medium. */
 export const PHOTO_WORD: Record<MessagingStyle, string> = {
   phone: 'Photo', letter: 'Enclosed picture', telegram: 'Picture', stone: 'Vision', terminal: 'Image'
-};
-
-const REACTION_FACE: Record<TextReaction, string> = {
-  heart: '❤️', laugh: '\u{1F602}', thumbs: '\u{1F44D}', wow: '\u{1F62E}', sad: '\u{1F622}', fire: '\u{1F525}'
 };
 
 export interface ViewedPhoto {
@@ -124,25 +122,55 @@ export function PhotoBubble({ message, person, look, desk, caption, onPick }: {
   );
 }
 
-export function ReactionMark({ reaction, by }: { reaction: TextReaction; by: string }) {
+/** Who reacted to a message, and with what. */
+export function ReactionMarks({ reactions }: { reactions: { by: string; emoji: string }[] }) {
+  if (!reactions.length) return null;
+  const said = reactions.map((r) => `${r.by} reacted: ${reactionName(r.emoji)}`).join(', ');
   return (
-    <span className="msg-reaction" role="img" aria-label={`${by} reacted: ${REACTION_WORD[reaction]}`}>{REACTION_FACE[reaction]}</span>
+    <span className="msg-reaction" role="img" aria-label={said}>{[...new Set(reactions.map((r) => reactionFace(r.emoji)))].join('')}</span>
   );
 }
 
-export function ReactionPicker({ current, onPick }: { current?: TextReaction; onPick: (r: TextReaction) => void }) {
+/** Beyond the six quick ones: what people reach for, and a box for any other. */
+const MORE_REACTIONS = [
+  '😭', '💀', '🤣', '😅', '🥹', '🥰', '😍', '😘', '😊', '😉', '😏', '😳', '🥺', '🙄', '😬', '🤔',
+  '😴', '😤', '😡', '🤯', '😱', '🥳', '🫠', '🤦', '👀', '🙏', '👏', '🙌', '💪', '👎', '🫶', '💔'
+];
+
+/** `any`: every emoji there is, not only the quick ones. */
+export function ReactionPicker({ current, any, onPick }: { current?: string; any: boolean; onPick: (emoji: string) => void }) {
+  const [more, setMore] = useState(false);
+  const all = useRef<HTMLSpanElement>(null);
+  useEffect(() => { if (more) showActions(all.current); }, [more]);
+  const mine = current && reactionFace(current);
+  const face = (r: string) => (
+    <button
+      key={r}
+      type="button"
+      className={mine === r ? 'msg-react msg-react-on' : 'msg-react'}
+      aria-pressed={mine === r}
+      aria-label={reactionName(r)}
+      onClick={() => onPick(r)}
+    >{r}</button>
+  );
   return (
-    <span className="msg-reactions" role="group" aria-label="React">
-      {REACTIONS.map((r) => (
-        <button
-          key={r}
-          type="button"
-          className={current === r ? 'msg-react msg-react-on' : 'msg-react'}
-          aria-pressed={current === r}
-          aria-label={REACTION_WORD[r]}
-          onClick={() => onPick(r)}
-        >{REACTION_FACE[r]}</button>
-      ))}
+    <span ref={all} className="msg-reactions" role="group" aria-label="React">
+      {REACTIONS.map(face)}
+      {any && <button type="button" className="msg-react msg-react-more" aria-label="More reactions" aria-expanded={more} onClick={() => setMore(!more)}>+</button>}
+      {more && (
+        <span className="msg-reactions-more">
+          {MORE_REACTIONS.map(face)}
+          <input
+            className="msg-react-any"
+            aria-label="Any other emoji"
+            placeholder="Any emoji"
+            onChange={(e) => {
+              const typed = /[\p{Extended_Pictographic}\p{RI}]/u.test(e.target.value) ? readReaction(e.target.value) : undefined;
+              if (typed) onPick(typed);
+            }}
+          />
+        </span>
+      )}
     </span>
   );
 }
@@ -179,7 +207,7 @@ export function ContactPage({ person, player, look, thread, avatar, onBack, onVi
   onBack: () => void;
   onView: (photo: ViewedPhoto) => void;
 }) {
-  const ids = thread.filter((m) => m.photo).map((m) => m.id);
+  const ids = thread.filter((m) => m.photo && !m.unsent).map((m) => m.id);
   const photos = useLiveQuery(
     async () => (await db.messagePhotos.bulkGet(ids)).filter((p): p is MessagePhoto => !!p).reverse(),
     [ids.join()]

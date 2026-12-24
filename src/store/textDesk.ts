@@ -1,11 +1,11 @@
 import { create } from 'zustand';
 import { waitForPostTurn } from '../ai/engine';
 import { fileGroupChat, maybeGroupFirst, replyInGroup } from '../ai/groupChat';
-import { answersDue, fileChat, getStylesReady, maybeTextFirst, messagesOf, replyAsMessage } from '../ai/messages';
+import { answersDue, fileChat, getStylesReady, maybeTextFirst, messagesOf, replyAsMessage, unsend } from '../ai/messages';
 import { unanswered } from '../ai/chatRead';
 import { db } from '../db';
 import { mediumOf, threadWith, typingPause } from '../messaging';
-import { comeIn, dotsTime, lookTime, typistOf, type Step } from '../textPace';
+import { comeIn, dotsTime, lookTime, reactionKey, typistOf, type Step } from '../textPace';
 import type { TextMessage, World } from '../types';
 import { useSettings } from './settings';
 
@@ -22,15 +22,19 @@ export interface OnItsWay {
 
 interface TextDesk {
   chats: Readonly<Record<string, OnItsWay>>;
-  /** Messages that are kept already and have not come in yet. */
+  /** Messages, and reactions to them (reactionKey), that are kept already and have not come in yet. */
   unshown: ReadonlySet<string>;
+  /** Messages they are about to take back, still there to read. */
+  fleeting: ReadonlySet<string>;
   /** What went wrong, by chat. */
   errors: Readonly<Record<string, unknown>>;
   /** What the player has typed and not sent, by chat. */
   drafts: Readonly<Record<string, string>>;
+  /** The message they are replying to, by chat. */
+  replying: Readonly<Record<string, string>>;
 }
 
-export const useTextDesk = create<TextDesk>(() => ({ chats: {}, unshown: new Set(), errors: {}, drafts: {} }));
+export const useTextDesk = create<TextDesk>(() => ({ chats: {}, unshown: new Set(), fleeting: new Set(), errors: {}, drafts: {}, replying: {} }));
 
 /** One chat's next messages, on their way. */
 interface Job {
@@ -75,10 +79,13 @@ const show = (job: Job, now: Partial<OnItsWay>) => {
   useTextDesk.setState((s) => ({ chats: { ...s.chats, [job.chatId]: { ...(s.chats[job.chatId] ?? { seen: false, typing: [] }), ...now } } }));
 };
 const comesIn = (ids: string[]) => useTextDesk.setState((s) => ({ unshown: new Set([...s.unshown].filter((id) => !ids.includes(id))) }));
+const goes = (ids: string[]) => useTextDesk.setState((s) => (ids.some((id) => s.fleeting.has(id)) ? { fleeting: new Set([...s.fleeting].filter((id) => !ids.includes(id))) } : s));
+/** Everything about some messages that comes in: each of them, and the reactions to it. */
+const partsOf = (rows: TextMessage[]) => rows.flatMap((r) => [r.id, ...(r.reactions ?? []).map((x) => reactionKey(r.id, x.by))]);
 const wantsStill = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
-/** A pause. A tap ends it at once, and stopping the job ends everything. */
-function pause(job: Job, ms: number): Promise<void> {
+/** A pause. A tap ends it at once, unless something is there to be read meanwhile (`toRead`), and stopping the job ends everything. */
+function pause(job: Job, ms: number, toRead = false): Promise<void> {
   return new Promise((resolve, reject) => {
     const { signal } = job.stop;
     const over = (then: () => void) => {
@@ -87,8 +94,8 @@ function pause(job: Job, ms: number): Promise<void> {
       then();
     };
     const stopped = () => over(() => reject(signal.reason));
-    const timer = setTimeout(() => over(resolve), job.hurried ? 0 : ms);
-    job.skip = () => over(resolve);
+    const timer = setTimeout(() => over(resolve), !job.hurried ? ms : toRead ? Math.max(ms, 2000) : 0);
+    job.skip = toRead ? () => undefined : () => over(resolve);
     signal.addEventListener('abort', stopped);
     if (signal.aborted) stopped();
   });
@@ -98,7 +105,7 @@ function pause(job: Job, ms: number): Promise<void> {
 function hide(job: Job, rows: TextMessage[]): void {
   job.stop.signal.throwIfAborted();
   job.rows = rows;
-  useTextDesk.setState((s) => ({ unshown: new Set([...s.unshown, ...rows.map((r) => r.id)]) }));
+  useTextDesk.setState((s) => ({ unshown: new Set([...s.unshown, ...partsOf(rows)]) }));
 }
 
 /** Bring them in one at a time, as people typing would send them. */
@@ -111,11 +118,13 @@ async function bringIn(job: Job, typed: number): Promise<void> {
     : style === 'telegram' ? rows.map((r, i) => ({ wait: i ? typingPause(r) : 0, typing: i < rows.length - 1 ? [r.characterId] : [], lands: r.id }))
       : comeIn(rows, (id) => typists.get(id) ?? typistOf({ id }), typed);
   for (const step of steps) {
-    await pause(job, step.wait);
+    await pause(job, step.wait, !!step.goes);
+    if (step.lands && rows.some((r) => r.id === step.lands && r.unsent)) useTextDesk.setState((s) => ({ fleeting: new Set(s.fleeting).add(step.lands!) }));
     if (step.lands) comesIn([step.lands]);
+    if (step.goes) goes([step.goes]);
     show(job, { typing: step.typing });
   }
-  comesIn(rows.map((r) => r.id));
+  comesIn(partsOf(rows));
 }
 
 /** Somebody answers: looks at the phone, reads, types, and it comes in. */
@@ -184,9 +193,9 @@ async function drop(chatId: string): Promise<void> {
   const { unshown } = useTextDesk.getState();
   const unsent = job.rows.map((r) => r.id).filter((id) => unshown.has(id));
   useTextDesk.setState((s) => ({ chats: without(s.chats, chatId) }));
-  if (!unsent.length) return;
-  await db.messages.bulkDelete(unsent);
-  comesIn(unsent);
+  goes(job.rows.map((r) => r.id));
+  if (unsent.length) await db.messages.bulkDelete(unsent);
+  comesIn(partsOf(job.rows));
 }
 
 /** Set something going in a chat, in place of what was. */
@@ -240,6 +249,24 @@ export function setDraft(chatId: string, text: string): void {
   if (text && !typedAt.has(chatId) && onShow === chatId) void getStylesReady(shownIn, chatId).catch(() => undefined);
   typedAt.set(chatId, Date.now());
   useTextDesk.setState((s) => ({ drafts: text ? { ...s.drafts, [chatId]: text } : without(s.drafts, chatId) }));
+}
+
+/** The player answers one message in particular, or, with none, no longer does. */
+export function replyTo(chatId: string, messageId: string | null): void {
+  useTextDesk.setState((s) => ({ replying: messageId ? { ...s.replying, [chatId]: messageId } : without(s.replying, chatId) }));
+}
+
+/**
+ * The player takes a message back. Read by then, it was read, and the answer to it still comes.
+ * Otherwise they answer what is left, if anything.
+ */
+export async function takeBack(world: World, chatId: string, m: TextMessage): Promise<void> {
+  const all = threadWith(await messagesOf(world.id), chatId);
+  const waiting = chatId in useTextDesk.getState().chats && unanswered(all).some((x) => x.id === m.id);
+  const seen = waiting ? !!useTextDesk.getState().chats[chatId]?.seen : all.some((x) => x.from === 'them' && x.createdAt > m.createdAt) || !!m.reaction || !!m.reactions?.length || !!m.quiet?.seen;
+  if (waiting && !seen) await drop(chatId);
+  await unsend(m.id, seen);
+  if (waiting && !seen && unanswered(all).length > 1) answer(world, chatId);
 }
 
 export const clearError = (chatId: string): void => useTextDesk.setState((s) => ({ errors: without(s.errors, chatId) }));

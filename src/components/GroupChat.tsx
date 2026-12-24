@@ -3,14 +3,17 @@
  * The phone (MessagesPhone) holds the state and the calls; these only draw and report taps.
  */
 import { useState, type ReactNode } from 'react';
-import { GROUP_MAX, GROUP_MIN } from '../messaging';
-import { stopAnswer, useTextDesk } from '../store/textDesk';
+import { reactTo } from '../ai/messages';
+import { GROUP_MAX, GROUP_MIN, quoteOf } from '../messaging';
+import { replyTo, stopAnswer, useTextDesk } from '../store/textDesk';
+import { reactionKey } from '../textPace';
 import type { Character, ChatGroup, MessagingStyle, TextMessage, World } from '../types';
 import { Face } from '../ui/Face';
 import { useStayAtEnd } from '../ui/stayAtEnd';
 import { timeAbove } from '../messageTimes';
 import { characterPortraits } from '../worldOps';
-import { ChatBox, Dots } from './ChatParts';
+import { ChatBox, Dots, Quote, Unsent } from './ChatParts';
+import { ReactionMarks, ReactionPicker } from './MessagesPhoto';
 
 function Avatar({ c, size }: { c: Character; size: 30 | 46 | 56 }) {
   return (
@@ -83,7 +86,7 @@ export function GroupMaker({ contacts, busy, onBack, onMake }: {
 
 /** A group's chat: everyone's messages with their names, and a box to write to all of them. */
 export function GroupThread({
-  world, today, group, members, characters, thread, here, look, onBack, onSend, onRetry, onDelete, onLeave
+  world, today, group, members, characters, thread, here, look, anyEmoji, onBack, onSend, onRetry, onDelete, onUnsend, onLeave
 }: {
   world: World;
   today: number;
@@ -93,19 +96,29 @@ export function GroupThread({
   thread: TextMessage[];
   here: Set<string>;
   look: MessagingStyle;
+  /** Reactions beyond the quick ones: not with someone under 18 in it. */
+  anyEmoji: boolean;
   onBack: () => void;
   onSend: (text: string) => void;
   onRetry: () => void;
   onDelete: (m: TextMessage) => void;
+  onUnsend: (m: TextMessage) => void;
   onLeave: () => void;
 }) {
   const [picked, setPicked] = useState<string | null>(null);
   const [info, setInfo] = useState(false);
   const coming = useTextDesk((s) => group.id in s.chats);
   const last = thread[thread.length - 1];
-  const scroll = useStayAtEnd(group.id, last);
+  const scroll = useStayAtEnd(group.id, last, picked);
   const nearby = members.filter((c) => here.has(c.id));
   const free = members.filter((c) => !here.has(c.id));
+  const unshown = useTextDesk((s) => s.unshown);
+  const replying = useTextDesk((s) => s.replying[group.id]);
+  const answers = thread.find((m) => m.id === replying);
+  const whose = (m: Pick<TextMessage, 'from' | 'senderId'>) => {
+    const c = m.from === 'player' ? undefined : characters.find((x) => x.id === m.senderId);
+    return m.from === 'player' ? 'You' : c ? firstName(c) : 'Someone';
+  };
 
   const pieces: ReactNode[] = [];
   thread.forEach((m, i) => {
@@ -114,6 +127,11 @@ export function GroupThread({
     const when = timeAbove(world, m, prev, today);
     if (when) pieces.push(<div key={`t-${m.id}`} className="msg-when">{when}</div>);
     const mine = m.from === 'player';
+    if (m.unsent) {
+      pieces.push(<Unsent key={m.id} who={whose(m)} />);
+      return;
+    }
+    const reactions = (m.reactions ?? []).filter((r) => !unshown.has(reactionKey(m.id, r.by)));
     const sender = mine ? undefined : characters.find((c) => c.id === m.senderId);
     const same = (a?: TextMessage): a is TextMessage => !!a && a.from === m.from && a.senderId === m.senderId;
     const startOfRun = !same(prev) || !!when;
@@ -121,15 +139,30 @@ export function GroupThread({
     pieces.push(
       <div key={m.id} className={`msg-line ${mine ? 'msg-mine' : 'msg-theirs'}${endOfRun ? ' msg-end' : ''}${startOfRun ? ' msg-start' : ''}`}>
         {!mine && <span className="msg-face">{endOfRun && sender && <Avatar c={sender} size={30} />}</span>}
-        <div className="msg-stack">
-          {!mine && startOfRun && <span className="msg-gc-who">{sender ? firstName(sender) : 'Someone'}</span>}
+        <div className={`msg-stack${reactions.length ? ' msg-reacted' : ''}`}>
+          {!mine && startOfRun && <span className="msg-gc-who">{whose(m)}</span>}
+          {m.quote && <Quote who={whose(m.quote)} quote={m.quote} />}
           <button type="button" className="msg-bubble" aria-expanded={picked === m.id} onClick={() => setPicked(picked === m.id ? null : m.id)}>
             <span className="msg-text">{m.text}</span>
           </button>
+          <ReactionMarks reactions={reactions.map((r) => ({ ...r, by: r.by === 'player' ? 'You' : whose({ from: 'them', senderId: r.by }) }))} />
           {picked === m.id && (
             <div className="msg-actions">
+              {!mine && look === 'phone' && (
+                <ReactionPicker
+                  any={anyEmoji}
+                  current={m.reactions?.find((r) => r.by === 'player')?.emoji}
+                  onPick={(r) => { setPicked(null); void reactTo(m, r); }}
+                />
+              )}
+              {look === 'phone' && free.length > 0 && (
+                <button type="button" className="msg-action" onClick={() => { setPicked(null); replyTo(group.id, m.id); }}>Reply</button>
+              )}
               {coming && mine && m.id === last.id && (
                 <button type="button" className="msg-action" onClick={() => { setPicked(null); void stopAnswer(group.id); }}>Stop answer</button>
+              )}
+              {mine && look === 'phone' && (
+                <button type="button" className="msg-action" onClick={() => { setPicked(null); onUnsend(m); }}>Unsend</button>
               )}
               <button type="button" className="msg-action msg-action-danger" onClick={() => { setPicked(null); onDelete(m); }}>Delete</button>
             </div>
@@ -167,7 +200,7 @@ export function GroupThread({
         <div className="msg-lines">
           {thread.length === 0 && !coming && <p className="msg-empty">Nothing yet. Say something to everyone.</p>}
           {pieces}
-          {!coming && free.length > 0 && last?.from === 'player' && (
+          {!coming && free.length > 0 && last?.from === 'player' && !last.reactions?.length && !last.unsent && (
             <button type="button" className="msg-again" onClick={onRetry}>Ask again</button>
           )}
           <Dots
@@ -184,7 +217,14 @@ export function GroupThread({
         <p className="msg-here">{nearby.map(firstName).join(' and ')} {nearby.length === 1 ? 'is' : 'are'} with you and won’t write here.</p>
       )}
       {free.length > 0 && (
-        <ChatBox chatId={group.id} look={look} label={`Message to ${group.name}`} placeholder="Message" onSend={onSend} />
+        <ChatBox
+          chatId={group.id}
+          look={look}
+          label={`Message to ${group.name}`}
+          placeholder="Message"
+          quoting={answers && { who: whose(answers), quote: quoteOf(answers) }}
+          onSend={(text) => { setPicked(null); onSend(text); }}
+        />
       )}
     </div>
   );

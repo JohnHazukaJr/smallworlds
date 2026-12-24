@@ -520,6 +520,7 @@
 .msg-compose {
   flex-shrink: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: 8px;
   padding: 8px 12px 34px;
@@ -532,7 +533,9 @@
   flex: 1;
   min-width: 0;
   resize: none;
-  max-height: 120px;
+  /* Grows with what is typed. */
+  field-sizing: content;
+  max-height: min(150px, 30dvh);
   border: 1px solid var(--msg-line);
   border-radius: 20px;
   padding: 8px 14px;
@@ -749,6 +752,8 @@
 
 .msg-stack { position: relative; }
 .msg-reacted { margin-bottom: 12px; }
+/* The face stays beside the message, not the reaction under it. */
+.msg-line:has(> .msg-reacted) > .msg-face { margin-bottom: 30px; }
 
 .msg-reaction {
   align-self: flex-end;
@@ -768,13 +773,54 @@
 
 .msg-reactions {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 252px;
   padding: 2px 6px;
-  border-radius: 999px;
+  border-radius: 19px;
   background: var(--msg-field);
 }
 
 .msg-device .msg-react { width: 34px; height: 34px; border-radius: 50%; font-size: 20px; line-height: 1; }
 .msg-device .msg-react-on { background: var(--msg-mine); }
+.msg-device .msg-react-more { color: var(--msg-muted); }
+.msg-reactions-more { display: flex; flex-wrap: wrap; padding: 4px 0; border-top: 1px solid var(--msg-line); }
+
+.msg-react-any {
+  flex: 1 1 90px;
+  min-width: 0;
+  height: 30px;
+  margin: 2px 4px;
+  padding: 0 12px;
+  border: 1px solid var(--msg-line);
+  border-radius: 999px;
+  background: var(--msg-bg);
+  outline: none;
+}
+
+/* ----- a reply to one message, one taken back, a voice message ----- */
+
+.msg-quote {
+  max-width: min(260px, 100%);
+  margin: 4px 4px 2px;
+  padding-left: 8px;
+  border-left: 2px solid var(--msg-line);
+  font-size: 13px;
+  color: var(--msg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msg-quote b { font-weight: 600; }
+.msg-quoting { flex: 0 0 100%; display: flex; align-items: center; justify-content: space-between; }
+.msg-device .msg-quoting .msg-link { width: 34px; font-size: 20px; }
+.msg-unsent { align-self: center; margin: 6px 0 8px; font-size: 12px; color: var(--msg-muted); }
+
+.msg-voice-head { display: flex; align-items: center; gap: 10px; }
+.msg-voice-head svg { flex-shrink: 0; fill: currentColor; }
+.msg-voice-wave { opacity: 0.55; }
+.msg-voice-time { font-size: 13px; font-variant-numeric: tabular-nums; opacity: 0.75; }
+.msg-voice .msg-text { margin: 6px 0 2px; }
 
 /* ----- the contact page ----- */
 
@@ -876,7 +922,7 @@
 .msg-style-letter .msg-bubble { animation-name: msg-fade; }
 .msg-style-letter .msg-mine .msg-bubble { transform: rotate(0.6deg); }
 .msg-style-letter .msg-theirs .msg-bubble { transform: rotate(-0.5deg); }
-.msg-style-letter .msg-compose textarea { border-radius: 2px; background: #fbf5e6; color: #2a2016; border-color: transparent; }
+.msg-style-letter .msg-compose textarea { min-height: 80px; border-radius: 2px; background: #fbf5e6; color: #2a2016; border-color: transparent; }
 .msg-style-letter .msg-send { width: auto; border-radius: 3px !important; padding: 0 14px !important; background: #8c2f23 !important; color: #fbf5e6 !important; font-size: 14px; letter-spacing: 0.04em; }
 .msg-style-letter .msg-compose { background: transparent; padding-bottom: 18px; }
 

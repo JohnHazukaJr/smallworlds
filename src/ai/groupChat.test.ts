@@ -20,7 +20,7 @@ vi.mock('./models', async (original) => ({
 
 import { resetFakeDb, tables } from '../test/fakeDb';
 import { buildGroupPrompt, createGroup, replyInGroup, sendToGroup } from './groupChat';
-import type { MessageScene } from './messages';
+import { reactTo, type MessageScene } from './messages';
 
 const person = (id: string, name: string, over: Partial<Character> = {}) => ({
   id, worldId: 'w', name, isPlayer: false, age: '30', role: '', summary: `${name} runs the ferry.`, memories: [],
@@ -50,8 +50,13 @@ describe('reading a group reply', () => {
     ]);
   });
 
-  it('takes out photos, invites and reactions', () => {
-    expect(parseGroupReply('**Mara**: look [photo: the pier] at this [react: heart]', [mara])).toEqual([{ senderId: 'mara', text: 'look  at this' }]);
+  it('takes out photos and invites, and reads who reacts, answers one message or takes one back', () => {
+    expect(parseGroupReply('**Mara**: look [photo: the pier] at this [react: heart]', [mara])).toEqual([{ senderId: 'mara', text: 'look at this', react: '❤️' }]);
+    expect(parseGroupReply('Jo: [react: 💀]\nMara: [re: who is driving] not me\nMara: it was Jo [unsend]\nJo: [voice: hey]', [mara, jo])).toEqual([
+      { senderId: 'jo', text: '', react: '💀' }, { senderId: 'mara', text: 'not me', re: 'who is driving' }, { senderId: 'mara', text: 'it was Jo', unsent: true },
+      { senderId: 'jo', text: 'hey' }
+    ]);
+    expect(parseGroupReply('Jo: [react: 💀]', [jo], true)).toEqual([]);
   });
 
   it('keeps members still in the story, never the player', () => {
@@ -113,5 +118,31 @@ describe('a group talking', () => {
     // A chapter with no line yet begins in the morning, and an answer takes a minute.
     expect(rows[0]).toMatchObject({ storyDay: 12, storyClock: 8 * 60 + 1 });
     expect(model.seen[0].messages[0].content).toBe('who is around saturday');
+  });
+
+  it('reacts to the message just before, and answers one in particular', async () => {
+    const id = await createGroup(world, 'Saturday crew', ['mara', 'jo']);
+    await sendToGroup(world, id, 'who is around saturday');
+    await sendToGroup(world, id, 'and who drives');
+    model.reply = 'Jo: [react: 🙄]\nMara: [re: who is around] me\nJo: [react: 🎉]\nJo: then she drives';
+    const rows = await replyInGroup({ world, groupId: id });
+    const kept = [...tables.messages.rows.values()] as unknown as TextMessage[];
+    const by = (text: string) => kept.find((m) => m.text === text)!;
+    expect(by('and who drives').reactions).toEqual([{ by: 'jo', emoji: '🙄' }]);
+    expect(by('me')).toMatchObject({ reactions: [{ by: 'jo', emoji: '🎉' }], quote: { id: by('who is around saturday').id, text: 'who is around saturday' } });
+    expect(rows.map((r) => r.text)).toEqual(['me', 'then she drives']);
+  });
+
+  it('a reaction can be all there is, and the player\'s own comes off when it is tapped again', async () => {
+    const id = await createGroup(world, 'Saturday crew', ['mara', 'jo']);
+    await sendToGroup(world, id, 'made it home');
+    model.reply = 'Mara: [react: ❤️]\nJo: [react: 👍]';
+    expect(await replyInGroup({ world, groupId: id })).toEqual([]);
+    const said = () => [...tables.messages.rows.values()][0] as unknown as TextMessage;
+    expect(said().reactions).toEqual([{ by: 'mara', emoji: '❤️' }, { by: 'jo', emoji: '👍' }]);
+    await reactTo(said(), '😅');
+    expect(said().reactions).toHaveLength(3);
+    await reactTo(said(), '😅');
+    expect(said().reactions?.map((r) => r.by)).toEqual(['mara', 'jo']);
   });
 });

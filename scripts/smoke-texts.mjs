@@ -90,17 +90,21 @@ async function seed() {
 
 /**
  * Stands in for both models. `window.models.says` is what the writing model answers next, one entry a
- * call, and `asked` what it was sent. `kept` is what the other one, which files what happened, says.
+ * call, and `asked` what it was sent. It says nothing while `held` is still pending. `kept` is what the
+ * other one, which files what happened, says.
  */
 function standInModels() {
   const real = window.fetch;
-  window.models = { says: [], asked: [], kept: {} };
+  window.models = { says: [], asked: [], kept: {}, held: null };
   window.fetch = async (input, init) => {
     if (!String(input?.url ?? input).endsWith('/chat/completions')) return real(input, init);
     const body = JSON.parse(init.body);
     const { says, asked, kept } = window.models;
     const writing = /kimi/.test(body.model);
     if (writing) asked.push(body.messages.map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content))).join('\n'));
+    if (writing) await window.models.held;
+    // Called off by then, it answers nothing.
+    init.signal?.throwIfAborted();
     const answer = writing ? says.shift() ?? '@narration\nThe stove ticks on.' : JSON.stringify(kept);
     if (!body.stream) return Response.json({ choices: [{ message: { content: answer }, finish_reason: 'stop' }] });
     const say = (o) => `data: ${typeof o === 'string' ? o : JSON.stringify(o)}\n\n`;
@@ -265,8 +269,12 @@ function phoneOf(page) {
     if (reply) await answers(reply);
     await phone.locator('.msg-compose textarea').fill(words);
     await phone.getByRole('button', { name: 'Send', exact: true }).click();
+    await phone.locator('.msg-mine .msg-text').getByText(words, { exact: true }).last().waitFor();
   };
-  return { phone, chat, text, answers };
+  /** Nobody gets to answer until this is let go. */
+  const hold = () => page.evaluate(() => { window.models.held = new Promise((go) => { window.models.letGo = go; }); });
+  const letGo = () => page.evaluate(() => { window.models.held = null; window.models.letGo(); });
+  return { phone, chat, text, answers, hold, letGo };
 }
 
 /** Writing to someone and hearing back. */
@@ -293,7 +301,7 @@ async function texts(browser, base, label, device) {
 async function pace(browser, base, label, device) {
   const at = await open(browser, base, label, device);
   const { page, step, shot, say, asked } = at;
-  const { phone, chat, text, answers } = phoneOf(page);
+  const { phone, chat, text, answers, hold, letGo } = phoneOf(page);
   const banner = page.locator('.phone-banner');
   const calls = () => page.evaluate(() => window.models.asked.length);
   await step('several in a row get one answer to all of them', async () => {
@@ -324,9 +332,11 @@ async function pace(browser, base, label, device) {
     expect(await phone.locator('.msg-compose textarea').inputValue() === 'one more th', 'the draft is gone');
   });
   await step('an answer can be called off, and asked for after all', async () => {
+    await hold();
     await text('never mind');
     await phone.locator('.msg-mine .msg-bubble').last().click();
     await phone.getByRole('button', { name: 'Stop answer' }).click();
+    await letGo();
     const again = phone.getByRole('button', { name: 'Ask again' });
     await again.waitFor();
     await fits(page);
@@ -367,9 +377,127 @@ async function pace(browser, base, label, device) {
   await at.close();
 }
 
+/** What people do in a chat besides writing: answer one message, react, take one back, speak. */
+async function extras(browser, base, label, device) {
+  const at = await open(browser, base, label, device);
+  const { page, seeded, step, shot, asked } = at;
+  const { phone, chat, text, hold, letGo } = phoneOf(page);
+  const box = phone.locator('.msg-compose textarea');
+  const line = (words) => phone.locator('.msg-line').filter({ hasText: words });
+  const tap = async (words) => {
+    await line(words).last().locator('.msg-bubble').click();
+    await phone.locator('.msg-actions').waitFor();
+  };
+  const act = async (words, name) => {
+    await tap(words);
+    await phone.getByRole('button', { name, exact: true }).click();
+  };
+  await step('the player answers one message, and it is quoted for both', async () => {
+    await chat(/Lena/);
+    await act('come to the Hook tomorrow', 'Reply');
+    await phone.locator('.msg-quoting').getByText('come to the Hook tomorrow').waitFor();
+    await fits(page);
+    await shot('replying');
+    await text('are you paying', 'obviously');
+    await line('are you paying').locator('.msg-quote').getByText('Lena come to the Hook tomorrow').waitFor();
+    expect(await phone.locator('.msg-quoting').count() === 0, 'still replying after it was sent');
+    await phone.getByText('obviously').waitFor(COMES);
+    expect((await asked()).includes('[re: come to the Hook tomorrow] are you paying'), 'she was not told which one it answers');
+  });
+  await step('she answers one of several, and speaks', async () => {
+    await hold();
+    await text('did you find my jacket');
+    await text('the green one', '[re: did you find my jacket] yes\n\n[voice: It was under the bar the whole time. You owe me a drink for that.]');
+    await letGo();
+    await line('yes').last().locator('.msg-quote').getByText('You did you find my jacket').waitFor(COMES);
+    const voice = phone.locator('.msg-voice');
+    await voice.waitFor(COMES);
+    expect(!/under the bar/.test(await voice.textContent()) && /0:\d\d/.test(await voice.textContent()), 'the words show before it is played');
+    await shot('voice');
+    await voice.click();
+    await voice.getByText('It was under the bar the whole time.').waitFor();
+    await fits(page);
+    await shot('voice-heard');
+    await voice.click();
+  });
+  await step('any emoji can be a reaction', async () => {
+    await tap('obviously');
+    await phone.getByRole('button', { name: 'More reactions' }).click();
+    await fits(page);
+    expect(await inView(phone.getByLabel('Any other emoji')), 'the rest of the picker is out of sight');
+    await shot('reactions');
+    await phone.getByRole('button', { name: '💀' }).click();
+    await line('obviously').locator('.msg-reaction').getByText('💀').waitFor();
+    await tap('obviously');
+    await phone.getByRole('button', { name: 'More reactions' }).click();
+    await phone.getByLabel('Any other emoji').fill('🦑');
+    await line('obviously').locator('.msg-reaction').getByText('🦑').waitFor();
+  });
+  await step('she takes one back once it could be read', async () => {
+    await text('goodnight then', 'i miss you\n\n[unsend]\n\nnight');
+    await phone.getByText('i miss you').waitFor(COMES);
+    await phone.getByText('Lena unsent a message').waitFor(COMES);
+    expect(await phone.getByText('i miss you').count() === 0, 'it is still there');
+    await phone.getByText('night', { exact: true }).waitFor(COMES);
+  });
+  await step('and so can the player: read by then, she still answers it', async () => {
+    await hold();
+    await text('I told Cole everything', 'you did WHAT');
+    await line('I told Cole everything').locator('.msg-receipt').getByText('Read').waitFor(COMES);
+    await act('I told Cole everything', 'Unsend');
+    await phone.getByText('You unsent a message').waitFor();
+    expect(await line('I told Cole everything').count() === 0, 'it is still there');
+    await letGo();
+    await phone.getByText('you did WHAT').waitFor(COMES);
+    await shot('unsent');
+  });
+  await step('and before anyone reads it, nobody answers', async () => {
+    await chat(/Mara/);
+    await hold();
+    await text('is Lena there');
+    await act('is Lena there', 'Unsend');
+    await phone.getByText('You unsent a message').waitFor();
+    await letGo();
+    expect(await phone.locator('.msg-typing, .msg-again, .msg-error').count() === 0, 'something is still coming');
+    await phone.locator('.msg-back').click();
+    await phone.getByRole('button', { name: /Mara/ }).first().getByText('You: unsent a message').waitFor();
+  });
+  await step('a group reacts too', async () => {
+    await page.evaluate(async ({ worldId, ids }) => {
+      const { db } = await import('/src/db.ts');
+      await db.worlds.update(worldId, { chatGroups: [{ id: 'crew', name: 'The crew', memberIds: [ids.lena, ids.mara], createdAt: Date.now() }] });
+    }, seeded);
+    await chat(/The crew/);
+    await text('who has a car on Saturday', 'Mara: [react: 🙄]\nLena: [re: who has a car] me, sort of\nMara: [react: 🎉]');
+    await line('who has a car on Saturday').locator('.msg-reaction').getByText('🙄').waitFor(COMES);
+    await line('me, sort of').locator('.msg-reaction').getByText('🎉').waitFor(COMES);
+    await act('me, sort of', 'fire');
+    await line('me, sort of').locator('.msg-reaction').getByText('🎉🔥').waitFor();
+    await fits(page);
+    await shot('group');
+  });
+  await step('the box grows with what is typed, up to a point', async () => {
+    const tall = async () => (await box.boundingBox()).height;
+    const empty = await tall();
+    await box.fill('one line');
+    expect(await tall() === empty, 'one line is as tall as none');
+    await box.fill(Array.from({ length: 4 }, (_, i) => `line ${i}`).join('\n'));
+    const four = await tall();
+    expect(four > empty * 2, `four lines stand ${four} tall, one ${empty}`);
+    await shot('long');
+    await box.fill(Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n'));
+    expect(await tall() < 200, `forty lines stand ${await tall()} tall`);
+    await fits(page);
+    await box.fill('');
+    expect(await tall() === empty, 'does not shrink back');
+  });
+  await at.close();
+}
+
 const each = (group, run) => Object.entries(DEVICES).map(([name, device]) => [`${group}:${name}`, (browser, base) => run(browser, base, `${group}:${name}`, device)]);
 const GROUPS = Object.fromEntries([
-  ...each('pace', pace).filter(([name]) => /desktop|cover/.test(name)), ...each('clock', clock), ...each('texts', texts)
+  ...each('pace', pace).filter(([name]) => /desktop|cover/.test(name)), ...each('extras', extras).filter(([name]) => !/upright/.test(name)),
+  ...each('clock', clock), ...each('texts', texts)
 ]);
 
 // ---------- running them ----------

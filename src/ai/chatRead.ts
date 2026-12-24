@@ -3,7 +3,7 @@
  * that came before as a record. They remember the record, and do not go on typing like it. Pure.
  */
 import { timeAbove } from '../messageTimes';
-import { REACTION_WORD } from '../messaging';
+import { reactionFace } from '../reactions';
 import { timeOfDay } from '../storyClock';
 import type { Character, TextInvite, TextMessage, World } from '../types';
 import type { ChatMessage } from './client';
@@ -36,17 +36,22 @@ export function forwardedLine(m: TextMessage): string {
   return `[forwarded from ${f.fromName}: ${said}]`;
 }
 
-/** A message as it was written, photos and invites included. */
+/** A message as it was written: photos, invites and the rest as the tags they are sent with. */
 function asWritten(m: TextMessage): string {
+  // Nobody knows the words of one taken back in time.
+  if (m.unsent && m.from === 'player' && !m.unsent.seen) return '[a message, unsent before it was read]';
   const invite = m.invite ? `[invite: ${m.invite.what} · ${m.invite.where} · ${m.invite.when}]${INVITE_ANSWER[m.invite.status]}` : '';
   const replied = m.storyReply ? `[replying to your story: ${clip(m.storyReply, 200)}]` : '';
-  return [replied, m.photo ? `[photo: ${m.photo.shows}]` : '', forwardedLine(m), m.text, invite].filter(Boolean).join(' ');
+  const quoted = m.quote ? `[re: ${m.quote.photo ? 'the photo of ' : ''}${clip(m.quote.text, 60)}]` : '';
+  const said = m.voice ? `[voice: ${m.text}]` : m.text;
+  const back = !m.unsent ? '' : m.from === 'player' ? '[unsent, but it had been read]' : '[unsend]';
+  return [replied, quoted, m.photo ? `[photo: ${m.photo.shows}]` : '', forwardedLine(m), said, invite, back].filter(Boolean).join(' ');
 }
 
 /** Without anything sexual, for a chat with someone under 18 in it. */
 export function withoutSexual(thread: TextMessage[]): TextMessage[] {
   return thread.filter((m) => !m.photo?.explicit
-    && ![m.text, m.photo?.shows, m.storyReply, m.forwarded?.text, m.forwarded?.shows].some((t) => t && unfitForMinor(t)));
+    && ![m.text, m.photo?.shows, m.storyReply, m.quote?.text, m.forwarded?.text, m.forwarded?.shows].some((t) => t && unfitForMinor(t)));
 }
 
 /** The whole chat, or its newest part when there is no room for it all: what is read live, and what came before. */
@@ -73,8 +78,9 @@ function unansweredNote({ quiet }: TextMessage, who: string): string {
 export function chatRecord(world: World, messages: TextMessage[], today: number, nameOf: (m: TextMessage) => string): string {
   return messages.flatMap((m, i) => {
     const when = timeAbove(world, m, messages[i - 1], today, timeOfDay);
-    const reacted = m.reaction ? ` (got a reaction: ${REACTION_WORD[m.reaction]})` : m.quiet ? ' (not answered then)' : '';
-    return [...(when ? [`${when}:`] : []), `${nameOf(m)}: ${asWritten(m)}${reacted}`];
+    const got = [m.reaction, ...(m.reactions ?? []).map((r) => r.emoji)].flatMap((r) => (r ? [reactionFace(r)] : []));
+    const after = got.length ? ` (got a reaction: ${got.join(' ')})` : m.quiet ? ' (not answered then)' : '';
+    return [...(when ? [`${when}:`] : []), `${nameOf(m)}: ${asWritten(m)}${after}`];
   }).join('\n');
 }
 
@@ -95,11 +101,11 @@ export function groupsLately(
     });
 }
 
-/** What the player has written since anyone last answered. */
+/** What the player has written since anyone last answered, and not taken back. */
 export function unanswered(thread: TextMessage[]): TextMessage[] {
   let from = thread.length;
   while (from > 0 && thread[from - 1].from === 'player') from--;
-  return thread.slice(from);
+  return thread.slice(from).filter((m) => !m.unsent);
 }
 
 /** Collects a chat as the model takes it: runs from one side are one turn, and notes come from the player's side. */
@@ -123,6 +129,8 @@ export function liveChat(world: World, live: TextMessage[], today: number, opts:
   /** Who is to answer. Nobody in particular in a group. */
   who?: string;
   say: (m: TextMessage, written: string) => string;
+  /** Someone in a group, by id, for what they reacted with. */
+  nameOf?: (id: string) => string;
 }): ReturnType<typeof chatTurns> {
   const chat = chatTurns(opts.gap);
   live.forEach((m, i) => {
@@ -131,9 +139,11 @@ export function liveChat(world: World, live: TextMessage[], today: number, opts:
     if (when && (i > 0 || m.storyDay !== today)) chat.note(`${when}.`);
     chat.add(m.from === 'player' ? 'user' : 'assistant', opts.say(m, asWritten(m)));
     if (m.quiet && opts.who) chat.note(`${unansweredNote(m, opts.who)}.`);
-    if (!m.reaction) return;
-    if (m.from === 'player') chat.add('assistant', `[react: ${REACTION_WORD[m.reaction]}]`);
-    else chat.note(`${opts.them} reacted to ${m.photo ? 'the photo' : `"${clip(m.text, 60)}"`}: ${REACTION_WORD[m.reaction]}.`);
+    // Theirs as they would send it, the player's as something they see.
+    for (const { by, emoji } of [...(m.reactions ?? []), ...(m.reaction ? [{ by: m.from === 'player' ? 'them' : 'player', emoji: m.reaction }] : [])]) {
+      if (by === 'player') chat.note(`${opts.them} reacted to ${m.photo ? 'the photo' : `"${clip(m.text, 60)}"`}: ${reactionFace(emoji)}.`);
+      else chat.add('assistant', `${opts.nameOf ? `${opts.nameOf(by)}: ` : ''}[react: ${reactionFace(emoji)}]`);
+    }
   });
   const waiting = unanswered(live).length;
   if (waiting > 1) {

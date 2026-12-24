@@ -708,7 +708,16 @@ export interface MessagingMedium {
   note: string;
 }
 
-export type TextReaction = 'heart' | 'laugh' | 'thumbs' | 'wow' | 'sad' | 'fire';
+/** The message another one answers, as it read then. */
+export interface TextQuote {
+  id: string;
+  from: 'player' | 'them';
+  /** Who in a group wrote it (theirs only). */
+  senderId?: string;
+  text: string;
+  /** It was a photo with no words to it, and `text` is what it shows. */
+  photo?: true;
+}
 
 /** A photo sent in a chat. The picture itself is made when the player opens it (see MessagePhoto). */
 export interface TextPhoto {
@@ -799,8 +808,16 @@ export interface TextMessage {
   post?: { episodeId: string; seen?: boolean };
   /** The player answered one of their story posts: what it showed or said. */
   storyReply?: string;
-  /** What the other side reacted with. */
-  reaction?: TextReaction;
+  /** What the other side reacted with: an emoji (see reactionFace). */
+  reaction?: string;
+  /** In a group: who reacted, and with what. The player is 'player'. */
+  reactions?: { by: string; emoji: string }[];
+  /** It answers one message in particular. */
+  quote?: TextQuote;
+  /** Spoken, not typed: `text` is what they say, and this is how long it runs. */
+  voice?: { seconds: number };
+  /** Taken back. Its words stay here for whoever had read them: `seen`, by the other side. */
+  unsent?: { seen: boolean };
   /**
    * They have not answered this. `until`: when they will, if they put it off; otherwise they left it
    * at that. `seen`: they had read it.

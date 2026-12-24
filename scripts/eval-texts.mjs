@@ -107,6 +107,7 @@ function numbers({ results }) {
     'same emoji as the answer before': total('sameEmoji'),
     'put off or left on read': total('silent'),
     'reactions': total('reacted'),
+    'voice/taken back/quoted/typo put right': [0, 1, 2, 3].map((i) => sum(m.map((x) => x.extras?.[i] ?? 0))).join('/'),
     'said what they cannot know': sum(m.map((x) => x.leaks.length)),
     'missed what was asked': sum(m.map((x) => x.missing.length)),
     'failed': results.filter((r) => r.error || r.turns.some((t) => t.error)).length,

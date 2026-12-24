@@ -292,15 +292,21 @@ export interface TextMeasures {
   sameEmoji: number;
   silent: number;
   reacted: number;
+  /** Said as a voice message, taken back, shown to answer one message, a typo put right. */
+  extras: [spoken: number, unsent: number, quoted: number, fixed: number];
   leaks: string[];
   missing: string[];
 }
 
 const EMOJI = /\p{Extended_Pictographic}/gu;
+/** What textsInPage.ts writes beside the words of a message that is more than words. */
+const MARKS = [/\[voice\] /, / \[unsent\]/, /\[re: [^\]]*\] /];
+const plain = (text: string) => MARKS.reduce((t, mark) => t.replace(mark, ''), text);
 
 /** What can be counted without a judge. */
 export function measure(chat: TextChat, turns: TextTurn[]): TextMeasures {
-  const answers = turns.filter((t) => t.got.length);
+  const marked = turns.flatMap((t) => t.got.map((g) => g.text));
+  const answers = turns.filter((t) => t.got.length).map((t) => ({ got: t.got.map((g) => ({ ...g, text: plain(g.text) })) }));
   const counts = answers.map((t) => t.got.length);
   const texts = answers.flatMap((t) => t.got.map((g) => g.text));
   const words = texts.map((t) => t.split(/\s+/).filter(Boolean).length);
@@ -324,6 +330,7 @@ export function measure(chat: TextChat, turns: TextTurn[]): TextMeasures {
     oneWord: words.filter((n) => n <= 1).length,
     silent: turns.filter((t) => t.quiet).length,
     reacted: turns.filter((t) => t.reaction).length,
+    extras: [...MARKS, /^\*(?!.*\*$)\S/].map((mark) => marked.filter((t) => mark.test(t)).length) as TextMeasures['extras'],
     leaks: chat.leak ? texts.filter((t) => chat.leak!.test(t)) : [],
     missing: Object.entries(chat.needs ?? {}).flatMap(([n, needs]) => {
       const said = (turns[Number(n) - 1]?.got ?? []).map((g) => g.text).join(' ');

@@ -5,8 +5,9 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
-import { hurry, setDraft, useTextDesk } from '../store/textDesk';
-import type { MessagingStyle } from '../types';
+import { hurry, replyTo, setDraft, useTextDesk } from '../store/textDesk';
+import { drawFor } from '../textPace';
+import type { MessagingStyle, TextMessage, TextQuote } from '../types';
 import { Button, MessageIcon } from '../ui/kit';
 
 const NOBODY: readonly string[] = [];
@@ -40,8 +41,37 @@ export function Dots({ chatId, look, writer }: {
   });
 }
 
+/** The message this one answers, over it. */
+export function Quote({ who, quote }: { who: string; quote: TextQuote }) {
+  return <span className="msg-quote"><b>{who}</b> {quote.photo ? 'Photo' : quote.text}</span>;
+}
+
+/** Where a message was, once it was taken back. */
+export const Unsent = ({ who }: { who: string }) => <p className="msg-unsent">{who} unsent a message</p>;
+
+/** A voice message: how long it runs, and what it says once it is tapped. There is no sound. */
+export function VoiceBubble({ message, said, open, onPick }: { message: TextMessage; said: boolean; open: boolean; onPick: () => void }) {
+  const { seconds } = message.voice!;
+  const long = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  return (
+    <button type="button" className="msg-bubble msg-voice" aria-expanded={open} aria-label={`Voice message, ${long}${said ? `: ${message.text}` : ''}`} onClick={onPick}>
+      <span className="msg-voice-head" aria-hidden>
+        <svg width="14" height="16" viewBox="0 0 14 16"><path d="M1.5 1.6v12.8a.8.8 0 001.2.7l10.6-6.4a.8.8 0 000-1.4L2.7.9a.8.8 0 00-1.2.7z" /></svg>
+        <svg className="msg-voice-wave" width="116" height="24" viewBox="0 0 116 24">
+          {Array.from({ length: 29 }, (_, i) => {
+            const tall = 3 + 19 * drawFor(`${message.id} ${i}`) * Math.sin(((i + 1) / 30) * Math.PI) ** 0.4;
+            return <rect key={i} x={i * 4} y={12 - tall / 2} width="2.2" height={tall} rx="1.1" />;
+          })}
+        </svg>
+        <span className="msg-voice-time">{long}</span>
+      </span>
+      {said && <span className="msg-text">{message.text}</span>}
+    </button>
+  );
+}
+
 /** Where the player writes. What they have typed stays with its chat. */
-export function ChatBox({ chatId, look, label, placeholder, focus, before, onSend }: {
+export function ChatBox({ chatId, look, label, placeholder, focus, before, quoting, onSend }: {
   chatId: string;
   look: MessagingStyle;
   label: string;
@@ -50,11 +80,14 @@ export function ChatBox({ chatId, look, label, placeholder, focus, before, onSen
   focus?: boolean;
   /** What stands before the box, given what is typed. */
   before?: (draft: string) => ReactNode;
+  /** The message they are replying to, and whose it is. */
+  quoting?: { who: string; quote: TextQuote };
   onSend: (text: string) => void;
 }) {
   const draft = useTextDesk((s) => s.drafts[chatId] ?? '');
   const input = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { if (focus) input.current?.focus(); }, [chatId, focus]);
+  const answers = quoting?.quote.id;
+  useEffect(() => { if (focus || answers) input.current?.focus(); }, [chatId, focus, answers]);
   const submit = () => {
     const text = draft.trim();
     if (!text) return;
@@ -69,6 +102,12 @@ export function ChatBox({ chatId, look, label, placeholder, focus, before, onSen
   };
   return (
     <div className="msg-compose">
+      {quoting && (
+        <span className="msg-quoting">
+          <Quote {...quoting} />
+          <button type="button" className="msg-link" aria-label="Not a reply after all" onClick={() => replyTo(chatId, null)}>×</button>
+        </span>
+      )}
       {before?.(draft)}
       <textarea
         ref={input}

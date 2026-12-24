@@ -6,8 +6,9 @@
 import { isDeparted } from './ai/characterWeight';
 import { adultPicturesAllowed, textLooksSexual, unfitForMinor } from './ai/portrait';
 import { sceneNamesMinor } from './ai/ageRead';
+import { readReaction } from './reactions';
 import { DAY, MORNING, isLater, minutesOn, pastMidnight, planClock } from './storyClock';
-import type { Character, ChatGroup, Episode, MessagingMedium, MessagingStyle, StoryTime, TextInvite, TextMessage, TextReaction } from './types';
+import type { Character, ChatGroup, Episode, MessagingMedium, MessagingStyle, StoryTime, TextInvite, TextMessage, TextQuote } from './types';
 
 export const MESSAGING_STYLES: MessagingStyle[] = ['phone', 'letter', 'telegram', 'stone', 'terminal'];
 
@@ -105,7 +106,7 @@ export function chatIntimacy(person: Character, player: Character | undefined): 
  * nothing sexual (that was said to the player alone), and nothing from a chat with an under-18.
  */
 export function forwardable(m: TextMessage, from: Character, player: Character | undefined): boolean {
-  if (m.from !== 'them' || m.forwarded || m.invite || m.groupId) return false;
+  if (m.from !== 'them' || m.forwarded || m.invite || m.groupId || m.voice || m.unsent) return false;
   if (!m.text.trim() && !m.photo) return false;
   if (m.photo?.explicit || !bothAdults(from, player)) return false;
   return !textLooksSexual([m.text, m.photo?.shows ?? ''].join(' '));
@@ -124,25 +125,24 @@ export const FORWARD_WORD: Record<MessagingStyle, string> = {
 /** More than this is one message running on. */
 const MAX_BUBBLES = 6;
 
-export const REACTIONS: TextReaction[] = ['heart', 'laugh', 'thumbs', 'wow', 'sad', 'fire'];
-
-/** How a reaction is written in a prompt, and read back from a reply. */
-export const REACTION_WORD: Record<TextReaction, string> = {
-  heart: 'heart', laugh: 'laugh', thumbs: 'thumbs up', wow: 'wow', sad: 'sad', fire: 'fire'
-};
-
 export interface ReplyBubble {
   text: string;
   /** What a photo in this message shows. */
   photo?: string;
   /** An invitation in this message, as written. */
   invite?: { what: string; where: string; when: string };
+  /** The first words of the message it answers. */
+  re?: string;
+  /** Spoken: the text is what they say. */
+  voice?: boolean;
+  /** Sent, and taken back. */
+  unsent?: boolean;
 }
 
 export interface ParsedReply {
   bubbles: ReplyBubble[];
-  /** Their reaction to the player's last message. */
-  reaction?: TextReaction;
+  /** Their reaction to the player's last message: an emoji. */
+  reaction?: string;
 }
 
 /** Asked whether they would write first, they would not. */
@@ -150,8 +150,50 @@ export function nothingToSay(text: string): boolean {
   return /^\s*\[?\s*(nothing|no message|silence)\s*\]?[.\s]*$/i.test(text);
 }
 
-/** "(Today, 9:42 PM.)": the time over a message, as a prompt writes it and a model may copy it. */
-const TIME_NOTE = /^[ \t]*\((?:[^()\n,.]{2,24}, \d{1,2}:\d\d(?: ?[AP]M)?\.?|(?:today|yesterday|[a-z]+day)(?:, [^()\n.]{2,24})?\.)\)[ \t]*$/gim;
+/** "(Today, 9:42 PM.)" or "[9:42 PM]": the time over a message, as a prompt writes it and a model may copy it. */
+const TIME_NOTE = /^[ \t]*[([](?:[^()[\]\n,.]{2,24}, \d{1,2}:\d\d(?: ?[AP]M)?\.?|\d{1,2}:\d\d ?[AP]M\.?|(?:today|yesterday|[a-z]+day)(?:, [^()[\]\n.]{2,24})?\.)[)\]][ \t]*/gim;
+/** A note between brackets, or the end of one, is about the message and not part of it. "[redacted]" and ":]" are. */
+const isNote = (text: string) => /^\[[^[\]]*\s[^[\]]*\]$/.test(text) || (/[^\s:;=8x'’^-]\]$/i.test(text) && text.split(']').length > text.split('[').length);
+
+/** `[voice: what they say]`, over several lines if need be. The closing bracket may be missing when the reply was cut short. */
+const VOICE_TAG = /\[\s*voice(?:\s+(?:message|note|memo))?\s*:\s*([^[\]]*)(?:\]|$)/gi;
+const VOICE_SLOT = '\u0003';
+/** `[re: first words]`, before the answer to that message. */
+const RE_TAG = /\[\s*(?:re|reply(?:ing)?(?:\s+to)?)\s*:\s*([^[\]\n]*)\]/gi;
+/** `[unsend]`, after the message taken back. */
+const UNSEND_TAG = /\[\s*(?:unsends?|unsent|takes? (?:it |that )?back)\s*\]/gi;
+
+/** How long a voice message runs: about as long as saying it. */
+export function voiceSeconds(text: string): number {
+  return Math.max(2, Math.round(text.split(/\s+/).filter(Boolean).length / 2.6 + 0.4 * (text.match(/[.!?…]+/g)?.length ?? 0)));
+}
+
+/** Nothing is known of a message taken back before it was read. */
+export const wasRead = (m: TextMessage): boolean => !m.unsent || m.from === 'them' || m.unsent.seen;
+
+/** A message as a reply to it quotes it. */
+export function quoteOf(m: TextMessage): TextQuote {
+  const text = (m.text.trim() || m.photo?.shows || m.invite?.what || m.forwarded?.text || '').replace(/\s+/g, ' ');
+  return {
+    id: m.id, from: m.from, ...(m.senderId ? { senderId: m.senderId } : {}),
+    text: text.length > 160 ? `${text.slice(0, 159).trimEnd()}…` : text,
+    ...(m.photo && !m.text.trim() ? { photo: true } : {})
+  };
+}
+
+/** The message a reply says it answers, by its first words. Nothing when it is the last thing said: that needs no quote. */
+export function quotedIn(thread: TextMessage[], words: string): TextQuote | undefined {
+  const plain = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const said = plain(words);
+  if (!said) return undefined;
+  for (let i = thread.length - 1; i >= Math.max(0, thread.length - 40); i--) {
+    const m = thread[i];
+    const text = plain(m.text);
+    if (m.unsent || !text || !(text.startsWith(said) || (text.length > 5 && said.startsWith(text)))) continue;
+    return i === thread.length - 1 ? undefined : quoteOf(m);
+  }
+  return undefined;
+}
 
 const PHOTO_WORD = '(?:(?:sends?|sent|attached|encloses?|enclosed)\\s+)?(?:an?\\s+)?(?:photo(?:graph)?|picture|pic|image|selfie|sketch|vision)';
 /** A photo or reaction tag. The closing bracket may be missing when the reply was cut short. */
@@ -168,6 +210,8 @@ export function readInvite(body: string): ReplyBubble['invite'] | undefined {
   const parts = body.split(/\s*[·|;]\s*|\s+[-–—]\s+/).map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
   if (parts.length < 2) return undefined;
   const [what, where, when] = parts.length === 2 ? [parts[0], '', parts[1]] : parts;
+  // Of two parts, the second can as well be where.
+  if (!where && !SAYS_WHEN.test(when) && !planClock(when) && !/\b(?:now|today|soon|next|this)\b/i.test(when)) return undefined;
   return { what: what.slice(0, 80), where: where.slice(0, 80), when: when.slice(0, 60) };
 }
 
@@ -252,23 +296,26 @@ export function invitesMissed(messages: TextMessage[], today: number): TextMessa
   return messages.filter((m) => m.invite?.status === 'yes' && m.invite.day < today);
 }
 
-function readReaction(word: string): TextReaction | undefined {
-  const w = word.toLowerCase();
-  return REACTIONS.find((r) => w.includes(r)) ?? (/love/.test(w) ? 'heart' : /haha|lol/.test(w) ? 'laugh' : /like/.test(w) ? 'thumbs' : undefined);
-}
-
 /**
  * A reply as the messages it sends. A letter is one letter; anything else splits on blank
  * lines. `[photo: what it shows]` becomes a photo with the rest of its paragraph as the caption
- * (one per reply), and `[react: heart]` a reaction. Tags never show as text, however broken, and
- * neither does saying there is no answer (see readSilence). Name tags and wrapping quotes the
- * model adds are taken off.
+ * (one per reply), `[react: 😭]` a reaction, `[voice: …]` a voice message (one per reply), and a
+ * phone has `[re: …]` and `[unsend]` too. Tags never show as text, however broken, and neither does
+ * saying there is no answer (see readSilence). Name tags and wrapping quotes the model adds are
+ * taken off. `quick`: only the six quick reactions, as with someone under 18.
  */
-export function parseReply(text: string, style: MessagingStyle, name: string): ParsedReply {
+export function parseReply(text: string, style: MessagingStyle, name: string, quick = false): ParsedReply {
   let photo = '';
-  let reaction: TextReaction | undefined;
+  let voice = '';
+  let reaction: string | undefined;
   let invite: ReplyBubble['invite'];
-  const withoutInvites = text.replace(TIME_NOTE, '').replace(SILENCE_TAG, '').replace(INVITE_TAG, (_all, closed: string | undefined, open: string | undefined) => {
+  const spoken = text.replace(TIME_NOTE, '').replace(SILENCE_TAG, '').replace(VOICE_TAG, (_all, body: string) => {
+    const said = tidyBubble(body.replace(/\s+/g, ' '), name);
+    if (style !== 'phone' || voice || !said) return said;
+    voice = said;
+    return `\n\n${VOICE_SLOT}\n\n`;
+  });
+  const withoutInvites = spoken.replace(INVITE_TAG, (_all, closed: string | undefined, open: string | undefined) => {
     if (invite) return '';
     invite = readInvite(closed ?? open ?? '');
     return invite ? INVITE_SLOT : '';
@@ -276,7 +323,7 @@ export function parseReply(text: string, style: MessagingStyle, name: string): P
   const plain = withoutInvites.replace(TAG, (_all, isPhoto: string | undefined, _react: string | undefined, closed: string | undefined, open: string | undefined) => {
     const said = (closed ?? open ?? '').replace(/\s+/g, ' ').trim();
     if (!isPhoto) {
-      reaction ??= readReaction(said);
+      reaction ??= readReaction(said, quick);
       return '';
     }
     if (photo || !said || style === 'telegram') return '';
@@ -286,15 +333,27 @@ export function parseReply(text: string, style: MessagingStyle, name: string): P
   const bubbles: ReplyBubble[] = [];
   const bare = (part: string) => part.replace(PHOTO_SLOT, '').replace(INVITE_SLOT, '');
   if (style === 'letter') {
-    const whole = tidyBubble(bare(plain), name);
+    const whole = tidyBubble(bare(plain.replace(RE_TAG, '').replace(UNSEND_TAG, '')), name);
     if (whole || invite) bubbles.push({ text: whole, ...(invite ? { invite } : {}) });
     if (photo) bubbles.push({ text: '', photo });
   } else {
+    // What a tag on a line of its own is about: the message after `[re: …]`, the one before `[unsend]`.
+    let re = '';
     for (const part of plain.split(/\n\s*\n/)) {
       const has = part.includes(PHOTO_SLOT);
       const asks = part.includes(INVITE_SLOT);
-      const said = tidyBubble(bare(part).replace(/ {2,}/g, ' '), name);
-      if (said || has || asks) bubbles.push({ text: said, ...(has ? { photo } : {}), ...(asks && invite ? { invite } : {}) });
+      const speaks = part.includes(VOICE_SLOT);
+      const takenBack = part.search(UNSEND_TAG) >= 0;
+      const rest = part.replace(RE_TAG, (_all, words: string) => { re ||= words.trim(); return ''; }).replace(UNSEND_TAG, '').replace(VOICE_SLOT, '');
+      const typed = tidyBubble(bare(rest).replace(/ {2,}/g, ' '), name);
+      const said = speaks ? voice : isNote(typed) ? '' : typed;
+      if (said || has || asks) {
+        bubbles.push({
+          text: said, ...(has ? { photo } : {}), ...(asks && invite ? { invite } : {}), ...(speaks ? { voice: true } : {}),
+          ...(style === 'phone' && re ? { re } : {}), ...(style === 'phone' && takenBack ? { unsent: true } : {})
+        });
+        re = '';
+      } else if (style === 'phone' && takenBack && bubbles.length) bubbles[bubbles.length - 1].unsent = true;
     }
   }
   if (bubbles.length > MAX_BUBBLES) {
@@ -349,9 +408,10 @@ export function standingUp(thread: TextMessage[]): TextInvite | null {
 
 /**
  * Their messages since the player last wrote, oldest first. A tapped yes or no to an invite is an
- * answer, and one the story skipped days over is no longer waiting for any.
+ * answer, one the story skipped days over is no longer waiting for any, and one they took back never was.
  */
-export function unansweredRun(thread: TextMessage[]): TextMessage[] {
+export function unansweredRun(all: TextMessage[]): TextMessage[] {
+  const thread = all.filter((m) => m.from === 'player' || !m.unsent);
   const out: TextMessage[] = [];
   const answered = (m: TextMessage) => m.from === 'player' || !!m.letGo || (!!m.invite && ['yes', 'no', 'played', 'passed'].includes(m.invite.status));
   for (let i = thread.length - 1; i >= 0 && !answered(thread[i]); i--) out.unshift(thread[i]);
@@ -455,7 +515,7 @@ export function repeatedHabits(thread: TextMessage[]): string[] {
  * messages in all: "meet at 8?" "yes" "see you" is a plan the story should hold to.
  */
 export function memoryDue(thread: TextMessage[]): boolean {
-  const fresh = thread.filter((m) => !m.remembered);
+  const fresh = thread.filter((m) => !m.remembered && !m.unsent);
   return fresh.length >= 3 && fresh.some((m) => m.from === 'player') && fresh.some((m) => m.from === 'them');
 }
 
@@ -493,13 +553,23 @@ export function groupMembers(group: ChatGroup, characters: Character[]): Charact
     .filter((c): c is Character => !!c && !c.isPlayer && !isDeparted(c));
 }
 
+/** One line of a group's reply: a message, or a reaction to the message before it, or both. */
+export interface GroupLine {
+  senderId: string;
+  text: string;
+  react?: string;
+  /** The first words of the message it answers. */
+  re?: string;
+  unsent?: boolean;
+}
+
 /**
  * Read a group reply written as "Name: message" lines. A line with no name goes on with whoever
  * spoke last; names not among `speakers` are dropped, and so is everything they wrote. No
- * photos, invites or reactions in a group: the tags are taken out.
+ * photos, invites or voice messages in a group: those tags are taken out. `quick` as in parseReply.
  */
-export function parseGroupReply(text: string, speakers: Character[]): { senderId: string; text: string }[] {
-  const out: { senderId: string; text: string }[] = [];
+export function parseGroupReply(text: string, speakers: Character[], quick = false): GroupLine[] {
+  const out: GroupLine[] = [];
   const byName = (raw: string) => {
     const n = raw.replace(/[*_[\]]/g, '').trim().toLowerCase();
     if (!n) return undefined;
@@ -508,15 +578,24 @@ export function parseGroupReply(text: string, speakers: Character[]): { senderId
   };
   let current: Character | null | undefined;
   for (const raw of text.replace(TIME_NOTE, '').split('\n')) {
-    const line = raw.replace(/\[(?:photo|invite|react)[^\]]*\]/gi, '').trim();
+    const line = raw.replace(/\[(?:photo|invite)[^\]]*\]/gi, '').replace(VOICE_TAG, (_all, said: string) => said).trim();
     if (!line) continue;
     const tagged = /^\**([^:*\n]{1,40}?)\**\s*:\s*(.*)$/.exec(line);
     const who = tagged ? byName(tagged[1]) : undefined;
     if (tagged && who) current = who;
     else if (tagged && /^[\p{Lu}][\p{L}.' -]{0,30}$/u.test(tagged[1].trim())) current = null;
-    const body = (tagged && (who || current === null) ? tagged[2] : line).trim();
+    let body = (tagged && (who || current === null) ? tagged[2] : line).trim();
     if (!current || !body) continue;
-    out.push({ senderId: current.id, text: body });
+    let re = '';
+    let react: string | undefined;
+    const unsent = body.search(UNSEND_TAG) >= 0;
+    body = body
+      .replace(/\[\s*react(?:ion|s|ed)?\b\s*:?\s*([^\]]*)(?:\]|$)/gi, (_all, said: string) => { react ??= readReaction(said, quick); return ''; })
+      .replace(RE_TAG, (_all, words: string) => { re ||= words.trim(); return ''; })
+      .replace(UNSEND_TAG, '').replace(/ {2,}/g, ' ').trim();
+    if (isNote(body)) body = '';
+    if (body || react) out.push({ senderId: current.id, text: body, ...(react ? { react } : {}), ...(body && re ? { re } : {}), ...(body && unsent ? { unsent } : {}) });
+    else if (unsent && out[out.length - 1]?.senderId === current.id) out[out.length - 1].unsent = true;
   }
   return out.slice(0, GROUP_MAX);
 }

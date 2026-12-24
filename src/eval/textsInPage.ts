@@ -2,6 +2,7 @@
  * Browser side of the texts eval (scripts/eval-texts.mjs): plays each chat in textChats.ts through the
  * app's real reply code against a real database, then has a judge read it. It calls only what older
  * versions of the app have too, so the same file can run on a copy of one of them.
+ * What a message is besides words is written as MARKS in textChats.ts reads it.
  *
  * Not imported by the app.
  */
@@ -31,6 +32,9 @@ export interface TextChatResult {
   worst?: string;
   error?: string;
 }
+
+/** A message, with what the older versions of the app do not have. */
+type Marked = TextMessage & Partial<Record<'voice' | 'unsent', unknown>> & { quote?: { text: string }; reactions?: { by: string; emoji: string }[] };
 
 const firstNameOf = (key: string) => TEXT_CAST.find((p) => p.key === key)!.name.split(' ')[0];
 
@@ -111,15 +115,19 @@ async function play(chat: TextChat, styles: Record<string, string>): Promise<{ t
     } catch (e) {
       error = String((e as Error)?.message ?? e);
     }
-    const now = (await inChat()).filter((m) => !had.has(m.id));
+    const now: Marked[] = (await inChat()).filter((m) => !had.has(m.id));
     const mine = now.filter((m) => m.from === 'player').at(-1) as (TextMessage & { quiet?: { seen: boolean; why?: string; until?: { day: number; clock?: number } } }) | undefined;
     const q = mine?.quiet;
+    const reacted = [...(mine?.reaction ? [mine.reaction] : []), ...now.flatMap((m) => (m.reactions ?? []).map((r) => `${nameOf({ senderId: r.by } as TextMessage)} ${r.emoji}`))];
     turns.push({
       sent, ms: Math.round(performance.now() - began), ...(error ? { error } : {}),
       got: now.filter((m) => m.from === 'them').map((m) => ({
-        who: nameOf(m), text: [m.photo ? `[photo: ${m.photo.shows}]` : '', m.text, m.invite ? `[invite: ${m.invite.what} · ${m.invite.where} · ${m.invite.when}]` : ''].filter(Boolean).join(' ')
+        who: nameOf(m), text: [
+          m.quote ? `[re: ${m.quote.text.slice(0, 40)}]` : '', m.voice ? '[voice]' : '', m.photo ? `[photo: ${m.photo.shows}]` : '', m.text,
+          m.invite ? `[invite: ${m.invite.what} · ${m.invite.where} · ${m.invite.when}]` : '', m.unsent ? '[unsent]' : ''
+        ].filter(Boolean).join(' ')
       })),
-      ...(mine?.reaction ? { reaction: mine.reaction } : {}),
+      ...(reacted.length ? { reaction: reacted.join(', ') } : {}),
       ...(q ? { quiet: q.until ? `${q.seen ? 'read' : 'not seen'}, answers later${q.why ? `: ${q.why}` : ''}` : 'left on read' } : {})
     });
   }
@@ -145,14 +153,19 @@ export async function runTexts(ids: string[], cfg: EvalConfig, styles: Record<st
       const result: TextChatResult = { ...base, ...played, measures: measure(chat, played.turns) };
       if (cfg.noJudge || !played.turns.some((t) => t.got.length)) return result;
       const { system, user } = judgeTexts(chat, played.turns);
-      const { text } = await streamChat({
-        provider, model: cfg.judgeModel, system, messages: [{ role: 'user', content: user }], maxTokens: 700, temperature: 0, job: 'utility', thinking: false
-      });
-      const raw = extractJson<{ scores?: Record<string, unknown>; worst?: unknown }>(text);
-      return {
-        ...result, worst: String(raw?.worst ?? ''),
-        scores: Object.fromEntries(TEXT_DIMENSIONS.map((d) => [d, Number(raw?.scores?.[d]) || 0])) as TextScores
-      };
+      try {
+        const { text } = await streamChat({
+          provider, model: cfg.judgeModel, system, messages: [{ role: 'user', content: user }], maxTokens: 1000, temperature: 0, job: 'utility', thinking: false
+        });
+        const raw = extractJson<{ scores?: Record<string, unknown>; worst?: unknown }>(text);
+        return {
+          ...result, worst: String(raw?.worst ?? ''),
+          scores: Object.fromEntries(TEXT_DIMENSIONS.map((d) => [d, Number(raw?.scores?.[d]) || 0])) as TextScores
+        };
+      } catch (e) {
+        // The chat itself is still there to read.
+        return { ...result, worst: `(not judged: ${String((e as Error)?.message ?? e)})` };
+      }
     } catch (e) {
       return { ...base, turns: [], styles: {}, measures: measure(chat, []), error: String((e as Error)?.message ?? e) };
     }

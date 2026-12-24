@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { sameDice } from './test/dice';
-import { comeIn, dotsTime, drawFor, lookTime, typingTime, typistOf } from './textPace';
+import { comeIn, dotsTime, drawFor, lookTime, reactionKey, typingTime, typistOf } from './textPace';
 
 const person = (id: string, age = '30') => ({ id, age });
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
@@ -90,6 +90,24 @@ describe('an answer coming in', () => {
     const share = stops.filter(Boolean).length / 200;
     expect(share).toBeGreaterThan(0.15);
     expect(share).toBeLessThan(0.6);
+  });
+
+  it('one they take back stays long enough to be read, and a voice message takes as long as saying it', () => {
+    const rows = [{ ...row('a', 'i miss you'), unsent: { seen: false } }, row('b', 'nvm')];
+    for (let round = 0; round < 60; round++) {
+      const steps = comeIn(rows, typist, 900);
+      const at = (key: 'lands' | 'goes', id: string) => steps.slice(0, steps.findIndex((s) => s[key] === id) + 1).reduce((n, s) => n + s.wait, 0);
+      expect(at('goes', 'a') - at('lands', 'a')).toBeGreaterThan(1450);
+      expect(at('goes', 'a') - at('lands', 'a')).toBeLessThan(7000);
+      expect(steps.filter((s) => s.lands).map((s) => s.lands)).toEqual(['a', 'b']);
+    }
+    const spoken = (seconds: number) => mean(many(300, () => typingTime(typist('mara'), { text: '', voice: { seconds } })));
+    expect(spoken(20)).toBeGreaterThan(spoken(4));
+  });
+
+  it('a reaction to a message comes a moment after it', () => {
+    const steps = comeIn([{ ...row('a', 'i can drive', 'mara'), reactions: [{ by: 'jo', emoji: '🎉' }] }], typist, 0);
+    expect(steps.filter((s) => s.lands).map((s) => s.lands)).toEqual(['a', reactionKey('a', 'jo')]);
   });
 
   it('in a group two can be typing at once, and they still land in order', () => {

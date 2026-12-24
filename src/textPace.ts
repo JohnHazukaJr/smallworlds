@@ -60,9 +60,9 @@ export function lookTime(t: Typist, length: number, chatting: boolean, dice: Dic
   };
 }
 
-/** To type a message: longer for more, but never as long as it really takes. */
-export function typingTime(t: Typist, m: Pick<TextMessage, 'text' | 'photo'>, dice: Dice = Math.random): number {
-  const real = m.text.length / t.speed + (m.photo ? 6 : 0);
+/** To type a message, or to say it: longer for more, but never as long as it really takes. */
+export function typingTime(t: Typist, m: Pick<TextMessage, 'text' | 'photo' | 'voice'>, dice: Dice = Math.random): number {
+  const real = (m.voice ? m.voice.seconds : m.text.length / t.speed) + (m.photo ? 6 : 0);
   return (300 + 600 * real ** 0.58) * around(dice, 0.28);
 }
 
@@ -71,26 +71,31 @@ export function dotsTime(t: Typist, dice: Dice = Math.random): { on: number; off
   return { on: 2600 * around(dice, 0.6), off: 900 * t.lag * around(dice, 0.5) };
 }
 
-/** After so long, who is typing, and what has come in. */
+/** After so long, who is typing, and what has come in or was taken back. */
 export interface Step {
   wait: number;
   typing: string[];
+  /** A message, or someone's reaction to one (reactionKey). */
   lands?: string;
+  goes?: string;
 }
 
 const writerOf = (m: Pick<TextMessage, 'characterId' | 'senderId'>) => m.senderId ?? m.characterId;
+
+/** Someone's reaction to a message, among what is still on its way. */
+export const reactionKey = (messageId: string, by: string): string => `${messageId} ${by}`;
 
 /**
  * An answer coming in, message by message. `typed` is how long the dots have shown already. In a
  * group, someone may be typing before the one ahead of them has sent.
  */
 export function comeIn(
-  rows: Pick<TextMessage, 'id' | 'characterId' | 'senderId' | 'text' | 'photo'>[],
+  rows: Pick<TextMessage, 'id' | 'characterId' | 'senderId' | 'text' | 'photo' | 'voice' | 'unsent' | 'reactions'>[],
   typist: (id: string) => Typist,
   typed: number,
   dice: Dice = Math.random
 ): Step[] {
-  const events: { at: number; who: string; typing: boolean; lands?: string }[] = [];
+  const events: { at: number; who: string; typing?: boolean; lands?: string; goes?: string }[] = [];
   const done = new Map<string, number>();
   let last = 0;
   rows.forEach((row, i) => {
@@ -110,6 +115,9 @@ export function comeIn(
       lands += thinks;
     }
     events.push({ at: lands, who, typing: false, lands: row.id });
+    // Long enough to be read, if anyone is looking.
+    if (row.unsent) events.push({ at: lands + 1200 + 25 * row.text.length + 1400 * around(dice, 0.5), who, goes: row.id });
+    for (const { by } of row.reactions ?? []) events.push({ at: lands + 1300 * typist(by).lag * around(dice, 0.6), who: by, lands: reactionKey(row.id, by) });
     done.set(who, lands);
     last = lands;
   });
@@ -117,9 +125,9 @@ export function comeIn(
   let now = 0;
   return events.sort((a, b) => a.at - b.at).map((e) => {
     if (e.typing) typing.add(e.who);
-    else typing.delete(e.who);
+    else if (e.typing === false) typing.delete(e.who);
     const wait = e.at - now;
     now = e.at;
-    return { wait, typing: [...typing], ...(e.lands ? { lands: e.lands } : {}) };
+    return { wait, typing: [...typing], ...(e.lands ? { lands: e.lands } : {}), ...(e.goes ? { goes: e.goes } : {}) };
   });
 }

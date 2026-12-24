@@ -68,7 +68,32 @@ describe('reading it back', () => {
       msg('player', 'you up?', { storyDay: 9, storyClock: 23 * 60 }), msg('them', 'barely', { storyDay: 9, storyClock: 23 * 60 + 2, reaction: 'laugh' }),
       msg('them', '', { storyDay: 11, storyClock: undefined, photo: { shows: 'the ferry' } })
     ], 12, (m) => (m.from === 'player' ? 'Rowan' : 'Mara'));
-    expect(lines).toBe('Tuesday, 11:00 PM:\nRowan: you up?\nMara: barely (got a reaction: laugh)\nYesterday:\nMara: [photo: the ferry]');
+    expect(lines).toBe('Tuesday, 11:00 PM:\nRowan: you up?\nMara: barely (got a reaction: 😂)\nYesterday:\nMara: [photo: the ferry]');
+  });
+
+  it('reads what is not plain words as it was sent', () => {
+    const quote = { id: 'x', from: 'player' as const, text: 'are you coming saturday' };
+    expect(read([
+      msg('them', 'yes', { quote }), msg('them', 'so i was thinking', { voice: { seconds: 3 } }), msg('them', 'i miss you', { unsent: { seen: false } }),
+      msg('player', 'this one', { quote: { id: 'y', from: 'them', text: 'the mill', photo: true } })
+    ])).toEqual([
+      { role: 'assistant', content: '[re: are you coming saturday] yes\n\n[voice: so i was thinking]\n\ni miss you [unsend]' },
+      { role: 'user', content: '[re: the photo of the mill] this one' }
+    ]);
+  });
+
+  it('never reads what the player took back in time, and knows what it read before that', () => {
+    const [{ content }] = read([msg('player', 'i kissed Jo', { unsent: { seen: false } }), msg('player', 'forget it', { unsent: { seen: true } }), msg('player', 'hi')]);
+    expect(content).toBe('[a message, unsent before it was read]\n\nforget it [unsent, but it had been read]\n\nhi');
+    expect(unanswered([msg('them', 'hey'), msg('player', 'oops', { unsent: { seen: false } }), msg('player', 'hi')]).map((m) => m.text)).toEqual(['hi']);
+  });
+
+  it('knows who in a group reacted, and with what', () => {
+    const live = [msg('player', 'saturday?', { reactions: [{ by: 'jo', emoji: '👍' }] }), msg('them', 'i can drive', { senderId: 'jo', reactions: [{ by: 'player', emoji: '🙌' }] })];
+    const { turns } = liveChat(world, live, 12, { gap: '\n', them: 'Rowan', say: (m, written) => (m.senderId ? `Jo: ${written}` : written), nameOf: () => 'Jo' });
+    expect(turns).toEqual([
+      { role: 'user', content: 'saturday?' }, { role: 'assistant', content: 'Jo: [react: 👍]\nJo: i can drive' }, { role: 'user', content: '(Rowan reacted to "i can drive": 🙌.)' }
+    ]);
   });
 
   it('merges one side into one turn', () => {
@@ -96,7 +121,8 @@ describe('what else is read, and what is not', () => {
   it('nothing sexual where someone is under 18', () => {
     const thread = [
       msg('player', 'hey'), msg('player', 'I want you naked in my bed'), msg('them', 'look', { photo: { shows: 'a nude in the mirror', explicit: true } }),
-      msg('player', '', { forwarded: { fromId: 'jo', fromName: 'Jo', text: 'come over and fuck me' } }), msg('them', 'homework is done')
+      msg('player', '', { forwarded: { fromId: 'jo', fromName: 'Jo', text: 'come over and fuck me' } }), msg('them', 'homework is done'),
+      msg('player', 'this', { quote: { id: 'x', from: 'them', text: 'I want you naked in my bed' } })
     ];
     expect(withoutSexual(thread).map((m) => m.text)).toEqual(['hey', 'homework is done']);
   });

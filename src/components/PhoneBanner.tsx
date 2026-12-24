@@ -11,10 +11,10 @@ import { characterPortraits } from '../worldOps';
 
 const SHOWN_MS = 9000;
 
-/** The newest unread message that arrived after `since` and was not dismissed. */
-export function bannerMessage(messages: TextMessage[], since: number, dismissed: Set<string>): TextMessage | null {
+/** The newest unread message that arrived after `since` and was not dismissed, or taken back. */
+export function bannerMessage(messages: TextMessage[], since: number, dismissed: Set<string>, fleeting: ReadonlySet<string> = new Set()): TextMessage | null {
   return messages
-    .filter((m) => m.from === 'them' && !m.read && m.createdAt >= since && !dismissed.has(m.id))
+    .filter((m) => m.from === 'them' && !m.read && m.createdAt >= since && !dismissed.has(m.id) && (!m.unsent || fleeting.has(m.id)))
     .sort((a, b) => b.createdAt - a.createdAt)[0] ?? null;
 }
 
@@ -31,7 +31,8 @@ export function PhoneBanner({ worldId, characters, groups = [], hidden, appName,
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
   const messages = useLiveQuery(() => db.messages.where('worldId').equals(worldId).toArray(), [worldId]) ?? [];
   const unshown = useTextDesk((s) => s.unshown);
-  const shown = hidden ? null : bannerMessage(messages.filter((m) => !unshown.has(m.id)), since.current, dismissed);
+  const fleeting = useTextDesk((s) => s.fleeting);
+  const shown = hidden ? null : bannerMessage(messages.filter((m) => !unshown.has(m.id)), since.current, dismissed, fleeting);
   const dismiss = (id: string) => setDismissed((d) => new Set(d).add(id));
 
   useEffect(() => {
@@ -47,7 +48,7 @@ export function PhoneBanner({ worldId, characters, groups = [], hidden, appName,
   if (!person || (shown.groupId && !group)) return null;
   const title = group ? `${person.name.trim().split(/\s+/)[0]} · ${group.name}` : person.name;
   const face = characterPortraits(person)[0];
-  const line = shown.text.trim() || (shown.photo ? 'Sent a photo' : '');
+  const line = shown.voice ? 'Voice message' : shown.text.trim() || (shown.photo ? 'Sent a photo' : '');
   return (
     <div className="phone-banner" role="status">
       <button

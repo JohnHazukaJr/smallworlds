@@ -14,10 +14,11 @@ import { createGroup, deleteGroup, sendToGroup } from '../ai/groupChat';
 import { GroupFaces, GroupMaker, GroupThread } from './GroupChat';
 import { StoryRings, StoryViewer, postSummary, type PostRing } from './StoryViewer';
 import {
-  FORWARD_WORD, GROUP_MIN, MESSAGING_STYLES, forwardTargets, forwardable, groupMembers, livePosts, postRings, mediumOf, messageContacts, noNumberYet, threadWith
+  FORWARD_WORD, GROUP_MIN, MESSAGING_STYLES, bothAdults, forwardTargets, forwardable, groupMembers, livePosts, postRings, mediumOf, messageContacts,
+  noNumberYet, quoteOf, threadWith
 } from '../messaging';
-import { answer, clearError, lookAt, say, setDraft, stopAnswer, useTextDesk, type Asking } from '../store/textDesk';
-import { ChatBox, Dots } from './ChatParts';
+import { answer, clearError, lookAt, replyTo, say, setDraft, stopAnswer, takeBack, useTextDesk, type Asking } from '../store/textDesk';
+import { ChatBox, Dots, Quote, Unsent, VoiceBubble } from './ChatParts';
 import type { Character, ChatGroup, MessagingStyle, StoryTime, TextMessage, World } from '../types';
 import { Face } from '../ui/Face';
 import { useStayAtEnd } from '../ui/stayAtEnd';
@@ -27,7 +28,7 @@ import { timeNow } from '../storyTime';
 import { characterPortraits, weekdayForDay, worldCalendar } from '../worldOps';
 import { ClassifiedErrorNote } from '../ui/bits';
 import {
-  ContactPage, PhotoBubble, PhotoViewer, PHOTO_WORD, ReactionMark, ReactionPicker, usePhotoDesk, type PhotoDesk
+  ContactPage, PhotoBubble, PhotoViewer, PHOTO_WORD, ReactionMarks, ReactionPicker, usePhotoDesk, type PhotoDesk
 } from './MessagesPhoto';
 
 const STYLE_LABEL: Record<MessagingStyle, string> = {
@@ -70,12 +71,16 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
   const [threadId, setThreadId] = useState<string | null>(null);
   const [contactOpen, setContactOpen] = useState(false);
   const unshown = useTextDesk((s) => s.unshown);
+  const fleeting = useTextDesk((s) => s.fleeting);
   const wentWrong = useTextDesk((s) => (threadId ? s.errors[threadId] : undefined));
   const [problem, setProblem] = useState<unknown>(null);
   const [editing, setEditing] = useState(false);
   const kept = useLiveQuery(() => (open ? db.messages.where('worldId').equals(world.id).sortBy('createdAt') : []), [open, world.id]);
-  /** What has come in so far. */
-  const messages = useMemo(() => (kept ?? []).filter((m) => !unshown.has(m.id)), [kept, unshown]);
+  /** What has come in so far. One they are about to take back is still there to read. */
+  const messages = useMemo(
+    () => (kept ?? []).filter((m) => !unshown.has(m.id)).map((m) => (fleeting.has(m.id) ? { ...m, unsent: undefined } : m)),
+    [kept, unshown, fleeting]
+  );
   const contacts = useMemo(() => messageContacts(characters, messages), [characters, messages]);
   const noNumber = useMemo(() => noNumberYet(characters, messages), [characters, messages]);
   const person = contacts.find((c) => c.id === threadId) ?? null;
@@ -139,6 +144,13 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
     } catch (e) {
       setProblem(e);
     }
+  };
+
+  /** What is being replied to in a chat, once: the message now sent has it. */
+  const takeQuote = (id: string) => {
+    const quoted = messages.find((m) => m.id === useTextDesk.getState().replying[id]);
+    replyTo(id, null);
+    return quoted && quoteOf(quoted);
   };
 
   /** Pass a message on, then go to that chat: they answer it as they would any message. */
@@ -225,7 +237,11 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
             photos={photos}
             onContact={() => setContactOpen(true)}
             onBack={() => openThread(null)}
-            onSend={(t, wantsPhoto) => void write(person.id, () => sendMessage(world, person.id, t), { wantsPhoto })}
+            onSend={(t, wantsPhoto) => {
+              const quote = takeQuote(person.id);
+              void write(person.id, () => sendMessage(world, person.id, t, { quote }), { wantsPhoto });
+            }}
+            onUnsend={(m) => void takeBack(world, person.id, m)}
             onRetry={() => void askAgain(person)}
             onDelete={(m) => void remove(person.id, m)}
             player={player}
@@ -242,8 +258,13 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
             thread={threadWith(messages, group.id)}
             here={here}
             look={style}
+            anyEmoji={groupMembers(group, characters).every((c) => bothAdults(c, player))}
             onBack={() => openThread(null)}
-            onSend={(t) => void write(group.id, () => sendToGroup(world, group.id, t))}
+            onSend={(t) => {
+              const quote = takeQuote(group.id);
+              void write(group.id, () => sendToGroup(world, group.id, t, quote));
+            }}
+            onUnsend={(m) => void takeBack(world, group.id, m)}
             onRetry={() => answer(world, group.id)}
             onDelete={(m) => void remove(group.id, m)}
             onLeave={() => { const id = group.id; openThread(null); void stopAnswer(id).then(() => deleteGroup(world, id)); }}
@@ -309,9 +330,12 @@ function StatusBar({ world, now }: { world: World; now: StoryTime | null | undef
 
 /** One line of the inbox for the last thing said. */
 function lastLine(m: TextMessage, style: MessagingStyle): string {
+  const mine = m.from === 'player' ? 'You: ' : '';
+  if (m.unsent) return `${mine}unsent a message`;
+  if (m.voice) return `${mine}Voice message`;
   const photo = m.photo ? PHOTO_WORD[style] : '';
   const extra = m.forwarded ? `${m.forwarded.fromName}’s message` : m.invite ? m.invite.what : '';
-  return `${m.from === 'player' ? 'You: ' : ''}${[photo, extra, m.text].filter(Boolean).join(': ')}`;
+  return `${mine}${[photo, extra, m.text].filter(Boolean).join(': ')}`;
 }
 
 function Inbox({ world, today, groups, characters, onNewGroup, rings, onStory, contacts, noNumber, here, messages, editing, setEditing, onOpen, onClose }: {
@@ -500,7 +524,7 @@ function InviteCard({ message, world, today }: { message: TextMessage; world: Wo
 }
 
 function Thread({
-  world, today, person, thread, here, photos, onContact, onBack, onSend, onRetry, onDelete, player, passTo, onForward
+  world, today, person, thread, here, photos, onContact, onBack, onSend, onRetry, onDelete, onUnsend, player, passTo, onForward
 }: {
   world: World;
   today: number;
@@ -514,6 +538,7 @@ function Thread({
   onSend: (text: string, wantsPhoto?: boolean) => void;
   onRetry: () => void;
   onDelete: (m: TextMessage) => void;
+  onUnsend: (m: TextMessage) => void;
   player: Character | undefined;
   /** Who a message here could be passed on to. */
   passTo: Character[];
@@ -524,23 +549,24 @@ function Thread({
   const [picked, setPicked] = useState<string | null>(null);
   const [passing, setPassing] = useState(false);
   useEffect(() => { setPassing(false); }, [picked]);
+  /** Voice messages whose words are on show. */
+  const [heard, setHeard] = useState<ReadonlySet<string>>(NOBODY);
+  const replying = useTextDesk((s) => s.replying[person.id]);
   /** An answer is on its way, and they have read what it is to. */
   const coming = useTextDesk((s) => person.id in s.chats);
   const seen = useTextDesk((s) => !!s.chats[person.id]?.seen);
   const last = thread[thread.length - 1];
-  const scroll = useStayAtEnd(person.id, last);
-  // What a tapped message offers must not open below the fold.
-  useEffect(() => {
-    if (picked) scroll.current?.querySelector('.msg-actions')?.scrollIntoView({ block: 'nearest' });
-  }, [picked]);
+  const scroll = useStayAtEnd(person.id, last, picked);
 
   // Their latest run, which "Try again" replaces.
   const lastRun = new Set<string>();
   for (let i = thread.length - 1; i >= 0 && thread[i].from === 'them' && !thread[i].remembered; i--) lastRun.add(thread[i].id);
-  const lastPlayer = [...thread].reverse().find((m) => m.from === 'player');
+  const lastPlayer = [...thread].reverse().find((m) => m.from === 'player' && !m.unsent);
   const answered = !!lastPlayer && thread.some((m) => m.from === 'them' && m.createdAt > lastPlayer.createdAt);
   const read = answered || !!lastPlayer?.reaction || !!lastPlayer?.quiet?.seen || seen;
   const first = person.name.split(/\s+/)[0];
+  const whose = (from: TextMessage['from']) => (from === 'player' ? 'You' : first);
+  const answers = thread.find((m) => m.id === replying);
 
   const pieces: ReactNode[] = [];
   thread.forEach((m, i) => {
@@ -549,6 +575,10 @@ function Thread({
     const when = timeAbove(world, m, prev, today);
     if (when) pieces.push(<div key={`t-${m.id}`} className="msg-when">{when}</div>);
     const mine = m.from === 'player';
+    if (m.unsent) {
+      pieces.push(<Unsent key={m.id} who={whose(m.from)} />);
+      return;
+    }
     const endOfRun = next?.from !== m.from || !!timeAbove(world, next, m, today);
     const startOfRun = prev?.from !== m.from || !!when;
     pieces.push(
@@ -560,8 +590,16 @@ function Thread({
         )}
         <div className={`msg-stack${m.reaction ? ' msg-reacted' : ''}`}>
           {m.storyReply && <span className="msg-story-quote">Replied to {mine ? 'their' : 'your'} story · {m.storyReply}</span>}
+          {m.quote && <Quote who={whose(m.quote.from)} quote={m.quote} />}
           {(() => {
-            const bubble = (m.text || (!m.photo && !m.invite && !m.forwarded)) && (
+            const bubble = m.voice ? (
+              <VoiceBubble
+                message={m}
+                said={heard.has(m.id)}
+                open={picked === m.id}
+                onPick={() => { setHeard(new Set(heard).add(m.id)); setPicked(picked === m.id ? null : m.id); }}
+              />
+            ) : (m.text || (!m.photo && !m.invite && !m.forwarded)) && (
               <button
                 type="button"
                 className="msg-bubble"
@@ -578,11 +616,14 @@ function Thread({
           })()}
           {m.forwarded && <ForwardCard message={m} look={style} onPick={() => setPicked(picked === m.id ? null : m.id)} />}
           {m.invite && <InviteCard message={m} world={world} today={today} />}
-          {m.reaction && <ReactionMark reaction={m.reaction} by={mine ? person.name : 'You'} />}
+          {m.reaction && <ReactionMarks reactions={[{ by: mine ? person.name : 'You', emoji: m.reaction }]} />}
           {picked === m.id && (
             <div className="msg-actions">
               {!mine && style === 'phone' && (
-                <ReactionPicker current={m.reaction} onPick={(r) => { setPicked(null); void reactTo(m, r); }} />
+                <ReactionPicker any={bothAdults(person, player)} current={m.reaction} onPick={(r) => { setPicked(null); void reactTo(m, r); }} />
+              )}
+              {style === 'phone' && !here && (
+                <button type="button" className="msg-action" onClick={() => { setPicked(null); replyTo(person.id, m.id); }}>Reply</button>
               )}
               {(lastRun.has(m.id) || (m.id === lastPlayer?.id && !answered)) && !coming && !here && (
                 <button type="button" className="msg-action" onClick={() => { setPicked(null); onRetry(); }}>Try again</button>
@@ -592,6 +633,9 @@ function Thread({
               )}
               {!passing && passTo.length > 0 && forwardable(m, person, player) && (
                 <button type="button" className="msg-action" onClick={() => setPassing(true)}>{FORWARD_WORD[style]}</button>
+              )}
+              {mine && style === 'phone' && !m.forwarded && (
+                <button type="button" className="msg-action" onClick={() => { setPicked(null); onUnsend(m); }}>Unsend</button>
               )}
               <button type="button" className="msg-action msg-action-danger" onClick={() => { setPicked(null); onDelete(m); }}>Delete</button>
               {passing && (
@@ -641,7 +685,7 @@ function Thread({
           {!coming && last?.quiet?.until && !last.quiet.seen && style === 'phone' && (
             <p className="msg-silenced">{first} has notifications silenced</p>
           )}
-          {!coming && !here && last?.from === 'player' && !last.quiet && !last.reaction && (
+          {!coming && !here && last?.from === 'player' && !last.quiet && !last.reaction && !last.unsent && (
             <button type="button" className="msg-again" onClick={onRetry}>Ask again</button>
           )}
           <Dots chatId={person.id} look={style} writer={() => ({ name: person.name, face: <Avatar c={person} size={30} /> })} />
@@ -656,12 +700,14 @@ function Thread({
           label={`Message to ${person.name}`}
           placeholder={style === 'letter' ? `Dear ${first},` : style === 'telegram' ? 'Wire text' : 'Message'}
           focus
+          quoting={answers && { who: whose(answers.from), quote: quoteOf(answers) }}
           before={(draft) => style !== 'telegram' && (
             <button
               type="button"
               className="msg-camera"
               onClick={() => {
                 setDraft(person.id, '');
+                setPicked(null);
                 onSend(draft.trim() || ASK_PHOTO[style], true);
               }}
               aria-label={`Ask ${first} for a photo`}
@@ -670,7 +716,7 @@ function Thread({
               <svg width="24" height="20" viewBox="0 0 24 20" aria-hidden><path d="M3 4.5h3.6L8.4 2h7.2l1.8 2.5H21a1.5 1.5 0 011.5 1.5v10.5A1.5 1.5 0 0121 18H3a1.5 1.5 0 01-1.5-1.5V6A1.5 1.5 0 013 4.5z" fill="none" strokeWidth="1.7" strokeLinejoin="round" /><circle cx="12" cy="11" r="3.8" fill="none" strokeWidth="1.7" /></svg>
             </button>
           )}
-          onSend={(text) => onSend(text)}
+          onSend={(text) => { setPicked(null); onSend(text); }}
         />
       )}
     </div>

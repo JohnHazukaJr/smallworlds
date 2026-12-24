@@ -15,13 +15,14 @@ import { MORNING, isLater, pastMidnight, planClock, storyNow, timeOfDay } from '
 import { minutesPass, sentNow, settleInvites, timeNow } from '../storyTime';
 import { figureText } from '../looks';
 import {
-  DEFAULT_MEDIUM, REACTION_WORD, REACTIONS, STYLE_NOTES, TEXT_VOICE_MAX, bothAdults, chatIntimacy, forwardable, inviteDay, lastingStyle, laterAt, leftOnRead,
-  memoryDue, namedIn, normalizeMedium, nothingToSay, parseReply, photoAllowed, photoHasMinor, readSilence, repeatedHabits, standingUp,
-  threadWith, trackFiling, unansweredRun, withYouNow, type Silence
+  DEFAULT_MEDIUM, STYLE_NOTES, TEXT_VOICE_MAX, bothAdults, chatIntimacy, forwardable, inviteDay, lastingStyle, laterAt, leftOnRead,
+  memoryDue, namedIn, normalizeMedium, nothingToSay, parseReply, photoAllowed, photoHasMinor, quotedIn, readSilence, repeatedHabits, standingUp,
+  threadWith, trackFiling, unansweredRun, voiceSeconds, wasRead, withYouNow, type Silence
 } from '../messaging';
 import { addMemories } from '../npcMemory';
+import { REACTIONS } from '../reactions';
 import type {
-  Character, Episode, MessagingMedium, MessagingStyle, Season, TextForward, TextMessage, TextReaction, Turn, World
+  Character, Episode, MessagingMedium, MessagingStyle, Season, TextForward, TextMessage, TextQuote, Turn, World
 } from '../types';
 import { drawFor } from '../textPace';
 import { emptyCalendarEvent } from '../calendarEvents';
@@ -204,8 +205,10 @@ function chatContent(scene: MessageScene, person: Character, player: Character |
   ].join('\n\n');
 }
 
-/** What they can send besides words, in this medium. */
-function extrasLine(person: Character, player: Character | undefined, them: string, style: MessagingStyle, places: string[], mayWait: boolean): string {
+/** What they can send besides words, in this medium. `waiting`: how many messages they are answering. */
+function extrasLine(
+  person: Character, player: Character | undefined, them: string, style: MessagingStyle, places: string[], mayWait: boolean, waiting: number
+): string {
   const name = person.name.trim();
   const lines: string[] = [];
   const what: Partial<Record<MessagingStyle, string>> = {
@@ -229,7 +232,12 @@ function extrasLine(person: Character, player: Character | undefined, them: stri
     (places.length > 1 ? ` Places they know: ${places.join(', ')}.` : '')
   );
   if (style === 'phone') {
-    lines.push(`- A reaction to ${them}'s last message can be the whole answer: [react: ${REACTIONS.map((r) => REACTION_WORD[r]).join(' | ')}], one of these.`);
+    lines.push(
+      `- What is easier said than typed, ${name} can say: [voice: what they say]. A message they regret, they can take back: [unsend] after it. ` +
+      `A typo is put right in the next one, *like this.` +
+      (waiting > 1 ? ` To show which of ${them}'s messages one answers, begin it with [re: the first words of it].` : '')
+    );
+    lines.push(`- A reaction to ${them}'s last message can be the whole answer: [react: ${bothAdults(person, player) ? 'one emoji, any' : REACTIONS.join(' or ')}].`);
   }
   if (mayWait) {
     lines.push(
@@ -279,7 +287,7 @@ export function buildMessagePrompt(
   const name = person.name.trim();
   const them = playerName || 'the player';
   const { before, live } = splitChat(thread, opts.room);
-  const recall = thread.slice(-Math.max(6, unanswered(thread).length)).map((m) => m.text).join(' ');
+  const recall = thread.filter(wasRead).slice(-Math.max(6, unanswered(thread).length)).map((m) => m.text).join(' ');
   const intimate = chatIntimacy(person, player);
   const looks = characterLooksLine(person);
   const figure = intimate ? figureText(person) : '';
@@ -320,7 +328,7 @@ export function buildMessagePrompt(
       `It is words between two people: nothing happens in the world through it, nobody arrives, no events elsewhere.\n` +
       `- They call ${them} what they would call them${playerName ? ` (${playerName}, or a name of their own for them)` : ''}. ` +
       `"The player" is only how these instructions say it.` +
-      extrasLine(person, player, them, medium.style, placesTheyKnow(scene, person), !!opts.mayWait),
+      extrasLine(person, player, them, medium.style, placesTheyKnow(scene, person), !!opts.mayWait, unanswered(thread).length),
     chatContent(scene, person, player, them),
     ...rulesOf(scene, [person]),
     whatTheyKnow(scene, person, them, recall, (t, text) => sceneLine(scene, t, text)),
@@ -419,7 +427,8 @@ export function textVoicePrompt(world: World, person: Character, medium: Messagi
       `Say how ${name} ${letter ? 'writes letters' : `writes ${medium.name.toLowerCase()}`}, in two or three short lines: ` +
       (letter
         ? 'how they open and sign off, how long they run, how formal they are, their spelling and punctuation. '
-        : 'capitals or none, punctuation, spelling, abbreviations, how they laugh, which few emoji or none at all. ' +
+        : 'capitals or none, punctuation, spelling, abbreviations, how they laugh, which few emoji or none at all' +
+          `${medium.style === 'phone' ? ', whether typos slip in and get put right, and whether they are one to send voice messages or take a message back' : ''}. ` +
           'Only habits that hold whatever they write about: not how much they write, how many messages they send, how fast they answer, or words they always begin with. ') +
       `Go by who they are, their age, and the time and place they live in. ` +
       (medium.style === 'phone'
@@ -514,13 +523,16 @@ export async function messagesOf(worldId: string): Promise<TextMessage[]> {
   return db.messages.where('worldId').equals(worldId).sortBy('createdAt');
 }
 
-export async function sendMessage(world: World, characterId: string, text: string, opts: { storyReply?: string } = {}): Promise<void> {
+export async function sendMessage(
+  world: World, characterId: string, text: string, opts: { storyReply?: string; quote?: TextQuote } = {}
+): Promise<void> {
   const body = text.trim();
   if (!body) return;
   await db.messages.add({
     id: uid(), worldId: world.id, characterId, from: 'player', text: body, createdAt: Date.now(),
     ...await sentNow(world.id), read: true,
-    ...(opts.storyReply?.trim() ? { storyReply: clip(opts.storyReply.trim(), 300) } : {})
+    ...(opts.storyReply?.trim() ? { storyReply: clip(opts.storyReply.trim(), 300) } : {}),
+    ...(opts.quote ? { quote: opts.quote } : {})
   });
   await notePhoneUse(world, characterId);
 }
@@ -574,7 +586,7 @@ export function whenWriting(tell: (() => void) | undefined): (piece: string) => 
 async function askFor(
   scene: MessageScene, person: Character, thread: TextMessage[], medium: MessagingMedium,
   opts: { first?: boolean; wantsPhoto?: boolean; mayWait?: boolean; late?: boolean; signal?: AbortSignal; onWriting?: () => void }
-): Promise<{ rows: TextMessage[]; reaction?: TextReaction; silence?: Silence }> {
+): Promise<{ rows: TextMessage[]; reaction?: string; silence?: Silence }> {
   const player = scene.characters.find((c) => c.isPlayer);
   const { provider, model } = proseModelFor(scene.world);
   const maxTokens = medium.style === 'letter' ? 1200 : 600;
@@ -593,11 +605,11 @@ async function askFor(
       onDelta: whenWriting(opts.onWriting)
     });
     if (opts.first && nothingToSay(text)) return { rows: [] };
-    const reply = parseReply(safeReply(text, person), medium.style, person.name);
+    const reply = parseReply(safeReply(text, person), medium.style, person.name, !adults);
     const silence = opts.mayWait && !reply.bubbles.length ? readSilence(text) : null;
     if (silence) return { rows: [], silence, ...(reply.reaction ? { reaction: reply.reaction } : {}) };
     const bubbles = reply.bubbles
-      .map((b) => (b.photo && !photoAllowed(b.photo, person, player, scene.characters) ? { text: b.text } : b))
+      .map((b) => (b.photo && !photoAllowed(b.photo, person, player, scene.characters) ? { ...b, photo: undefined } : b))
       .filter((b) => (b.text || b.photo || b.invite) && (adults || !unfitForMinor(b.text)));
     if (!bubbles.length && !reply.reaction) continue;
     if (!opts.first) await minutesPass(scene.world.id, 1);
@@ -607,12 +619,18 @@ async function askFor(
     const now = Date.now();
     return {
       ...(reply.reaction ? { reaction: reply.reaction } : {}),
-      rows: bubbles.map((b, i) => ({
-        id: uid(), worldId: scene.world.id, characterId: person.id, from: 'them' as const, text: b.text,
-        createdAt: now + i, ...sent, read: false,
-        ...(b.photo ? { photo: { shows: b.photo, ...(textLooksSexual(b.photo) ? { explicit: true } : {}) } } : {}),
-        ...(b.invite ? { invite: { ...b.invite, day: dayOf(b.invite.when), status: 'open' as const } } : {})
-      }))
+      rows: bubbles.map((b, i): TextMessage => {
+        const quote = b.re ? quotedIn(thread, b.re) : undefined;
+        return {
+          id: uid(), worldId: scene.world.id, characterId: person.id, from: 'them', text: b.text,
+          createdAt: now + i, ...sent, read: false,
+          ...(b.photo ? { photo: { shows: b.photo, ...(textLooksSexual(b.photo) ? { explicit: true } : {}) } } : {}),
+          ...(b.invite ? { invite: { ...b.invite, day: dayOf(b.invite.when), status: 'open' } } : {}),
+          ...(quote ? { quote } : {}),
+          ...(b.voice ? { voice: { seconds: voiceSeconds(b.text) } } : {}),
+          ...(b.unsent ? { unsent: { seen: false } } : {})
+        };
+      })
     };
   }
   return { rows: [] };
@@ -822,8 +840,19 @@ export async function maybeTextFirst(
 }
 
 /** The player's reaction to one of their messages; the same one again takes it off. */
-export async function reactTo(message: TextMessage, reaction: TextReaction): Promise<void> {
-  await db.messages.update(message.id, { reaction: message.reaction === reaction ? undefined : reaction });
+export async function reactTo(message: TextMessage, emoji: string): Promise<void> {
+  if (!message.groupId) {
+    await db.messages.update(message.id, { reaction: message.reaction === emoji ? undefined : emoji });
+    return;
+  }
+  const others = (message.reactions ?? []).filter((r) => r.by !== 'player');
+  const had = message.reactions?.find((r) => r.by === 'player')?.emoji;
+  await db.messages.update(message.id, { reactions: had === emoji ? others : [...others, { by: 'player', emoji }] });
+}
+
+/** The player takes a message back. Whoever had read it (`seen`) knows what it said; the rest only see that there was one. */
+export async function unsend(messageId: string, seen: boolean): Promise<void> {
+  await db.messages.update(messageId, { unsent: { seen }, reaction: undefined, reactions: undefined, quiet: undefined });
 }
 
 /** Deleting a filed message takes back what the story filed from its chat. */
@@ -1012,10 +1041,10 @@ export async function markRead(worldId: string, characterId: string, except: Rea
 }
 
 /** A message as its memory is written from: photos in words, private ones only as private. */
-function memoryLine(m: TextMessage): string {
+export function memoryLine(m: TextMessage): string {
   const photo = m.photo ? (m.photo.explicit ? '(sent a private photo)' : `(sent a photo: ${m.photo.shows})`) : '';
   const replied = m.storyReply ? `(answering their story: ${clip(m.storyReply, 120)})` : '';
-  return [replied, photo, forwardedLine(m), m.text, m.quiet ? '(not answered then)' : ''].filter(Boolean).join(' ');
+  return [replied, photo, forwardedLine(m), m.text, m.quiet ? '(not answered then)' : '', m.unsent ? '(taken back right after)' : ''].filter(Boolean).join(' ');
 }
 
 /** What the story keeps from a chat, read from the model's answer and made safe. */
@@ -1084,7 +1113,7 @@ async function fileChatNow(world: World, characterId: string): Promise<boolean> 
   const them = player?.name.trim() || 'the player';
   const medium = world.messaging ?? DEFAULT_MEDIUM;
   const fresh = thread.filter((m) => !m.remembered);
-  const transcript = fresh.map((m) => `${m.from === 'player' ? them : person.name}: ${clip(memoryLine(m), 400)}`).join('\n');
+  const transcript = fresh.filter(wasRead).map((m) => `${m.from === 'player' ? them : person.name}: ${clip(memoryLine(m), 400)}`).join('\n');
   const raw = await utilityCall<Record<string, unknown>>({
     world,
     system: chatFilingPrompt(person, them, medium),
