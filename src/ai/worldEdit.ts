@@ -20,7 +20,9 @@ import {
 import { emptyCharacter, emptyLocation, removeCharacterRows } from '../worldOps';
 import { creationBrief } from './creationBrief';
 import { intimateAllowed } from './portrait';
-import { patchPlace } from '../places';
+import { plainName } from '../placeNames';
+import { copyPlaceArt, mergePlaceRows, patchPlace, wouldCreateLoop } from '../places';
+import { placeMeant, planNewPlace, samePlace } from '../samePlace';
 import { normalizeRelationships } from '../relationships';
 import { BIBLE_SECTIONS, bibleFor, bibleNotes, composeBible, parseBible, sectionBody, sectionTitle, withNotes, withSection, type BibleSectionKey } from './worldBible';
 import { worldNames } from './worldCheck';
@@ -31,7 +33,7 @@ import { draftCharacter, draftLocation, fleshOutRelationships, seedBlankResident
 
 export type WorldChangeKind =
   | 'world' | 'notes' | 'bible' | 'premise' | 'rules' | 'character' | 'place'
-  | 'new-character' | 'new-place' | 'remove-character' | 'remove-place' | 'link' | 'fact';
+  | 'new-character' | 'new-place' | 'remove-character' | 'remove-place' | 'merge-place' | 'move-place' | 'link' | 'fact';
 
 export interface WorldChange {
   id: string;
@@ -49,8 +51,10 @@ export interface WorldChange {
   section?: BibleSectionKey;
   targetId?: string;
   name?: string;
-  /** new-place: the place it sits inside. */
+  /** new-place, move-place: the place it sits inside. */
   inside?: string;
+  /** merge-place: the card that stays. move-place: the place it goes in, unless that is new in this proposal and only has a name. */
+  intoId?: string;
   /** Link ends. An id is missing when that person is new in this proposal; the name finds them. */
   fromId?: string;
   toId?: string;
@@ -209,7 +213,7 @@ function placeSheet(l: Location, snap: WorldSnapshot): Record<string, unknown> {
 
 const EDIT_SHAPE =
   '{"reply":"<one or two plain sentences: what you will change>",' +
-  '"changes":[{"target":"title|line|premise|rules|notes|bible:<section key>|character:<exact name>|place:<exact name>|new-character|new-place|remove-character:<exact name>|remove-place:<exact name>|link:<from name> -> <to name>",' +
+  '"changes":[{"target":"title|line|premise|rules|notes|bible:<section key>|character:<exact name>|place:<exact name>|new-character|new-place|remove-character:<exact name>|remove-place:<exact name>|merge-place:<exact name> -> <exact name of the one to keep>|link:<from name> -> <to name>",' +
   '"field":"<for character or place: the field to change>","text":"<the complete new text. rules: one per line. new-character/new-place: a 2-3 sentence brief. link: kind: one-line note>",' +
   '"name":"<new-character or new-place: the name>","inside":"<new-place: the place it sits inside, or empty>","why":"<a few words>"}],' +
   '"conflicts":[{"fact":"<exact text of an established fact this contradicts>","retcon":"<that fact rewritten as if it had always been so>","forward":"<a new fact that keeps the old one and says what changed since>","why":"<a few words>"}]}';
@@ -250,7 +254,8 @@ export async function proposeWorldEdit(opts: {
       'Say in "why" which link you followed.\n' +
       '- Touch nothing the request does not need. Each text is the complete new field, keeping everything the request does not change.\n' +
       '- Fields listed in authorWrote are the author\'s own words: change them only as far as the request needs.\n' +
-      '- Remove a person or place only when the request asks for it.\n' +
+      '- Remove a person or place only when the request asks for it. Two places that are really one are merged with "merge-place", never removed. ' +
+      'To put a place inside another: target "place:<exact name>", field "inside", text the exact name of the one it goes in.\n' +
       '- A new person is one change with target "new-character", their "name", and a brief. Tie them in with "link:<name> -> <name>" changes, ' +
       'in either direction; a link may name a new person. Never write ties as a field on a sheet.\n' +
       '- "notes" is the author\'s own notes at the top of the bible; change them only when the request is about something they say.\n' +
@@ -283,6 +288,33 @@ export async function proposeWorldEdit(opts: {
   return normalizeWorldEdit(raw, snap, request);
 }
 
+type Proposed = Omit<WorldChange, 'id' | 'ticked'>;
+
+/** Two cards of one place become one. Null when one lies deep inside the other, or they are the same card. */
+export function mergeChange(from: Location, into: Location, all: Location[], why = ''): Proposed | null {
+  if (from.id === into.id || (into.parentId !== from.id && wouldCreateLoop(from.id, into.id, all))) return null;
+  const [gone, kept] = [from.name.trim(), into.name.trim()];
+  const twins = gone.toLowerCase() === kept.toLowerCase();
+  return {
+    kind: 'merge-place', targetId: from.id, intoId: into.id, name: gone,
+    label: twins ? `${kept} is there twice` : `${gone} is the same place as ${kept}`,
+    before: '', why, origin: 'empty',
+    after: `Keeps ${twins ? 'one card' : kept}. Its rooms, people, chapters and photos come together there${twins ? '.' : ', and the story finds it by both names.'}`
+  };
+}
+
+/** A place goes inside another: a saved one, or one this proposal adds. Null when it is there already or can't be. */
+export function moveChange(place: Location, into: Location | string, all: Location[], why = ''): Proposed | null {
+  const home = typeof into === 'string' ? undefined : into;
+  if (home ? place.parentId === home.id || wouldCreateLoop(place.id, home.id, all) : !into) return null;
+  const now = all.find((p) => p.id === place.parentId)?.name.trim();
+  const name = home?.name.trim() ?? String(into).trim();
+  return {
+    kind: 'move-place', targetId: place.id, intoId: home?.id, inside: name, name: place.name.trim(),
+    label: `${place.name.trim()} goes inside ${name}`, before: '', after: now ? `It is in ${now} now.` : 'It stands on its own now.', why, origin: 'empty'
+  };
+}
+
 /** Model output → changes that name real rows and real fields, each with its current text. Pure. */
 export function normalizeWorldEdit(raw: unknown, snap: WorldSnapshot, request: string): WorldEditProposal {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -291,10 +323,10 @@ export function normalizeWorldEdit(raw: unknown, snap: WorldSnapshot, request: s
   const dropped: string[] = [];
   const { world, season } = snap;
   const wt = worldTexts(world);
-  const push = (c: Omit<WorldChange, 'id' | 'ticked'>) => {
+  const push = (c: Proposed) => {
     if (c.kind !== 'new-character' && c.kind !== 'new-place' && !c.kind.startsWith('remove') && c.before.trim() === c.after.trim()) return;
     // One change per field: a later one for the same field replaces the earlier.
-    const keyOf = (x: Omit<WorldChange, 'id' | 'ticked'>) =>
+    const keyOf = (x: Proposed) =>
       `${x.kind}|${x.targetId ?? ''}|${x.field ?? x.section ?? ''}|${(x.fromName ?? '').toLowerCase()}|${(x.toName ?? '').toLowerCase()}`;
     const key = keyOf(c);
     const at = changes.findIndex((x) => keyOf(x) === key);
@@ -368,6 +400,17 @@ export function normalizeWorldEdit(raw: unknown, snap: WorldSnapshot, request: s
       if (f === 'intimacy' && !intimateAllowed(world, c)) { dropped.push(target); continue; }
       const before = characterTexts(c)[f];
       push({ kind: 'character', targetId: c.id, name: c.name, field: f, label: `${c.name} · ${f}`, before, after: text, why, origin: originOf(c.aiDraft, f, before) });
+    } else if (kind === 'merge-place') {
+      const [from, into] = ref.split(/\s*(?:->|→)\s*/).map((name) => placeMeant(name, snap.locations, { people: snap.characters }));
+      const merge = from && into && mergeChange(from, into, snap.locations, why);
+      if (!merge) { dropped.push(target); continue; }
+      push(merge);
+    } else if (kind === 'place' && /^inside$/i.test(field)) {
+      const l = findByName(snap.locations, ref);
+      const into = placeMeant(text, snap.locations, { people: snap.characters });
+      const move = l && moveChange(l, into ?? text, snap.locations, why);
+      if (!move) { dropped.push(target); continue; }
+      push(move);
     } else if (kind === 'place') {
       const l = findByName(snap.locations, ref);
       const f = placeField(field);
@@ -377,8 +420,13 @@ export function normalizeWorldEdit(raw: unknown, snap: WorldSnapshot, request: s
     } else if (kind === 'new-character' || kind === 'new-place') {
       const name = str(row.name) || ref;
       if (!text && !name) continue;
-      const clash = kind === 'new-character' ? findByName(snap.characters, name) : findByName(snap.locations, name);
-      if (name && clash && clash.name.trim().toLowerCase() === name.toLowerCase()) { dropped.push(`${target} (${name} already exists)`); continue; }
+      if (kind === 'new-place') {
+        const there = samePlace(name, snap.locations, { people: snap.characters, inside: str(row.inside) });
+        if (there) { dropped.push(`${name} (already there${plainName(there.name) === plainName(name) ? '' : ` as ${there.name.trim()}`})`); continue; }
+      } else if (name && findByName(snap.characters, name)?.name.trim().toLowerCase() === name.toLowerCase()) {
+        dropped.push(`${target} (${name} already exists)`);
+        continue;
+      }
       push({
         kind, name, label: `${kind === 'new-character' ? 'New person' : 'New place'}${name ? ` · ${name}` : ''}`,
         before: '', after: text || name, why, origin: 'empty', ...(kind === 'new-place' ? { inside: str(row.inside) } : {})
@@ -506,6 +554,8 @@ export async function applyWorldEdit(opts: {
       case 'fact': return snap.facts.some((f) => f.id === c.targetId && f.text.trim() === c.before.trim());
       case 'remove-character': return snap.characters.some((x) => x.id === c.targetId);
       case 'remove-place': return snap.locations.some((x) => x.id === c.targetId);
+      case 'merge-place':
+      case 'move-place': return [c.targetId, ...(c.intoId ? [c.intoId] : [])].every((id) => snap.locations.some((x) => x.id === id));
       // An end with no id is a person this same proposal adds.
       case 'link': return (!c.fromId || snap.characters.some((x) => x.id === c.fromId)) && (!c.toId || snap.characters.some((x) => x.id === c.toId));
       default: return true;
@@ -531,7 +581,7 @@ export async function applyWorldEdit(opts: {
     ...live.filter((c) => c.kind === 'new-character' || c.kind === 'new-place').map((c) => `Also new: ${c.name}: ${clip(c.after, 200)}`)
   ].join('\n');
   const newChars: Character[] = [];
-  const newPlaces: Array<{ row: Location; inside: string }> = [];
+  const newPlaces: Location[] = [];
   for (const c of live.filter((x) => x.kind === 'new-character' || x.kind === 'new-place')) {
     if (opts.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
     opts.onProgress?.(`Writing ${c.name || 'a new sheet'}…`);
@@ -550,10 +600,12 @@ export async function applyWorldEdit(opts: {
         }, { signal: opts.signal, context });
         const row = emptyLocation(snap.world.id, { ...draft, createdAt: now, updatedAt: now });
         if (c.name) row.name = c.name;
-        const parent = c.inside ? findByName(snap.locations, c.inside) : undefined;
-        if (parent) row.parentId = parent.id;
+        if (c.inside || !row.parentId) {
+          const put = planNewPlace(row.name, [...snap.locations, ...newPlaces], { people: snap.characters, inside: c.inside });
+          row.parentId = put.parentId ?? put.home?.parentId ?? null;
+        }
         row.aiDraft = stampDrafted(undefined, placeTexts(row));
-        newPlaces.push({ row, inside: c.inside ?? '' });
+        newPlaces.push(row);
       }
     } catch (e) {
       if ((e as Error).name === 'AbortError') throw e;
@@ -600,6 +652,10 @@ export async function applyWorldEdit(opts: {
   opts.onProgress?.('Applying the changes…');
 
   const tombstones: Array<{ table: 'characters' | 'locations'; id: string; worldId: string }> = [];
+  const notDone = new Set<string>();
+  /** Merged cards, and the one each went into. */
+  const merged = new Map<string, string>();
+  const mergedInto = (id: string): string => (merged.has(id) ? mergedInto(merged.get(id)!) : id);
   await db.transaction('rw', [db.worlds, db.seasons, db.characters, db.locations, db.continuity, db.episodes, db.worldEdits], async () => {
     // World and season.
     const world = (await db.worlds.get(snap.world.id))!;
@@ -667,7 +723,7 @@ export async function applyWorldEdit(opts: {
       await db.characters.add(row);
       log.created('characters', row.id);
     }
-    for (const { row } of newPlaces) {
+    for (const row of newPlaces) {
       await db.locations.add(row);
       log.created('locations', row.id);
     }
@@ -703,6 +759,29 @@ export async function applyWorldEdit(opts: {
       tombstones.push({ table: 'locations', id: row.id, worldId: row.worldId });
     }
 
+    // Places that are one, and rooms that go into their home.
+    for (const c of live.filter((x) => x.kind === 'merge-place')) {
+      const from = await db.locations.get(c.targetId!);
+      const into = await db.locations.get(mergedInto(c.intoId!));
+      if (!from || !into || from.id === into.id) continue;
+      await mergePlaceRows(from, into, (table, changed, keys) => log.patched(table, changed.id, changed as unknown as Record<string, unknown>, keys));
+      log.deleted('locations', from.id, from as unknown as Record<string, unknown>);
+      tombstones.push({ table: 'locations', id: from.id, worldId: from.worldId });
+      merged.set(from.id, into.id);
+    }
+    for (const c of live.filter((x) => x.kind === 'move-place')) {
+      const all = await db.locations.where('worldId').equals(snap.world.id).toArray();
+      const place = all.find((p) => p.id === mergedInto(c.targetId!));
+      const into = all.find((p) => (c.intoId ? p.id === mergedInto(c.intoId) : p.name.trim().toLowerCase() === c.inside?.toLowerCase()));
+      if (!place || !into || wouldCreateLoop(place.id, into.id, all)) {
+        skipped.push(`${c.label} (${into ? 'that would put it inside itself' : `${c.inside} was not added`})`);
+        notDone.add(c.id);
+        continue;
+      }
+      log.patched('locations', place.id, place as unknown as Record<string, unknown>, ['parentId']);
+      await db.locations.update(place.id, { parentId: into.id, updatedAt: now });
+    }
+
     // Established facts: rewrite history, or keep it and say what changed.
     for (const c of live.filter((x) => x.kind === 'fact')) {
       const fact = await db.continuity.get(c.targetId!);
@@ -730,10 +809,12 @@ export async function applyWorldEdit(opts: {
     }
   });
   if (tombstones.length > 0) await recordTombstones(tombstones.map((t) => ({ ...t, payload: { id: t.id } })));
-  for (const { row } of newPlaces) await seedBlankResidentLocations(row.residentIds, row.name);
+  for (const row of newPlaces) await seedBlankResidentLocations(row.residentIds, row.name);
+  for (const [from] of merged) await copyPlaceArt(from, mergedInto(from));
 
   for (const c of live) {
-    if ((c.kind === 'new-character' && !newChars.some((x) => x.name === c.name)) || (c.kind === 'new-place' && !newPlaces.some((x) => x.row.name === c.name))) continue;
+    if (notDone.has(c.id)) continue;
+    if ((c.kind === 'new-character' && !newChars.some((x) => x.name === c.name)) || (c.kind === 'new-place' && !newPlaces.some((x) => x.name === c.name))) continue;
     summary.push(c.kind === 'fact'
       ? `${(opts.choice?.facts?.[c.id] ?? (c.forward ? 'forward' : 'retcon')) === 'retcon' ? 'Rewrote' : 'Kept, and added what changed:'} ${clip(c.before, 80)}`
       : c.label);

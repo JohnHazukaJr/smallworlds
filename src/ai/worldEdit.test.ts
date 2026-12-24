@@ -18,6 +18,7 @@ const fake = vi.hoisted(() => {
       }
       return 1;
     }
+    async bulkPut(rows: Row[]) { for (const row of rows) this.rows.set(row.id, clone(row)); }
     async delete(id: string) { this.rows.delete(id); }
     where(field: string) {
       const match = (v: unknown) => [...this.rows.values()].filter((r) => r[field] === v);
@@ -29,7 +30,7 @@ const fake = vi.hoisted(() => {
       };
     }
   }
-  const names = ['worlds', 'seasons', 'characters', 'locations', 'continuity', 'episodes', 'turns', 'worldEdits'] as const;
+  const names = ['worlds', 'seasons', 'characters', 'locations', 'continuity', 'episodes', 'turns', 'worldEdits', 'sceneArt'] as const;
   const tables = Object.fromEntries(names.map((n) => [n, new Table()])) as Record<typeof names[number], Table>;
   const db = {
     ...tables,
@@ -43,6 +44,7 @@ const fake = vi.hoisted(() => {
 vi.mock('../db', () => ({
   db: fake.db,
   uid: () => crypto.randomUUID(),
+  guardStorage: (work: () => Promise<unknown>) => work(),
   recordTombstones: async (items: Array<{ table: string; id: string }>) => { fake.tombstones.push(...items.map((i) => `${i.table}:${i.id}`)); },
   clearTombstones: async (keys: string[]) => {
     for (const k of keys) {
@@ -134,6 +136,14 @@ describe('normalizeWorldEdit', () => {
     expect(p.changes).toEqual([]);
     expect(p.dropped[0]).toContain('already exists');
   });
+
+  it('refuses a new place that is there under another name', async () => {
+    const p = normalizeWorldEdit({ changes: [
+      { target: 'new-place', name: 'The Long Room', text: 'Again.' }, { target: 'new-place', name: 'The long-room', text: 'And again.' }, { target: 'new-place', name: 'The Short Room', text: 'New.' }
+    ] }, await loadWorldSnapshot('w'), 'x');
+    expect(p.changes.map((c) => c.label)).toEqual(['New place · The Short Room']);
+    expect(p.dropped[0]).toBe('The Long Room (already there)');
+  });
 });
 
 describe('findMentions and matchFact', () => {
@@ -214,6 +224,61 @@ describe('applyWorldEdit and undoWorldEdit', () => {
     await undoWorldEdit(edit.id);
     expect(((await fake.db.locations.get('cellar')) as unknown as Location).parentId).toBe('room');
     expect(((await fake.db.episodes.get('e')) as unknown as Episode).locationId).toBe('room');
+  });
+
+  it('merges two cards of one place: everything there moves along, gaps are filled, and undo brings the card back', async () => {
+    const add = (id: string, name: string, patch: Partial<Location> = {}) => fake.db.locations.add({ ...emptyLocation('w', { name, ...patch }), id } as never);
+    await add('twin', 'Longroom', { atmosphere: 'Lamp smoke.', residentIds: ['ben'], hidden: 'A drain under the floor.', portrait: 'data:x' });
+    await add('nook', 'Reading nook', { parentId: 'twin', nearIds: ['twin'] });
+    await fake.db.episodes.add({
+      id: 'e2', worldId: 'w', seasonId: 's', number: 2, title: 'Longroom', castIds: [], locationId: 'twin', location: 'Longroom', guests: [{ id: 'g', name: 'Clerk', brief: '', placeId: 'twin' }]
+    } as never);
+    await fake.db.characters.update('ben', { state: { location: 'Longroom', goal: 'Rest' } });
+    await fake.db.sceneArt.add({ id: 'place:twin', worldId: 'w', ownerId: 'twin', kind: 'place' } as never);
+    const before = structuredClone([...fake.tables.locations.rows.values()]);
+
+    const p = await proposalOf({ changes: [{ target: 'merge-place:Longroom -> Long Room', text: '' }] });
+    expect(p.changes[0]).toMatchObject({ kind: 'merge-place', targetId: 'twin', intoId: 'room', ticked: true, label: 'Longroom is the same place as Long Room' });
+    const { edit } = await applyWorldEdit({ worldId: 'w', proposal: p, selected: new Set([p.changes[0].id]) });
+
+    expect(await fake.db.locations.get('twin')).toBeUndefined();
+    expect(await fake.db.locations.get('room')).toMatchObject({
+      name: 'Long Room', aliases: ['Longroom'], summary: 'Ledgers.', atmosphere: 'Lamp smoke.', residentIds: ['ada', 'ben'], hidden: 'A drain under the floor.', portrait: 'data:x'
+    });
+    expect(await fake.db.locations.get('nook')).toMatchObject({ parentId: 'room', nearIds: ['room'] });
+    expect(await fake.db.episodes.get('e2')).toMatchObject({ locationId: 'room', location: 'Long Room', title: 'Long Room', guests: [{ placeId: 'room' }] });
+    expect(await fake.db.characters.get('ben')).toMatchObject({ state: { location: 'Long Room', goal: 'Rest' } });
+    expect(await fake.db.sceneArt.get('place:room')).toMatchObject({ ownerId: 'room' });
+    expect(fake.tombstones).toEqual(['locations:twin']);
+
+    await undoWorldEdit(edit.id);
+    const strip = (rows: Array<Record<string, unknown>>) => rows.map(({ updatedAt: _at, ...row }) => row).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    expect(strip([...fake.tables.locations.rows.values()])).toEqual(strip(before));
+    expect(await fake.db.episodes.get('e2')).toMatchObject({ locationId: 'twin', location: 'Longroom', title: 'Longroom', guests: [{ placeId: 'twin' }] });
+    expect(fake.tombstones).toEqual([]);
+  });
+
+  it('puts a room in its home, one the same proposal adds too, and never a place inside itself', async () => {
+    await fake.db.locations.add({ ...emptyLocation('w', { name: 'Attic' }), id: 'attic' } as never);
+    const p = await proposalOf({ changes: [
+      { target: 'place:Attic', field: 'inside', text: 'Long Room' },
+      { target: 'place:Long Room', field: 'inside', text: 'Cellar' },
+      { target: 'place:Cellar', field: 'inside', text: 'Long Room' }
+    ] });
+    expect(p.changes.map((c) => c.label)).toEqual(['Attic goes inside Long Room']);
+    expect(p.dropped).toHaveLength(2);
+    const { edit } = await applyWorldEdit({ worldId: 'w', proposal: p, selected: new Set([p.changes[0].id]) });
+    expect(await fake.db.locations.get('attic')).toMatchObject({ parentId: 'room' });
+    await undoWorldEdit(edit.id);
+    expect(((await fake.db.locations.get('attic')) as unknown as Location).parentId).toBeUndefined();
+
+    const q = await proposalOf({ changes: [{ target: 'new-place', name: 'Ben’s house', text: 'By the crane.' }, { target: 'place:Attic', field: 'inside', text: 'Ben’s house' }] });
+    await applyWorldEdit({ worldId: 'w', proposal: q, selected: new Set(q.changes.map((c) => c.id)) });
+    const house = [...fake.tables.locations.rows.values()].find((r) => r.name === 'Ben’s house')!;
+    expect(await fake.db.locations.get('attic')).toMatchObject({ parentId: house.id });
+    const alone = await applyWorldEdit({ worldId: 'w', proposal: { ...q, changes: [{ ...q.changes[1], inside: 'Nowhere' }] }, selected: new Set([q.changes[1].id]) });
+    expect(alone.skipped[0]).toContain('Nowhere was not added');
+    expect(alone.edit.summary).toEqual([]);
   });
 
   it('adds a new person drafted in full, and undo deletes them', async () => {

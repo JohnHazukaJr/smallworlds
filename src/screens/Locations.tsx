@@ -1,21 +1,24 @@
 import { plateFill } from '../ui/theme';
 import { lookOf, ThemeScope } from '../ui/worldLook';
 import { WorldChangeBox } from '../components/WorldChangeBox';
-import { ChevronDownIcon, ChevronRightIcon } from '../ui/kit';
+import { Button, ChevronDownIcon, ChevronRightIcon, cx } from '../ui/kit';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { RedraftButton } from '../ui/kit/RedraftButton';
 import { redraftPlace } from '../ai/redraft';
-import { useEffect, useRef, useState } from 'react';
+import { foundFixes, proposeTidy } from '../ai/tidyPlaces';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { draftLocation, fleshOutLocation, seedBlankResidentLocations } from '../ai/engine';
 import { withPlaceMarks } from '../provenance';
 import { PlacePhotoTools } from '../components/PlacePhotoTools';
+import { PlaceRooms } from '../components/PlaceRooms';
 import { PlaceRulesEditor, PlaceSettingFields } from '../components/PlaceSettingFields';
 import { db, safeWrite } from '../db';
 import { formatUserError } from '../errors';
 import { placeTree, placeWhereLine, removePlace, renamePlace, setScenePlace } from '../places';
+import { onTheMap, roomsByHome, standsAs } from '../samePlace';
 import { useApp } from '../store/app';
 import type { Location } from '../types';
-import { ConfirmBar, ErrorNote, Field, Mono, Spinner, editorsStacked, phoneChrome, useViewport } from '../ui/bits';
+import { ConfirmBar, ErrorNote, Field, Mono, Sheet, Spinner, editorsStacked, phoneChrome, useViewport } from '../ui/bits';
 import { avatarStyle } from '../ui/theme';
 import { emptyLocation } from '../worldOps';
 import { shouldFlushAutosave } from '../ui/autosave';
@@ -102,6 +105,7 @@ export function Locations() {
   const [newParentId, setNewParentId] = useState<string | null>(null);
   const [newResidentIds, setNewResidentIds] = useState<string[]>([]);
   const [newDismissed, setNewDismissed] = useState<string[]>([]);
+  const [tidying, setTidying] = useState(false);
   const dismissedByPlace = useRef(new Map<string, string[]>());
 
   const world = useLiveQuery(
@@ -127,10 +131,22 @@ export function Locations() {
     [world?.id]
   );
   const places = placeRows ?? [];
-  const castRows = useLiveQuery(
+  // On a small screen a home is one entry, and its rooms are under its name.
+  const { own, rooms } = useMemo(() => {
+    const all = placeRows ?? [];
+    const alone = new Set(onTheMap(all).map((p) => p.id));
+    return { own: alone, rooms: alone.size === all.length ? new Map<string, Location[]>() : roomsByHome(all) };
+  }, [placeRows]);
+  const cast = useLiveQuery(
     async () => (world ? db.characters.where('worldId').equals(world.id).toArray() : []),
     [world?.id]
-  ) ?? [];
+  );
+  const castRows = cast ?? [];
+  // What the names alone tell; the rest shows when the AI has read the cards.
+  const untidy = useMemo(() => {
+    const { merge, move } = foundFixes(placeRows ?? [], cast ?? [], episode?.locationId);
+    return merge.length + move.length;
+  }, [placeRows, cast, episode?.locationId]);
   const placeRefs = places.map((place) => ({ id: place.id, name: place.name }));
   const castChips = castRows.map((person) => ({
     id: person.id, name: person.name, aliases: person.aliases, hue: person.hue
@@ -278,7 +294,8 @@ export function Locations() {
     }
     return false;
   };
-  const visibleRows = stacked ? rows : rows.filter((row) => !hiddenBy(row));
+  const visibleRows = rows.filter((row) => (stacked ? own.has(row.place.id) : !hiddenBy(row)));
+  const openEntry = selected && (stacked && !own.has(selected.id) ? standsAs(selected, places).id : selected.id);
   const toggleCollapsed = (id: string) => setCollapsed((cur) => {
     const next = new Set(cur);
     if (next.has(id)) next.delete(id);
@@ -287,6 +304,14 @@ export function Locations() {
   });
   const isHere = (id: string) => episode?.locationId === id;
   const where = d ? placeWhereLine(d, places) : '';
+  const tools = (
+    <div className="flex shrink-0 items-center gap-2">
+      <Button size="sm" onClick={() => setCreating(true)}>+ new</Button>
+      {places.length > 1 && (
+        <Button size="sm" variant="quiet" onClick={() => { void flushNow(); setTidying(true); }}>Tidy up{untidy > 0 && ` (${untidy})`}</Button>
+      )}
+    </div>
+  );
 
   return (
     <ThemeScope look={lookOf(world)} mode="accent" className="fade-in" style={{
@@ -312,20 +337,19 @@ export function Locations() {
         alignItems: stacked ? 'center' : undefined
       }}>
         {!narrow && (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-            <div className="label" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
+            <div className="label flex min-w-0 items-center gap-2">
               <span className="seed-mark" />
-              Places · {world.title}
+              <span className="truncate">Places · {world.title}</span>
             </div>
-            <button className="btn-ghost" style={{ padding: '5px 11px', fontSize: 'var(--text-xs)' }} onClick={() => setCreating(true)}>+ new</button>
+            {tools}
           </div>
         )}
-        {narrow && (
-          <button className="btn-ghost" style={{ padding: '5px 11px', fontSize: 'var(--text-xs)', flexShrink: 0 }} onClick={() => setCreating(true)}>+ new</button>
-        )}
+        {narrow && tools}
         {visibleRows.map(({ place: l, depth, hasChildren }) => {
-          const active = selected?.id === l.id;
+          const active = openEntry === l.id;
           const here = isHere(l.id);
+          const inside = stacked ? rooms.get(l.id)?.length ?? 0 : 0;
           return (
             <div
               key={l.id}
@@ -359,6 +383,7 @@ export function Locations() {
                   {l.name || 'Unnamed place'}
                 </div>
                 {!narrow && here && <div style={{ ...monoSmall, color: 'var(--accent-strong)' }}>The story is here</div>}
+                {inside > 0 && <div className="font-ui text-xs text-fg-muted">{inside} {inside === 1 ? 'room' : 'rooms'}</div>}
               </div>
               {episode && !here && (
                 <button
@@ -375,7 +400,7 @@ export function Locations() {
       </div>
 
       {/* editor */}
-      <div style={{ padding: stacked ? '22px 18px 24px' : '34px 40px 40px', maxWidth: 1000, minWidth: 0, minHeight: 0, overflow: 'auto' }}>
+      <div className={cx('min-h-0 min-w-0 overflow-auto', stacked ? 'px-4 pt-5 pb-6' : phone ? 'p-6' : 'px-10 pt-8 pb-10')} style={{ maxWidth: 1000 }}>
         {creating && (
           <div className="craft-row" style={{ padding: 20, marginBottom: 28, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -534,7 +559,7 @@ export function Locations() {
               {error && !creating && <ErrorNote error={error} onDismiss={() => setError('')} />}
             </div>
 
-            <div style={{ flex: 1, minWidth: narrow ? 0 : 'min(100%, 320px)', display: 'flex', flexDirection: 'column', gap: 18 }}>
+            <div className="flex flex-1 flex-col gap-4" style={{ minWidth: narrow ? 0 : 'min(100%, 320px)' }}>
               <div>
                 <input
                   value={d.name}
@@ -548,6 +573,10 @@ export function Locations() {
                 <div style={{ ...monoSmall, fontSize: 'var(--text-xs)', marginTop: 6 }}>
                   {where ? `in ${where}` : 'top-level place'}
                 </div>
+                <PlaceRooms
+                  place={d} places={places} onOpen={setSelectedId}
+                  onAdd={(homeId) => { setNewParentId(homeId); setCreating(true); }}
+                />
               </div>
 
               <Field label="What it is" note="first impression and what is here">
@@ -586,6 +615,12 @@ export function Locations() {
                 onDismissedIds={(ids) => { dismissedByPlace.current.set(d.id, ids); }}
               />
 
+              <Field label="Also called" note="other names the story uses for it, with commas between — so it never makes a second one">
+                <input
+                  key={`${d.id} ${(d.aliases ?? []).join()}`} defaultValue={(d.aliases ?? []).join(', ')} placeholder="the bar, Hook’s"
+                  onBlur={(e) => patch({ aliases: e.target.value.split(',').map((n) => n.trim()).filter(Boolean) })}
+                />
+              </Field>
               <Field label="Rules" note="optional — laws or hazards that always hold here">
                 <PlaceRulesEditor rules={d.rules} onRules={(rules) => patch({ rules })} />
               </Field>
@@ -601,6 +636,14 @@ export function Locations() {
           </div>
         )}
       </div>
+      <Sheet open={tidying} onClose={() => setTidying(false)} narrow={narrow} width={520} footer={<Button onClick={() => setTidying(false)}>Done</Button>}>
+        <WorldChangeBox
+          worldId={world.id}
+          title="Tidy up places"
+          quick={{ busy: 'Looking for places that are there twice, and rooms outside their home…', run: (signal) => proposeTidy(world.id, signal) }}
+          onApplied={() => void reloadDraft()}
+        />
+      </Sheet>
     </ThemeScope>
   );
 }

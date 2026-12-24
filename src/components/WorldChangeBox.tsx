@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   applyWorldEdit, proposeWorldEdit, undoWorldEdit,
   type WorldChange, type WorldEditProposal, type WorldEditScope
@@ -8,6 +8,7 @@ import { db } from '../db';
 import { formatUserError } from '../errors';
 import { resolveModel, useSettings } from '../store/settings';
 import { ErrorNote, Spinner } from '../ui/bits';
+import { Button } from '../ui/kit';
 
 /** Tag for whose text a change replaces. */
 function originTag(c: WorldChange): string | null {
@@ -93,8 +94,10 @@ export function WorldChangeBox(props: {
   placeholder?: string;
   /** After an apply or undo: a screen holding its own copy of a sheet reloads it. */
   onApplied?: () => void;
+  /** Propose this at once, instead of asking what to change. */
+  quick?: { busy: string; run: (signal: AbortSignal) => Promise<WorldEditProposal> };
 }) {
-  const { worldId, scope, title = 'Suggest a change', placeholder, onApplied } = props;
+  const { worldId, scope, title = 'Suggest a change', placeholder, onApplied, quick } = props;
   const proseModel = useSettings((s) => s.proseModel);
   const utilityModel = useSettings((s) => s.utilityModel);
   const hasAI = !!resolveModel(utilityModel ?? proseModel);
@@ -141,6 +144,18 @@ export function WorldChangeBox(props: {
     if (next.changes.length === 0) setNotice(next.reply || 'No changes came back. Try saying it another way.');
   });
 
+  const propose = () => quick && void run(quick.busy, async (signal) => {
+    const next = await quick.run(signal);
+    show(next);
+    setNotice(next.reply);
+  });
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!quick || asked.current) return;
+    asked.current = true;
+    propose();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const refine = () => void run('Revising…', async (signal) => {
     if (!proposal) return;
     const next = await proposeWorldEdit({ worldId, request: followUp.trim(), scope, previous: proposal, signal });
@@ -170,12 +185,13 @@ export function WorldChangeBox(props: {
     setNotice('Undone.');
   });
 
-  if (!hasAI) return null;
+  if (!hasAI && !quick) return null;
 
   return (
     <div className="craft-row" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-heading)' }}>{title}</div>
-      {!proposal && (
+      {quick && !proposal && !busy && <Button size="sm" className="self-start" onClick={propose}>Look again</Button>}
+      {!proposal && !quick && (
         <>
           <textarea
             rows={2}
@@ -221,16 +237,18 @@ export function WorldChangeBox(props: {
           {proposal.dropped.length > 0 && (
             <div style={muted}>Left out, because they did not match anything in the world: {proposal.dropped.join('; ')}</div>
           )}
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
-            <input
-              value={followUp}
-              onChange={(e) => setFollowUp(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && followUp.trim() && !busy) refine(); }}
-              placeholder="Refine it: less grim, keep Ada out of it…"
-              style={{ flex: 1, minWidth: 0 }}
-            />
-            <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} disabled={!!busy || !followUp.trim()} onClick={refine}>Revise</button>
-          </div>
+          {!quick && (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
+              <input
+                value={followUp}
+                onChange={(e) => setFollowUp(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && followUp.trim() && !busy) refine(); }}
+                placeholder="Refine it: less grim, keep Ada out of it…"
+                style={{ flex: 1, minWidth: 0 }}
+              />
+              <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} disabled={!!busy || !followUp.trim()} onClick={refine}>Revise</button>
+            </div>
+          )}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button className="btn-ghost" style={{ fontSize: 'var(--text-xs)', padding: '7px 14px' }} disabled={!!busy || selected.size === 0} onClick={apply}>
               Apply {selected.size} {selected.size === 1 ? 'change' : 'changes'}
