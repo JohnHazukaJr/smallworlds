@@ -101,6 +101,7 @@ export const OFFSCREEN_SYSTEM =
   'Keep it small enough that it does not resolve the main story or anything the player is pursuing; it may set up something the player could meet later. ' +
   'Only move someone to the player\'s place if their goal clearly takes them there. ' +
   'Then, only if plausible, what news of this chapter reached them: they were nearby, or someone who was there would tell them (say who). ' +
+  'Without such news, nothing they did, want or feel answers to this chapter: they know nothing of it. ' +
   'Never let anyone learn what is listed under MUST NOT LEARN. Do not invent new named people. ' +
   'Return JSON only: {"people":[{"name":"<exact name>","did":"<one sentence, past tense>",' +
   '"location":"<where they are now; use a listed place name when one fits>","goal":"<what they want now, or empty if unchanged>",' +

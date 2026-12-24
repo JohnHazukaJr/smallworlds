@@ -827,7 +827,7 @@ export function storySheet(ctx: PromptContext, opts: { tight?: boolean } = {}): 
   }
   const texts = byTextLines(ctx);
   if (texts.length > 0) {
-    parts.push(`## By text since they last saw the player (it happened: people can bring it up, and plans made hold)\n${texts.join('\n')}`);
+    parts.push(`## By text since they last saw the player (it happened, and plans made hold; only the people in a chat know of it)\n${texts.join('\n')}`);
   }
   const aims = authorAimsSection(ctx.episode, ctx.season);
   if (aims) parts.push(aims);

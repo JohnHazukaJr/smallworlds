@@ -17,13 +17,12 @@ import {
 } from '../messaging';
 import { addMemories } from '../npcMemory';
 import type {
-  CalendarEvent, Character, ContinuityFact, Episode, MessagingMedium, MessagingStyle, OpenThread, Season, TextForward, TextInvite, TextMessage,
-  TextReaction, Turn, World
+  Character, Episode, MessagingMedium, MessagingStyle, Season, TextForward, TextInvite, TextMessage, TextReaction, Turn, World
 } from '../types';
 import { emptyCalendarEvent } from '../calendarEvents';
 import { findPlaceByName, setScenePlace } from '../places';
 import { tombstoneFor } from '../worldRows';
-import { isGeneratedShapeTag, storyStanceOf, weekdayForDay, worldCalendar } from '../worldOps';
+import { formatStoryDate, isGeneratedShapeTag, storyStanceOf, weekdayForDay, worldCalendar } from '../worldOps';
 import { AIError, streamChat, type ChatMessage } from './client';
 import { sceneVoiceFromCharacter } from './engine';
 import { generateChapterPicture } from './image';
@@ -32,15 +31,17 @@ import { knowledgeFactLine, novelLines } from './liveCanon';
 import { proseModelFor } from './models';
 import { rememberedPortraitStyle, textLooksSexual, unfitForMinor, wantsFullBody } from './portrait';
 import {
-  characterLooksLine, contentSection, episodeSceneDay, sceneSpeakerCard, seasonBibleSection, selectFactsPinnedFirst, whenSection, worldSection, youngNames
+  characterLooksLine, contentSection, episodeSceneDay, sceneSpeakerCard, youngNames
 } from './prompts';
 import { utilityCall } from './utilityCall';
+import {
+  datesTheyKnow, instructionFor, lastSeenIn, ownCard, thereThroughout, whatTheyKnow, worldTheyKnow, type Lived, type SceneSeen, type StoryOnFile
+} from './whoKnows';
 import { sectionBody } from './worldBible';
 
 const THREAD_TURNS = 30;
-const SCENE_TAIL = 8;
-const FACT_CAP = 16;
-const THREAD_CAP = 8;
+/** How many chapters back to look for the last scene someone was in. */
+const SCENES_BACK = 8;
 export const REPLY_TIMEOUT_MS = 90_000;
 
 const clip = (text: string, max: number) => {
@@ -49,22 +50,10 @@ const clip = (text: string, max: number) => {
 };
 
 /** Everything a reply reads, loaded once. */
-export interface MessageScene {
+export interface MessageScene extends StoryOnFile {
   world: World;
   season: Season | null;
-  /** Earlier seasons, oldest first. */
-  pastSeasons: Season[];
-  /** This season's chapters, oldest first. */
-  chapters: Episode[];
   episode: Episode | null;
-  characters: Character[];
-  continuity: ContinuityFact[];
-  threads: OpenThread[];
-  calendarEvents: CalendarEvent[];
-  /** The latest lines played, oldest first. */
-  sceneTail: Turn[];
-  /** Who was there for them. Anyone else is not told what happened in them. */
-  sceneTailCast: string[];
   /** Who is in the room with the player (see withYouNow). */
   here: Set<string>;
 }
@@ -89,76 +78,90 @@ export async function peopleHere(worldId: string): Promise<Set<string>> {
   return world ? (await presence(world)).here : new Set();
 }
 
-export async function loadMessageScene(world: World): Promise<MessageScene> {
-  const [seasons, characters] = await Promise.all([
+/**
+ * Everything a reply reads. `who` are the people it is written for: what they were there for, the
+ * last scene they were in and the chats they are part of are loaded for them.
+ */
+export async function loadMessageScene(world: World, who: string[] = []): Promise<MessageScene> {
+  const [seasons, characters, episodes, { episode, here }] = await Promise.all([
     db.seasons.where('worldId').equals(world.id).toArray(),
-    db.characters.where('worldId').equals(world.id).toArray()
+    db.characters.where('worldId').equals(world.id).toArray(),
+    db.episodes.where('worldId').equals(world.id).toArray(),
+    presence(world)
   ]);
   const season = seasons.find((s) => s.id === world.activeSeasonId) ?? null;
-  const pastSeasons = seasons.filter((s) => season && s.id !== season.id && s.number < season.number)
-    .sort((a, b) => a.number - b.number);
+  const cal = worldCalendar(world);
+  const today = episode ? episodeSceneDay(episode, cal) : cal.currentDay;
   if (!season) {
-    return { world, season, pastSeasons, chapters: [], episode: null, characters, continuity: [], threads: [], calendarEvents: [], sceneTail: [], sceneTailCast: [], here: new Set() };
+    return { world, season, episode, characters, chapters: [], continuity: [], threads: [], calendarEvents: [], today, began: new Map(), lived: new Map(), here };
   }
-  const [chapters, continuity, threads, calendarEvents] = await Promise.all([
-    db.episodes.where('seasonId').equals(season.id).sortBy('number'),
+  const seasonNumber = new Map(seasons.map((s) => [s.id, s.number]));
+  const order = (e: Episode) => (seasonNumber.get(e.seasonId) ?? 0) * 10_000 + e.number;
+  const chapters = episodes.filter((e) => (seasonNumber.get(e.seasonId) ?? Infinity) <= season.number).sort((a, b) => order(a) - order(b));
+  const [continuity, threads, calendarEvents, known] = await Promise.all([
     db.continuity.where('seasonId').equals(season.id).toArray(),
     db.threads.where('seasonId').equals(season.id).filter((t) => t.status === 'open').toArray(),
-    db.calendarEvents.where('seasonId').equals(season.id).toArray()
+    db.calendarEvents.where('seasonId').equals(season.id).toArray(),
+    whatTheyLived(world, chapters, who)
   ]);
-  const { episode, previous, begun, here } = await presence(world);
-  // Before a new chapter's first line, the last thing that happened is how the one before it ended.
-  const played = begun ? episode : previous ?? episode;
-  const sceneTail = played
-    ? (await db.turns.where('episodeId').equals(played.id).sortBy('createdAt')).slice(-SCENE_TAIL)
-    : [];
-  return {
-    world, season, pastSeasons, chapters, episode, characters, continuity, threads, calendarEvents,
-    sceneTail, sceneTailCast: played?.castIds ?? [], here
-  };
+  return { world, season, episode, characters, chapters, continuity, threads, calendarEvents, today, ...known, here };
 }
 
-function tailLine(t: Turn, scene: MessageScene): string {
+/** Ended chapters read this session: who was there from start to end, and when the first line was written. */
+const chaptersRead = new Map<string, { there: string[]; began?: number }>();
+
+/** What each of these people was there for, and the chats they are in. */
+async function whatTheyLived(world: World, chapters: Episode[], who: string[]): Promise<Pick<StoryOnFile, 'began' | 'lived'>> {
+  const began = new Map<string, number>();
+  const lived = new Map<string, Lived>();
+  if (!who.length) return { began, lived };
+  const loaded = new Map<string, Promise<Turn[]>>();
+  const linesOf = (e: Episode) => {
+    if (!loaded.has(e.id)) loaded.set(e.id, db.turns.where('episodeId').equals(e.id).sortBy('createdAt'));
+    return loaded.get(e.id)!;
+  };
+  const there = new Map<string, string[]>();
+  const [messages] = await Promise.all([messagesOf(world.id), ...chapters.map(async (e) => {
+    const key = `${e.id} ${e.updatedAt}`;
+    let read = chaptersRead.get(key);
+    if (!read) {
+      const lines = await linesOf(e);
+      read = { there: thereThroughout(lines, e.castIds), began: lines[0]?.createdAt };
+      if (e.status === 'ended') chaptersRead.set(key, read);
+    }
+    there.set(e.id, read.there);
+    if (read.began !== undefined) began.set(e.id, read.began);
+  })]);
+  const groups = world.chatGroups ?? [];
+  for (const id of who) {
+    let lastScene: SceneSeen | null = null;
+    for (const e of chapters.slice(-SCENES_BACK).reverse()) {
+      lastScene = lastSeenIn(e, await linesOf(e), id);
+      if (lastScene) break;
+    }
+    lived.set(id, {
+      chapters: new Set(chapters.filter((e) => there.get(e.id)?.includes(id)).map((e) => e.id)),
+      lastScene,
+      chats: new Set(messages
+        .filter((m) => m.characterId === id || groups.some((g) => g.id === m.characterId && g.memberIds.includes(id)))
+        .map((m) => m.id))
+    });
+  }
+  return { began, lived };
+}
+
+/** A line of a scene, with who it is from. */
+function sceneLine(scene: MessageScene, t: Turn, text: string): string {
+  const nameOf = (id?: string) => scene.characters.find((c) => c.id === id)?.name.trim();
   if (t.role === 'user') {
-    const player = scene.characters.find((c) => c.isPlayer);
-    return `[${player?.name.trim() || 'The player'}]: ${clip(t.text, 500)}`;
+    const by = t.asCharacterId ? nameOf(t.asCharacterId) : scene.characters.find((c) => c.isPlayer)?.name.trim();
+    return `[${by || 'The player'}]: ${clip(text, 500)}`;
   }
   if (t.role === 'character') {
-    const name = t.guestId
-      ? (scene.episode?.guests ?? []).find((g) => g.id === t.guestId)?.name
-      : scene.characters.find((c) => c.id === t.characterId)?.name;
-    return `[${name?.trim() || 'Someone'}]: ${clip(t.text, 500)}`;
+    const guests = scene.chapters.find((e) => e.id === t.episodeId)?.guests ?? [];
+    return `[${(t.guestId ? guests.find((g) => g.id === t.guestId)?.name.trim() : nameOf(t.characterId)) || 'Someone'}]: ${clip(text, 500)}`;
   }
-  return `[narration]: ${clip(t.text, 700)}`;
-}
-
-/** The story so far, oldest first: earlier seasons, then this season's chapters, then where things stand. */
-export function storySoFar(scene: MessageScene, person: Character | null): string[] {
-  const out: string[] = [];
-  const earlier = scene.pastSeasons
-    .map((s) => (s.bible?.recap?.trim() ? `Season ${s.number}: ${clip(s.bible.recap, 1200)}` : ''))
-    .filter(Boolean);
-  if (earlier.length) out.push(`## Earlier seasons\n${earlier.join('\n\n')}`);
-  if (scene.season) {
-    const before = seasonBibleSection(scene.season);
-    if (before) out.push(before);
-    const wrapped = scene.chapters.filter((e) => e.wrap?.recap?.trim());
-    const chapters = wrapped.map((e, i) => {
-      const recent = i >= wrapped.length - 3;
-      const title = e.title?.trim() ? ` (${e.title.trim()})` : '';
-      return `Chapter ${e.number}${title}: ${clip(e.wrap!.recap, recent ? 900 : 320)}`;
-    });
-    if (chapters.length) out.push(`## This season's chapters\n${chapters.join('\n\n')}`);
-  }
-  const facts = selectFactsPinnedFirst(scene.continuity, [], FACT_CAP).map((f) => `- ${clip(f.text, 220)}`);
-  if (facts.length) out.push(`## Established facts\n${facts.join('\n')}`);
-  const threads = scene.threads.slice(-THREAD_CAP).map((t) => `- ${clip(t.text, 200)}`);
-  if (threads.length) out.push(`## Still unresolved in the story\n${threads.join('\n')}`);
-  // Someone who was not there would answer as if they had been.
-  if (person && scene.sceneTail.length && scene.sceneTailCast.includes(person.id)) {
-    out.push(`## The latest scene they were in, as it last stood\n${scene.sceneTail.map((t) => tailLine(t, scene)).join('\n')}`);
-  }
-  return out;
+  return `[narration]: ${clip(text, 700)}`;
 }
 
 /**
@@ -218,15 +221,26 @@ function extrasLine(person: Character, player: Character | undefined, them: stri
   return lines.length ? `\n${lines.join('\n')}` : '';
 }
 
-export function rulesOf(world: World): string[] {
+/** The author's instructions, the rules and the world, without what these people do not know. */
+export function rulesOf({ world, characters }: MessageScene, people: Character[]): string[] {
   const out: string[] = [];
-  const custom = world.ai.customInstructions?.trim();
-  if (custom && !isGeneratedShapeTag(custom)) out.push(`## Author's instructions (follow verbatim)\n${custom}`);
-  const rules = (world.ai.narratorRules ?? []).map((r) => r.trim()).filter(Boolean);
+  const given = world.ai.customInstructions?.trim();
+  const custom = given && !isGeneratedShapeTag(given) ? instructionFor(people, given) : '';
+  if (custom) out.push(`## Author's instructions (follow verbatim)\n${custom}`);
+  const rules = (world.ai.narratorRules ?? []).map((r) => instructionFor(people, r)).filter(Boolean);
   if (rules.length) out.push(`## Rules of this world (they always hold)\n${rules.map((r) => `- ${r}`).join('\n')}`);
-  const block = worldSection(world, 3200);
-  if (block) out.push(block);
+  const known = worldTheyKnow(world, characters, people);
+  if (known) out.push(`## The world\n${known}`);
   return out;
+}
+
+/** The date, and what is around it that these people know of. */
+export function nowFor(scene: MessageScene, people: Character[]): string[] {
+  const dates = datesTheyKnow(scene, people);
+  return [
+    `Today is ${formatStoryDate(worldCalendar(scene.world), scene.today).replace(/ · day \d+$/, '')}.`,
+    ...(dates.length ? [`Around now: ${dates.join('; ')}.`] : [])
+  ];
 }
 
 /** A message as the model reads it back, photos, invites and reactions included. */
@@ -257,7 +271,7 @@ export function buildMessagePrompt(
   medium: MessagingMedium,
   opts: { first?: boolean; during?: boolean; wantsPhoto?: boolean } = {}
 ): { system: string; messages: ChatMessage[] } {
-  const today = scene.episode ? episodeSceneDay(scene.episode, worldCalendar(scene.world)) : worldCalendar(scene.world).currentDay;
+  const { today } = scene;
   const player = scene.characters.find((c) => c.isPlayer);
   const playerName = player?.name.trim() || '';
   const name = person.name.trim();
@@ -267,14 +281,15 @@ export function buildMessagePrompt(
   const looks = characterLooksLine(person);
   const figure = intimate ? figureText(person) : '';
   const card = sceneSpeakerCard({
-    ...sceneVoiceFromCharacter(person, player ? [person, player] : [person], recall, scene.characters),
+    // What they remember comes with the rest of what they know.
+    ...sceneVoiceFromCharacter({ ...ownCard(person), memories: [] }, player ? [person, player] : [person], '', scene.characters),
     ...(looks ? { looks } : {}),
     ...(figure ? { figure } : {}),
     // chatIntimacy already checked that both of them are adults.
     ...(intimate && person.intimacy?.trim() ? { intimacy: person.intimacy.trim() } : {})
   }, undefined, { forPerson: true });
   const now = [
-    scene.episode && scene.season ? whenSection({ world: scene.world, episode: scene.episode, calendarEvents: scene.calendarEvents }) : '',
+    ...nowFor(scene, [person]),
     person.state?.location?.trim() ? `Where ${name} is: ${clip(person.state.location, 160)}` : '',
     person.state?.emotion?.trim() ? `How ${name} feels: ${clip(person.state.emotion, 120)}` : '',
     `${name} and ${them} are apart. ${name} writes from their own day, and does not know where ${them} is or what is happening there ` +
@@ -300,16 +315,14 @@ export function buildMessagePrompt(
       (habits.length ? `- Their last messages kept using ${habits.join(', ')}. Not again this time.\n` : '') +
       `- What is said here is real. Plans, promises, confessions and fights count, and the story will hold them to it. ` +
       `It is words between two people: nothing happens in the world through it, nobody arrives, no events elsewhere.\n` +
-      `- ${name} knows what they lived through or would plausibly have heard. The story below is for you, the writer: ` +
-      `${name} does not know what happened where they were not, unless word would have reached them.\n` +
       `- They call ${them} what they would call them${playerName ? ` (${playerName}, or a name of their own for them)` : ''}. ` +
       `"The player" is only how these instructions say it.` +
       extrasLine(person, player, them, medium.style),
     chatContent(scene, person, player, them),
-    ...rulesOf(scene.world),
-    ...storySoFar(scene, person),
+    ...rulesOf(scene, [person]),
+    whatTheyKnow(scene, person, them, recall, (t, text) => sceneLine(scene, t, text)),
     `## ${name}\n${card}`,
-    now.length ? `## Right now\n${now.join('\n')}` : ''
+    `## Right now\n${now.join('\n')}`
   ].filter(Boolean).join('\n\n');
 
   // Their messages, then the player's, merged into turns the model reads as a chat.
@@ -349,8 +362,8 @@ export function buildMessagePrompt(
       `If they would let it go instead, answer only [nothing].)`);
   } else if (opts.first && opts.during) {
     add('user',
-      `(It is the middle of ${them}'s day, and ${them} is busy with other people. ${name} texts them from their own day, ` +
-      `the way people do: something that happened, a thought, a plan, a question, missing them. Short. Not about what ${them} is doing now. ` +
+      `(${them} has not written. ${name} texts them out of ${name}'s own day, the way people do: something that happened, a thought, ` +
+      `a plan, a question, missing them. Short. ` +
       `If they honestly would not write now, answer only [nothing].)`);
   } else if (opts.first) {
     add('user',
@@ -577,7 +590,7 @@ export async function replyAsMessage(opts: {
 }): Promise<TextMessage[]> {
   const { characterId } = opts;
   const world = (await db.worlds.get(opts.world.id)) ?? opts.world;
-  const scene = await loadMessageScene(world);
+  const scene = await loadMessageScene(world, [characterId]);
   const found = scene.characters.find((c) => c.id === characterId);
   if (!found) throw playerError('They are no longer in this world.');
   if (scene.here.has(characterId)) return [];
@@ -664,7 +677,7 @@ export async function maybeTextFirst(worldId: string, opts: { during?: boolean }
     if (!who) return false;
     const medium = await ensureMedium(world);
     world = (await db.worlds.get(worldId)) ?? world;
-    const scene = await loadMessageScene(world);
+    const scene = await loadMessageScene(world, [who.id]);
     const found = scene.characters.find((c) => c.id === who.id);
     if (!found) return false;
     const person = await ensureTextVoice(world, found, medium);
@@ -975,13 +988,14 @@ async function fileChatNow(world: World, characterId: string): Promise<boolean> 
   }
   if (filed.facts.length) {
     await db.continuity.bulkAdd(filed.facts.map((text, i) => ({
-      id: uid(), worldId: world.id, seasonId: season.id, episodeId: episode.id, text, source: 'auto' as const, fromChat, createdAt: now + i
+      id: uid(), worldId: world.id, seasonId: season.id, episodeId: episode.id, text, source: 'auto' as const, fromChat,
+      knownBy: [characterId], createdAt: now + i
     })));
   }
   if (filed.threads.length) {
     await db.threads.bulkAdd(filed.threads.map((text) => ({
       id: uid(), worldId: world.id, seasonId: season.id, text, openedLabel: `by text · S${season.number} · E${episode.number}`,
-      status: 'open' as const, source: 'auto' as const, fromChat, createdAt: now
+      status: 'open' as const, source: 'auto' as const, fromChat, knownBy: [characterId], createdAt: now
     })));
   }
   if (filed.bond && player) {
@@ -1096,7 +1110,7 @@ export async function answerInvite(world: World, messageId: string, yes: boolean
   await db.threads.add({
     id: uid(), worldId: world.id, seasonId: season.id, text: `${plan}.`,
     openedLabel: `by text · S${season.number}${episode ? ` · E${episode.number}` : ''}`,
-    status: 'open', source: 'auto', fromChat: [messageId], createdAt: now
+    status: 'open', source: 'auto', fromChat: [messageId], knownBy: [person.id], createdAt: now
   });
   await db.messages.update(messageId, { invite: { ...message.invite, status: 'yes', eventId: event.id } });
 }

@@ -14,13 +14,13 @@ import { addMemories } from '../npcMemory';
 import type { Character, ChatGroup, MessagingMedium, TextMessage, World } from '../types';
 import { streamChat, type ChatMessage } from './client';
 import {
-  REPLY_TIMEOUT_MS, loadMessageScene, messagesOf, notePhoneUse, peopleHere, playerError, presence, readChatFiling, rulesOf,
-  safeReply, storyDayNow, storySoFar, type MessageScene
+  REPLY_TIMEOUT_MS, loadMessageScene, messagesOf, notePhoneUse, nowFor, peopleHere, playerError, presence, readChatFiling, rulesOf,
+  safeReply, storyDayNow, type MessageScene
 } from './messages';
 import { proseModelFor } from './models';
 import { textLooksSexual, unfitForMinor } from './portrait';
-import { whenSection } from './prompts';
 import { utilityCall } from './utilityCall';
+import { ownCard, whatTheyAllKnow } from './whoKnows';
 
 const GROUP_TURNS = 30;
 
@@ -101,9 +101,6 @@ export function buildGroupPrompt(
   const minor = !members.every((c) => bothAdults(c, player));
   const bounds = scene.world.ai.contentNotes?.trim() ? `\nWorld-specific boundaries: ${scene.world.ai.contentNotes.trim()}` : '';
   const example = speakers[0]?.name.trim().split(/\s+/)[0] ?? 'Mara';
-  const when = scene.episode && scene.season
-    ? whenSection({ world: scene.world, episode: scene.episode, calendarEvents: scene.calendarEvents })
-    : '';
   const system = [
     `You write the group chat "${group.name}" in a long story: ${them} and ${names.join(', ')}. ` +
       `Write only messages from ${speakers.map((c) => c.name.trim()).join(', ')}. Never ${them}'s.`,
@@ -116,15 +113,14 @@ export function buildGroupPrompt(
       `- Each stays in their own voice and their own way of typing. They do not all sound alike.\n` +
       `- What is said here is real: plans and promises count, and the story will hold them to it. It is words between people apart: ` +
       `nothing happens in the world through it.\n` +
-      `- Each knows only what they lived through or would plausibly have heard. The story below is for you, the writer.\n` +
       `- They call ${them} what they would call them. "The player" is only how these instructions say it.` +
       (away.length ? `\n- ${away.join(' and ')} ${away.length === 1 ? 'is' : 'are'} with ${them} right now and not writing here.` : ''),
     `## Content\nA group chat: nothing sexual or explicit, in any message, whatever anyone asks.` +
       `${minor ? ' Someone in it is under 18: nothing romantic or suggestive either.' : ''}${bounds}`,
-    ...rulesOf(scene.world),
-    ...storySoFar(scene, null),
-    `## Who is in it\n${members.map((c) => memberCard(c, [...scene.characters])).join('\n')}`,
-    when ? `## Right now\n${when}` : ''
+    ...rulesOf(scene, members),
+    whatTheyAllKnow(scene, speakers, members, them, thread.slice(-6).map((m) => m.text).join(' ')),
+    `## Who is in it\n${members.map((c) => memberCard(ownCard(c), scene.characters)).join('\n')}`,
+    `## Right now\n${nowFor(scene, members).join('\n')}`
   ].filter(Boolean).join('\n\n');
 
   const messages: ChatMessage[] = [];
@@ -161,7 +157,7 @@ export async function replyInGroup(opts: {
   const world = (await db.worlds.get(opts.world.id)) ?? opts.world;
   const group = world.chatGroups?.find((g) => g.id === opts.groupId);
   if (!group) throw playerError('That group is gone.');
-  const scene = await loadMessageScene(world);
+  const scene = await loadMessageScene(world, group.memberIds);
   const members = groupMembers(group, scene.characters);
   const speakers = groupSpeakers(members, scene.here);
   if (!speakers.length) {
@@ -303,6 +299,7 @@ async function fileGroupChatNow(world: World, groupId: string): Promise<boolean>
     job: 'wrap'
   });
   const { season, episode } = scene;
+  const knownBy = members.map((c) => c.id);
   const [facts, threads] = await Promise.all([
     db.continuity.where('seasonId').equals(season.id).toArray(),
     db.threads.where('seasonId').equals(season.id).filter((t) => t.status === 'open').toArray()
@@ -329,13 +326,14 @@ async function fileGroupChatNow(world: World, groupId: string): Promise<boolean>
   }
   if (filed.facts.length) {
     await db.continuity.bulkAdd(filed.facts.map((text, i) => ({
-      id: uid(), worldId: world.id, seasonId: season.id, episodeId: episode.id, text, source: 'auto' as const, fromChat, createdAt: now + i
+      id: uid(), worldId: world.id, seasonId: season.id, episodeId: episode.id, text, source: 'auto' as const, fromChat,
+      knownBy, createdAt: now + i
     })));
   }
   if (filed.threads.length) {
     await db.threads.bulkAdd(filed.threads.map((text) => ({
       id: uid(), worldId: world.id, seasonId: season.id, text, openedLabel: `by text · S${season.number} · E${episode.number}`,
-      status: 'open' as const, source: 'auto' as const, fromChat, createdAt: now
+      status: 'open' as const, source: 'auto' as const, fromChat, knownBy, createdAt: now
     })));
   }
   for (const m of newOnes) await db.messages.update(m.id, { remembered: true });

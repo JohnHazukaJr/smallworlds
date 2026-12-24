@@ -452,6 +452,8 @@ export interface Turn {
   alts?: TurnAlt[];
   /** Which of `alts` is showing. */
   altIndex?: number;
+  /** Cast who were in the scene for this line, so they could see and hear it. Missing on older lines (see ai/whoKnows.ts). */
+  seenBy?: string[];
   createdAt: number;
   updatedAt?: number;
 }
@@ -851,6 +853,8 @@ export interface ContinuityFact {
   keys?: string[];
   /** Filed from a chat (Messages): the messages it came from. A story rewind keeps it; deleting them removes it. */
   fromChat?: string[];
+  /** Who knows it: whoever was there for every line it was filed from. Missing on older and hand-written facts. */
+  knownBy?: string[];
   createdAt: number;
   updatedAt?: number;
 }
@@ -869,6 +873,8 @@ export interface OpenThread {
   pinned?: boolean;
   /** Opened from a chat (Messages): the messages it came from. A story rewind keeps it; deleting them removes it. */
   fromChat?: string[];
+  /** Who knows of it, as for a fact. */
+  knownBy?: string[];
   createdAt: number;
   updatedAt?: number;
 }

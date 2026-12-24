@@ -7,7 +7,7 @@ import {
   DEFAULT_MEDIUM, answeredAfter, chatIntimacy, hasTheirNumber, inviteDay, invitesMissed, leftOnRead, nextInvite, readInvite, standingUp, unansweredRun, memoryDue, messageContacts, noNumberYet, normalizeMedium, nothingToSay, parseReply, photoAllowed, repeatedHabits, threadWith,
   typingPause, whoMightText, withYouNow, forwardable, forwardTargets
 } from './messaging';
-import type { Character, ContinuityFact, Episode, Season, TextMessage, World } from './types';
+import type { Character, ContinuityFact, Episode, Season, TextMessage, Turn, World } from './types';
 
 const person = (over: Partial<Character>): Character => ({
   id: 'x', worldId: 'w', name: 'X', isPlayer: false, role: '', summary: '', backstory: '', traits: '', desires: '',
@@ -259,25 +259,27 @@ describe('what the character knows', () => {
     activeSeasonId: 's2', calendar: { currentDay: 40 },
     ai: { mature: false, contentNotes: '', narratorRules: ['Nobody swims the harbour and lives.'], customInstructions: '', pov: 'second' }
   } as unknown as World;
-  const s1 = { id: 's1', number: 1, bible: { recap: 'Rowan came home and the mill burned.' } } as unknown as Season;
   const s2 = { id: 's2', number: 2, premise: '', bible: { recap: '', carriedBeats: [], offscreenChanges: '' } } as unknown as Season;
   const ch = (n: number, recap: string, status: Episode['status'] = 'ended') => ({
     id: `e${n}`, number: n, title: '', status, castIds: ['you', 'mara'], wrap: recap ? { recap, beats: [] } : undefined,
-    storyDay: 40, guests: []
+    storyDay: 38 + n, guests: []
   } as unknown as Episode);
   const scene: MessageScene = {
-    world, season: s2, pastSeasons: [s1], chapters: [ch(1, 'Mara took the ferry contract.'), ch(2, '', 'active')],
-    episode: ch(2, '', 'active'), characters: [rowan, mara, ada],
+    world, season: s2, chapters: [ch(0, 'Rowan came home and the mill burned.'), ch(1, 'Mara took the ferry contract.'), ch(2, '', 'active')],
+    episode: ch(2, '', 'active'), characters: [rowan, mara, ada], today: 40, began: new Map([['e0', 1], ['e1', 1]]),
     continuity: [{ id: 'f1', text: 'The ferry runs at dawn only.', pinned: true, createdAt: 1 } as unknown as ContinuityFact],
     threads: [], calendarEvents: [],
-    sceneTail: [{ id: 't1', role: 'user', text: 'I pocket the ledger.', createdAt: 1 } as unknown as MessageScene['sceneTail'][number]],
-    sceneTailCast: ['you', 'mara'], here: new Set()
+    lived: new Map([['mara', {
+      chapters: new Set(['e1']), chats: new Set(),
+      lastScene: { episodeId: 'e1', lines: [{ turn: { id: 't1', role: 'user', text: 'I pocket the ledger.', createdAt: 1 } as unknown as Turn }] }
+    }]]),
+    here: new Set()
   };
 
-  it('has their voice, the story so far and the world rules', () => {
+  it('has their voice, what they lived through and the world rules', () => {
     const { system, messages } = buildMessagePrompt(scene, mara, [msg('player', 'you up?', 1)], DEFAULT_MEDIUM);
-    expect(system).toContain('Season 1: Rowan came home and the mill burned.');
-    expect(system).toContain('Chapter 1: Mara took the ferry contract.');
+    expect(system).toContain('- yesterday: Mara took the ferry contract.');
+    expect(system).not.toContain('the mill burned');
     expect(system).toContain('The ferry runs at dawn only.');
     expect(system).toContain('Nobody swims the harbour and lives.');
     expect(system).toContain('The tide-court rules on every debt.');
@@ -350,9 +352,10 @@ describe('what the character knows', () => {
     expect(late.messages.at(-1)?.content).toContain('Rowan answers 3 days after');
   });
 
-  it('writes mid-scene from their own day', () => {
+  it('writes mid-scene from their own day, not told that Rowan has company', () => {
     const { messages } = buildMessagePrompt(scene, mara, [], DEFAULT_MEDIUM, { first: true, during: true });
-    expect(messages.at(-1)?.content).toContain("It is the middle of Rowan's day");
+    expect(messages.at(-1)?.content).toContain("out of Mara Vell's own day");
+    expect(messages.at(-1)?.content).not.toMatch(/busy|other people/);
   });
 
   it('asks them whether they would write first', () => {
@@ -395,9 +398,12 @@ describe('what the character knows', () => {
     expect(captionOnPhoto({ text: 'one\ntwo' }, 'phone')).toBe(false);
   });
 
-  it('never tells them what they must not know', () => {
-    const { system } = buildMessagePrompt(scene, mara, [msg('player', 'hi', 1)], DEFAULT_MEDIUM);
-    expect(system).not.toContain('forged the harbour ledger');
+  it('never tells them what they must not know, from the card, a note on it, or the story', () => {
+    const noted = { ...mara, customInstructions: 'She is quick to laugh. She does not know Rowan forged the harbour ledger.' } as Character;
+    const facts = [{ id: 'f2', text: 'Rowan forged the harbour ledger himself.', source: 'auto', knownBy: ['mara'], createdAt: 2 } as unknown as ContinuityFact];
+    const { system } = buildMessagePrompt({ ...scene, continuity: facts }, noted, [msg('player', 'hi', 1)], DEFAULT_MEDIUM);
+    expect(system).toContain('She is quick to laugh.');
+    expect(system).not.toMatch(/forged/);
   });
 
   it('reads the thread as a chat, theirs merged', () => {

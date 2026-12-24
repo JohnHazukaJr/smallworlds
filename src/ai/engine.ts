@@ -80,6 +80,7 @@ import { addAltPatch, switchAltPatch } from '../turnAlts';
 import { cleanSuggestions, dueEventsLine, timePassCue, walkCue } from '../worldMove';
 import { isDeparted, parseCharacterImportance } from './characterWeight';
 import { escapeRe } from './escapeRe';
+import { sawAll, thereThroughout } from './whoKnows';
 import { arrivedSpeakers, characterFitsPlace, namedNewcomer, openingFittingIds, rosterChangeNotice, stageSceneCast } from './sceneFit';
 import {
   applyPlaceDraft,
@@ -766,7 +767,8 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       ...(aimed.toCharacterId && (opts.toCharacterId === aimed.toCharacterId || opts.toPlayer)
         ? { toCharacterId: aimed.toCharacterId }
         : {}),
-      ...(opts.toGuestId && aimed.toGuestId ? { toGuestId: aimed.toGuestId } : {})
+      ...(opts.toGuestId && aimed.toGuestId ? { toGuestId: aimed.toGuestId } : {}),
+      seenBy: [...ctx.episode.castIds]
     };
     await guardStorage(() => db.turns.add(userTurn));
     userTurnId = userTurn.id;
@@ -848,6 +850,12 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       }));
       ctx.episode = { ...ctx.episode, castIds: staged.castIds };
       sceneMutated = true;
+      // Whoever the line called in heard it.
+      const line = ctx.turns.find((t) => t.id === userTurnId);
+      if (line) {
+        line.seenBy = [...new Set([...(line.seenBy ?? []), ...staged.castIds])];
+        await guardStorage(() => db.turns.update(line.id, { seenBy: line.seenBy, updatedAt: Date.now() }));
+      }
     }
     const known = [
       ...ctx.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])]),
@@ -977,6 +985,9 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   const matchingBeats = (text: string, ...candidates: Array<TurnBeat[] | undefined>) =>
     candidates.find((beats) => beats && beats.length > 0 && beatsToProse(beats) === text.trim());
 
+  /** Someone from elsewhere was given a line: they walked in. */
+  const walkedIn = (beats?: TurnBeat[]) => (injectionReply ? [] : arrivedSpeakers(beats, ctx.episode.castIds, ctx.characters));
+
   const persistScene = async (raw: string, beats?: TurnBeat[]): Promise<number> => {
     const text = raw.trim();
     if (!text) return 0;
@@ -989,6 +1000,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       mode: null,
       text,
       ...(exact ? { beats: exact } : {}),
+      seenBy: [...ctx.episode.castIds, ...walkedIn(beats).map((c) => c.id)],
       createdAt: Date.now()
     };
     await guardStorage(() => db.turns.add(turn));
@@ -1216,8 +1228,8 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   opts.onDelta('', meta);
   await db.worlds.update(opts.world.id, { updatedAt: Date.now() });
 
-  // Someone from elsewhere was given a line: they walked in. Keep them in the room.
-  const arrived = injectionReply ? [] : arrivedSpeakers(beats, ctx.episode.castIds, ctx.characters);
+  // Keep whoever walked in in the room.
+  const arrived = walkedIn(beats);
   if (arrived.length > 0) {
     const castIds = [...ctx.episode.castIds, ...arrived.map((c) => c.id)];
     await guardStorage(() => db.episodes.update(ctx.episode.id, { castIds, updatedAt: Date.now() }));
@@ -2011,6 +2023,14 @@ async function maybeRefreshLiveMemory(
     if (gone.length > 0) onNotice?.(`${gone.map((c) => c.name).join(' and ')} ${gone.length > 1 ? 'have' : 'has'} gone.`);
     if (chapterRules && result.chapterDone) turn.onChapterDone?.();
     if (moving) await applySceneMove(world, ctx, result.movedTo);
+    if (newFacts.length > 0 || newThreads.length > 0) {
+      // Now that it is settled who left, came along or stayed behind.
+      const knownBy = sawAll(source, ctx.episode.castIds);
+      await Promise.all([
+        ...newFacts.map((f) => db.continuity.update(f.id, { knownBy })),
+        ...newThreads.map((t) => db.threads.update(t.id, { knownBy }))
+      ]);
+    }
     let packed = 0;
     if (inventoryRules && playerHere && result.inventory?.length) {
       const stored = (await db.characters.get(playerHere.id))?.inventory ?? playerHere.inventory;
@@ -2453,6 +2473,7 @@ export async function fileSoftWrapContinuity(
       await db.continuity.bulkDelete(doomed.map((row) => row.id));
     }
   }
+  const knownBy = thereThroughout(await db.turns.where('episodeId').equals(episode.id).sortBy('createdAt'), episode.castIds);
   const existingFacts = existingRows.filter((row) => !removed.has(row.id)).map((f) => f.text);
   const openThreads = await db.threads
     .where('seasonId')
@@ -2465,7 +2486,7 @@ export async function fileSoftWrapContinuity(
     await db.continuity.bulkAdd(
       extract.facts.map((text) => ({
         id: uid(), worldId: world.id, seasonId: season.id, episodeId: episode.id,
-        text, source: 'auto' as const, createdAt: now
+        text, source: 'auto' as const, knownBy, createdAt: now
       }))
     );
   }
@@ -2474,7 +2495,7 @@ export async function fileSoftWrapContinuity(
       extract.threads.map((text) => ({
         id: uid(), worldId: world.id, seasonId: season.id, text,
         openedLabel: `opened S${season.number} · E${episode.number}`,
-        status: 'open' as const, createdAt: now
+        status: 'open' as const, knownBy, createdAt: now
       }))
     );
   }
@@ -3285,17 +3306,17 @@ export async function openNextSeason(world: World, season: Season, plan: NextSea
     const migrated = [...priorFacts].sort((a, b) => b.createdAt - a.createdAt).slice(0, 24);
     const seen = new Set<string>();
     const toAdd = [
-      ...beatFacts.map((text) => ({ text, source: 'auto' as const, episodeId: undefined as string | undefined })),
-      ...migrated.map((f) => ({ text: f.text, source: f.source, episodeId: f.episodeId }))
+      ...beatFacts.map((text) => ({ text, source: 'auto' as const })),
+      // Where it came from and who knows it go along with it.
+      ...migrated.map(({ text, source, episodeId, fromChat, knownBy }) => ({
+        text, source, ...(episodeId ? { episodeId } : {}), ...(fromChat ? { fromChat } : {}), ...(knownBy ? { knownBy } : {})
+      }))
     ].filter((f) => {
       const key = f.text.trim().toLowerCase();
       if (!key || seen.has(key)) return false;
       seen.add(key);
       return true;
-    }).slice(0, 32).map((f) => ({
-      id: uid(), worldId: world.id, seasonId: next.id, text: f.text, source: f.source,
-      ...(f.episodeId ? { episodeId: f.episodeId } : {}), createdAt: now
-    }));
+    }).slice(0, 32).map((f) => ({ id: uid(), worldId: world.id, seasonId: next.id, ...f, createdAt: now }));
     if (toAdd.length > 0) await db.continuity.bulkAdd(toAdd);
 
     // Settled threads close; every other open thread moves forward.
@@ -4920,6 +4941,7 @@ export async function draftColdOpenNarration(
     role: 'narrator',
     mode: null,
     text: body,
+    seenBy: [...episode.castIds],
     createdAt: Date.now()
   });
   return body;

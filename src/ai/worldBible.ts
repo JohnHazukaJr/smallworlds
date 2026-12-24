@@ -285,7 +285,7 @@ export function notAboutPlayer(ctx: { characters: Array<{ name: string; isPlayer
 }
 
 /** A body with only the sentences `keep` accepts. Line breaks stay. */
-function keptSentences(body: string, keep?: (sentence: string) => boolean): string {
+export function keptSentences(body: string, keep?: (sentence: string) => boolean): string {
   if (!keep) return body;
   return body
     .split('\n')
