@@ -28,14 +28,21 @@ export function exitsFrom(here: Location, all: readonly Location[]): Location[] 
   return [...out.values()];
 }
 
-/** The chapter's note about a walk, while its last line is still the one it was made after. */
-export function freshWalk(
-  episode: Pick<Episode, 'walkedFrom'>, turns: ReadonlyArray<Pick<Turn, 'id' | 'role'>>,
+/** A note made between two lines, while the chapter's last line is still the one it was made after. */
+export function freshNote<T extends { afterTurnId: string }>(
+  note: T | undefined, turns: ReadonlyArray<Pick<Turn, 'id' | 'role'>>,
   /** The last line is the player's, and is being answered now. */
   answering = false
-): WalkNote | undefined {
+): T | undefined {
   const last = answering && turns.at(-1)?.role === 'user' ? turns.at(-2) : turns.at(-1);
-  return last && episode.walkedFrom?.afterTurnId === last.id ? episode.walkedFrom : undefined;
+  return last && note?.afterTurnId === last.id ? note : undefined;
+}
+
+/** The chapter's note about a walk, while it is news. */
+export function freshWalk(
+  episode: Pick<Episode, 'walkedFrom'>, turns: ReadonlyArray<Pick<Turn, 'id' | 'role'>>, answering = false
+): WalkNote | undefined {
+  return freshNote(episode.walkedFrom, turns, answering);
 }
 
 /** What belongs to where a scene is, so it stays behind when the player goes. */

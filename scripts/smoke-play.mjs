@@ -659,6 +659,13 @@ async function playing(size, browser, base, art, clip) {
     await page.waitForTimeout(3200);
     await shot('night');
   });
+  await step('and the light goes by the clock once there is one', async () => {
+    const hour = (h) => page.evaluate(async ({ id, clock }) => { await (await import('/src/db.ts')).db.episodes.update(id, { clock }); }, { id: seeded.episodeId, clock: h * 60 });
+    await hour(12);
+    await page.locator('.play-scene[data-light="day"]').waitFor({ timeout: 4000 });
+    await hour(23);
+    await page.locator('.play-scene[data-light="night"]').waitFor({ timeout: 4000 });
+  });
   await step('tapping someone walks you over to them, and what you say is said to them', async () => {
     // On a narrow screen whoever spoke last is in view, so that is who can be tapped.
     await person(cole).click();

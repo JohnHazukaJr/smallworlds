@@ -1041,7 +1041,6 @@
   line-height: 1.35;
 }
 .plan-bar-text { flex: 1; min-width: 0; }
-.plan-bar-when { opacity: 0.65; }
 .plan-bar-go {
   flex-shrink: 0;
   padding: 6px 12px;

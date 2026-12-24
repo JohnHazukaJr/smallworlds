@@ -6,12 +6,13 @@ import { redraftBible, redraftOpening, redraftRules } from '../ai/redraft';
 import { fleshOutNarratorRules, fleshOutPremise, fleshOutWorldLore, lorePatch } from '../ai/engine';
 import { listText, premiseMarks, rulesMarks } from '../provenance';
 import {
-  episodeSceneDay, preferBucketsForEpisodes, selectSceneFacts, selectSceneThreads
+  preferBucketsForEpisodes, selectSceneFacts, selectSceneThreads
 } from '../ai/prompts';
 import { db, safeWrite } from '../db';
 import { formatUserError } from '../errors';
 import { ModelPicker } from '../screens/Settings';
 import { useApp } from '../store/app';
+import { episodeSceneDay } from '../storyClock';
 import type {
   Character, ContinuityFact, Episode, Location, OpenThread, Season, StoryStance, World, WorldAISettings
 } from '../types';
@@ -255,16 +256,16 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
                 <ErrorNote error={flesh.error} onDismiss={() => setFlesh({ busy: null, error: '', errorFor: null })} />
               )}
             </div>
-            <Field label="Calendar" note="lives here, and advances when a chapter ends">
+            <Field label="Calendar" note="follows the story">
               {(() => {
                 const cal = worldCalendar(world);
                 const patchCal = (p: Parameters<typeof calendarPatch>[1]) =>
                   patchWorld({ calendar: calendarPatch(world, p) });
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    <StoryDateFields world={world} season={season} episode={episode} narrow={narrow} />
+                    <StoryDateFields world={world} episode={episode} />
                     <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--text-xs)', opacity: 0.75 }}>
-                      Days to advance when a chapter ends
+                      Days to advance when you end a chapter
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
                         {[0, 1, 2, 7, 14].map((n) => (
                           <Chip key={n} active={cal.episodeAdvanceDays === n} onClick={() => patchCal({ episodeAdvanceDays: n })}>

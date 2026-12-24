@@ -1,8 +1,9 @@
-import type { Location } from '../types';
+import { minutesBetween } from '../storyClock';
+import type { Location, StoryTime } from '../types';
 
 /**
- * Time of day and weather in a Play scene, read from the story's own words: the note the app
- * already keeps about the scene's light and air first, then the latest lines. No AI call.
+ * Time of day and weather in a Play scene, read from the story's own words (the note the app
+ * already keeps about the scene's light and air, and the latest lines) and its clock. No AI call.
  */
 
 export type DayLight = 'dawn' | 'day' | 'dusk' | 'night';
@@ -58,18 +59,49 @@ function lastOf<T>(text: string, words: ReadonlyArray<readonly [T, RegExp]>): T 
   return best;
 }
 
-/** `sources` run newest first. Light and weather are each taken from the newest one that says. */
-export function readSky(sources: ReadonlyArray<string | null | undefined>, before: Sky = PLAIN_DAY): Sky {
+/** The hours a light can be seen in, somewhere or in some season. */
+const HOURS: Record<DayLight, readonly [from: number, to: number]> = {
+  dawn: [3.5 * 60, 9 * 60], day: [5 * 60, 21.5 * 60], dusk: [15.5 * 60, 22 * 60], night: [16.5 * 60, 8 * 60]
+};
+
+function canBe(light: DayLight, clock: number): boolean {
+  const [from, to] = HOURS[light];
+  return from < to ? clock >= from && clock < to : clock >= from || clock < to;
+}
+
+/** The light by the clock alone. */
+export function lightAt(clock: number): DayLight {
+  if (clock < 5.5 * 60 || clock >= 20.5 * 60) return 'night';
+  if (clock < 7 * 60) return 'dawn';
+  return clock < 18 * 60 ? 'day' : 'dusk';
+}
+
+/** What the story said, and when it was. */
+export interface SkyLine {
+  text: string;
+  at?: StoryTime;
+}
+
+/** Light lasts about so long, in minutes. */
+const LIGHT_LASTS = 90;
+
+/**
+ * `lines` run newest first. Light and weather are each taken from the newest one that says. Once the
+ * story has a clock, the light is the clock's, unless the last hour or so said otherwise and it could be.
+ */
+export function readSky(lines: ReadonlyArray<SkyLine>, now?: StoryTime): Sky {
+  const clock = now?.clock;
   let light: DayLight | null = null;
   let weather: Weather | null = null;
-  for (const source of sources) {
+  for (const { text: said, at } of lines) {
     if (light && weather) break;
-    const text = (source ?? '').replace(OTHER_TIMES, ' ');
-    if (!text.trim()) continue;
-    light ??= lastOf(text, LIGHT_WORDS);
+    const text = said.replace(OTHER_TIMES, ' ');
     weather ??= STOPPED.test(text) ? 'clear' : lastOf(text, WEATHER_WORDS);
+    if (light) continue;
+    const word = lastOf(text, LIGHT_WORDS);
+    if (word && (clock == null || (canBe(word, clock) && at && (minutesBetween(at, now!) ?? Infinity) <= LIGHT_LASTS))) light = word;
   }
-  return { light: light ?? before.light, weather: weather ?? before.weather };
+  return { light: light ?? (clock == null ? PLAIN_DAY.light : lightAt(clock)), weather: weather ?? PLAIN_DAY.weather };
 }
 
 /**
@@ -77,15 +109,15 @@ export function readSky(sources: ReadonlyArray<string | null | undefined>, befor
  * over the story, up to `noted` characters into the chapter: lines after that are newer than the
  * note, and lines before it older.
  */
-export function skySources(turns: ReadonlyArray<{ text: string }>, note: string | null | undefined, noted: number): string[] {
-  const older: string[] = [];
-  const newer: string[] = [];
+export function skySources(turns: ReadonlyArray<SkyLine>, note: string | null | undefined, noted: number): SkyLine[] {
+  const older: SkyLine[] = [];
+  const newer: SkyLine[] = [];
   let read = 0;
-  for (const { text } of turns) {
-    (read >= noted ? newer : older).unshift(text);
+  for (const { text, at } of turns) {
+    (read >= noted ? newer : older).unshift({ text, at });
     read += text.length;
   }
-  return [...newer, ...(note?.trim() ? [note] : []), ...older];
+  return [...newer, ...(note?.trim() ? [{ text: note, at: older[0]?.at }] : []), ...older];
 }
 
 // ---------- indoors ----------

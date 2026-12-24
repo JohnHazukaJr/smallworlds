@@ -9,7 +9,8 @@ import type {
 } from '../types';
 import { playerGoalBlock } from '../bonds';
 import { formatStoryDate, isGeneratedShapeTag, PLOT_TARGET_CAP, storyStanceOf, worldCalendar } from '../worldOps';
-import { selectCalendarEventsForPrompt } from '../calendarEvents';
+import { dayInEventWindow, eventWindow, selectCalendarEventsForPrompt } from '../calendarEvents';
+import { agoPhrase, aheadPhrase, storyNow, timeOfDay } from '../storyClock';
 import type { ChatMessage } from './client';
 import { inferContextWindowTokens } from './contextBudget';
 import { deliveryPhrase, parseDeliveryTone } from './deliveryTone';
@@ -511,31 +512,28 @@ export function selectThreadsPinnedFirst(
  */
 export function whenSection(ctx: Pick<PromptContext, 'world' | 'episode' | 'calendarEvents'>): string {
   const cal = worldCalendar(ctx.world);
-  const day = episodeSceneDay(ctx.episode, cal);
-  const date = sceneDateContextLine(formatStoryDate(cal, day));
+  const { day, clock } = storyNow(ctx.episode, cal);
+  const date = sceneDateContextLine(formatStoryDate(cal, day), clock == null ? '' : timeOfDay(clock, ctx.world));
   const { due, upcoming } = selectCalendarEventsForPrompt(ctx.calendarEvents ?? [], { sceneDay: day, upcomingDays: 1, cap: 4 });
   const describe = (e: CalendarEvent) => {
     const title = e.title.trim() || 'An event';
     const summary = e.summary?.trim();
     return summary ? `${title}: ${clipText(summary, 160)}` : title;
   };
-  const pressing = due.filter((e) => e.promptPolicy === 'hard').map(describe);
-  const background = [...due.filter((e) => e.promptPolicy !== 'hard'), ...upcoming].map(describe);
+  const dated = (e: CalendarEvent) => {
+    const { start, end } = eventWindow(e);
+    return `${start > day ? aheadPhrase(start - day) : end >= day ? 'today' : agoPhrase(day - end)}, ${describe(e)}`;
+  };
+  const presses = (e: CalendarEvent) => e.promptPolicy === 'hard' && dayInEventWindow(day, e);
+  const pressing = due.filter(presses).map(describe);
+  const background = [...due.filter((e) => !presses(e)), ...upcoming].map(dated);
   const lines = [
     date,
-    pressing.length ? `Happening now, and it touches this scene: ${pressing.join('; ')}.` : '',
+    pressing.length ? `Today, and it touches this scene: ${pressing.join('; ')}.` : '',
     background.length ? `Also on the calendar (background; bring it in only if it fits): ${background.join('; ')}.` : ''
   ].filter(Boolean);
   return lines.length ? `## When\n${lines.join('\n')}` : '';
 }
-
-/** Absolute day that counts as "now" in the active episode scene. */
-export function episodeSceneDay(episode: Episode, cal: ReturnType<typeof worldCalendar>): number {
-  if (episode.storyDayEnd && episode.storyDayEnd > 0) return episode.storyDayEnd;
-  if (episode.storyDay && episode.storyDay > 0) return episode.storyDay;
-  return cal.currentDay;
-}
-
 
 function cappedThreadLines(
   threads: OpenThread[],
@@ -1290,10 +1288,10 @@ function mergeMessages(messages: ChatMessage[]): ChatMessage[] {
 }
 
 /** Context for the writer. Not an order to print the date on this turn. */
-export function sceneDateContextLine(sceneDate: string): string {
+export function sceneDateContextLine(sceneDate: string, time = ''): string {
   const date = sceneDate.trim();
   if (!date) return '';
-  return `The scene is on ${date}. This is context for the writer, not an order to print the date on this turn.`;
+  return `It is ${time ? `${time} on ` : ''}${date}. This is context for the writer, not an order to print the date or time on this turn.`;
 }
 
 /** One reply for the whole beat: narration and the lines of the people who may speak. */

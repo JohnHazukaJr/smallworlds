@@ -53,7 +53,7 @@ function keepScore(m: NpcMemory, now: number, order: number): number {
 export function addMemories(
   existing: NpcMemory[] | undefined,
   drafts: MemoryDraft[],
-  ctx: { episodeId: string; now: number; makeId: () => string }
+  ctx: { episodeId: string; now: number; makeId: () => string; /** The story day it is from. */ day?: number }
 ): NpcMemory[] {
   const out = [...(existing ?? [])];
   let added = 0;
@@ -70,6 +70,7 @@ export function addMemories(
       salience: clampSalience(draft.salience),
       episodeId: ctx.episodeId,
       createdAt: ctx.now + added,
+      ...(ctx.day == null ? {} : { day: ctx.day }),
       ...(draft.via ? { via: draft.via } : {})
     });
     added += 1;

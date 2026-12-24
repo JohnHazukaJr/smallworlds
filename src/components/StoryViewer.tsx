@@ -6,7 +6,8 @@ import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import { markPostSeen } from '../ai/stories';
-import type { Character, TextMessage } from '../types';
+import { listTime } from '../messageTimes';
+import type { Character, TextMessage, World } from '../types';
 import { Face } from '../ui/Face';
 import { characterPortraits } from '../worldOps';
 import type { PhotoDesk } from './MessagesPhoto';
@@ -46,7 +47,8 @@ export function StoryRings({ rings, onOpen }: { rings: PostRing[]; onOpen: (inde
   );
 }
 
-export function StoryViewer({ rings, start, today, desk, onClose, onReply }: {
+export function StoryViewer({ world, rings, start, today, desk, onClose, onReply }: {
+  world: World;
   rings: PostRing[];
   start: number;
   today: number;
@@ -103,7 +105,6 @@ export function StoryViewer({ rings, start, today, desk, onClose, onReply }: {
   });
 
   if (!ring || !post) return null;
-  const when = post.storyDay != null && post.storyDay < today ? 'Yesterday' : 'Today';
   const send = () => {
     const text = draft.trim();
     if (!text) return;
@@ -122,7 +123,7 @@ export function StoryViewer({ rings, start, today, desk, onClose, onReply }: {
           <Face hue={ring.person.hue} size={30} portrait={characterPortraits(ring.person)[0]} clipId={ring.person.avatarClipId} name={ring.person.name} />
         </span>
         <span className="msg-story-name">{ring.person.name}</span>
-        <span className="msg-story-when">{when}</span>
+        <span className="msg-story-when">{listTime(world, post, today)}</span>
         <button type="button" className="msg-story-close" aria-label="Close" onClick={onClose}>×</button>
       </div>
       <div className="msg-story-body">

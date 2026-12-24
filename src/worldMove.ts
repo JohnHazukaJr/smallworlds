@@ -19,7 +19,7 @@ export function dueEventsLine(events: CalendarEvent[], today: number): string {
 export function timePassCue(due = ''): string {
   return [
     'Let time pass. Skip ahead, without waiting for the player, to where the story next picks up: the ★ beat of the outline when there is one, or what someone here wants, or what is due.',
-    'Say plainly how much time has passed: minutes, hours, or later the same day, whatever the story needs. Make it concrete, not a recap.',
+    'Say plainly how much time has passed, as much as the story needs: minutes, hours, or until another day. Make it concrete, not a recap.',
     due.trim() ? 'Due now or soon: ' + due.trim() + '.' : '',
     'Stop where the player can act. Do not write the player\'s response.'
   ].filter(Boolean).join(' ');
@@ -52,6 +52,17 @@ export function walkCue(walk: {
       : 'Write them arriving, and what meets them there.',
     'Stop where the player can act. Do not write the player\'s response.'
   ].join(' ');
+}
+
+/**
+ * The player moved the story's time by hand. `arriving` makes the turn the story picking up then;
+ * otherwise this only says so, ahead of what they do next.
+ */
+export function skipCue({ from, to, arriving }: { from: string; to: string; arriving: boolean }): string {
+  const skipped = `Since the last passage the story has moved on from ${from}, to ${to}. It is that time now.`;
+  if (!arriving) return skipped;
+  return `${skipped} Pick it up then: where the player is by now, who is with them, and what the time between has changed. ` +
+    'Stop where the player can act. Do not write the player\'s response.';
 }
 
 /** Clean the live pass's next-move ideas: short, distinct, at most three. */

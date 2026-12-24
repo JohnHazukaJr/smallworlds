@@ -8,7 +8,8 @@ import { db, uid } from '../db';
 import { FEED_ID, POST_DAYS, bothAdults, messageContacts, photoAllowed } from '../messaging';
 import { addMemories } from '../npcMemory';
 import type { Character, MessagingMedium, OffscreenBeat, TextMessage, World } from '../types';
-import { messagesOf, presence, storyDayNow } from './messages';
+import { sentNow } from '../storyTime';
+import { messagesOf, presence } from './messages';
 import { textLooksSexual, unfitForMinor } from './portrait';
 import { utilityCall } from './utilityCall';
 
@@ -97,7 +98,8 @@ export async function draftStories(worldId: string): Promise<number> {
     const [characters, messages] = await Promise.all([
       db.characters.where('worldId').equals(worldId).toArray(), messagesOf(worldId)
     ]);
-    const today = (await storyDayNow(world)) ?? 0;
+    const sent = await sentNow(worldId);
+    const today = sent.storyDay ?? 0;
     const posts = messages.filter((m) => m.characterId === FEED_ID && m.post);
     const old = posts.filter((m) => m.storyDay == null || today - m.storyDay > POST_DAYS).map((m) => m.id);
     if (old.length) {
@@ -117,7 +119,7 @@ export async function draftStories(worldId: string): Promise<number> {
     const now = Date.now();
     const rows: TextMessage[] = made.map((p, i) => ({
       id: uid(), worldId, characterId: FEED_ID, senderId: p.person.id, from: 'them', text: p.caption,
-      createdAt: now + i, storyDay: today, read: true, post: { episodeId: episode.id },
+      createdAt: now + i, ...sent, storyDay: today, read: true, post: { episodeId: episode.id },
       ...(p.photo ? { photo: { shows: p.photo } } : {})
     }));
     if (!rows.length) return 0;
@@ -127,7 +129,7 @@ export async function draftStories(worldId: string): Promise<number> {
       const stored = (await db.characters.get(p.person.id))?.memories ?? p.person.memories;
       const said = [p.photo ? `a photo of ${p.photo}` : '', p.caption ? `"${p.caption}"` : ''].filter(Boolean).join(' captioned ');
       const memories = addMemories(stored, [{ text: `Posted a story: ${said}.`, salience: 1, via: 'text' }], {
-        episodeId: episode.id, now, makeId: uid
+        episodeId: episode.id, now, day: today, makeId: uid
       });
       await db.characters.update(p.person.id, { memories, updatedAt: now });
     }

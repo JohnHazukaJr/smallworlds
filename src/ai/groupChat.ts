@@ -11,11 +11,12 @@ import {
   parseGroupReply, threadWith, trackFiling
 } from '../messaging';
 import { addMemories } from '../npcMemory';
+import { minutesPass, sentNow } from '../storyTime';
 import type { Character, ChatGroup, MessagingMedium, TextMessage, World } from '../types';
 import { streamChat, type ChatMessage } from './client';
 import {
   REPLY_TIMEOUT_MS, loadMessageScene, messagesOf, notePhoneUse, nowFor, peopleHere, playerError, presence, readChatFiling, rulesOf,
-  safeReply, storyDayNow, type MessageScene
+  safeReply, type MessageScene
 } from './messages';
 import { proseModelFor } from './models';
 import { textLooksSexual, unfitForMinor } from './portrait';
@@ -57,7 +58,7 @@ export async function sendToGroup(world: World, groupId: string, text: string): 
   if (!body) return;
   await db.messages.add({
     id: uid(), worldId: world.id, characterId: groupId, groupId, from: 'player', text: body, createdAt: Date.now(),
-    storyDay: await storyDayNow(world), read: true
+    ...await sentNow(world.id), read: true
   });
   await notePhoneUse(world, groupId);
 }
@@ -194,11 +195,12 @@ export async function replyInGroup(opts: {
     const here = await peopleHere(world.id);
     const kept = said.filter((s) => !here.has(s.senderId));
     if (!kept.length) return [];
-    const day = await storyDayNow(world);
+    if (!opts.first) await minutesPass(world.id, 1);
+    const sent = await sentNow(world.id);
     const now = Date.now();
     const rows: TextMessage[] = kept.map((s, i) => ({
       id: uid(), worldId: world.id, characterId: group.id, groupId: group.id, senderId: s.senderId, from: 'them',
-      text: s.text, createdAt: now + i, storyDay: day, read: false
+      text: s.text, createdAt: now + i, ...sent, read: false
     }));
     if (opts.first) rows[0].first = { episodeId: opts.first.episodeId };
     opts.onRows?.(rows);
@@ -318,7 +320,7 @@ async function fileGroupChatNow(world: World, groupId: string): Promise<boolean>
     const stored = (await db.characters.get(who.id))?.memories ?? who.memories;
     const next = addMemories(stored, [{
       text, feeling: typeof entry.feeling === 'string' ? entry.feeling.trim() : '', salience: 1, via: 'text'
-    }], { episodeId: episode.id, now, makeId: uid });
+    }], { episodeId: episode.id, now, day: newOnes[newOnes.length - 1].storyDay, makeId: uid });
     if (next.length !== (stored?.length ?? 0)) {
       await db.characters.update(who.id, { memories: next, updatedAt: now });
       remembered++;

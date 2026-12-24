@@ -45,6 +45,9 @@ export interface LiveMemoryResult {
   threadsRepeated?: number[];
   /** The newest beats closed a scene that ends the chapter. */
   chapterDone?: boolean;
+  /** The story's clock at the end of the newest beats, "HH:MM", and how many days on (see storyClock.ts). */
+  time?: string;
+  daysLater?: number;
 }
 
 const ROW_FIELDS = ['updates', 'ties', 'knowledge', 'memories', 'inventory', 'bonds', 'goals', 'currents'] as const;
@@ -66,6 +69,8 @@ export function normalizeLiveMemory(raw: unknown): LiveMemoryResult {
   for (const k of ROW_FIELDS) if (k in src) out[k] = rowList(src[k]);
   for (const k of TEXT_LIST_FIELDS) if (k in src) out[k] = textList(src[k]);
   if ('chapterDone' in src) out.chapterDone = src.chapterDone === true || src.chapterDone === 'true';
+  if (typeof src.time === 'string') out.time = src.time;
+  if (Number(src.daysLater) >= 1) out.daysLater = Math.floor(Number(src.daysLater));
   for (const k of NUMBER_LIST_FIELDS) if (k in src) out[k] = listNumbers(src[k]);
   for (const k of OBJECT_FIELDS) {
     if (!(k in src)) continue;

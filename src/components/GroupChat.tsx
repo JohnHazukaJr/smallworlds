@@ -6,11 +6,8 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { GROUP_MAX, GROUP_MIN } from '../messaging';
 import type { Character, ChatGroup, MessagingStyle, TextMessage, World } from '../types';
 import { Face } from '../ui/Face';
-import { characterPortraits, formatStoryDateShort, worldCalendar } from '../worldOps';
-
-export function clockTime(at: number): string {
-  return new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
+import { timeAbove } from '../messageTimes';
+import { characterPortraits } from '../worldOps';
 
 function Avatar({ c, size }: { c: Character; size: 30 | 46 | 56 }) {
   return (
@@ -83,9 +80,10 @@ export function GroupMaker({ contacts, busy, onBack, onMake }: {
 
 /** A group's chat: everyone's messages with their names, and a box to write to all of them. */
 export function GroupThread({
-  world, group, members, characters, thread, here, look, replying, landing, busyElsewhere, onLand, onBack, onSend, onDelete, onLeave, onStop
+  world, today, group, members, characters, thread, here, look, replying, landing, busyElsewhere, onLand, onBack, onSend, onDelete, onLeave, onStop
 }: {
   world: World;
+  today: number;
   group: ChatGroup;
   members: Character[];
   characters: Character[];
@@ -102,7 +100,6 @@ export function GroupThread({
   onLeave: () => void;
   onStop: () => void;
 }) {
-  const cal = worldCalendar(world);
   const [draft, setDraft] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
   const [info, setInfo] = useState(false);
@@ -133,16 +130,13 @@ export function GroupThread({
   thread.forEach((m, i) => {
     const prev = thread[i - 1];
     const next = thread[i + 1];
-    const newDay = !prev || prev.storyDay !== m.storyDay || m.createdAt - prev.createdAt > 60 * 60 * 1000;
-    if (newDay) {
-      const day = m.storyDay != null ? formatStoryDateShort(cal, m.storyDay) : '';
-      pieces.push(<div key={`t-${m.id}`} className="msg-when">{[day, clockTime(m.createdAt)].filter(Boolean).join(' · ')}</div>);
-    }
+    const when = timeAbove(world, m, prev, today);
+    if (when) pieces.push(<div key={`t-${m.id}`} className="msg-when">{when}</div>);
     const mine = m.from === 'player';
     const sender = mine ? undefined : characters.find((c) => c.id === m.senderId);
-    const same = (a?: TextMessage) => !!a && a.from === m.from && a.senderId === m.senderId;
-    const startOfRun = !same(prev) || newDay;
-    const endOfRun = !same(next) || next?.storyDay !== m.storyDay;
+    const same = (a?: TextMessage): a is TextMessage => !!a && a.from === m.from && a.senderId === m.senderId;
+    const startOfRun = !same(prev) || !!when;
+    const endOfRun = !same(next) || !!timeAbove(world, next, m, today);
     pieces.push(
       <div key={m.id} className={`msg-line ${mine ? 'msg-mine' : 'msg-theirs'}${endOfRun ? ' msg-end' : ''}${startOfRun ? ' msg-start' : ''}`}>
         {!mine && <span className="msg-face">{endOfRun && sender && <Avatar c={sender} size={30} />}</span>}

@@ -78,7 +78,7 @@
     "arbitrary": 0
   },
   "src/components/StoryDateFields.tsx": {
-    "inline": 23,
+    "inline": 11,
     "colors": 0,
     "fontSize": 0,
     "arbitrary": 0
@@ -144,7 +144,7 @@
     "arbitrary": 0
   },
   "src/screens/Story.tsx": {
-    "inline": 171,
+    "inline": 169,
     "colors": 0,
     "fontSize": 1,
     "arbitrary": 0

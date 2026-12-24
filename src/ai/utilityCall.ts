@@ -406,9 +406,11 @@ function pickTool(name: string, description: string, keys: string[], extra: Reco
 /** After every reply: the scene as it now stands. Small and focused, so the next reply reads it right. */
 export const KEEPER_TOOL: ToolSpec = pickTool(
   'keep_scene',
-  'Update who feels and wants what, the room, where the scene is, who left, what the player carries, the outline, directions, and next-move ideas.',
+  'Update who feels and wants what, the room, where the scene is, what time it is, who left, what the player carries, the outline, directions, and next-move ideas.',
   ['updates', 'scene', 'movedTo', 'left', 'inventory', 'suggestions', 'currents'],
   {
+    time: { type: 'string', description: 'The story\'s clock at the end of the newest beats, 24-hour HH:MM.' },
+    daysLater: { type: 'integer', description: 'How many days after the date in Now that is. 0 on the same date.' },
     numbers: {
       type: 'array',
       description: 'Exact names of in-scene cast who swapped phone numbers or contact details with the player in the newest beats.',

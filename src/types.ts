@@ -253,6 +253,11 @@ export interface EpisodeGuest {
 }
 
 /** Play: the player has walked on since the chapter's latest line, and the writer doesn't know yet. */
+/** A moment in the story: its day (day 1 is the start), and minutes after midnight when the hour is known. */
+export interface StoryTime {
+  day: number;
+  clock?: number;
+}
 export interface WalkNote {
   /** That line. Once there is a newer one, the walk is old news. */
   afterTurnId: string;
@@ -327,8 +332,14 @@ export interface Episode {
   moodPinned?: boolean;
   /** Story day this episode opened on (stamped from world calendar). */
   storyDay?: number | null;
-  /** Story day this episode ended on (filed at wrap / end); null while active. */
+  /** The day it has got to when that is later than the one it opened on, or the day it ended on. */
   storyDayEnd?: number | null;
+  /** The time it has got to, in minutes after midnight. Missing until the story has said, or when a new day has yet to begin. */
+  clock?: number;
+  /** The player moved the story's time by hand after this line. Once there is a newer one, that is old news. */
+  timeMoved?: { afterTurnId: string; from: StoryTime };
+  /** Time passed before it opened, so nobody is with the player until its scene has begun. */
+  afterGap?: boolean;
   /** Optional free-text date note from wrap analysis (e.g. "two nights; ends at dawn"). */
   dateNote?: string | null;
   /** character ids present in the current scene */
@@ -454,6 +465,8 @@ export interface Turn {
   altIndex?: number;
   /** Cast who were in the scene for this line, so they could see and hear it. Missing on older lines (see ai/whoKnows.ts). */
   seenBy?: string[];
+  /** When this happened in the story: where a reply left off. Missing on older lines. */
+  at?: StoryTime;
   createdAt: number;
   updatedAt?: number;
 }
@@ -672,6 +685,8 @@ export interface NpcMemory {
   salience: 1 | 2 | 3;
   episodeId: string;
   createdAt: number;
+  /** The story day it is from. Older ones take their chapter's. */
+  day?: number;
   /** From a chat with the player (Messages), not from a scene. */
   via?: 'text';
 }
@@ -708,8 +723,11 @@ export interface TextInvite {
   when: string;
   /** The story day it falls on. */
   day: number;
-  /** open: not answered; yes / no: the player's answer; played: they went; missed: the day passed without them. */
-  status: 'open' | 'yes' | 'no' | 'played' | 'missed';
+  /**
+   * open: not answered; yes / no: the player's answer; played: they went; missed: the day passed
+   * without them; passed: they had said yes, but the story skipped over that day.
+   */
+  status: 'open' | 'yes' | 'no' | 'played' | 'missed' | 'passed';
   /** The calendar event a yes made. */
   eventId?: string;
 }
@@ -756,6 +774,8 @@ export interface TextMessage {
   createdAt: number;
   /** The story day it was sent, for the time line in the thread. */
   storyDay?: number;
+  /** The story's time then, in minutes after midnight, when it was known. */
+  storyClock?: number;
   /** The player has seen it (their messages are always read). */
   read?: boolean;
   /** Already folded into the character's memory of the chat. */
@@ -785,6 +805,8 @@ export interface TextMessage {
   followUp?: boolean;
   /** The nudge was ignored too, and it cost a step on their tie. Once. */
   stung?: boolean;
+  /** The story skipped several days while this waited for an answer, so nobody was ignored. */
+  letGo?: boolean;
   /** What the story took from the chat up to here (plans, promises), shown once under this message. */
   filed?: string[];
 }

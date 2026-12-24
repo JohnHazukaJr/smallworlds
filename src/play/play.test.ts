@@ -235,30 +235,45 @@ describe('height from the card', () => {
 });
 
 describe('time and weather from the story', () => {
+  /** What the story says, newest first, with no clock. */
+  const skyOf = (...texts: string[]) => readSky(texts.map((text) => ({ text })));
+
   it('reads the newest words that say', () => {
-    expect(readSky(['Low evening light, a fine drizzle.'])).toEqual({ light: 'dusk', weather: 'rain' });
-    expect(readSky(['The kettle ticks.', 'Moonlight on the water, mist rising.'])).toEqual({ light: 'night', weather: 'fog' });
-    expect(readSky(['Bright morning.', 'Midnight, and snow.'])).toEqual({ light: 'day', weather: 'snow' });
-    expect(readSky([undefined, '', null])).toEqual(PLAIN_DAY);
-    expect(readSky(['She shrugs.'], { light: 'night', weather: 'rain' })).toEqual({ light: 'night', weather: 'rain' });
+    expect(skyOf('Low evening light, a fine drizzle.')).toEqual({ light: 'dusk', weather: 'rain' });
+    expect(skyOf('The kettle ticks.', 'Moonlight on the water, mist rising.')).toEqual({ light: 'night', weather: 'fog' });
+    expect(skyOf('Bright morning.', 'Midnight, and snow.')).toEqual({ light: 'day', weather: 'snow' });
+    expect(skyOf('', 'She shrugs.')).toEqual(PLAIN_DAY);
   });
 
   it('is not fooled by talk of other times', () => {
-    expect(readSky(['Afternoon sun. He never came home last night.']).light).toBe('day');
-    expect(readSky(['Noon. "Come tonight," she says.']).light).toBe('day');
-    expect(readSky(['She sets the lamp on the nightstand.']).light).toBe('day');
-    expect(readSky(['The morning after the storm, clear skies.']).weather).toBe('clear');
+    expect(skyOf('Afternoon sun. He never came home last night.').light).toBe('day');
+    expect(skyOf('Noon. "Come tonight," she says.').light).toBe('day');
+    expect(skyOf('She sets the lamp on the nightstand.').light).toBe('day');
+    expect(skyOf('The morning after the storm, clear skies.').weather).toBe('clear');
   });
 
   it('knows when the rain has stopped', () => {
-    expect(readSky(['The rain has stopped and the gutters drip.'], { light: 'day', weather: 'rain' }).weather).toBe('clear');
-    expect(readSky(['Clear skies all day, then rain.']).weather).toBe('rain');
+    expect(skyOf('The rain has stopped and the gutters drip.', 'Rain all day.').weather).toBe('clear');
+    expect(skyOf('Clear skies all day, then rain.').weather).toBe('rain');
+  });
+
+  it('goes by the story\'s clock, unless the last hour said otherwise and it could be so', () => {
+    const at = (clock: number) => ({ day: 3, clock });
+    const light = (clock: number, text = '', told = clock) => readSky([{ text, at: at(told) }], at(clock)).light;
+    expect([2, 6, 12, 19, 22].map((h) => light(h * 60))).toEqual(['night', 'dawn', 'day', 'dusk', 'night']);
+    // A winter afternoon is dark, and a summer evening is not.
+    expect(light(17 * 60, 'Night has fallen on the harbour.')).toBe('night');
+    expect(light(20 * 60 + 45, 'Sunlight still on the water.')).toBe('day');
+    // Not at that hour, and not any more.
+    expect(light(23 * 60, 'The sunlight in her voice.')).toBe('night');
+    expect(light(19 * 60, 'Bright afternoon.', 14 * 60)).toBe('dusk');
+    expect(readSky([{ text: 'A sunny morning, and rain on the way.' }], at(22 * 60))).toEqual({ light: 'night', weather: 'rain' });
   });
 
   it('believes the app\'s note over older lines, and newer lines over the note', () => {
     const turns = [{ text: 'A bright morning.' }, { text: 'She pours the tea.' }, { text: 'Night falls over the harbour.' }];
     const noted = turns[0].text.length + turns[1].text.length;
-    expect(skySources(turns, 'Late afternoon, light rain.', noted)).toEqual([turns[2].text, 'Late afternoon, light rain.', turns[1].text, turns[0].text]);
+    expect(skySources(turns, 'Late afternoon, light rain.', noted).map((l) => l.text)).toEqual([turns[2].text, 'Late afternoon, light rain.', turns[1].text, turns[0].text]);
     expect(readSky(skySources(turns, 'Late afternoon, light rain.', noted))).toEqual({ light: 'night', weather: 'rain' });
     expect(readSky(skySources(turns, 'Late afternoon, light rain.', 999))).toEqual({ light: 'day', weather: 'rain' });
     expect(readSky(skySources(turns.slice(0, 2), ' ', 0)).light).toBe('day');

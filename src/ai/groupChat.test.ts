@@ -3,42 +3,7 @@ import type { Character, ChatGroup, TextMessage, World } from '../types';
 import { DEFAULT_AI } from '../worldOps';
 import { DEFAULT_MEDIUM, groupMembers, parseGroupReply } from '../messaging';
 
-/** Just enough of the Dexie tables for a group to talk. */
-const fake = vi.hoisted(() => {
-  type Row = Record<string, unknown> & { id: string };
-  const clone = <T>(v: T): T => (v === undefined ? v : structuredClone(v));
-  class Table {
-    rows = new Map<string, Row>();
-    async get(id: string) { return clone(this.rows.get(id)); }
-    async add(row: Row) { this.rows.set(row.id, clone(row)); return row.id; }
-    async bulkAdd(rows: Row[]) { for (const r of rows) this.rows.set(r.id, clone(r)); }
-    async bulkDelete(ids: string[]) { for (const id of ids) this.rows.delete(id); }
-    async update(id: string, patch: Record<string, unknown>) {
-      const row = this.rows.get(id);
-      if (!row) return 0;
-      for (const [k, v] of Object.entries(patch)) {
-        if (v === undefined) delete row[k];
-        else row[k] = clone(v);
-      }
-      return 1;
-    }
-    where(field: string) {
-      const match = (v: unknown) => [...this.rows.values()].filter((r) => r[field] === v);
-      const query = (rows: () => Row[]) => ({
-        toArray: async () => rows().map(clone),
-        count: async () => rows().length,
-        first: async () => clone(rows()[0]),
-        filter: (fn: (r: Row) => boolean) => query(() => rows().filter(fn)),
-        sortBy: async (key: string) => rows().map(clone).sort((a, b) => Number(a[key]) - Number(b[key]))
-      });
-      return { equals: (v: unknown) => query(() => match(v)) };
-    }
-  }
-  const names = ['worlds', 'seasons', 'characters', 'locations', 'threads', 'episodes', 'turns', 'calendarEvents', 'messages', 'continuity'] as const;
-  const tables = Object.fromEntries(names.map((n) => [n, new Table()])) as Record<typeof names[number], Table>;
-  return { db: tables, reset: () => { for (const t of Object.values(tables)) t.rows.clear(); } };
-});
-vi.mock('../db', () => ({ db: fake.db, uid: () => crypto.randomUUID() }));
+vi.mock('../db', async () => (await import('../test/fakeDb')).fakeDbModule());
 
 const model = vi.hoisted(() => ({ reply: '', seen: [] as { system: string; messages: { role: string; content: string }[] }[] }));
 vi.mock('./client', async (original) => ({
@@ -53,6 +18,7 @@ vi.mock('./models', async (original) => ({
   proseModelFor: () => ({ provider: { id: 'or', label: 'OR', kind: 'openai', baseUrl: '', apiKey: 'k' }, model: 'test/writer' })
 }));
 
+import { resetFakeDb, tables } from '../test/fakeDb';
 import { buildGroupPrompt, createGroup, groupMightWrite, replyInGroup, sendToGroup } from './groupChat';
 import type { MessageScene } from './messages';
 
@@ -133,18 +99,18 @@ describe('which group writes first', () => {
 
 describe('a group talking', () => {
   beforeEach(async () => {
-    fake.reset();
+    resetFakeDb();
     model.seen.length = 0;
-    await fake.db.worlds.add(world as never);
-    await fake.db.seasons.add({ id: 's', worldId: 'w', number: 1 } as never);
-    await fake.db.episodes.add({ id: 'e1', worldId: 'w', seasonId: 's', number: 1, status: 'active', castIds: ['p'], guests: [], storyDay: 12 } as never);
-    for (const c of [rowan, mara, jo, ada]) await fake.db.characters.add(c as never);
+    await tables.worlds.add(world as never);
+    await tables.seasons.add({ id: 's', worldId: 'w', number: 1 } as never);
+    await tables.episodes.add({ id: 'e1', worldId: 'w', seasonId: 's', number: 1, status: 'active', castIds: ['p'], guests: [], storyDay: 12 } as never);
+    for (const c of [rowan, mara, jo, ada]) await tables.characters.add(c as never);
   });
 
   it('a group is made of people in the phone, two at least', async () => {
     await expect(createGroup(world, 'x', ['mara'])).rejects.toThrow('at least 2');
     const id = await createGroup(world, '', ['mara', 'jo', 'nobody']);
-    const stored = (await fake.db.worlds.get('w')) as unknown as World;
+    const stored = (await tables.worlds.get('w')) as unknown as World;
     expect(stored.chatGroups).toEqual([expect.objectContaining({ id, name: 'Mara, Jo', memberIds: ['mara', 'jo'] })]);
   });
 
@@ -155,6 +121,8 @@ describe('a group talking', () => {
     const rows = await replyInGroup({ world, groupId: id });
     expect(rows.map((r) => [r.senderId, r.text])).toEqual([['mara', 'me, if Jo drives'], ['jo', 'ugh fine']]);
     expect(rows.every((r) => r.characterId === id && r.groupId === id && r.from === 'them')).toBe(true);
+    // A chapter with no line yet begins in the morning, and an answer takes a minute.
+    expect(rows[0]).toMatchObject({ storyDay: 12, storyClock: 8 * 60 + 1 });
     expect(model.seen[0].messages[0].content).toBe('who is around saturday');
   });
 });

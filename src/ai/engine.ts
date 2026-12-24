@@ -26,7 +26,7 @@ import {
 import {
   buildNextSeasonPlotTargets, calendarPatch, emptyCharacter, emptyLocation,
   formatStoryDate, partsForDay, pendingPlotTargets,
-  povPersonLabel, storyStanceOf, worldCalendar, BIBLE_MIN_CHARS, nextEpisode
+  povPersonLabel, storyMoment, storyStanceOf, worldCalendar, BIBLE_MIN_CHARS, nextEpisode
 } from '../worldOps';
 import {
   applyCurrentMoves, cleanCurrents, currentsLiveList, currentsLiveRules, currentsOn, currentsPrompt,
@@ -54,7 +54,6 @@ import {
   buildSceneReply,
   sceneReplyTokens,
   type SceneVoice,
-  episodeSceneDay,
   sceneDateContextLine,
   historyTailFor,
   compressOmittedTurns,
@@ -77,7 +76,9 @@ import { endedAsking, pressesPlayer, settledAsks, trimAsking } from './askedAlre
 import { AUTHOR_PLAN_TOKENS, splitAuthorReply, type TurnSize } from './authorPlan';
 import { withDirection } from './directions';
 import { addAltPatch, switchAltPatch } from '../turnAlts';
-import { cleanSuggestions, dueEventsLine, timePassCue, walkCue } from '../worldMove';
+import { cleanSuggestions, dueEventsLine, skipCue, timePassCue, walkCue } from '../worldMove';
+import { clockField, episodeSceneDay, storyMovesOn, storyNow } from '../storyClock';
+import { backToLastLine, daysWentBy, putTimeBack, settleInvites, storyPasses, type TimeTaken } from '../storyTime';
 import { isDeparted, parseCharacterImportance } from './characterWeight';
 import { escapeRe } from './escapeRe';
 import { sawAll, thereThroughout } from './whoKnows';
@@ -102,14 +103,14 @@ import { adultLooksShape, hasLooks, mergeLooks } from '../looks';
 import {
   announceSceneMove, ensurePlacesMigrated, placesAround, placeWhereLine, planSceneMove, resolveScenePlace, setScenePlace
 } from '../places';
-import { freshWalk, undoWalkAfter } from '../travel';
+import { freshNote, freshWalk, undoWalkAfter } from '../travel';
 import { intimateAllowed } from './portrait';
 import { sceneNamesMinor } from './ageRead';
 import {
   NPC_MEMORY_PER_PASS, addMemories, fadeForNewSeason, forgetFiledSince, recallMemories, memoryCardLine, type MemoryDraft
 } from '../npcMemory';
 import {
-  OFFSCREEN_SYSTEM, cleanOffscreen, namesPhrase, offscreenLifeOn, offscreenLines, offscreenPrompt, pickOffscreenCast
+  OFFSCREEN_SYSTEM, cleanOffscreen, gapPhrase, namesPhrase, offscreenLifeOn, offscreenLines, offscreenPrompt, pickOffscreenCast
 } from './offscreenLife';
 import {
   knowledgeFactLine,
@@ -302,11 +303,6 @@ export async function runLimited<T, R>(items: T[], n: number, task: (item: T, in
   await Promise.all(Array.from({ length: Math.max(1, Math.min(n, items.length)) }, worker));
   if (failed !== null) throw failed;
   return out;
-}
-
-function narrationSceneDate(world: World, episode: Episode): string {
-  const cal = worldCalendar(world);
-  return formatStoryDate(cal, episodeSceneDay(episode, cal));
 }
 
 /** Race a utility call against a timeout; merges with an optional outer AbortSignal. */
@@ -705,7 +701,11 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   }
   // The last reply's passes may have moved people or the place: read the chapter as it stands.
   const episodeNow = (await db.episodes.get(opts.episode.id)) ?? opts.episode;
+  // The story goes on from a time set by hand: a plan it moved past is settled before anyone speaks.
+  if (episodeNow.timeMoved) await settleInvites(opts.world.id);
   const ctx = await loadContext(opts.world, opts.season, episodeNow);
+  /** When this turn begins. The pass after it says how far it went. */
+  const at = storyNow(ctx.episode, worldCalendar(opts.world));
   let inScene = ctx.characters.filter((c) => ctx.episode.castIds.includes(c.id) && !c.isPlayer);
   let beatsCompleted = 0;
   let userTurnId: string | null = null;
@@ -768,7 +768,8 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
         ? { toCharacterId: aimed.toCharacterId }
         : {}),
       ...(opts.toGuestId && aimed.toGuestId ? { toGuestId: aimed.toGuestId } : {}),
-      seenBy: [...ctx.episode.castIds]
+      seenBy: [...ctx.episode.castIds],
+      at
     };
     await guardStorage(() => db.turns.add(userTurn));
     userTurnId = userTurn.id;
@@ -896,24 +897,32 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   const candidates = speakerCandidates(stage, sceneGuests());
   let worldCue = '';
   if (opts.worldMove && !injectionReply) {
-    const day = episodeSceneDay(ctx.episode, worldCalendar(opts.world));
-    worldCue = timePassCue(dueEventsLine(ctx.calendarEvents ?? [], day));
+    worldCue = timePassCue(dueEventsLine(ctx.calendarEvents ?? [], at.day));
     progress('time passes…');
   }
   // Play: they walked here after the last line, which only the chapter's note knows. Continue
   // then writes them arriving; anything else happens once they are there.
   let walked = '';
-  const walk = injectionReply ? undefined : freshWalk(ctx.episode, ctx.turns, !!userTurnId || !!opts.keepExistingUserTurn);
+  const answering = !!userTurnId || !!opts.keepExistingUserTurn;
+  const arriving = opts.mode === 'continue' && !plainMove && !worldCue;
+  const walk = injectionReply ? undefined : freshWalk(ctx.episode, ctx.turns, answering);
+  // The same goes for a time they set by hand since.
+  const skipped = injectionReply ? undefined : freshNote(ctx.episode.timeMoved, ctx.turns, answering);
+  const since: string[] = [];
+  if (skipped) {
+    since.push(skipCue({ from: storyMoment(opts.world, skipped.from), to: storyMoment(opts.world, at), arriving: arriving && !walk }));
+  }
   if (walk) {
     const here = [...inScene, ...sceneGuests()].filter((p) => p.name.trim());
-    const arriving = opts.mode === 'continue' && !plainMove && !worldCue;
-    const cue = walkCue({
+    since.push(walkCue({
       from: walk.from, to: placeName, back: !!placeLoc && walk.before.locationId === placeLoc.id,
       company: here.filter((p) => walk.with.includes(p.id)).map((p) => p.name.trim()),
       met: here.some((p) => !walk.with.includes(p.id)), arriving
-    });
-    if (arriving) worldCue = cue;
-    else walked = cue;
+    }));
+  }
+  if (since.length) {
+    if (arriving) worldCue = since.join(' ');
+    else walked = since.join(' ');
   }
   // Who the move is most for. A hint to the author, not a script: anyone here may speak.
   const picked = injectionReply
@@ -1001,6 +1010,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       text,
       ...(exact ? { beats: exact } : {}),
       seenBy: [...ctx.episode.castIds, ...walkedIn(beats).map((c) => c.id)],
+      at,
       createdAt: Date.now()
     };
     await guardStorage(() => db.turns.add(turn));
@@ -1728,6 +1738,8 @@ async function maybeRefreshLiveMemory(
   const threadBlock = listedThreads.map((t, i) => `${i + 1}. ${t.text}`).join('\n');
   const loc = resolveScenePlace(ctx.episode, ctx.locations);
   const placeLine = loc?.name.trim() || ctx.episode.location || '(unnamed)';
+  const was = storyNow(ctx.episode, worldCalendar(world));
+  const nowLine = `${storyMoment(world, { day: was.day })}${was.clock == null ? '' : `, ${clockField(was.clock)}`}`;
   const placeList = placesAround(loc, ctx.locations, 12)
     .map((p) => {
       const where = placeWhereLine(p, ctx.locations);
@@ -1786,11 +1798,16 @@ async function maybeRefreshLiveMemory(
         chapterRules +
         'movedTo: only when the Newest beats end with the scene in a different place than Place (the player walked, rode, or was taken there). ' +
         'Use place with the exact name from Saved places when it is one of them, else newPlace with a short name. Omit when they are still in the same place, only talk about going, or step briefly aside.\n' +
+        'time: what the story\'s clock says at the end of the Newest beats, as 24-hour "HH:MM". Always give it. It runs on from Now: talk takes minutes, a meal an hour, a night\'s sleep until morning. ' +
+        'A memory, a dream, a plan, or a time someone only mentions does not move it.' +
+        (was.clock == null ? ' Now has no hour yet: take it from the light, the meals, and what people are doing.' : '') + '\n' +
+        'daysLater: how many days after the date in Now that is. Omit on the same date.\n' +
         'left: exact names from In-scene cast who leave the scene in the Newest beats and do not come back in them (walked out, went home, were sent away). Not someone who only steps aside or says they will go. Omit if nobody left.\n' +
         (numbersAsked ? 'numbers: exact names from In-scene cast who give the player their number, or take the player\'s, in the Newest beats. Omit if none.\n' : '') +
         'inventory and the outline come only from Newest beats. Recent beats are context.\n' +
         'Omit any key that has nothing new.',
       `World: ${world.title}. Episode ${ctx.episode.number}.\n` +
+        `Now: ${nowLine}\n` +
         `Place: ${placeLine}${loc?.currentState ? ` (now: ${loc.currentState})` : ''}\n` +
         `Saved places:\n${placeList || '(none)'}\n` +
         `In-scene cast (current state):\n${castLines || '(nobody on stage)'}\n\n` +
@@ -1902,7 +1919,7 @@ async function maybeRefreshLiveMemory(
         // This context may predate the last turn's pass. Post-turn work is queued,
         // so the stored row holds every memory filed so far.
         const stored = (await db.characters.get(id))?.memories ?? person.memories;
-        const next = addMemories(stored, drafts, { episodeId: ctx.episode.id, now, makeId: uid });
+        const next = addMemories(stored, drafts, { episodeId: ctx.episode.id, now, day: was.day, makeId: uid });
         if (next.length === (stored?.length ?? 0) && next.every((m, i) => m === stored?.[i])) continue;
         // update() merges, so the score shifts written above are kept.
         await db.characters.update(id, { memories: next, updatedAt: now });
@@ -2020,6 +2037,9 @@ async function maybeRefreshLiveMemory(
     }
     await db.episodes.update(ctx.episode.id, epPatch);
     ctx.episode = { ...ctx.episode, ...epPatch };
+    // The clock follows the page, and the reply says when it left off.
+    const at = await storyPasses(world.id, ctx.episode.id, (t) => storyMovesOn(t, result, newest));
+    if (at && latestTurn && latestTurn.role !== 'user') await db.turns.update(latestTurn.id, { at });
     if (gone.length > 0) onNotice?.(`${gone.map((c) => c.name).join(' and ')} ${gone.length > 1 ? 'have' : 'has'} gone.`);
     if (chapterRules && result.chapterDone) turn.onChapterDone?.();
     if (moving) await applySceneMove(world, ctx, result.movedTo);
@@ -2547,7 +2567,9 @@ export interface SoftWrapCommit {
 export async function commitSoftEpisodeWrap(
   world: World,
   season: Season,
-  episode: Episode
+  episode: Episode,
+  /** Days until the next chapter: 0 when the same evening goes on. */
+  gapDays = worldCalendar(world).episodeAdvanceDays
 ): Promise<SoftWrapCommit> {
   const turns = await db.turns.where('episodeId').equals(episode.id).sortBy('createdAt');
   const characters = await db.characters.where('worldId').equals(world.id).toArray();
@@ -2599,7 +2621,7 @@ export async function commitSoftEpisodeWrap(
   const inSceneNames = new Set(inScene.map((c) => c.name.trim().toLowerCase()).filter(Boolean));
   // People elsewhere take their turn alongside the continuity pass. The two write
   // disjoint cards (present vs absent), so they can run at once.
-  const offscreen = fileOffscreenLife(world, episode, characters, recap);
+  const offscreen = fileOffscreenLife(world, episode, characters, recap, gapDays);
   try {
     const source = close.trim() || recap;
     const result = await utilityJson<{
@@ -2629,6 +2651,7 @@ export async function commitSoftEpisodeWrap(
       'Do not invent people, relationships, or calendar hits.',
       `World: ${world.title}. Chapter ${episode.number}.\n` +
       `Place: ${episode.location || '(unnamed)'}\n` +
+      `Time before the next chapter: ${gapPhrase(gapDays)}.\n` +
       `Present: ${inScene.map((c) => c.name).join(', ') || '(none)'}\n\n` +
       (summary ? `Mid-chapter summary (context only):\n${summary}\n\n` : '') +
       `Recap:\n${recap}\n\nChapter material, ending included:\n${source.slice(0, 14000)}`,
@@ -2662,7 +2685,8 @@ async function fileOffscreenLife(
   world: World,
   episode: Episode,
   characters: Character[],
-  recap: string
+  recap: string,
+  gapDays: number
 ): Promise<OffscreenBeat[]> {
   if (!offscreenLifeOn(world) || episode.wrap?.offscreen) return [];
   try {
@@ -2680,7 +2704,7 @@ async function fileOffscreenLife(
         presentNames: present.map((c) => c.name).filter(Boolean),
         placeNames: locations.map((l) => l.name).filter(Boolean),
         recap,
-        gapDays: worldCalendar(world).episodeAdvanceDays
+        gapDays
       }),
       1600,
       undefined,
@@ -2699,7 +2723,7 @@ async function fileOffscreenLife(
         emotion: mergeStateField(r.state.emotion, card.state.emotion),
         location: mergeStateField(r.state.location, card.state.location)
       };
-      const memories = addMemories(card.memories, r.memories, { episodeId: episode.id, now, makeId: uid });
+      const memories = addMemories(card.memories, r.memories, { episodeId: episode.id, now, day: episodeSceneDay(episode, worldCalendar(world)), makeId: uid });
       await guardStorage(() => db.characters.update(card.id, { state, memories, updatedAt: now }));
     }
     return results.map((r) => r.beat);
@@ -2726,13 +2750,13 @@ let turnoverInFlight: Promise<unknown> | null = null;
 /**
  * Close a chapter and open the next: the recap and off-screen life, then a new chapter carrying
  * the unfinished outline, the author's targets, and the directions in force. End chapter does
- * this by hand; the keeper does it on its own at a scene's close (automatic), on the same day.
+ * this by hand; the keeper does it on its own at a scene's close (automatic), at the same hour.
  */
 export async function turnChapterOver(
   world: World,
   season: Season,
   episodeId: string,
-  opts: { automatic?: boolean; onNotice?: (message: string) => void; nextDay?: number } = {}
+  opts: { automatic?: boolean; onNotice?: (message: string) => void; /** A plan to open on. */ nextDay?: number; nextClock?: number } = {}
 ): Promise<{ next: Episode; movedOn: string[] } | null> {
   const run = (async () => {
     const current = await db.episodes.get(episodeId);
@@ -2740,23 +2764,24 @@ export async function turnChapterOver(
     const hasTurns = (await db.turns.where('episodeId').equals(episodeId).count()) > 0;
     let atmosphereNote: string | undefined;
     let movedOn: string[] = [];
+    const day = episodeSceneDay(current, worldCalendar(world));
+    // An automatic chapter is a page turn, not a time skip.
+    const nextDay = opts.automatic ? day : opts.nextDay == null ? null : Math.max(day, opts.nextDay);
     if (hasTurns) {
-      const filed = await commitSoftEpisodeWrap(world, season, current);
+      const filed = await commitSoftEpisodeWrap(world, season, current, nextDay == null ? undefined : nextDay - day);
       atmosphereNote = filed.atmosphereNote;
       movedOn = (filed.wrap.offscreen ?? []).map((o) => o.name);
     }
     const after = (await db.episodes.get(episodeId)) ?? current;
     const carried = pendingPlotTargets(after.plotTargets);
-    const day = episodeSceneDay(after, worldCalendar(world));
     const next = await nextEpisode(after, {
       ...(atmosphereNote ? { atmosphereNote } : {}),
       ...(carried.length > 0 ? { plotTargets: carried } : {}),
       ...(after.directions?.length ? { directions: after.directions } : {}),
-      // An automatic chapter is a page turn, not a time skip.
-      ...(opts.automatic ? { storyDayEnd: day, nextStoryDay: day } : {}),
-      // A plan made for a given day: the next chapter opens on it.
-      ...(opts.nextDay != null ? { storyDayEnd: day, nextStoryDay: Math.max(day, opts.nextDay) } : {})
+      ...(nextDay == null ? {} : { storyDayEnd: day, nextStoryDay: nextDay }),
+      ...(opts.nextClock == null ? {} : { nextClock: opts.nextClock })
     });
+    await daysWentBy(world.id, day, episodeSceneDay(next, worldCalendar(world)));
     if (opts.automatic) {
       opts.onNotice?.(movedOn.length > 0
         ? `Chapter ${current.number} closes here. While you were away, ${namesPhrase(movedOn)} went on with their lives.`
@@ -2820,7 +2845,7 @@ export async function draftChapterCurrents(
       currentsPrompt({
         world,
         stance,
-        today: formatStoryDate(cal, day).replace(/ · day \d+$/, ''),
+        today: storyMoment(world, storyNow(episode, cal)),
         timeOfYear: timeOfYearLine(parts.monthName, parts.monthIndex, cal.months.length, cal.system),
         dueEvents,
         todayDay: day,
@@ -2961,6 +2986,7 @@ export async function deleteTurnsFrom(turnId: string, episodeId: string): Promis
   if (turns.length === 0) return;
   await tombstoneAndDeleteTurns(turns);
   await forgetMemoriesSince(turns, episodeId);
+  await backToLastLine(episodeId);
 }
 
 /** Show another kept version of a rewritten reply. */
@@ -2987,6 +3013,8 @@ export interface RewindUndo {
   effects: RewindEffects | null;
   /** Without a checkpoint: each person's memories and live state before forgetting by time. */
   recall: Array<{ id: string; memories: NpcMemory[] | undefined; state: CharacterState }>;
+  /** How late it was, and what those days had brought. Null when that did not change. */
+  time?: TimeTaken | null;
 }
 
 /** Drop everything after this turn, and what it caused. Returns what Undo needs, or null when nothing came after. */
@@ -3007,7 +3035,8 @@ export async function rewindTo(turn: Turn): Promise<RewindUndo | null> {
   await tombstoneAndDeleteTurns(removed);
   if (!effects) await forgetMemoriesSince(removed, turn.episodeId);
   await finalizeChapterMemory(turn.episodeId);
-  return { episodeId: turn.episodeId, removed, startedAt, memory, effects, recall };
+  const time = await backToLastLine(turn.episodeId);
+  return { episodeId: turn.episodeId, removed, startedAt, memory, effects, recall, time };
 }
 
 /** Put a rewind back. Lines written since the rewind are removed. */
@@ -3015,6 +3044,7 @@ export async function undoRewind(undo: RewindUndo): Promise<void> {
   // A pass for a line written since the rewind must not land after the undo.
   await waitForPostTurn();
   await rollbackTurnSnapshot(undo.episodeId, undo.removed, undo.startedAt, undo.memory);
+  if (undo.time) await putTimeBack(undo.time);
   if (undo.effects) {
     await undoRewindStory(undo.episodeId, undo.effects);
     return;
@@ -3031,6 +3061,7 @@ export async function deleteTurnsAfter(turnId: string, episodeId: string): Promi
   if (turns.length === 0) return;
   await tombstoneAndDeleteTurns(turns);
   await forgetMemoriesSince(turns, episodeId);
+  await backToLastLine(episodeId);
 }
 
 /**
@@ -3272,6 +3303,7 @@ export async function openNextSeason(world: World, season: Season, plan: NextSea
     castIds,
     storyDay: seasonOpenDay,
     storyDayEnd: null,
+    afterGap: true,
     dateNote: null,
     status: 'active', createdAt: now, updatedAt: now
   };
@@ -3338,6 +3370,8 @@ export async function openNextSeason(world: World, season: Season, plan: NextSea
     mode: 'wrap',
     world
   });
+
+  await daysWentBy(world.id, calForSeason.currentDay, seasonOpenDay);
 
   const nextPrefs = worldCalendarEventPrefs(world);
   if (nextPrefs.enabled && nextPrefs.aiSeedOnSeasonStart) {
@@ -4914,6 +4948,8 @@ export async function draftColdOpenNarration(
   const turnCount = await db.turns.where('episodeId').equals(episode.id).count();
   if (turnCount > 0) return null;
 
+  const cal = worldCalendar(world);
+  const at = storyNow(episode, cal);
   const { provider, model } = proseModelFor(world);
   const { text } = await streamChat({
     provider, model,
@@ -4927,7 +4963,7 @@ export async function draftColdOpenNarration(
         `World: ${world.title} — ${world.line}\nBible:\n${bibleFor(world.bible, 'opening', 2000)}\n\n` +
         `Premise:\n${season.premise}\n\n` +
         `Opening location: ${episode.location || '(unnamed)'}\n` +
-        `${sceneDateContextLine(narrationSceneDate(world, episode))}\n` +
+        `${sceneDateContextLine(formatStoryDate(cal, at.day))}\n` +
         `Write the cold open.`
     }],
     maxTokens: 400, temperature: 0.75
@@ -4942,6 +4978,7 @@ export async function draftColdOpenNarration(
     mode: null,
     text: body,
     seenBy: [...episode.castIds],
+    at,
     createdAt: Date.now()
   });
   return body;

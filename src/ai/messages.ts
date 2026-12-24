@@ -10,10 +10,12 @@
  */
 import { applyTrackedShifts, worldBondPace } from '../bonds';
 import { db, uid } from '../db';
+import { MORNING, pastMidnight, planClock, storyNow, timeOfDay } from '../storyClock';
+import { minutesPass, sentNow, settleInvites, timeNow } from '../storyTime';
 import { figureText } from '../looks';
 import {
   DEFAULT_MEDIUM, REACTION_WORD, REACTIONS, STYLE_NOTES, bothAdults, chatIntimacy, forwardable, memoryDue, normalizeMedium,
-  answeredAfter, inviteDay, invitesMissed, leftOnRead, namedIn, nothingToSay, parseReply, unansweredRun, photoAllowed, photoHasMinor, repeatedHabits, standingUp, threadWith, trackFiling, whoMightText, withYouNow
+  answeredAfter, inviteDay, leftOnRead, namedIn, nothingToSay, parseReply, unansweredRun, photoAllowed, photoHasMinor, repeatedHabits, standingUp, threadWith, trackFiling, whoMightText, withYouNow
 } from '../messaging';
 import { addMemories } from '../npcMemory';
 import type {
@@ -22,7 +24,7 @@ import type {
 import { emptyCalendarEvent } from '../calendarEvents';
 import { findPlaceByName, setScenePlace } from '../places';
 import { tombstoneFor } from '../worldRows';
-import { formatStoryDate, isGeneratedShapeTag, storyStanceOf, weekdayForDay, worldCalendar } from '../worldOps';
+import { formatStoryDateLong, isGeneratedShapeTag, storyStanceOf, weekdayForDay, worldCalendar } from '../worldOps';
 import { AIError, streamChat, type ChatMessage } from './client';
 import { sceneVoiceFromCharacter } from './engine';
 import { generateChapterPicture } from './image';
@@ -31,7 +33,7 @@ import { knowledgeFactLine, novelLines } from './liveCanon';
 import { proseModelFor } from './models';
 import { rememberedPortraitStyle, textLooksSexual, unfitForMinor, wantsFullBody } from './portrait';
 import {
-  characterLooksLine, contentSection, episodeSceneDay, sceneSpeakerCard, youngNames
+  characterLooksLine, contentSection, sceneSpeakerCard, youngNames
 } from './prompts';
 import { utilityCall } from './utilityCall';
 import {
@@ -83,17 +85,18 @@ export async function peopleHere(worldId: string): Promise<Set<string>> {
  * last scene they were in and the chats they are part of are loaded for them.
  */
 export async function loadMessageScene(world: World, who: string[] = []): Promise<MessageScene> {
-  const [seasons, characters, episodes, { episode, here }] = await Promise.all([
+  const [seasons, characters, episodes, { episode, begun, here }] = await Promise.all([
     db.seasons.where('worldId').equals(world.id).toArray(),
     db.characters.where('worldId').equals(world.id).toArray(),
     db.episodes.where('worldId').equals(world.id).toArray(),
     presence(world)
   ]);
   const season = seasons.find((s) => s.id === world.activeSeasonId) ?? null;
-  const cal = worldCalendar(world);
-  const today = episode ? episodeSceneDay(episode, cal) : cal.currentDay;
+  const now = storyNow(episode, worldCalendar(world));
+  // As in timeNow: a chapter nobody has written in yet is at the start of its day.
+  const time = { today: now.day, clock: now.clock ?? (begun ? undefined : MORNING) };
   if (!season) {
-    return { world, season, episode, characters, chapters: [], continuity: [], threads: [], calendarEvents: [], today, began: new Map(), lived: new Map(), here };
+    return { world, season, episode, characters, chapters: [], continuity: [], threads: [], calendarEvents: [], ...time, began: new Map(), lived: new Map(), here };
   }
   const seasonNumber = new Map(seasons.map((s) => [s.id, s.number]));
   const order = (e: Episode) => (seasonNumber.get(e.seasonId) ?? 0) * 10_000 + e.number;
@@ -104,7 +107,7 @@ export async function loadMessageScene(world: World, who: string[] = []): Promis
     db.calendarEvents.where('seasonId').equals(season.id).toArray(),
     whatTheyLived(world, chapters, who)
   ]);
-  return { world, season, episode, characters, chapters, continuity, threads, calendarEvents, today, ...known, here };
+  return { world, season, episode, characters, chapters, continuity, threads, calendarEvents, ...time, ...known, here };
 }
 
 /** Ended chapters read this session: who was there from start to end, and when the first line was written. */
@@ -238,7 +241,8 @@ export function rulesOf({ world, characters }: MessageScene, people: Character[]
 export function nowFor(scene: MessageScene, people: Character[]): string[] {
   const dates = datesTheyKnow(scene, people);
   return [
-    `Today is ${formatStoryDate(worldCalendar(scene.world), scene.today).replace(/ · day \d+$/, '')}.`,
+    `Today is ${formatStoryDateLong(worldCalendar(scene.world), scene.today)}.` +
+      (scene.clock == null ? '' : ` It is ${timeOfDay(scene.clock, scene.world)}.`),
     ...(dates.length ? [`Around now: ${dates.join('; ')}.`] : [])
   ];
 }
@@ -260,7 +264,8 @@ function forwardedLine(m: TextMessage): string {
 
 /** How the player's answer to an invite reads back to the model. */
 const INVITE_ANSWER: Record<TextInvite['status'], string> = {
-  open: '', yes: ' (they said yes)', no: ' (they said they can\'t)', played: ' (they went)', missed: ' (they never showed up)'
+  open: '', yes: ' (they said yes)', no: ' (they said they can\'t)', played: ' (they went)', missed: ' (they never showed up)',
+  passed: ' (they said yes; then the day went by)'
 };
 
 /** The prompt for one reply, or (`first`) for a message nobody asked for. Pure, so it can be checked without a model. */
@@ -378,10 +383,22 @@ export function buildMessagePrompt(
   return { system, messages };
 }
 
-/** The world's medium. Asked of the model once, then kept on the world; a phone when unsure. */
-export async function ensureMedium(world: World, signal?: AbortSignal): Promise<MessagingMedium> {
+const settling = new Map<string, Promise<MessagingMedium>>();
+
+/** The world's medium. Asked of the model once, then kept on the world. */
+export async function ensureMedium(world: World): Promise<MessagingMedium> {
   if (world.messaging) return world.messaging;
-  let medium = DEFAULT_MEDIUM;
+  let asked = settling.get(world.id);
+  if (!asked) {
+    asked = settleMedium(world).finally(() => settling.delete(world.id));
+    settling.set(world.id, asked);
+  }
+  return asked;
+}
+
+async function settleMedium(world: World): Promise<MessagingMedium> {
+  const kept = (await db.worlds.get(world.id))?.messaging;
+  if (kept) return kept;
   try {
     const setting = sectionBody(world.bible, 'setting') || world.line || '';
     const raw = await utilityCall<Record<string, unknown>>({
@@ -394,16 +411,16 @@ export async function ensureMedium(world: World, signal?: AbortSignal): Promise<
         'note is one sentence on how a message in it reads.\n{"name":"","verb":"","style":"","note":""}',
       user: `World: ${world.title}\n${clip(world.line, 300)}\n\n${clip(setting, 1500)}`,
       maxTokens: 300,
-      signal,
       timeoutMs: 45_000,
       job: 'wrap'
     });
-    medium = normalizeMedium(raw);
-  } catch (e) {
-    if ((e as Error).name === 'AbortError') throw e;
+    const messaging = normalizeMedium(raw);
+    await db.worlds.update(world.id, { messaging, updatedAt: Date.now() });
+    return messaging;
+  } catch {
+    // A phone for now, and asked again another time.
+    return DEFAULT_MEDIUM;
   }
-  await db.worlds.update(world.id, { messaging: medium, updatedAt: Date.now() });
-  return medium;
 }
 
 /** The prompt that writes how someone types. Pure, so it can be checked without a model. */
@@ -482,7 +499,7 @@ export async function sendMessage(world: World, characterId: string, text: strin
   if (!body) return;
   await db.messages.add({
     id: uid(), worldId: world.id, characterId, from: 'player', text: body, createdAt: Date.now(),
-    storyDay: await storyDayNow(world), read: true,
+    ...await sentNow(world.id), read: true,
     ...(opts.storyReply?.trim() ? { storyReply: clip(opts.storyReply.trim(), 300) } : {})
   });
   await notePhoneUse(world, characterId);
@@ -497,14 +514,6 @@ export async function notePhoneUse(world: World, characterId: string): Promise<v
   const name = group ? `the group chat "${group.name.trim()}"` : (await db.characters.get(characterId))?.name.trim();
   if (!name || episode.phoneUse?.includes(name)) return;
   await db.episodes.update(episode.id, { phoneUse: [...(episode.phoneUse ?? []), name].slice(-3) });
-}
-
-export async function storyDayNow(world: World): Promise<number | undefined> {
-  const season = world.activeSeasonId ? await db.seasons.get(world.activeSeasonId) : undefined;
-  if (!season) return undefined;
-  const episodes = await db.episodes.where('seasonId').equals(season.id).toArray();
-  const ep = episodes.find((e) => e.status === 'active');
-  return ep ? episodeSceneDay(ep, worldCalendar(world)) : worldCalendar(world).currentDay;
 }
 
 /**
@@ -559,16 +568,18 @@ async function askFor(
       .map((b) => (b.photo && !photoAllowed(b.photo, person, player, scene.characters) ? { text: b.text } : b))
       .filter((b) => (b.text || b.photo || b.invite) && (adults || !unfitForMinor(b.text)));
     if (!bubbles.length && !reply.reaction) continue;
-    const day = await storyDayNow(scene.world);
+    if (!opts.first) await minutesPass(scene.world.id, 1);
+    const sent = await sentNow(scene.world.id);
     const cal = worldCalendar(scene.world);
+    const dayOf = (when: string) => inviteDay(when, sent.storyDay ?? cal.currentDay, (d) => weekdayForDay(cal, d), pastMidnight(sent.storyClock));
     const now = Date.now();
     return {
       ...(reply.reaction ? { reaction: reply.reaction } : {}),
       rows: bubbles.map((b, i) => ({
         id: uid(), worldId: scene.world.id, characterId: person.id, from: 'them' as const, text: b.text,
-        createdAt: now + i, storyDay: day, read: false,
+        createdAt: now + i, ...sent, read: false,
         ...(b.photo ? { photo: { shows: b.photo, ...(textLooksSexual(b.photo) ? { explicit: true } : {}) } } : {}),
-        ...(b.invite ? { invite: { ...b.invite, day: inviteDay(b.invite.when, day ?? cal.currentDay, (d) => weekdayForDay(cal, d)), status: 'open' as const } } : {})
+        ...(b.invite ? { invite: { ...b.invite, day: dayOf(b.invite.when), status: 'open' as const } } : {})
       }))
     };
   }
@@ -589,6 +600,8 @@ export async function replyAsMessage(opts: {
   onRows?: (rows: TextMessage[]) => void;
 }): Promise<TextMessage[]> {
   const { characterId } = opts;
+  // A plan the story has moved past is settled before they say anything.
+  await settleInvites(opts.world.id);
   const world = (await db.worlds.get(opts.world.id)) ?? opts.world;
   const scene = await loadMessageScene(world, [characterId]);
   const found = scene.characters.find((c) => c.id === characterId);
@@ -629,7 +642,7 @@ async function feelIgnored(world: World, person: Character, days: number, episod
       ? `${them} ignored ${fresh.name.trim()}'s messages again, even the follow-up.`
       : `${them} left ${fresh.name.trim()}'s message on read for ${days === 1 ? 'a day' : `${days} days`}.`,
     feeling: stings ? 'hurt' : 'ignored', salience: stings ? 2 : 1, via: 'text'
-  }], { episodeId, now, makeId: uid });
+  }], { episodeId, now, day: (await timeNow(world.id))?.day, makeId: uid });
   const [change] = !stings ? [] : applyTrackedShifts({
     people: [fresh, player],
     bonds: [{ name: fresh.name, shift: -1, reason: 'left on read twice' }],
@@ -671,7 +684,7 @@ export async function maybeTextFirst(worldId: string, opts: { during?: boolean }
     const [characters, all] = await Promise.all([
       db.characters.where('worldId').equals(worldId).toArray(), messagesOf(worldId)
     ]);
-    const today = episodeSceneDay(episode, worldCalendar(world));
+    const today = storyNow(episode, worldCalendar(world)).day;
     await nudgesIgnored(world, characters, all, today, episode.id);
     const who = whoMightText({ characters, messages: all, here, episodeId: episode.id, today, during });
     if (!who) return false;
@@ -982,7 +995,7 @@ async function fileChatNow(world: World, characterId: string): Promise<boolean> 
     // Read fresh: the story may have filed memories since the chat began.
     const stored = (await db.characters.get(characterId))?.memories ?? person.memories;
     const next = addMemories(stored, [{ text: filed.memory, feeling: filed.feeling, salience: 1, via: 'text' }], {
-      episodeId: episode.id, now, makeId: uid
+      episodeId: episode.id, now, day: fresh[fresh.length - 1].storyDay, makeId: uid
     });
     if (next.length !== (stored?.length ?? 0)) await db.characters.update(characterId, { memories: next, updatedAt: now });
   }
@@ -1048,7 +1061,7 @@ export async function forwardMessage(world: World, messageId: string, toId: stri
   const forwarded: TextForward = { fromId: from.id, fromName: from.name.trim(), text: m.text.trim(), ...(m.photo ? { shows: m.photo.shows } : {}) };
   await db.messages.add({
     id, worldId: world.id, characterId: to.id, from: 'player', text: '', createdAt: now,
-    storyDay: await storyDayNow(world), read: true, forwarded
+    ...await sentNow(world.id), read: true, forwarded
   });
   if (picture) await db.messagePhotos.put({ ...picture, id, createdAt: now });
   await notePhoneUse(world, to.id);
@@ -1084,6 +1097,9 @@ export async function answerInvite(world: World, messageId: string, yes: boolean
     return;
   }
   const fresh = (await db.worlds.get(world.id)) ?? world;
+  const today = (await timeNow(world.id))?.day ?? worldCalendar(fresh).currentDay;
+  // Too late to say yes to a day that has gone by.
+  if (message.invite.day < today) return;
   const [person, player] = await Promise.all([
     db.characters.get(message.characterId),
     db.characters.where('worldId').equals(world.id).filter((c) => c.isPlayer).first()
@@ -1104,7 +1120,7 @@ export async function answerInvite(world: World, messageId: string, yes: boolean
     promptPolicy: 'hard',
     visibility: 'spoiler',
     source: 'manual'
-  }, { currentDay: worldCalendar(fresh).currentDay });
+  }, { currentDay: today });
   const now = Date.now();
   await db.calendarEvents.add(event);
   await db.threads.add({
@@ -1116,47 +1132,12 @@ export async function answerInvite(world: World, messageId: string, yes: boolean
 }
 
 /**
- * Plans the player said yes to and did not go to, once their day has passed: they were stood
- * up. The event is missed, the tie steps down, and they remember it. Their next text knows.
- */
-export async function settleInvites(worldId: string): Promise<number> {
-  const world = await db.worlds.get(worldId);
-  if (!world) return 0;
-  const { episode } = await presence(world);
-  if (!episode) return 0;
-  const today = episodeSceneDay(episode, worldCalendar(world));
-  const missed = invitesMissed(await messagesOf(worldId), today);
-  for (const m of missed) {
-    const invite = m.invite!;
-    await db.messages.update(m.id, { invite: { ...invite, status: 'missed' } });
-    if (invite.eventId) await db.calendarEvents.update(invite.eventId, { status: 'missed', updatedAt: Date.now() });
-    const [person, player] = await Promise.all([
-      db.characters.get(m.characterId),
-      db.characters.where('worldId').equals(worldId).filter((c) => c.isPlayer).first()
-    ]);
-    if (!person || !player) continue;
-    const now = Date.now();
-    const memories = addMemories(person.memories, [{
-      text: `${player.name.trim() || 'The player'} never showed up for ${invite.what}${invite.where ? ` at ${invite.where}` : ''}.`,
-      feeling: 'stood up', salience: 2, via: 'text'
-    }], { episodeId: episode.id, now, makeId: uid });
-    const [change] = applyTrackedShifts({
-      people: [person, player],
-      bonds: [{ name: person.name, shift: -1, reason: 'stood up' }],
-      worldPace: worldBondPace(world.ai),
-      stance: storyStanceOf(world),
-      moment: false
-    });
-    await db.characters.update(person.id, { memories, ...(change?.relationships ? { relationships: change.relationships } : {}), updatedAt: now });
-  }
-  return missed.length;
-}
-
-/**
  * Go to a plan: the chapter closes as any chapter does, and the next opens on that day, at that
  * place, with the two of them there. Returns the new chapter, or null when it could not.
  */
-export async function goToInvite(world: World, messageId: string, turnOver: (nextDay: number) => Promise<Episode | null>): Promise<Episode | null> {
+export async function goToInvite(
+  world: World, messageId: string, turnOver: (nextDay: number, nextClock?: number) => Promise<Episode | null>
+): Promise<Episode | null> {
   const message = await db.messages.get(messageId);
   if (!message?.invite || message.invite.status !== 'yes') return null;
   const [person, player, places] = await Promise.all([
@@ -1165,8 +1146,8 @@ export async function goToInvite(world: World, messageId: string, turnOver: (nex
     db.locations.where('worldId').equals(world.id).toArray()
   ]);
   if (!person || !player) return null;
-  const { what, where, day } = message.invite;
-  const next = await turnOver(day);
+  const { what, where, when, day } = message.invite;
+  const next = await turnOver(day, planClock(when, what)?.clock);
   if (!next) return null;
   const place = where ? findPlaceByName(where, places) : undefined;
   if (place) await setScenePlace(next.id, place.id);

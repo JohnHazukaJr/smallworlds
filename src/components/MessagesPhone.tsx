@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import {
-  answerInvite, deleteMessage, forwardMessage, ensureMedium, markRead, peopleHere, reactTo, fileChat, replyAsMessage, sendMessage, setMedium, takeBackReply
+  answerInvite, deleteMessage, forwardMessage, markRead, peopleHere, reactTo, fileChat, replyAsMessage, sendMessage, setMedium, takeBackReply
 } from '../ai/messages';
 import { expressionFor, expressionPicture } from '../expressions';
 import { createGroup, deleteGroup, fileGroupChat, replyInGroup, sendToGroup } from '../ai/groupChat';
@@ -17,10 +17,12 @@ import { StoryRings, StoryViewer, postSummary, type PostRing } from './StoryView
 import {
   FORWARD_WORD, GROUP_MIN, MESSAGING_STYLES, forwardTargets, forwardable, groupMembers, livePosts, postRings, mediumOf, messageContacts, noNumberYet, threadWith, typingPause
 } from '../messaging';
-import type { Character, ChatGroup, MessagingStyle, TextMessage, World } from '../types';
+import type { Character, ChatGroup, MessagingStyle, StoryTime, TextMessage, World } from '../types';
 import { Face } from '../ui/Face';
-import { characterPortraits, formatStoryDateShort, weekdayForDay, worldCalendar } from '../worldOps';
-import { planDayLabel } from './PlanBar';
+import { listTime, planWhen, timeAbove } from '../messageTimes';
+import { shownTime } from '../storyClock';
+import { timeNow } from '../storyTime';
+import { characterPortraits, weekdayForDay, worldCalendar } from '../worldOps';
 import { ClassifiedErrorNote } from '../ui/bits';
 import {
   ContactPage, PhotoBubble, PhotoViewer, PHOTO_WORD, ReactionMark, ReactionPicker, usePhotoDesk, type PhotoDesk
@@ -41,19 +43,6 @@ const wantsStill = () => window.matchMedia?.('(prefers-reduced-motion: reduce)')
 const ASK_PHOTO: Record<MessagingStyle, string> = {
   phone: 'Send me a pic?', letter: 'Would you send me a picture?', telegram: '', stone: 'Show me.', terminal: 'Send me an image.'
 };
-
-function clockTime(at: number): string {
-  return new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
-
-function useClock(): string {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = window.setInterval(() => setNow(Date.now()), 20_000);
-    return () => window.clearInterval(t);
-  }, []);
-  return clockTime(now);
-}
 
 /** A round face, sized by class: the story's photo plates are 3:4, a phone's avatars are circles. */
 function Avatar({ c, size, portrait }: { c: Character; size: 30 | 46 | 56 | 96; portrait?: string }) {
@@ -100,7 +89,8 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
   const group = person ? null : groups.find((g) => g.id === threadId) ?? null;
   const [making, setMaking] = useState(false);
   const [storyAt, setStoryAt] = useState<number | null>(null);
-  const today = worldCalendar(world).currentDay;
+  const now = useLiveQuery(() => (open ? timeNow(world.id) : null), [open, world.id]);
+  const today = now?.day ?? worldCalendar(world).currentDay;
   const rings = useMemo(() => postRings(livePosts(messages, today), contacts), [messages, today, contacts]);
   const player = characters.find((c) => c.isPlayer);
   const here = useLiveQuery(() => (open ? peopleHere(world.id) : NOBODY), [open, world.id]) ?? NOBODY;
@@ -108,14 +98,6 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
   const photos = usePhotoDesk(world);
   const viewingRef = useRef(false);
   viewingRef.current = photos.viewing != null || storyAt != null;
-
-  // The medium is settled once per world, the first time the phone opens.
-  useEffect(() => {
-    if (!open || world.messaging) return;
-    const c = new AbortController();
-    void ensureMedium(world, c.signal).catch(() => undefined);
-    return () => c.abort();
-  }, [open, world]);
 
   // Leaving a thread (or closing) files it into the story, quietly, if enough was said.
   const leave = (id: string | null) => {
@@ -292,7 +274,7 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
         aria-label={medium.name}
       >
         {style === 'phone' && !narrow && <div className="msg-island" aria-hidden />}
-        {style === 'phone' && <StatusBar />}
+        {style === 'phone' && <StatusBar world={world} now={now} />}
         {person && contactOpen ? (
           <ContactPage
             person={person}
@@ -306,6 +288,7 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
         ) : person ? (
           <Thread
             world={world}
+            today={today}
             person={person}
             thread={threadWith(messages, person.id).filter((m) => !incoming.has(m.id))}
             here={personHere}
@@ -328,6 +311,7 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
         ) : group ? (
           <GroupThread
             world={world}
+            today={today}
             group={group}
             members={groupMembers(group, characters)}
             characters={characters}
@@ -349,6 +333,7 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
         ) : (
           <Inbox
             world={world}
+            today={today}
             groups={groups}
             characters={characters}
             onNewGroup={() => { setError(null); setMaking(true); }}
@@ -365,7 +350,7 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
           />
         )}
         {storyAt != null && rings[storyAt] && (
-          <StoryViewer rings={rings} start={storyAt} today={today} desk={photos} onClose={() => setStoryAt(null)} onReply={(p, post, t) => void replyToPost(p, post, t)} />
+          <StoryViewer world={world} rings={rings} start={storyAt} today={today} desk={photos} onClose={() => setStoryAt(null)} onReply={(p, post, t) => void replyToPost(p, post, t)} />
         )}
         {error != null && (
           <div className="msg-error"><ClassifiedErrorNote error={error} onDismiss={() => setError(null)} /></div>
@@ -386,8 +371,10 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
   );
 }
 
-function StatusBar() {
-  const time = useClock();
+/** The story's time, not the real one. Until the story has said, the day. */
+function StatusBar({ world, now }: { world: World; now: StoryTime | null | undefined }) {
+  const time = !now ? ''
+    : now.clock == null ? weekdayForDay(worldCalendar(world), now.day) : shownTime(now.clock, { messaging: mediumOf(world) });
   return (
     <div className="msg-status" aria-hidden>
       <span className="msg-status-time">{time}</span>
@@ -407,8 +394,9 @@ function lastLine(m: TextMessage, style: MessagingStyle): string {
   return `${m.from === 'player' ? 'You: ' : ''}${[photo, extra, m.text].filter(Boolean).join(': ')}`;
 }
 
-function Inbox({ world, groups, characters, onNewGroup, rings, onStory, contacts, noNumber, here, messages, editing, setEditing, onOpen, onClose }: {
+function Inbox({ world, today, groups, characters, onNewGroup, rings, onStory, contacts, noNumber, here, messages, editing, setEditing, onOpen, onClose }: {
   world: World;
+  today: number;
   groups: ChatGroup[];
   characters: Character[];
   onNewGroup: () => void;
@@ -450,7 +438,7 @@ function Inbox({ world, groups, characters, onNewGroup, rings, onStory, contacts
           <span className="msg-row-body">
             <span className="msg-row-top">
               <span className="msg-row-name">{g.name}</span>
-              <span className="msg-row-time">{last ? clockTime(last.createdAt) : ''}</span>
+              <span className="msg-row-time">{last ? listTime(world, last, today) : ''}</span>
             </span>
             <span className="msg-row-last">
               {last ? `${sender ? `${sender.name.trim().split(/\s+/)[0]}: ` : ''}${lastLine(last, medium.style)}` : members.map((c) => c.name.trim().split(/\s+/)[0]).join(', ')}
@@ -470,7 +458,7 @@ function Inbox({ world, groups, characters, onNewGroup, rings, onStory, contacts
         <span className="msg-row-body">
           <span className="msg-row-top">
             <span className="msg-row-name">{c.name}</span>
-            <span className="msg-row-time">{last ? clockTime(last.createdAt) : ''}</span>
+            <span className="msg-row-time">{last ? listTime(world, last, today) : ''}</span>
           </span>
           <span className="msg-row-last">
             {last ? lastLine(last, medium.style)
@@ -566,35 +554,36 @@ function ForwardCard({ message, look, onPick }: { message: TextMessage; look: Me
 }
 
 const INVITE_STATE: Record<NonNullable<TextMessage['invite']>['status'], string> = {
-  open: '', yes: 'You’re going', no: 'You can’t make it', played: 'You went', missed: 'You didn’t go'
+  open: '', yes: 'You’re going', no: 'You can’t make it', played: 'You went', missed: 'You didn’t go', passed: 'The day went by'
 };
 
 /** A plan sent in a chat, with the player's answer. */
 function InviteCard({ message, world, today }: { message: TextMessage; world: World; today: number }) {
   const invite = message.invite!;
-  const cal = worldCalendar(world);
-  const day = planDayLabel(invite.day, today, (d) => weekdayForDay(cal, d));
+  // Nobody can say yes to a day that is over.
+  const status = invite.status === 'open' && invite.day < today ? 'passed' : invite.status;
   const answer = (yes: boolean) => void answerInvite(world, message.id, yes).catch(() => undefined);
   return (
     <div className="msg-invite">
       <span className="msg-invite-what">{invite.what}</span>
       {invite.where && <span className="msg-invite-where">{invite.where}</span>}
-      <span className="msg-invite-when">{day} · {invite.when}</span>
-      {invite.status === 'open' && message.from === 'them' ? (
+      <span className="msg-invite-when">{planWhen(world, invite, today)}</span>
+      {status === 'open' && message.from === 'them' ? (
         <span className="msg-invite-answer">
           <button type="button" className="msg-invite-yes" onClick={() => answer(true)}>Yes</button>
           <button type="button" className="msg-invite-no" onClick={() => answer(false)}>Can’t</button>
         </span>
-      ) : INVITE_STATE[invite.status] && <span className="msg-invite-state">{INVITE_STATE[invite.status]}</span>}
+      ) : INVITE_STATE[status] && <span className="msg-invite-state">{INVITE_STATE[status]}</span>}
     </div>
   );
 }
 
 function Thread({
-  world, person, thread, here, replying, seen, landing, busyElsewhere, photos, onLand, onContact, onBack, onSend, onRetry, onDelete, onStop,
+  world, today, person, thread, here, replying, seen, landing, busyElsewhere, photos, onLand, onContact, onBack, onSend, onRetry, onDelete, onStop,
   player, passTo, onForward
 }: {
   world: World;
+  today: number;
   person: Character;
   thread: TextMessage[];
   /** In the room with the player: the chat can be read, not written in. */
@@ -619,8 +608,6 @@ function Thread({
 }) {
   const medium = mediumOf(world);
   const style = medium.style;
-  const cal = worldCalendar(world);
-  const today = cal.currentDay;
   const [draft, setDraft] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
   const [passing, setPassing] = useState(false);
@@ -665,16 +652,11 @@ function Thread({
   thread.forEach((m, i) => {
     const prev = thread[i - 1];
     const next = thread[i + 1];
-    const newDay = !prev || prev.storyDay !== m.storyDay || m.createdAt - prev.createdAt > 60 * 60 * 1000;
-    if (newDay) {
-      const day = m.storyDay != null ? formatStoryDateShort(cal, m.storyDay) : '';
-      pieces.push(
-        <div key={`t-${m.id}`} className="msg-when">{[day, clockTime(m.createdAt)].filter(Boolean).join(' · ')}</div>
-      );
-    }
+    const when = timeAbove(world, m, prev, today);
+    if (when) pieces.push(<div key={`t-${m.id}`} className="msg-when">{when}</div>);
     const mine = m.from === 'player';
-    const endOfRun = !next || next.from !== m.from || (next.storyDay !== m.storyDay);
-    const startOfRun = !prev || prev.from !== m.from || newDay;
+    const endOfRun = next?.from !== m.from || !!timeAbove(world, next, m, today);
+    const startOfRun = prev?.from !== m.from || !!when;
     pieces.push(
       <div key={m.id} className={`msg-line ${mine ? 'msg-mine' : 'msg-theirs'}${endOfRun ? ' msg-end' : ''}${startOfRun ? ' msg-start' : ''}`}>
         {!mine && (

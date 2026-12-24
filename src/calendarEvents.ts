@@ -61,11 +61,12 @@ export function eventOverlapsRange(
   return start <= b && end >= a;
 }
 
-export type EvaluateCalendarMode = 'advance' | 'wrap';
+export type EvaluateCalendarMode = 'advance' | 'wrap' | 'back';
 
 /**
  * Mark scheduled → due when the day advance / wrap window hits them.
  * On wrap: overdue scheduled past grace → missed; due past grace → missed.
+ * Back to `toDay`: what lies ahead of it again is scheduled, and what was missed by then is not.
  * `excludeIds` are skipped (e.g. just marked played).
  */
 export function planCalendarEventStatusUpdates(
@@ -79,8 +80,13 @@ export function planCalendarEventStatusUpdates(
   const updates: Array<{ id: string; status: CalendarEventStatus }> = [];
   for (const ev of events) {
     if (exclude.has(ev.id)) continue;
-    if (ev.status === 'cancelled' || ev.status === 'played' || ev.status === 'missed') continue;
     const { start, end } = eventWindow(ev);
+    if (mode === 'back') {
+      const status = start > toDay ? 'scheduled' : 'due';
+      if ((ev.status === 'due' || ev.status === 'missed') && end >= toDay && ev.status !== status) updates.push({ id: ev.id, status });
+      continue;
+    }
+    if (ev.status === 'cancelled' || ev.status === 'played' || ev.status === 'missed') continue;
 
     if (ev.status === 'scheduled') {
       const enters = mode === 'wrap'
@@ -176,6 +182,9 @@ export function activeCalendarEvents(events: CalendarEvent[]): CalendarEvent[] {
   return events.filter((e) => e.status === 'scheduled' || e.status === 'due');
 }
 
+/** How many days after its day something can still be caught up with. */
+const STILL_DUE_DAYS = 2;
+
 /** Cap for prompt / seed lists — pinned first, then due, then soonest day. */
 export function selectCalendarEventsForPrompt(
   events: CalendarEvent[],
@@ -186,7 +195,7 @@ export function selectCalendarEventsForPrompt(
   const due: CalendarEvent[] = [];
   const upcoming: CalendarEvent[] = [];
   const sorted = [...events]
-    .filter((e) => e.status === 'scheduled' || e.status === 'due')
+    .filter((e) => e.status === 'scheduled' || (e.status === 'due' && eventWindow(e).end >= opts.sceneDay - STILL_DUE_DAYS))
     .sort((a, b) => {
       const pin = Number(!!b.pinned) - Number(!!a.pinned);
       if (pin) return pin;

@@ -526,6 +526,8 @@ input[type="range"] { accent-color: var(--accent); }
   border-color: var(--rule);
   box-shadow: var(--shadow-lg);
 }
+/* What to press stays in reach while the rest of a sheet scrolls under it. */
+.sheet-foot { position: sticky; bottom: 0; background: var(--page); }
 
 .seed-mark {
   width: 6px;

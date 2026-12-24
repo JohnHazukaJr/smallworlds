@@ -2,43 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Episode, Season, World } from '../types';
 import { DEFAULT_AI } from '../worldOps';
 
-/** Just enough of the Dexie tables for a chapter to close and the next to open. */
-const fake = vi.hoisted(() => {
-  type Row = Record<string, unknown> & { id: string };
-  const clone = <T>(v: T): T => (v === undefined ? v : structuredClone(v));
-  class Table {
-    rows = new Map<string, Row>();
-    async get(id: string) { return clone(this.rows.get(id)); }
-    async add(row: Row) { this.rows.set(row.id, clone(row)); return row.id; }
-    async put(row: Row) { this.rows.set(row.id, clone(row)); return row.id; }
-    async update(id: string, patch: Record<string, unknown>) {
-      const row = this.rows.get(id);
-      if (!row) return 0;
-      for (const [k, v] of Object.entries(patch)) {
-        if (v === undefined) delete row[k];
-        else row[k] = clone(v);
-      }
-      return 1;
-    }
-    where(field: string) {
-      const match = (v: unknown) => [...this.rows.values()].filter((r) => r[field] === v);
-      return {
-        equals: (v: unknown) => ({
-          toArray: async () => match(v).map(clone),
-          count: async () => match(v).length,
-          sortBy: async (key: string) => match(v).map(clone).sort((a, b) => Number(a[key]) - Number(b[key]))
-        })
-      };
-    }
-  }
-  const names = ['worlds', 'seasons', 'characters', 'locations', 'continuity', 'threads', 'episodes', 'turns', 'calendarEvents'] as const;
-  const tables = Object.fromEntries(names.map((n) => [n, new Table()])) as Record<typeof names[number], Table>;
-  const db = { ...tables, transaction: async (_m: string, _t: unknown, fn: () => Promise<unknown>) => fn() };
-  return { db, tables, reset: () => { for (const t of Object.values(tables)) t.rows.clear(); } };
-});
+vi.mock('../db', async () => (await import('../test/fakeDb')).fakeDbModule());
 
-vi.mock('../db', () => ({ db: fake.db, uid: () => crypto.randomUUID() }));
-
+import { resetFakeDb, tables } from '../test/fakeDb';
 import { turnChapterOver } from './engine';
 
 const world = {
@@ -58,10 +24,10 @@ const episode = {
 } as unknown as Episode;
 
 beforeEach(async () => {
-  fake.reset();
-  await fake.db.worlds.add(world as never);
-  await fake.db.seasons.add(season as never);
-  await fake.db.episodes.add(episode as never);
+  resetFakeDb();
+  await tables.worlds.add(world as never);
+  await tables.seasons.add(season as never);
+  await tables.episodes.add(episode as never);
 });
 
 describe('turnChapterOver', () => {
@@ -73,7 +39,7 @@ describe('turnChapterOver', () => {
     expect(turned?.next.castIds).toEqual(['p', 'ada']);
     expect(turned?.next.plotTargets?.map((t) => t.text)).toEqual(['The Council sends for it']);
     expect(turned?.next.directions?.map((d) => d.text)).toEqual(['From now on Ada avoids the quay.']);
-    expect((await fake.db.episodes.get('e1'))?.status).toBe('ended');
+    expect((await tables.episodes.get('e1'))?.status).toBe('ended');
     expect(notices[0]).toContain('Chapter 4 closes here');
   });
 
@@ -87,7 +53,7 @@ describe('turnChapterOver', () => {
   });
 
   it('does nothing to a chapter already closed', async () => {
-    await fake.db.episodes.update('e1', { status: 'ended' });
+    await tables.episodes.update('e1', { status: 'ended' });
     expect(await turnChapterOver(world, season, 'e1', { automatic: true })).toBeNull();
   });
 });

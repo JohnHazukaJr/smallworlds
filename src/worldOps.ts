@@ -1,9 +1,10 @@
 import { db, guardStorage, uid } from './db';
 import { tombstoneFor } from './worldRows';
 import { evaluateCalendarEvents } from './calendarEvents';
+import { pastMidnight, timeOfDay } from './storyClock';
 import { useSettings } from './store/settings';
 import type {
-  Character, Episode, Location, PlotTarget, Season, StoryDirection, StoryStance, World, WorldAISettings, WorldCalendar
+  Character, Episode, Location, PlotTarget, Season, StoryDirection, StoryStance, StoryTime, World, WorldAISettings, WorldCalendar
 } from './types';
 
 /** Max pending plot targets stored on an episode or season. */
@@ -311,16 +312,33 @@ export function startDatePatch(
   return { yearOne: year, dayOneMonth: m, dayOneDate: d, dayOneWeekday: weekday };
 }
 
-/** Human label: "Thursday, 12 March, Year 3 · day 72". */
-export function formatStoryDate(cal: ResolvedCalendar, day: number): string {
+/** "Thursday, 12 March, Year 3". */
+export function formatStoryDateLong(cal: ResolvedCalendar, day: number): string {
   const p = partsForDay(cal, day);
-  return `${p.weekday}, ${p.dayOfMonth} ${p.monthName}, Year ${p.year} · day ${p.day}`;
+  return `${p.weekday}, ${p.dayOfMonth} ${p.monthName}, Year ${p.year}`;
+}
+
+/** The same with the day of the story: "Thursday, 12 March, Year 3 · day 72". */
+export function formatStoryDate(cal: ResolvedCalendar, day: number): string {
+  return `${formatStoryDateLong(cal, day)} · day ${partsForDay(cal, day).day}`;
 }
 
 /** Compact label without absolute day (UI headers). */
 export function formatStoryDateShort(cal: ResolvedCalendar, day: number): string {
   const p = partsForDay(cal, day);
   return `${p.weekday}, ${p.dayOfMonth} ${p.monthName} Y${p.year}`;
+}
+
+/** "Thu 12 March", where room is short. A week of the world's own keeps its names whole. */
+export function formatStoryDateBrief(cal: ResolvedCalendar, day: number): string {
+  const p = partsForDay(cal, day);
+  return `${DEFAULT_WEEKDAYS.includes(p.weekday) ? p.weekday.slice(0, 3) : p.weekday} ${p.dayOfMonth} ${p.monthName}`;
+}
+
+/** A moment as a prompt says it: "Thursday, 12 March, 9:40 PM". */
+export function storyMoment(world: World, at: StoryTime): string {
+  const p = partsForDay(worldCalendar(world), at.day);
+  return `${p.weekday}, ${p.dayOfMonth} ${p.monthName}${at.clock == null ? '' : `, ${timeOfDay(at.clock, world)}`}`;
 }
 
 /** Range label for an episode: single day or "Mon day 3 → Wed day 5". */
@@ -333,41 +351,6 @@ export function formatEpisodeDateRange(
   const end = endDay && endDay > 0 ? endDay : null;
   if (!end || end === start) return formatStoryDate(cal, start);
   return `${formatStoryDateShort(cal, start)} → ${formatStoryDateShort(cal, end)}`;
-}
-
-/**
- * Move the world clock to `day` and, on an active chapter, the scene day with it.
- * The page, the header, and the model then share one day.
- */
-export async function commitStoryDay(opts: {
-  world: World;
-  seasonId: string;
-  episode: Episode;
-  day: number;
-}): Promise<void> {
-  const cal = worldCalendar(opts.world);
-  const next = Math.max(1, Math.floor(opts.day));
-  const fromDay = cal.currentDay;
-  const now = Date.now();
-  await db.worlds.update(opts.world.id, {
-    calendar: calendarPatch(opts.world, { currentDay: next }),
-    updatedAt: now
-  });
-  if (opts.episode.status === 'active') {
-    const patch: Partial<Episode> = { storyDay: next, updatedAt: now };
-    if (opts.episode.storyDayEnd && opts.episode.storyDayEnd > 0) patch.storyDayEnd = next;
-    await db.episodes.update(opts.episode.id, patch);
-  }
-  if (next > fromDay) {
-    await evaluateCalendarEvents({
-      worldId: opts.world.id,
-      seasonId: opts.seasonId,
-      fromDay,
-      toDay: next,
-      mode: 'advance',
-      world: opts.world
-    });
-  }
 }
 
 /** Persistable calendar patch merged onto resolved defaults. */
@@ -928,6 +911,8 @@ export interface NextEpisodeOpts {
    * When omitted, uses storyDayEnd + episodeAdvanceDays.
    */
   nextStoryDay?: number;
+  /** The time it opens at, in minutes after midnight. Otherwise the same evening goes on, or a new day has yet to begin. */
+  nextClock?: number;
   /** Free-text date note from wrap analysis */
   dateNote?: string | null;
   /** Plot targets for the next episode (Aim + carried pending). */
@@ -1001,12 +986,12 @@ export async function nextEpisode(current: Episode, opts: NextEpisodeOpts = {}):
     current.storyDay ?? 1,
     opts.storyDayEnd ?? cal.currentDay
   );
-  const nextDay = Math.max(
-    dayEnd,
-    opts.nextStoryDay != null && Number.isFinite(opts.nextStoryDay)
-      ? Math.floor(opts.nextStoryDay)
-      : dayEnd + cal.episodeAdvanceDays
-  );
+  const given = opts.nextStoryDay != null && Number.isFinite(opts.nextStoryDay) ? Math.floor(opts.nextStoryDay) : null;
+  // Up past midnight, the next morning is still the same date.
+  const night = given == null && cal.episodeAdvanceDays > 0;
+  const nextDay = Math.max(dayEnd, given ?? dayEnd + cal.episodeAdvanceDays - (night && pastMidnight(current.clock) ? 1 : 0));
+  const goesOn = !night && nextDay === dayEnd;
+  const clock = !goesOn ? opts.nextClock : opts.nextClock == null ? current.clock : Math.max(opts.nextClock, current.clock ?? 0);
 
   let created: Episode | null = null;
   let reused: Episode | null = null;
@@ -1034,7 +1019,7 @@ export async function nextEpisode(current: Episode, opts: NextEpisodeOpts = {}):
       number: current.number + 1, title: '', location: current.location,
       locationId: current.locationId ?? null,
       ...openingScenePresentation(current, {
-        gapDays: nextDay - dayEnd,
+        gapDays: goesOn ? 0 : Math.max(1, nextDay - dayEnd),
         ...(opts.atmosphereNote !== undefined ? { atmosphereNote: opts.atmosphereNote } : {})
       }),
       castIds: current.castIds,
@@ -1047,6 +1032,8 @@ export async function nextEpisode(current: Episode, opts: NextEpisodeOpts = {}):
       liveCanonAtChars: 0,
       storyDay: nextDay,
       storyDayEnd: null,
+      ...(clock == null ? {} : { clock }),
+      ...(goesOn ? {} : { afterGap: true }),
       dateNote: null,
       plotTargets: opts.plotTargets?.length ? opts.plotTargets : undefined,
       ...(opts.directions?.length ? { directions: opts.directions } : {}),

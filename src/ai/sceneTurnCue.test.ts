@@ -88,16 +88,24 @@ describe('whenSection', () => {
     storyDay, visibility: 'spoiler', promptPolicy, status: 'scheduled', source: 'author', createdAt: 0
   }) as unknown as CalendarEvent;
 
-  it('gives the date, presses what is due now, and keeps the rest as background', () => {
-    const text = whenSection({
-      world: { calendar: undefined } as unknown as World,
-      episode: { storyDay: 5 } as unknown as Episode,
-      calendarEvents: [ev('a', 5, 'hard', 'The flood'), ev('b', 6, 'soft', 'Market day'), ev('c', 30, 'hard', 'Far off')]
-    });
-    expect(text).toMatch(/^## When\nThe scene is on /);
-    expect(text).toContain('Happening now, and it touches this scene: The flood: The flood summary.');
-    expect(text).toContain('background; bring it in only if it fits): Market day');
+  it('gives the date and time, presses what is on today, and keeps the rest as background', () => {
+    const world = { messaging: { style: 'phone' } } as unknown as World;
+    const calendarEvents = [ev('a', 5, 'hard', 'The flood'), ev('b', 6, 'soft', 'Market day'), ev('c', 30, 'hard', 'Far off')];
+    const text = whenSection({ world, episode: { storyDay: 5, clock: 21 * 60 + 40 } as unknown as Episode, calendarEvents });
+    expect(text).toMatch(/^## When\nIt is 9:40 PM on Friday, 5 January/);
+    expect(text).toContain('Today, and it touches this scene: The flood: The flood summary.');
+    expect(text).toContain('background; bring it in only if it fits): tomorrow, Market day');
     expect(text).not.toContain('Far off');
+    // Nobody has said the hour, or nobody there has a clock.
+    expect(whenSection({ world, episode: { storyDay: 5 } as unknown as Episode, calendarEvents })).toMatch(/^## When\nIt is Friday, 5 January/);
+    expect(whenSection({ world: {} as World, episode: { storyDay: 5, clock: 21 * 60 + 40 } as unknown as Episode, calendarEvents })).toContain('It is late evening on Friday');
+  });
+
+  it('what was on yesterday is not on now', () => {
+    const due = { ...ev('a', 5, 'hard', 'The flood'), status: 'due' } as CalendarEvent;
+    const text = whenSection({ world: {} as World, episode: { storyDay: 5, storyDayEnd: 6 } as unknown as Episode, calendarEvents: [due] });
+    expect(text).not.toContain('it touches this scene');
+    expect(text).toContain('yesterday, The flood');
   });
 });
 

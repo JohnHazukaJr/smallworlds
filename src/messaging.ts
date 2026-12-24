@@ -75,7 +75,7 @@ export function noNumberYet(characters: Character[], messages: TextMessage[] = [
  * has passed they are apart until its scene has begun.
  */
 export function withYouNow(opts: {
-  episode: Pick<Episode, 'status' | 'castIds' | 'storyDay'> | null | undefined;
+  episode: Pick<Episode, 'status' | 'castIds' | 'storyDay' | 'afterGap'> | null | undefined;
   /** The chapter before it, if any. */
   previous?: Pick<Episode, 'storyDay' | 'storyDayEnd'> | null;
   /** The chapter has lines in it. */
@@ -85,7 +85,7 @@ export function withYouNow(opts: {
   const { episode, previous, begun, playerId } = opts;
   if (!episode || episode.status !== 'active') return new Set();
   if (playerId && !episode.castIds.includes(playerId)) return new Set();
-  if (!begun && previous && (episode.storyDay ?? 0) > (previous.storyDayEnd ?? previous.storyDay ?? 0)) return new Set();
+  if (!begun && (episode.afterGap || (previous && (episode.storyDay ?? 0) > (previous.storyDayEnd ?? previous.storyDay ?? 0)))) return new Set();
   return new Set(episode.castIds.filter((id) => id !== playerId));
 }
 
@@ -169,12 +169,13 @@ export function readInvite(body: string): ReplyBubble['invite'] | undefined {
 
 /**
  * The story day an invite's "when" falls on: today or tonight, tomorrow, in N days, next week,
- * or a weekday name (the next one, today included). Anything else is tomorrow.
+ * or a weekday name (the next one, today included). Anything else is tomorrow. Up past midnight
+ * (`late`), tomorrow is after a night's sleep: the same date.
  */
-export function inviteDay(when: string, today: number, weekdayOf: (day: number) => string): number {
+export function inviteDay(when: string, today: number, weekdayOf: (day: number) => string, late = false): number {
   const w = when.toLowerCase();
   if (/\b(today|tonight|this (?:evening|afternoon|morning)|now|later)\b/.test(w)) return today;
-  if (/\btomorrow\b/.test(w)) return today + 1;
+  if (/\btomorrow\b/.test(w)) return today + (late ? 0 : 1);
   const inDays = w.match(/\bin (\d+|two|three|four|five|six) days?\b/);
   if (inDays) {
     const n = Number(inDays[1]) || ['two', 'three', 'four', 'five', 'six'].indexOf(inDays[1]) + 2;
@@ -325,7 +326,7 @@ export function whoMightText(opts: {
       // Left unanswered: one nudge after a day, then they wait for the player.
       if (waiting.length) return today != null && !waiting.some((m) => m.followUp) && (leftOnRead(thread, today)?.days ?? 0) >= 1;
       const lastFirst = thread.map((m) => !!m.first).lastIndexOf(true);
-      return lastFirst < 0 || thread.slice(lastFirst).some((m) => m.from === 'player');
+      return lastFirst < 0 || thread.slice(lastFirst).some((m) => m.from === 'player' || m.letGo);
     })
     .sort((a, b) => closeness(b) - closeness(a) || a.name.localeCompare(b.name))[0] ?? null;
 }
@@ -339,10 +340,13 @@ export function standingUp(thread: TextMessage[]): TextInvite | null {
   return null;
 }
 
-/** Their messages since the player last wrote, oldest first. A tapped yes or no to an invite is an answer. */
+/**
+ * Their messages since the player last wrote, oldest first. A tapped yes or no to an invite is an
+ * answer, and one the story skipped days over is no longer waiting for any.
+ */
 export function unansweredRun(thread: TextMessage[]): TextMessage[] {
   const out: TextMessage[] = [];
-  const answered = (m: TextMessage) => m.from === 'player' || (!!m.invite && ['yes', 'no', 'played'].includes(m.invite.status));
+  const answered = (m: TextMessage) => m.from === 'player' || !!m.letGo || (!!m.invite && ['yes', 'no', 'played', 'passed'].includes(m.invite.status));
   for (let i = thread.length - 1; i >= 0 && !answered(thread[i]); i--) out.unshift(thread[i]);
   return out;
 }
@@ -367,7 +371,7 @@ export function answeredAfter(thread: TextMessage[]): number {
   while (i >= 0 && thread[i].from === 'player') i--;
   const theirs = thread[i];
   const mine = thread[thread.length - 1];
-  if (!theirs || theirs.from !== 'them' || mine?.from !== 'player' || theirs.storyDay == null || mine.storyDay == null) return 0;
+  if (!theirs || theirs.from !== 'them' || theirs.letGo || mine?.from !== 'player' || theirs.storyDay == null || mine.storyDay == null) return 0;
   return Math.max(0, mine.storyDay - theirs.storyDay);
 }
 

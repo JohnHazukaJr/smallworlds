@@ -26,10 +26,9 @@ import {
   stripNarratorEmbeddedDialogue,
   type SpeakSegment
 } from '../ai/dialogueFormat';
-import {
-  episodeSceneDay,
-  resolveSpeakerName
-} from '../ai/prompts';
+import { resolveSpeakerName } from '../ai/prompts';
+import { shownTime, storyNow } from '../storyClock';
+import { settleInvites } from '../storyTime';
 import { StoryDateFields } from '../components/StoryDateFields';
 import { WorldEditorSheet } from '../components/WorldEditorSheet';
 import { db, safeWrite } from '../db';
@@ -52,7 +51,7 @@ import { JournalSheet } from '../components/JournalSheet';
 import { SequelSheet } from '../components/SequelSheet';
 import { MessagesPhone } from '../components/MessagesPhone';
 import { PhoneBanner } from '../components/PhoneBanner';
-import { goToInvite, maybeTextFirst, settleInvites } from '../ai/messages';
+import { ensureMedium, goToInvite, maybeTextFirst } from '../ai/messages';
 import { maybeGroupFirst } from '../ai/groupChat';
 import { draftStories } from '../ai/stories';
 import { PlanBar } from '../components/PlanBar';
@@ -83,7 +82,7 @@ import { Button, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, choiceDialo
 import { withoutLine } from '../turnLines';
 import { lookOf, Ornament, ThemeScope } from '../ui/worldLook';
 import {
-  characterPortraits, evaluateWorldWriteReady, formatStoryDate,
+  characterPortraits, evaluateWorldWriteReady, formatStoryDateBrief, formatStoryDateLong,
   buildEpisodePlotTargets, latestEndedEpisode, nextEpisode, worldCalendar
 } from '../worldOps';
 import { expressionFor, expressionFromMood, expressionPicture, expressionsKey } from '../expressions';
@@ -1172,6 +1171,10 @@ export function Story() {
   /** The chat to open the phone on, from a notification. */
   const [messagesOpenTo, setMessagesOpenTo] = useState<string | null>(null);
   const messagingName = world?.messaging?.name || 'Messages';
+  // How people here write to each other is settled once per world. It also says whether they have clocks.
+  const unsettled = messagesBeta && !!world && !world.messaging ? world : null;
+  const unsettledId = unsettled?.id;
+  useEffect(() => { if (unsettled) void ensureMedium(unsettled); }, [unsettledId]); // eslint-disable-line react-hooks/exhaustive-deps
   const unreadMessages = useLiveQuery(
     async () => (messagesBeta && currentWorldId
       ? (await db.messages.where('worldId').equals(currentWorldId).toArray()).some((m) => m.from === 'them' && !m.read)
@@ -2038,7 +2041,9 @@ export function Story() {
     setError('');
     try {
       await waitForPostTurn();
-      const next = await goToInvite(world, messageId, async (nextDay) => (await turnChapterOver(world, season, episode.id, { nextDay }))?.next ?? null);
+      const next = await goToInvite(world, messageId, async (nextDay, nextClock) => (
+        (await turnChapterOver(world, season, episode.id, { nextDay, nextClock }))?.next ?? null
+      ));
       if (next) setNotice(`Chapter ended. Chapter ${next.number} opens where you planned to meet.`);
     } catch (e) {
       setError(classifyError(e));
@@ -2209,7 +2214,9 @@ export function Story() {
     : seasonEpisodes?.find((e) => e.number === episode.number - 1)?.wrap?.recap
   )?.trim() || '';
   const sceneCalendar = worldCalendar(world);
-  const sceneDate = formatStoryDate(sceneCalendar, episodeSceneDay(episode, sceneCalendar));
+  const sceneNow = storyNow(episode, sceneCalendar);
+  const sceneTime = sceneNow.clock == null ? '' : `, ${shownTime(sceneNow.clock, world)}`;
+  const sceneDate = `${formatStoryDateLong(sceneCalendar, sceneNow.day)}${sceneTime}`;
   const stageCast = inScene;
   const stageGuests = episode.activeGuestIds == null
     ? guests
@@ -2671,8 +2678,9 @@ export function Story() {
           <div className={cx('world-display truncate text-fg', readMode ? 'text-base' : 'text-lg')}>{world.title}</div>
           {!readMode && (
             <div className="story-head-sub text-xs text-fg-muted truncate">
-              Chapter {episode.number}{locLabel ? ` · ${locLabel}` : ''}{sceneDate ? ' · ' : ''}
-              <StoryDateButton date={sceneDate} onEdit={() => setDateOpen(true)} />
+              Chapter {episode.number} ·{' '}
+              <StoryDateButton date={`${formatStoryDateBrief(sceneCalendar, sceneNow.day)}${sceneTime}`} onEdit={() => setDateOpen(true)} />
+              {locLabel ? ` · ${locLabel}` : ''}
             </div>
           )}
         </div>
@@ -3078,7 +3086,7 @@ export function Story() {
       {messagesBeta && !streaming && (
         <PlanBar
           world={world}
-          today={episodeSceneDay(episode, sceneCalendar)}
+          today={sceneNow.day}
           characters={characters}
           busy={wrapBusy}
           onGo={(id) => void goToPlan(id)}
@@ -3493,13 +3501,9 @@ export function Story() {
       )}
 
       {/* narrow overflow: the rest of the binding */}
-      <Sheet open={dateOpen} onClose={() => setDateOpen(false)} narrow={sheetBottom} width={420}
-        footer={
-          <button className="btn-primary" style={{ width: '100%', minHeight: 44 }} onClick={() => setDateOpen(false)}>Done</button>
-        }
-      >
-        <div className="serif" style={{ fontWeight: 300, fontSize: 'var(--text-xl)', color: 'var(--ink-heading)' }}>Story date</div>
-        <StoryDateFields world={world} season={season} episode={episode} narrow={sheetBottom} />
+      <Sheet open={dateOpen} onClose={() => setDateOpen(false)} narrow={sheetBottom} width={420}>
+        <div className="serif text-xl text-fg">Date and time</div>
+        <StoryDateFields world={world} episode={episode} onDone={() => setDateOpen(false)} />
       </Sheet>
 
       {/* live world editor */}

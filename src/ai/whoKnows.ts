@@ -6,8 +6,8 @@
  * Pure: no database and no model. messages.ts loads the rows, engine.ts records who was there.
  */
 import { memoryCardLine, recallMemories } from '../npcMemory';
-import { agoPhrase, aheadPhrase } from '../storyClock';
-import type { CalendarEvent, Character, ContinuityFact, Episode, OpenThread, Turn, World } from '../types';
+import { agoPhrase, aheadPhrase, sincePhrase } from '../storyClock';
+import type { CalendarEvent, Character, ContinuityFact, Episode, OpenThread, StoryTime, Turn, World } from '../types';
 import { escapeRe } from './escapeRe';
 import { speakLeaksMustNotKnow } from './knowledgeWall';
 import { findPerson } from './nameMatch';
@@ -231,8 +231,9 @@ export interface StoryOnFile {
   continuity: ContinuityFact[];
   threads: OpenThread[];
   calendarEvents: CalendarEvent[];
-  /** The story's day now. */
+  /** The story's day now, and the time in minutes after midnight when it is known. */
   today: number;
+  clock?: number;
   /** When each chapter's first line was written, by chapter. What was filed before it came with the world. */
   began: ReadonlyMap<string, number>;
   /** By person. Someone not in it was there for nothing. */
@@ -306,11 +307,11 @@ export function datesTheyKnow(file: Pick<StoryOnFile, 'calendarEvents' | 'today'
 
 const RECAP_ROOM = 6000;
 
-/** When a chapter was, from now. Empty when it has no date. */
-function whenWas(file: StoryOnFile, episodeId: string): string {
+/** How long ago something was: when it says so itself, or as its chapter ended. Empty when neither has a date. */
+function whenWas(file: StoryOnFile, episodeId: string, at?: StoryTime): string {
   const e = file.chapters.find((c) => c.id === episodeId);
-  const day = e?.storyDayEnd || e?.storyDay;
-  return day ? agoPhrase(file.today - day) : '';
+  const day = at?.day ?? (e?.storyDayEnd || e?.storyDay);
+  return day ? sincePhrase({ day: file.today, clock: file.clock }, at ?? { day, clock: e?.clock }) : '';
 }
 
 /** How chapters went, for people who were there: the latest whole, older ones shorter, until the room is used up. */
@@ -331,7 +332,7 @@ function chapterLines(file: StoryOnFile, people: Character[], lived: (e: Episode
 
 function memoryLines(file: StoryOnFile, person: Character, query: string, max: number, people: Character[] = [person]): string[] {
   return recallMemories((person.memories ?? []).filter((m) => !walled(m.text, people)), query, max).map((m) => {
-    const when = whenWas(file, m.episodeId);
+    const when = whenWas(file, m.episodeId, m.day == null ? undefined : { day: m.day });
     return `- ${when ? `${when}: ` : ''}${clip(memoryCardLine(m), 240)}`;
   });
 }
@@ -366,7 +367,7 @@ export function whatTheyKnow(
       ...file.threads.filter((t) => t.status === 'open' && knowsThread(t, person, file)).slice(-8).map(threadLine)
     ]),
     part(
-      `The last scene ${name} was in (${last ? whenWas(file, last.episodeId) || 'earlier' : ''}), as the story told it. ` +
+      `The last scene ${name} was in (${last ? whenWas(file, last.episodeId, last.lines.at(-1)?.turn.at) || 'earlier' : ''}), as the story told it. ` +
         `${name} knows what was said and done there, not what ${them} was thinking:`,
       scene
     )

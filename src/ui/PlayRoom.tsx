@@ -10,8 +10,9 @@ import { isIndoors, readSky, skyLook, skySources } from '../play/sky';
 import { heightOf } from '../play/stature';
 import type { LostWhy } from '../play/scene';
 import { artUrl } from '../store/artDesk';
+import { storyNow } from '../storyClock';
 import type { Episode, Location, Turn, World } from '../types';
-import { characterPortraits } from '../worldOps';
+import { characterPortraits, worldCalendar } from '../worldOps';
 import { Face } from './Face';
 import { Button, CloseIcon, cx, IconButton, MapIcon, Menu, Spin } from './kit';
 import { CloseUp, CloseUpMaking, useCloseUp } from './PlayCloseUp';
@@ -202,10 +203,11 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
 
   // Rain doesn't stop because you walked on, so until the new place has a note the old one's holds.
   const air = story.episode.atmosphereNote ?? story.episode.walkedFrom?.before.atmosphereNote;
+  const now = storyNow(story.episode, worldCalendar(world));
   const sky = useMemo(
     // The note is written by the pass that files what lasts, so that pass's mark says how old it is.
-    () => readSky(skySources(story.turns, air, story.episode.liveCanonAtChars ?? 0)),
-    [story.turns, air, story.episode.liveCanonAtChars]
+    () => readSky(skySources(story.turns, air, story.episode.liveCanonAtChars ?? 0), now),
+    [story.turns, air, story.episode.liveCanonAtChars, now.day, now.clock] // eslint-disable-line react-hooks/exhaustive-deps
   );
   const indoors = isIndoors(place);
   useEffect(() => {
