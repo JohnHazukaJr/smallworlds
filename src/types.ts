@@ -1145,6 +1145,8 @@ export interface AppSettings {
 
 /** Choices for the Play layout. */
 export interface PlayOptions {
+  /** Step up to whoever speaks and look them in the face, with a picture of them for it. Unset means yes. */
+  faces?: boolean;
   /** Make a walking clip along with someone's picture. Unset means yes. */
   walks?: boolean;
   /** Make missing pictures by itself on arriving somewhere. Unset means no: each one costs money. */

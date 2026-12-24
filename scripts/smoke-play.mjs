@@ -93,6 +93,7 @@ async function seed({ playBeta, layout, pictures, clip, mature }) {
     for (const [id, look] of Object.entries(looks)) {
       const { url, feet } = S.standInPerson(look);
       keep('standing', id, await toBlob(url), { feet });
+      if (id !== player.id) keep('face', id, await toBlob(S.standInFace(look)));
     }
     if (clip) keep('walk', player.id, await toBlob(`data:video/webm;base64,${clip}`), S.STAND_IN_WALK);
     await db.sceneArt.bulkAdd(rows);
@@ -102,7 +103,7 @@ async function seed({ playBeta, layout, pictures, clip, mature }) {
   return { worldId: world.id, episodeId: episode.id, ids: { player: player.id, ada: ada.id, cole: cole.id, wren: wren.id, quay: quay.id, office: office.id, light: light.id } };
 }
 
-/** The answers the stand-in service gives: a place, its night, a railing, and someone full length. */
+/** The answers the stand-in service gives: a place, its night, a railing, and someone full length and up close. */
 async function answers() {
   const S = await import('/src/eval/playStandIns.ts');
   const look = { coat: '#4a5a6e', legs: '#30333b', hair: '#4b3526', skin: '#d8a988' };
@@ -114,6 +115,14 @@ async function answers() {
   canvas.width = 900;
   canvas.height = 1350;
   canvas.getContext('2d').drawImage(img, 200, 120, 504, 1200);
+  // Waist up, with room around them, and running out of the lower edge.
+  const looks = new Image();
+  looks.src = S.standInFace(look);
+  await looks.decode();
+  const face = document.createElement('canvas');
+  face.width = 1024;
+  face.height = 1024;
+  face.getContext('2d').drawImage(looks, 240, 80, 540, 949);
   // Two people close together, in their coats: what a close-up comes back as here.
   const close = document.createElement('canvas');
   close.width = 1280;
@@ -129,7 +138,7 @@ async function answers() {
   pen.drawImage(other, 540, 90, 600, 1429);
   return {
     place: S.standInPlace(false), night: S.standInPlace(true), front: S.standInFront(), map: S.standInPlace(false), close: close.toDataURL('image/jpeg', 0.9),
-    person: canvas.toDataURL('image/webp', 0.92),
+    person: canvas.toDataURL('image/webp', 0.92), face: face.toDataURL('image/webp', 0.92),
     frames: S.standInWalkFrames(look)
   };
 }
@@ -227,7 +236,8 @@ async function standInService(context, art, clip) {
     if (path === '/images') {
       const { prompt } = JSON.parse(request.postData() || '{}');
       const what = /same picture at night/.test(prompt) ? 'night' : /foreground layer/.test(prompt) ? 'front'
-        : /very wide picture/.test(prompt) ? 'place' : /whole area from high/.test(prompt) ? 'map' : /by a stove/.test(prompt) ? 'close' : 'person';
+        : /very wide picture/.test(prompt) ? 'place' : /whole area from high/.test(prompt) ? 'map' : /by a stove/.test(prompt) ? 'close'
+          : /from the waist up/.test(prompt) ? 'face' : 'person';
       asked.push(what);
       if (what === 'close') await service.hold;
       if (service.refuse) return json({ error: { message: service.refuse.message } }, service.refuse.status);
@@ -325,6 +335,25 @@ async function detailIn(page, clip) {
   }, png);
 }
 
+/** How much of part of the page is white, which nothing drawn here is but eyes. */
+async function whiteIn(page, clip) {
+  const png = (await page.screenshot({ clip })).toString('base64');
+  return page.evaluate(async (data) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${data}`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    const { data: px } = g.getImageData(0, 0, c.width, c.height);
+    let white = 0;
+    for (let i = 0; i < px.length; i += 4) if (Math.min(px[i], px[i + 1], px[i + 2]) > 185) white++;
+    return white / (px.length / 4);
+  }, png);
+}
+
 /** Nothing runs off the side of the screen. */
 const fits = async (page) => {
   const over = await page.evaluate(() => {
@@ -357,6 +386,8 @@ const keptKinds = async (worldId) => {
   return (await db.sceneArt.where('worldId').equals(worldId).toArray()).map((r) => r.id).sort();
 };
 const expect = (ok, what) => { if (!ok) throw new Error(what); };
+
+const atEverySize = (name, group) => Object.fromEntries(Object.keys(DEVICES).map((size) => [`${name}:${size}`, (...with_) => group(size, ...with_)]));
 
 const GROUPS = {
   /** Nothing of Play shows or loads until it is switched on. */
@@ -406,47 +437,52 @@ const GROUPS = {
     await step('without pictures the Stage shows, with what is needed and the price', async () => {
       await page.locator('[data-stage]').waitFor({ timeout: 8000 });
       await page.getByText('Play needs pictures of The Quay and the 3 people here.').waitFor({ timeout: 8000 });
-      // The place 0.043, night 0.043, front 0.028, three people at 0.028 + 0.036 + 0.12.
-      await page.getByText('about $0.67').waitFor({ timeout: 8000 });
+      // The place 0.043, night 0.043, front 0.028, three people at 0.028 + 0.036 + 0.12, and two faces at 0.036.
+      await page.getByText('about $0.74').waitFor({ timeout: 8000 });
       expect(service.asked.length === 0, `something was made without asking: ${service.asked}`);
       await shot('bar');
     });
     await step('a refused picture says why and can be tried again', async () => {
       service.refuse = { status: 402, message: 'Insufficient credits' };
-      await page.getByRole('button', { name: 'Make 9 pictures' }).click();
+      await page.getByRole('button', { name: 'Make 11 pictures' }).click();
       await page.getByText(/^Couldn’t make /).waitFor({ timeout: 8000 });
       await page.waitForTimeout(400);
       expect(service.asked.length <= 3, `kept asking after an empty balance: ${service.asked}`);
       service.refuse = null;
       await page.getByRole('button', { name: 'Dismiss' }).click();
     });
-    await step('the sheet lists everyone, and walking clips can be left out', async () => {
+    await step('the sheet lists everyone, and faces and walking clips can be left out', async () => {
       await page.getByRole('button', { name: 'Choose…' }).click();
       await page.getByRole('heading', { name: 'Pictures for Play' }).waitFor({ timeout: 4000 });
       const sheet = page.locator('.sheet-panel');
       await sheet.getByText('Rowan (you)').waitFor();
       await sheet.getByText('The Lighthouse').waitFor();
       await page.getByRole('switch', { name: 'Walking clips' }).click();
+      await page.getByRole('button', { name: 'Make what’s missing here (8)' }).waitFor({ timeout: 4000 });
+      await page.getByRole('switch', { name: 'Look them in the face' }).click();
       await page.getByRole('button', { name: 'Make what’s missing here (6)' }).waitFor({ timeout: 4000 });
+      await page.getByRole('switch', { name: 'Look them in the face' }).click();
       await page.waitForTimeout(400);
       await shot('sheet');
     });
     await step('it makes them all, each from the one before, and keeps them', async () => {
       service.asked.length = 0;
-      await page.getByRole('button', { name: 'Make what’s missing here (6)' }).click();
+      await page.getByRole('button', { name: 'Make what’s missing here (8)' }).click();
       await page.getByText('Has day, night, foreground').waitFor({ timeout: 20_000 });
       await page.waitForFunction(() => document.querySelectorAll('.sheet-panel [aria-label^="Pictures of"]').length > 0
         && !/Being made/.test(document.querySelector('.sheet-panel')?.textContent ?? ''), null, { timeout: 20_000 });
       const { quay, player, ada, cole } = seeded.ids;
-      expect((await kept()).join() === [`front:${quay}`, `night:${quay}`, `place:${quay}`, ...[player, ada, cole].map((id) => `standing:${id}`)].sort().join(), `kept ${await kept()}`);
-      expect(service.asked.filter((a) => a === 'person').length === 3, `asked for ${service.asked}`);
+      const people = [...[player, ada, cole].map((id) => `standing:${id}`), ...[ada, cole].map((id) => `face:${id}`)];
+      expect((await kept()).join() === [`front:${quay}`, `night:${quay}`, `place:${quay}`, ...people].sort().join(), `kept ${await kept()}`);
+      const asked = (what) => service.asked.filter((a) => a === what).length;
+      expect(asked('person') === 3 && asked('face') === 2, `asked for ${service.asked}`);
     });
     await step('a walking clip is made for one person from their menu', async () => {
       await page.getByRole('switch', { name: 'Walking clips' }).click();
       await page.getByRole('button', { name: 'Pictures of Ada' }).click();
       await page.getByRole('menuitem', { name: 'Make the rest' }).click();
       // The service is asked every five seconds, and the clip is read frame by frame after that.
-      await page.getByText('Has standing, walking').waitFor({ timeout: 60_000 });
+      await page.getByText('Has standing, face, walking').waitFor({ timeout: 60_000 });
       const row = await read(async (id) => {
         const { db } = await import('/src/db.ts');
         const r = await db.sceneArt.get(`walk:${id}`);
@@ -480,7 +516,7 @@ const GROUPS = {
         const back = await db.sceneArt.where('worldId').equals(worldId).toArray();
         return { synced: 'sceneArt' in plain, before, gone, back: back.length, sizes: back.every((r) => r.blob.size > 500), feet: back.filter((r) => r.kind === 'standing').every((r) => r.feet) };
       }, seeded.worldId);
-      expect(!out.synced && out.before === 9 && out.gone === 0 && out.back === 9 && out.sizes && out.feet, JSON.stringify(out));
+      expect(!out.synced && out.before === 11 && out.gone === 0 && out.back === 11 && out.sizes && out.feet, JSON.stringify(out));
     });
     await step('deleting someone deletes their pictures', async () => {
       const left = await read(async ({ worldId, ada }) => {
@@ -494,8 +530,10 @@ const GROUPS = {
     await at.close();
   },
 
-  ...Object.fromEntries(Object.keys(DEVICES).map((size) => [`playing:${size}`, (...with_) => playing(size, ...with_)])),
-  ...Object.fromEntries(Object.keys(DEVICES).map((size) => [`close:${size}`, (...with_) => closeUps(size, ...with_)])),
+  ...atEverySize('playing', playing),
+  ...atEverySize('facing', facing),
+  ...atEverySize('going', going),
+  ...atEverySize('close', closeUps),
 
   /** Nothing is drawn that is on the screen already: for someone who asked for less motion, or in a hidden tab. */
   async calm(browser, base, art, clip) {
@@ -521,6 +559,19 @@ const GROUPS = {
       const soon = await youAt();
       await redrawn(700);
       expect(soon !== before && soon === await youAt(), `from ${before} by ${soon} to ${await youAt()}`);
+    });
+    await step('you stand before whoever speaks at once, instead of gliding there', async () => {
+      const herAt = () => page.locator(`[data-person="${seeded.ids.ada}"]`).evaluate((el) => el.style.translate + el.style.width);
+      const before = await herAt();
+      await page.getByRole('button', { name: 'Next line' }).click();
+      await page.locator('.play-scene[data-faced]').waitFor({ timeout: 3000 });
+      await redrawn(150);
+      const soon = await herAt();
+      await redrawn(700);
+      expect(soon !== before && soon === await herAt(), `from ${before} by ${soon} to ${await herAt()}`);
+      expect(await drawnIn(600) === 0, 'it goes on being drawn');
+      await page.getByRole('button', { name: 'Previous line' }).click();
+      await page.locator('.play-scene:not([data-faced])').waitFor({ timeout: 3000 });
     });
     await step('rain hangs in the air', async () => {
       const before = await page.evaluate(() => window.drawn);
@@ -559,11 +610,10 @@ const GROUPS = {
   }
 };
 
-/** The scene itself: who is there, what they say, and what you do about it. */
-async function playing(size, browser, base, art, clip) {
-  const at = await open(browser, base, `playing:${size}`, DEVICES[size], art, clip, { playBeta: true, layout: 'play', pictures: true, clip: clip.toString('base64') });
-  const { page, step, shot, read, redrawn, seeded } = at;
-  const { player, ada, cole, wren, quay, office, light } = seeded.ids;
+/** A page on the quay, where everyone has their pictures, with what the groups about the scene look at and do. */
+async function onTheQuay(group, size, browser, base, art, clip) {
+  const at = await open(browser, base, `${group}:${size}`, DEVICES[size], art, clip, { playBeta: true, layout: 'play', pictures: true, clip: clip.toString('base64') });
+  const { page, read, redrawn } = at;
   const touch = !!DEVICES[size].hasTouch;
   const scene = page.locator('.play-scene');
   const person = (id) => page.locator(`[data-person="${id}"]`);
@@ -583,6 +633,33 @@ async function playing(size, browser, base, art, clip) {
     throw new Error('they never came to rest');
   };
 
+  const faced = (id) => page.locator(`.play-scene[data-faced="${id}"]`);
+  const notFaced = page.locator('.play-scene:not([data-faced])');
+  /** Someone being looked in the face, once the view has come to rest: in the middle, with nothing over them, looking back. */
+  const lookedAt = async (id, eyes = true) => {
+    await faced(id).waitFor({ timeout: 6000 });
+    const at = await restingAt(id);
+    const box = await scene.boundingBox();
+    const head = { x: at.x, top: at.y - at.tall, size: at.tall * 0.148 };
+    const words = await page.locator('.play-text').evaluate((el) => el.querySelector('p')?.getBoundingClientRect().top ?? el.getBoundingClientRect().top);
+    const where = JSON.stringify({ head, box, words });
+    expect(Math.abs(head.x - (box.x + box.width / 2)) < box.width * 0.2, `off to the side: ${where}`);
+    expect(head.size > box.height * 0.2 && head.size < box.height * 0.6, `not up close: ${where}`);
+    expect(head.top > box.y && head.top + head.size < Math.min(words, box.y + box.height), `their face is not all there: ${where}`);
+    expect(await page.locator('.play-exit, .play-bubble').count() === 0, 'something lies over the view');
+    await redrawn(300);
+    const middle = { x: head.x - head.size * 0.3, y: head.top + head.size * 0.4, width: head.size * 0.6, height: head.size * 0.4 };
+    const white = eyes ? await whiteIn(page, middle) : 1;
+    expect(white > 0.02, `they do not look at you: ${white}`);
+    return { box, head };
+  };
+  /** Back from whoever is looked in the face, if anyone is. */
+  const standBack = async () => {
+    if (await scene.getAttribute('data-faced')) await page.getByRole('button', { name: 'Step back' }).click();
+    await notFaced.waitFor({ timeout: 3000 });
+    await still();
+  };
+
   /** Until the view and everyone in it have stopped moving. */
   const still = async () => {
     let was = '';
@@ -596,9 +673,19 @@ async function playing(size, browser, base, art, clip) {
     }
     throw new Error('the view never came to rest');
   };
+  const settled = () => read(async () => (await import('/src/ai/engine.ts')).waitForPostTurn());
+  await page.locator('.play-scene[data-ready]').waitFor({ timeout: 15_000 });
+  return { ...at, touch, scene, person, line, next, field, restingAt, faced, notFaced, lookedAt, standBack, still, settled };
+}
+
+/** The scene itself: who is there, what they say, and what you do about it. */
+async function playing(size, ...with_) {
+  const {
+    page, step, shot, read, redrawn, seeded, close, touch, scene, person, line, next, field, restingAt, faced, notFaced, lookedAt, standBack, still
+  } = await onTheQuay('playing', size, ...with_);
+  const { player, ada, cole } = seeded.ids;
 
   await step('the place is drawn, with the people who are there', async () => {
-    await page.locator('.play-scene[data-ready]').waitFor({ timeout: 15_000 });
     await page.waitForTimeout(700);
     await shot('opened');
     const box = await scene.boundingBox();
@@ -668,6 +755,7 @@ async function playing(size, browser, base, art, clip) {
   });
   await step('tapping someone walks you over to them, and what you say is said to them', async () => {
     // On a narrow screen whoever spoke last is in view, so that is who can be tapped.
+    await standBack();
     await person(cole).click();
     await page.getByRole('group', { name: 'Talking to Cole' }).waitFor({ timeout: 3000 });
     const [you, him] = [await restingAt(player), await restingAt(cole)];
@@ -685,6 +773,8 @@ async function playing(size, browser, base, art, clip) {
     });
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await line.getByText('He does not look sorry.').waitFor({ timeout: 8000 });
+    // Whoever you talk to, you look at all along.
+    await faced(cole).waitFor({ timeout: 4000 });
     await page.evaluate(() => { window.writer.hold = ''; });
     const said = await read(async (id) => {
       const { db } = await import('/src/db.ts');
@@ -699,6 +789,15 @@ async function playing(size, browser, base, art, clip) {
     await field.waitFor({ timeout: 12_000 });
     await page.waitForTimeout(1500);
     expect(/going cold/.test(await line.textContent()), `the page went to: ${await line.textContent()}`);
+    await lookedAt(cole, false);
+    await fits(page);
+    await shot('talking-face');
+  });
+  await step('with that switched off the view leans in on the two of you, and speech goes in a bubble', async () => {
+    const lookAt = (on) => read(async (faces) => { (await import('/src/store/settings.ts')).useSettings.getState().setPlayOptions({ faces }); }, on);
+    await lookAt(false);
+    await notFaced.waitFor({ timeout: 3000 });
+    await still();
     await shot('talking');
     const { width, height } = await scene.boundingBox();
     const beside = await page.locator('.play-bubble').count() === 1;
@@ -714,6 +813,8 @@ async function playing(size, browser, base, art, clip) {
       expect(bubble.x >= 0 && bubble.x + bubble.width <= DEVICES[size].viewport.width, 'the bubble runs off the screen');
     }
     await fits(page);
+    await lookAt(true);
+    await faced(cole).waitFor({ timeout: 3000 });
   });
   await step('you step back, and walk where you tap', async () => {
     await field.waitFor({ timeout: 12_000 });
@@ -766,9 +867,50 @@ async function playing(size, browser, base, art, clip) {
       expect(right === after.x > before.x, 'you went the other way');
     });
   }
+  await close();
+}
 
-  // ---------- from place to place ----------
+/** Whoever speaks, seen up close. */
+async function facing(size, ...with_) {
+  const { page, step, shot, redrawn, seeded, close, touch, scene, person, line, next, notFaced, lookedAt, still } = await onTheQuay('facing', size, ...with_);
+  const { ada, cole } = seeded.ids;
+  await step('whoever speaks is looked in the face, and a tap anywhere reads on', async () => {
+    await next.click();
+    const { box } = await lookedAt(ada);
+    expect(!(await person(ada).locator('.play-name').evaluate((el) => getComputedStyle(el).opacity !== '0')), 'her name lies over the view');
+    await fits(page);
+    await shot('face');
+    // Beside her, and then on him: there is a line to read, and after that none.
+    const tap = (x, y) => (touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+    await tap(box.x + box.width * 0.05, box.y + box.height * 0.45);
+    await line.getByText('Told you. Pay up.').waitFor({ timeout: 3000 });
+    const him = await lookedAt(cole);
+    await shot('face-next');
+    await tap(him.box.x + him.box.width * 0.04, him.box.y + him.box.height * 0.45);
+    await notFaced.waitFor({ timeout: 3000 });
+    await still();
+    expect(await person(cole).isVisible() && await page.locator('.play-exit').count() > 0, 'stepping back does not lead back to him');
+    await shot('stepped-back');
+  });
+  if (size === 'desktop' || size === 'fold8-cover') await step('you can step back from anyone, and nobody is looked at while nobody speaks', async () => {
+    await page.getByRole('button', { name: 'Previous line' }).click();
+    await lookedAt(ada);
+    if (touch) await page.getByRole('button', { name: 'Step back' }).click();
+    else await page.keyboard.press('Escape');
+    await notFaced.waitFor({ timeout: 3000 });
+    // The first line is nobody's.
+    await page.getByRole('button', { name: 'Previous line' }).click();
+    await page.getByText('The tide is out and the stones are drying.').waitFor({ timeout: 3000 });
+    await redrawn(300);
+    expect(await scene.getAttribute('data-faced') === null, 'someone is looked in the face while nobody speaks');
+  });
+  await close();
+}
 
+/** From place to place, by the ways out and by the map. */
+async function going(size, ...with_) {
+  const { page, step, shot, read, redrawn, seeded, close, touch, person, line, field, restingAt, settled } = await onTheQuay('going', size, ...with_);
+  const { player, ada, cole, wren, quay, office, light } = seeded.ids;
   /** The chapter as it is saved: where it is, who is in it, and how much has been written. */
   const chapter = () => read(async ({ episodeId, people }) => {
     const { db } = await import('/src/db.ts');
@@ -779,7 +921,6 @@ async function playing(size, browser, base, art, clip) {
   const cast = (...ids) => ids.sort().join();
   const exit = (name) => page.getByRole('button', { name: `Go to ${name}`, exact: true });
   const askedLast = () => page.evaluate(() => window.writer.asked.at(-1));
-  const settled = () => read(async () => (await import('/src/ai/engine.ts')).waitForPostTurn());
   let lastLine = '';
   await step('a way out asks who comes along, and whoever is there is walked in on', async () => {
     await field.waitFor({ timeout: 12_000 });
@@ -954,7 +1095,7 @@ async function playing(size, browser, base, art, clip) {
     await line.getByText(/^The tower hums/).waitFor({ timeout: 15_000 });
     expect((await chapter()).place === light, 'you are somewhere else');
   });
-  await at.close();
+  await close();
 }
 
 /** A scene that turns intimate, told and pictured with everybody in their coats. */

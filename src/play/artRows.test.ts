@@ -56,6 +56,6 @@ describe('importing a world with pictures', () => {
 
 it('a new place picture makes the night and front ones out of date, and new clothes the walk', () => {
   expect(madeFrom('place')).toEqual(['night', 'front']);
-  expect(madeFrom('standing')).toEqual(['side', 'walk']);
+  expect(madeFrom('standing')).toEqual(['face', 'side', 'walk']);
   expect(madeFrom('walk')).toEqual([]);
 });

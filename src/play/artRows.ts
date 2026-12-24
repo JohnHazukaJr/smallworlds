@@ -9,12 +9,12 @@ import type { Rgb } from './sky';
 export type SceneArtKind =
   /** A place, wide and empty: by day, by night, and what stands closest to us. */
   | 'place' | 'night' | 'front'
-  /** A person: standing, from the side, and walking on the spot. */
-  | 'standing' | 'side' | 'walk'
+  /** A person: standing, looking at us from the waist up, from the side, and walking on the spot. */
+  | 'standing' | 'face' | 'side' | 'walk'
   /** The whole area from above. */
   | 'map';
 
-export const ART_KINDS: readonly SceneArtKind[] = ['place', 'night', 'front', 'standing', 'side', 'walk', 'map'];
+export const ART_KINDS: readonly SceneArtKind[] = ['place', 'night', 'front', 'standing', 'face', 'side', 'walk', 'map'];
 
 /** What is read off a finished picture and kept beside it. */
 export interface ArtNotes {
@@ -49,7 +49,7 @@ export const artId = (kind: SceneArtKind, ownerId: string) => `${kind}:${ownerId
 
 /** What has to be made again when this one is: they show the same clothes, or have to line up with it. */
 const FOLLOWS: Partial<Record<SceneArtKind, SceneArtKind[]>> = {
-  place: ['night', 'front'], standing: ['side', 'walk'], side: ['walk']
+  place: ['night', 'front'], standing: ['face', 'side', 'walk'], side: ['walk']
 };
 export const madeFrom = (kind: SceneArtKind): readonly SceneArtKind[] => FOLLOWS[kind] ?? [];
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { artId, type SceneArt, type SceneArtKind } from './artRows';
-import { castOf, focusOf, type PersonHere } from './figures';
+import { castOf, facedAt, focusOf, type PersonHere } from './figures';
 
 const WIDE = 21 / 9;
 const FEET = { x: 0.5, w: 0.5, soles: [{ x: 0.5, w: 0.3, up: 0 }] };
@@ -19,6 +19,13 @@ describe('who stands where', () => {
     expect(figures.map((f) => [f.id, f.standing?.url ?? null, f.portrait])).toEqual([
       ['you', 'blob:standing:you', 'you.jpg'], ['ada', 'blob:standing:ada', 'ada.jpg'], ['cole', null, null]
     ]);
+  });
+
+  it('has them look at you only along with the picture their clothes come from', () => {
+    const face = (...rows: SceneArt[]) => castOf([ada], kept(...rows), url, new Map(), WIDE).figures[0].face;
+    expect(face(row('standing', 'ada', { feet: FEET }), row('face', 'ada'))).toEqual({ url: 'blob:face:ada' });
+    expect(face(row('standing', 'ada', { feet: FEET }))).toBeNull();
+    expect(face(row('face', 'ada'))).toBeNull();
   });
 
   it('leaves out a player with no picture: the place is seen through their eyes', () => {
@@ -54,6 +61,38 @@ describe('who stands where', () => {
   it('says who has no room', () => {
     const crowd = Array.from({ length: 10 }, (_, i) => ({ id: `p${i}`, metres: 1.7 }));
     expect(castOf(crowd, kept(), url, new Map(), WIDE).apart).toEqual(['p8', 'p9']);
+  });
+});
+
+describe('whom the player looks in the face', () => {
+  const page = (lines: string, o: { more?: boolean; talking?: string } = {}) => {
+    // One letter a line: a, c someone's, y the player's own, and a dot for the narrator.
+    const who = [...lines].map((l) => ({ a: 'ada', c: 'cole', y: 'you' })[l]);
+    return who.map((_, at) => ({ ada: 'a', cole: 'c' })[facedAt({ lines: who, at, more: false, you: 'you', talking: null, ...o }) ?? ''] ?? '-').join('');
+  };
+  it('whoever speaks, and through the words between two lines of theirs', () => {
+    expect(page('.a.a.')).toBe('-aaa-');
+    expect(page('.a.c.a')).toBe('-a-c-a');
+    expect(page('a..a')).toBe('aaaa');
+  });
+
+  it('in a talk that person all through, until someone else has a say', () => {
+    expect(page('.a.', { talking: 'ada' })).toBe('aaa');
+    expect(page('..', { talking: 'ada' })).toBe('aa');
+    expect(page('.a.c.a.', { talking: 'ada' })).toBe('aa-c-aa');
+    // What they say themselves is said to them.
+    expect(page('y.a', { talking: 'ada' })).toBe('aaa');
+    expect(page('y.a')).toBe('--a');
+  });
+
+  it('stays while the rest is still being written', () => {
+    expect(page('.a.', { more: true })).toBe('-aa');
+    expect(page('.', { more: true })).toBe('-');
+  });
+
+  it('a voice that is nowhere to be seen is up to whoever asks', () => {
+    expect(facedAt({ lines: ['voice'], at: 0, more: false, you: 'you', talking: null })).toBe('voice');
+    expect(facedAt({ lines: [], at: 0, more: false, you: null, talking: null })).toBeNull();
   });
 });
 

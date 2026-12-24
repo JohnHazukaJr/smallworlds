@@ -28,6 +28,7 @@ export function jobTitle(job: Pick<ArtJob, 'kind' | 'name'>): string {
   switch (job.kind) {
     case 'night': return `${name} at night`;
     case 'front': return `the foreground of ${name}`;
+    case 'face': return `${name} up close`;
     case 'side': return `${name} from the side`;
     case 'walk': return `${name} walking`;
     case 'map': return 'the map';
@@ -38,19 +39,30 @@ export function jobTitle(job: Pick<ArtJob, 'kind' | 'name'>): string {
 /** Everything a place can have, best first. */
 export const placeJobs = (place: Named): ArtJob[] => [artJob('place', place), artJob('night', place), artJob('front', place)];
 
-/** Everything a person can have. The side view is only there to walk from. */
-export const personJobs = (who: Named, walks: boolean): ArtJob[] => [
-  artJob('standing', who), ...(walks ? [artJob('side', who), artJob('walk', who)] : [])
+/** What the player has switched on: walking clips, and looking people in the face. */
+export interface PersonParts {
+  walks: boolean;
+  faces: boolean;
+}
+
+/**
+ * Everything a person can have. The side view is only there to walk from. Nobody looks the player's
+ * own character in the face: the scene is seen through their eyes.
+ */
+export const personJobs = (who: Named & { isPlayer?: boolean }, has: PersonParts): ArtJob[] => [
+  artJob('standing', who), ...(has.faces && !who.isPlayer ? [artJob('face', who)] : []),
+  ...(has.walks ? [artJob('side', who), artJob('walk', who)] : [])
 ];
 
 /**
  * Everything one scene can use, in the order worth waiting for: the place and the people first,
- * so the scene can open, then the night, the foreground and the walking.
+ * so the scene can open, then their faces, the night, the foreground and the walking.
  */
-export function sceneJobs(opts: { place: Named | null; people: readonly Named[]; walks: boolean }): ArtJob[] {
+export function sceneJobs(opts: { place: Named | null; people: ReadonlyArray<Named & { isPlayer?: boolean }> } & PersonParts): ArtJob[] {
   const place = opts.place ? placeJobs(opts.place) : [];
-  const people = opts.people.map((p) => personJobs(p, opts.walks));
-  return [...place.slice(0, 1), ...people.map((p) => p[0]), ...place.slice(1), ...people.flatMap((p) => p.slice(1))];
+  const people = opts.people.flatMap((p) => personJobs(p, opts));
+  const of = (...kinds: SceneArtKind[]) => people.filter((j) => kinds.includes(j.kind));
+  return [...place.slice(0, 1), ...of('standing'), ...of('face'), ...place.slice(1), ...of('side', 'walk')];
 }
 
 /** The picture another one is made from. */

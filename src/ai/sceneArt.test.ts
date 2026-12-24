@@ -5,7 +5,7 @@ import { lightMapOf, mixShade, shadeAt } from '../play/light';
 import type { Character, Location, World } from '../types';
 import { emptyCharacter, emptyLocation } from '../worldOps';
 import { openRouterImageBody, pictureExtrasFor, pictureRate, type ImageModelOptions } from './image';
-import { everydayLook, frontPrompt, mapPrompt, nightPrompt, personPrompt, placePrompt, walkClipModel, walkPrompt } from './sceneArt';
+import { everydayLook, frontPrompt, mapPrompt, nightPrompt, personPrompt, placePrompt, walkClipModel, walkPrompt, type PersonView } from './sceneArt';
 import { clipRate, ordinaryClipModel, pickVideoShape, VENICE_ADULT_VIDEO_MODEL } from './video';
 
 const world = { id: 'w', title: 'Saltmere', line: 'A harbour town, the present day.', ai: { contentNotes: '' } } as unknown as World;
@@ -70,7 +70,7 @@ describe('asking for the map', () => {
 });
 
 describe('asking for a person', () => {
-  const ask = (c: Character, view: 'standing' | 'side' = 'standing', refs: Array<'face' | 'standing'> = []) =>
+  const ask = (c: Character, view: PersonView = 'standing', refs: Array<'face' | 'standing'> = []) =>
     personPrompt({ character: c, style: 'realistic', view, eyes: 1.6, refs });
 
   it('asks for the whole figure in everyday clothes with nothing behind it', () => {
@@ -112,6 +112,30 @@ describe('asking for a person', () => {
     expect(p.prompt).toMatch(/Image 2 is Mara standing/);
     expect(p.prompt).toMatch(/in profile, facing the right edge/);
     expect(walkPrompt('green')).toMatch(/flat, even green/);
+  });
+});
+
+describe('asking for someone who looks at you', () => {
+  const ask = (c: Character) => personPrompt({ character: c, style: 'realistic', view: 'face', eyes: 1.6, refs: ['face', 'standing'] });
+
+  it('asks for them from the waist up, looking into the lens, in the same clothes', () => {
+    const p = ask(person());
+    if (!p.ok) throw new Error(p.error);
+    expect(p.prompt).toMatch(/from the waist up/);
+    expect(p.prompt).toMatch(/straight into the lens/);
+    expect(p.prompt).toMatch(/Image 2 is Mara standing: the same person, the same clothes, the same hair/);
+    expect(p.prompt).toMatch(/level with their eyes/);
+    expect(p.prompt).toMatch(/transparent background/);
+    expect(p.prompt).not.toMatch(/soles|full-length|several steps back/);
+  });
+
+  it('keeps to the same rules as every picture of someone', () => {
+    const young = ask(person({ age: '15', appearance: 'Freckles, school blazer.' }));
+    expect(young.ok && young.prompt).toMatch(/Fully clothed, non-sexual/);
+    expect(ask(person({ age: '15', appearance: 'Topless.' }))).toMatchObject({ ok: false });
+    const p = ask(person({ looks: { clothing: 'silk robe, lingerie', bust: 'full breasts' } }));
+    expect(p.ok && p.prompt).toMatch(/Fully dressed/);
+    expect(p.ok && p.prompt).not.toMatch(/lingerie|breasts/i);
   });
 });
 

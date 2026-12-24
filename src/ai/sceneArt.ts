@@ -1,12 +1,12 @@
 /**
  * The pictures Play is built from: a wide place, the same place at night, what stands closest to
- * us, and each person full length with nothing behind them, standing and walking.
+ * us, and each person with nothing behind them, standing, walking, and looking us in the face.
  *
  * Everyone here is in ordinary clothes, whoever they are and whatever the world allows, because
  * anyone can share a scene with anyone. Adult moments go through the chapter pictures instead.
  */
 import {
-  backingFor, chroma, feetOf, figureBox, footSpread, groundedOnly, isSeeThrough, middleIsClear, type Box, type Feet, type Pixels
+  backingFor, chroma, feetOf, figureBox, footSpread, groundedOnly, headMarks, isSeeThrough, middleIsClear, type Box, type Feet, type Pixels
 } from '../play/cutout';
 import { pastPrice, type ArtPrices } from '../play/artNeeds';
 import type { SceneArt, SceneArtKind } from '../play/artRows';
@@ -51,6 +51,7 @@ const ASK: Record<PictureKind, { shape: ImageSizeKind; extras: PictureExtras; re
   night: { shape: 'wide', extras: { size: '2K' }, refs: 1 },
   front: { shape: 'wide', extras: { clear: true, size: '1.5K' }, refs: 1 },
   standing: { shape: 'tall', extras: { clear: true, size: '1.5K' }, refs: 1 },
+  face: { shape: 'square', extras: { clear: true, size: '1.5K' }, refs: 2 },
   side: { shape: 'tall', extras: { clear: true, size: '1.5K' }, refs: 2 },
   map: { shape: 'landscape', extras: { size: '2K' }, refs: 1 }
 };
@@ -173,11 +174,13 @@ export function everydayLook(c: Pick<Character, 'appearance' | 'looks'>): string
   }, { adult: false });
 }
 
-export type PersonView = 'standing' | 'side';
+export type PersonView = 'standing' | 'face' | 'side';
 
 const POSE: Record<PersonView, string> = {
   standing: 'They stand relaxed with their weight on both feet and their arms loose at their sides, hands empty. '
     + 'Their body and face are turned a little towards the right edge of the picture, and they look that way with a calm, everyday expression',
+  face: 'They face us squarely, head up, arms loose at their sides, and look straight into the lens, right into the eyes of whoever sees the picture, '
+    + 'the way they would look at someone they are listening to one step away. A calm, attentive, everyday expression, lips closed',
   side: 'They are seen exactly from the side, in profile, facing the right edge of the picture, in the middle of an easy walking step: '
     + 'one leg forward, one leg back, arms swinging a little, hands empty, looking straight ahead'
 };
@@ -198,21 +201,27 @@ export function personPrompt(opts: {
     return { ok: false, error: 'Add an appearance or a photo first, so there is something to draw them from.' };
   }
   const who = clip(c.name, 60) || 'one person';
+  const close = opts.view === 'face';
   const refLines = opts.refs.map((kind, i) => (kind === 'face'
     ? refIdentityLine(opts.style, i + 1, who, 'face')
-    : `Image ${i + 1} is ${who} standing: the same person, the same clothes and shoes, the same build`));
+    : `Image ${i + 1} is ${who} standing: the same person, the same clothes${close ? ', the same hair' : ' and shoes'}, the same build`));
   return {
     ok: true,
     prompt: join([
-      opts.style === 'comic' ? portraitStyleLine('comic') : 'Photorealistic full-length photograph, natural skin and fabric, real camera',
-      `One person, ${who}, whole: from the top of the head to the soles of the shoes, with a little empty space all round, nothing cut off`,
+      opts.style === 'comic' ? portraitStyleLine('comic')
+        : `Photorealistic ${close ? 'waist-up portrait' : 'full-length photograph'}, natural skin and fabric, real camera`,
+      close
+        ? `One person, ${who}, from the waist up: the whole head with a little empty space above it, both shoulders and both upper arms inside the picture, and the waist running out of its lower edge`
+        : `One person, ${who}, whole: from the top of the head to the soles of the shoes, with a little empty space all round, nothing cut off`,
       POSE[opts.view],
       ...refLines,
       c.age.trim() && `Age: ${clip(c.age, 60)}`,
       role && `Role: ${role}`,
       look,
       'Fully dressed in the ordinary clothes and shoes they would wear on any day',
-      `The camera is level at ${opts.eyes.toFixed(2)} metres, several steps back, with no distortion`,
+      close
+        ? 'The camera is level with their eyes, with no distortion'
+        : `The camera is level at ${opts.eyes.toFixed(2)} metres, several steps back, with no distortion`,
       'Soft, even, neutral light from all sides, no hard shadows, no coloured light',
       'Cut out cleanly on a fully transparent background: no ground, no shadow, no backdrop, nothing beside them',
       clip(opts.contentNotes, 200) && `Boundaries: ${clip(opts.contentNotes, 200)}`,
@@ -379,21 +388,22 @@ export async function finishFront(made: ScenePicture, signal?: AbortSignal): Pro
   return { blob: await toBlob(cut.canvas, 'image/webp', 0.9), model: made.model, cost: cut.cost };
 }
 
-/** Someone full length with nothing behind them. The side view also sees how they stand and dress. */
+/** Someone with nothing behind them. The views after the first also see how they stand and dress. */
 export async function makePersonArt(opts: MakeOptions & {
   character: Character; view: PersonView; eyes: number;
-  /** Their finished standing picture, for the side view. */
+  /** Their finished standing picture, for every other view. */
   standing?: string | null;
 }): Promise<MadeArt> {
   const face = faceRefFor(opts.character, opts.style);
+  const dressed = opts.view === 'standing' ? null : opts.standing;
   const name = opts.character.name.trim() || 'them';
   const refs: SceneImageRef[] = [
     ...(face ? [{ name, dataUrl: face, kind: 'face' as const }] : []),
-    ...(opts.standing && opts.view === 'side' ? [{ name, dataUrl: opts.standing, kind: 'face' as const }] : [])
+    ...(dressed ? [{ name, dataUrl: dressed, kind: 'face' as const }] : [])
   ];
   const built = personPrompt({
     ...opts, contentNotes: opts.world.ai.contentNotes,
-    refs: [...(face ? ['face' as const] : []), ...(opts.standing && opts.view === 'side' ? ['standing' as const] : [])]
+    refs: [...(face ? ['face' as const] : []), ...(dressed ? ['standing' as const] : [])]
   });
   if (!built.ok) throw new AIError(built.error);
   const made = await requestScenePicture({
@@ -403,6 +413,10 @@ export async function makePersonArt(opts: MakeOptions & {
   const cut = await cutOut(made, 1600, opts.signal);
   const box = figureBox(cut.pixels);
   if (!box || box.h < cut.pixels.height * 0.3) throw new AIError('Nobody could be made out in the finished picture. Try again.');
+  if (opts.view === 'face') {
+    if (!headMarks(cut.pixels)) throw new AIError('Their face could not be made out in the finished picture. Try again.');
+    return { blob: await toBlob(crop(cut.canvas, box), 'image/webp', 0.92), model: made.model, cost: cut.cost };
+  }
   if (box.y + box.h >= cut.pixels.height - 1 && box.w > box.h * 0.6) {
     throw new AIError(`${made.model} left part of them out of the picture. Try again.`);
   }

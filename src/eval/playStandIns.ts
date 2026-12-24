@@ -1,6 +1,7 @@
 /**
  * Pictures drawn in code, for checking Play without paying for any: a harbour street by day and
- * by night, a railing in front of it, and people on a see-through background. The look test and
+ * by night, a railing in front of it, and people on a see-through background, whole or from the
+ * waist up and looking at us. The look test and
  * the smoke test both use them. They only have to be the right shape, not pretty.
  */
 import type { Feet } from '../play/cutout';
@@ -175,6 +176,27 @@ export function standInPerson(look: StandInLook): { url: string; feet: Feet } {
   const { canvas, g } = board(420, 1000);
   person(g, look, null);
   return { url: canvas.toDataURL('image/webp', 0.92), feet: { x: 0.5, w: 0.52, soles: [{ x: 0.36, w: 0.24, up: 0 }, { x: 0.64, w: 0.24, up: 0 }] } };
+}
+
+/** The same person from the waist up, with eyes that look at us. */
+export function standInFace(look: StandInLook): string {
+  const scale = 2.4;
+  const { canvas, g } = board(280 * scale, 492 * scale);
+  g.setTransform(scale, 0, 0, scale, -70 * scale, -10 * scale);
+  person(g, look, null);
+  for (const x of [192, 230]) {
+    g.fillStyle = '#ffffff';
+    g.beginPath();
+    g.ellipse(x, 96, 12, 8, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#2b2320';
+    g.beginPath();
+    g.arc(x, 96, 5.5, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.fillStyle = '#9c5a4c';
+  g.fillRect(196, 134, 30, 5);
+  return canvas.toDataURL('image/webp', 0.92);
 }
 
 /**

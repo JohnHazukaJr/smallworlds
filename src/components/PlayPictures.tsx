@@ -11,13 +11,13 @@ import { artPrices, undrawable } from '../ai/sceneArt';
 import { db } from '../db';
 import { formatUserError } from '../errors';
 import {
-  artJob, jobTitle, personJobs, placeJobs, priceText, sceneJobs, type ArtJob, type ArtPrices, type Named
+  artJob, jobTitle, personJobs, placeJobs, priceText, sceneJobs, type ArtJob, type ArtPrices, type Named, type PersonParts
 } from '../play/artNeeds';
 import { artId, madeFrom, type SceneArt, type SceneArtKind } from '../play/artRows';
 import { ageMissing } from '../play/closeUp';
 import { artUrl, deleteArt, dismissArt, makeArt, stopArt, useArtDesk } from '../store/artDesk';
 import { useSettings } from '../store/settings';
-import type { Character, Location, World } from '../types';
+import type { Character, Location, PlayOptions, World } from '../types';
 import { Sheet, Toggle } from '../ui/bits';
 import { Button, ChoiceGroup, confirmDialog, Menu, Spin, toast, type MenuItem } from '../ui/kit';
 import { characterPortraits } from '../worldOps';
@@ -30,7 +30,7 @@ export function useKeptArt(worldId: string): KeptArt | undefined {
   return useMemo(() => (rows ? new Map(rows.map((r) => [r.id, r])) : undefined), [rows]);
 }
 
-const NO_PRICES: ArtPrices = { place: null, night: null, front: null, standing: null, side: null, walk: null, map: null };
+const NO_PRICES: ArtPrices = { place: null, night: null, front: null, standing: null, face: null, side: null, walk: null, map: null };
 /** After this long the buttons work without a price rather than waiting for one. */
 const PRICE_WAIT_MS = 5000;
 
@@ -55,6 +55,8 @@ function usePrices(world: World, kept: KeptArt | undefined, wanted: boolean): Ar
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** Which pictures of people the player wants. */
+const partsOf = (options: PlayOptions | undefined): PersonParts => ({ walks: options?.walks !== false, faces: options?.faces !== false });
 
 /** Whether a picture can be made at all, and what to say when it can't. */
 function noModel(world: World): string {
@@ -66,11 +68,11 @@ function noModel(world: World): string {
 /** What this scene could still have, leaving out what is on its way. */
 export function useMissingArt(world: World, place: Location | undefined, people: Character[], kept: KeptArt | undefined): ArtJob[] {
   const jobs = useArtDesk((s) => s.jobs);
-  const walks = useSettings((s) => s.playOptions?.walks !== false);
+  const options = useSettings((s) => s.playOptions);
   if (!place || !kept) return [];
   const style = rememberedPortraitStyle();
   const onItsWay = new Set(jobs.filter((j) => j.worldId === world.id).map((j) => j.id));
-  return sceneJobs({ place, people: people.filter((c) => !undrawable(c, style)), walks })
+  return sceneJobs({ place, people: people.filter((c) => !undrawable(c, style)), ...partsOf(options) })
     .filter((j) => !kept.has(j.id) && !onItsWay.has(j.id));
 }
 
@@ -188,15 +190,15 @@ function Bar({ busy, children }: { busy?: boolean; children: React.ReactNode }) 
 
 // ---------- the sheet ----------
 
-type Owner = Named & { kind: 'place' | 'person' | 'map'; picture: string | null; /** Why they can't be drawn. */ blocked: string | null };
+type Owner = Named & { kind: 'place' | 'person' | 'map'; isPlayer?: boolean; picture: string | null; /** Why they can't be drawn. */ blocked: string | null };
 
 const PARTS: Record<Owner['kind'], ReadonlyArray<readonly [SceneArtKind, string]>> = {
   place: [['place', 'day'], ['night', 'night'], ['front', 'foreground']],
-  person: [['standing', 'standing'], ['walk', 'walking']],
+  person: [['standing', 'standing'], ['face', 'face'], ['walk', 'walking']],
   map: [['map', 'its picture']]
 };
-const jobsOf = (o: Owner, walks: boolean): ArtJob[] => (
-  o.kind === 'place' ? placeJobs(o) : o.kind === 'person' ? personJobs(o, walks) : [artJob('map', o)]
+const jobsOf = (o: Owner, parts: PersonParts): ArtJob[] => (
+  o.kind === 'place' ? placeJobs(o) : o.kind === 'person' ? personJobs(o, parts) : [artJob('map', o)]
 );
 
 /** Everything with pictures for Play, or that could have them: here first, then the rest of the world. */
@@ -214,7 +216,7 @@ export function PictureSheet({ open, onClose, narrow, world, place, people, plac
   const [style, setStyle] = useState<PortraitStyle>(rememberedPortraitStyle);
   const options = useSettings((s) => s.playOptions);
   const setOptions = useSettings((s) => s.setPlayOptions);
-  const walks = options?.walks !== false;
+  const parts = partsOf(options);
   const closeUps = options?.closeUps !== false;
   const young = ageMissing(people).map((c) => c.name.trim() || 'someone');
   const unsaid = closeUps && young.length > 0 ? `${young.join(', ')} ${young.length > 1 ? 'are' : 'is'}` : '';
@@ -225,7 +227,7 @@ export function PictureSheet({ open, onClose, narrow, world, place, people, plac
 
   const placeOwner = (l: Location): Owner => ({ id: l.id, name: l.name.trim() || 'Unnamed place', kind: 'place', picture: l.portrait ?? null, blocked: null });
   const personOwner = (c: Character): Owner => ({
-    id: c.id, name: `${c.name.trim() || 'Someone'}${c.isPlayer ? ' (you)' : ''}`, kind: 'person',
+    id: c.id, name: `${c.name.trim() || 'Someone'}${c.isPlayer ? ' (you)' : ''}`, kind: 'person', isPlayer: c.isPlayer,
     picture: characterPortraits(c)[0] ?? null, blocked: undrawable(c, style)
   });
   const here = [...(place ? [placeOwner(place)] : []), ...people.map(personOwner)];
@@ -235,7 +237,7 @@ export function PictureSheet({ open, onClose, narrow, world, place, people, plac
 
   const busy = new Set(jobs.filter((j) => j.state !== 'failed').map((j) => j.id));
   const missingOf = (owners: Owner[]): ArtJob[] => owners.filter((o) => !o.blocked)
-    .flatMap((o) => jobsOf(o, walks))
+    .flatMap((o) => jobsOf(o, parts))
     .filter((j) => !kept.has(j.id) && !busy.has(j.id));
   const make = (list: ArtJob[]) => void makeArt(world.id, list);
   const makeAll = async (list: ArtJob[]) => {
@@ -289,7 +291,8 @@ export function PictureSheet({ open, onClose, narrow, world, place, people, plac
         onChange={(id) => { setStyle(id); rememberPortraitStyle(id); }}
       />
       <div className="flex flex-col gap-2">
-        <Choice on={walks} onChange={(on) => setOptions({ walks: on })} label="Walking clips" note="A short clip of each person walking. Without one, they fade from spot to spot." />
+        <Choice on={parts.faces} onChange={(on) => setOptions({ faces: on })} label="Look them in the face" note="You step up to whoever speaks. One more picture of each person, looking at you." />
+        <Choice on={parts.walks} onChange={(on) => setOptions({ walks: on })} label="Walking clips" note="A short clip of each person walking. Without one, they fade from spot to spot." />
         <Choice on={options?.auto === true} onChange={(on) => setOptions({ auto: on })} label="Make new ones as I go" note="Whenever you arrive somewhere or meet someone without pictures. Each one costs money." />
         {world.ai.mature && (
           <Choice

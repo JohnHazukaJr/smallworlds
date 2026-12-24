@@ -70,7 +70,7 @@ const refuse = async (name: string, error: unknown) => {
 
 const quay = { id: 'q', name: 'The Quay' };
 const mara = { id: 'm', name: 'Mara' };
-const scene = sceneJobs({ place: quay, people: [mara], walks: true });
+const scene = sceneJobs({ place: quay, people: [mara], walks: true, faces: true });
 
 beforeEach(async () => {
   stopArt();
@@ -94,13 +94,16 @@ describe('making a scene\'s pictures', () => {
     expect(asked()).toEqual(['standing:m', 'night:q', 'front:q']);
     expect(fake.open.get('night:q')!.opts.day).toBe('data:image/webp');
     await answer('standing:m', { feet: { x: 0.5, w: 0.3, soles: [] } });
-    expect(asked()).toEqual(['night:q', 'front:q', 'side:m']);
+    expect(asked()).toEqual(['night:q', 'front:q', 'face:m']);
+    // The same clothes in every picture of them.
+    expect(fake.open.get('face:m')!.opts.standing).toBe('data:image/webp');
     await answer('night:q');
     await answer('front:q');
+    await answer('face:m');
     await answer('side:m');
     await answer('walk', { backing: [0, 1, 0], body: { x: 0.5, top: 0.1, bottom: 0.9 } });
     expect(useArtDesk.getState().jobs).toEqual([]);
-    expect(kept()).toEqual(['front:q', 'night:q', 'place:q', 'side:m', 'standing:m', 'walk:m']);
+    expect(kept()).toEqual(['face:m', 'front:q', 'night:q', 'place:q', 'side:m', 'standing:m', 'walk:m']);
     expect(fake.db.sceneArt.rows.get('standing:m')).toMatchObject({ worldId: 'w', ownerId: 'm', kind: 'standing', cost: 0.02, feet: { x: 0.5 } });
   });
 

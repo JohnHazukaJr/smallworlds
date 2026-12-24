@@ -8,7 +8,7 @@
  *   node scripts/look-test.mjs show stand-ins                   # free: the same with drawn pictures
  *   node scripts/look-test.mjs finish front:quay raw/x.png      # free: finish a layer already paid for
  *
- * Pieces: place, night, front (of a place); portrait, standing, side, walk (of a person); map (of an area).
+ * Pieces: place, night, front (of a place); portrait, standing, face, side, walk (of a person); map (of an area).
  * `standing:mara@gpt` makes the piece with another model (MODELS below) and keeps it apart.
  *
  * Paid calls use EVAL_API_KEY from .env.eval.local. Every finished file is kept in
@@ -173,7 +173,7 @@ async function makeInPage({ kind, who, place, person, area, models, key, inputs,
     const url = await generateCharacterPortrait({ world, character: c, style: 'realistic' });
     return pack({ blob: await asBlob(url), model: models.image, cost: 0 });
   }
-  if (kind === 'standing' || kind === 'side') {
+  if (kind === 'standing' || kind === 'side' || kind === 'face') {
     return pack(await art.makePersonArt({ ...base, character: c, view: kind, eyes, standing: inputs.standing ?? null }));
   }
   if (kind === 'walk') return pack(await art.makeWalkArt({ side: await asBlob(inputs.side) }));
@@ -211,6 +211,7 @@ async function make(pieces) {
       const inputs = { place: input('place'), portrait: input('portrait'), standing: input('standing', tag), side: input('side') };
       if ((kind === 'night' || kind === 'front') && !inputs.place) return console.log(`${piece}: needs place:${who} first`);
       if (kind === 'walk' && !inputs.side) return console.log(`${piece}: needs side:${who} first`);
+      if (kind === 'face' && !inputs.standing) return console.log(`${piece}: needs standing:${who} first`);
       const page = await openPage(browser);
       page.on('request', (r) => {
         if (r.method() !== 'POST' || !r.url().includes('openrouter')) return;
@@ -363,7 +364,8 @@ async function stage({ place, people, clip }) {
   for (const [i, p] of who.entries()) {
     figures.push({
       id: p.id, metres: heightOf(p.card), spot: i === 0 ? floor.playerSpot(W) : floor.spotAt(i - 1, W), facing: i === 0 ? 1 : -1,
-      standing: p.standing ? await standingIn(p.standing) : S.standInPerson(drawn[i % drawn.length]),
+      standing: p.standing ? await standingIn(p.standing) : p.photo ? null : S.standInPerson(drawn[i % drawn.length]),
+      face: p.face ? { url: await local(p.face) } : null, portrait: p.photo ? await local(p.photo) : null,
       walking: p.walk ? await walkingIn(p.walk, p.backing)
         : clip && i === 0 ? { url: await local(`data:video/webm;base64,${clip}`), ...S.STAND_IN_WALK } : null
     });
@@ -376,23 +378,39 @@ async function stage({ place, people, clip }) {
   scene.setPeople(figures);
   while (!scene.loaded) await new Promise((r) => setTimeout(r, 20));
   window.play = { scene, sky, floor, figures, indoors: !!place?.indoors };
-  window.look = (light, weather, close, end) => {
+  /** `close`: true for the two of them talking, or the number of whoever is looked in the face. */
+  window.look = (light, weather, close, end, bottom = 0) => {
     scene.setSky(sky.skyLook({ light, weather }, { indoors: window.play.indoors, hasNight: scene.hasNight }));
-    scene.watch(close ? figures.slice(0, 2).map((f) => f.id) : [], !!close);
+    if (typeof close === 'number') scene.meet(figures[close].id, { top: 0, bottom }, figures[0].id);
+    else scene.watch(close ? figures.slice(0, 2).map((f) => f.id) : [], !!close);
     if (end) scene.drag(-end * innerWidth);
     scene.settle();
     scene.setPaused(true);
+  };
+  /** What is seen this many seconds after looking at someone else, or back at everyone (null). */
+  window.after = (who, seconds) => {
+    scene.setPaused(true);
+    if (who === null) scene.watch([]);
+    else scene.meet(figures[who].id, { top: 0, bottom: 0 }, figures[0].id);
+    for (let t = 0; t < seconds; t += 1 / 60) scene.step(1 / 60);
+    scene.draw();
   };
 }
 
 const SIZES = {
   desktop: { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 },
-  phone: { viewport: { width: 390, height: 430 }, deviceScaleFactor: 2 }
+  phone: { viewport: { width: 390, height: 430 }, deviceScaleFactor: 2 },
+  open: { viewport: { width: 816, height: 410 }, deviceScaleFactor: 2 }
 };
 const SHOTS = {
   day: ['day', 'clear'], dusk: ['dusk', 'clear'], night: ['night', 'clear'], rain: ['day', 'storm'], snow: ['dusk', 'snow'], fog: ['day', 'fog'],
-  talk: ['day', 'clear', true], left: ['day', 'clear', false, -1], right: ['day', 'clear', false, 1]
+  talk: ['day', 'clear', true], left: ['day', 'clear', false, -1], right: ['day', 'clear', false, 1],
+  face: ['day', 'clear', 1], face2: ['day', 'clear', 2], 'face-night': ['night', 'clear', 1], 'face-words': ['day', 'clear', 1, 0, 0.33]
 };
+/** Show whoever has a portrait as someone there is no other picture of: LOOK_PHOTOS=1. */
+const PHOTOS_ONLY = !!process.env.LOOK_PHOTOS;
+/** Looking at one, then at the other, then back at everyone: seconds into it. */
+const GLIDE = [0.15, 0.3, 0.45, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.9, 1.1, 1.6];
 
 async function show(where, wanted, tag) {
   const meta = readJson('meta.json', {});
@@ -408,15 +426,21 @@ async function show(where, wanted, tag) {
     for (const id of ['jo', 'mara', 'tomas']) {
       const standing = pick('standing', id);
       if (!standing) continue;
+      const photo = PHOTOS_ONLY && pick('portrait', id);
+      if (photo) {
+        people.push({ id, card: PEOPLE[id], photo: url(photo) });
+        continue;
+      }
       const walk = pick('walk', id);
-      people.push({ id, card: PEOPLE[id], standing: url(standing), walk: url(walk), backing: walk ? meta[walk].backing : null });
+      people.push({ id, card: PEOPLE[id], standing: url(standing), face: url(pick('face', id)), walk: url(walk), backing: walk ? meta[walk].backing : null });
     }
   }
   const dir = join(OUT, 'shots');
   mkdirSync(dir, { recursive: true });
   const names = wanted.length ? wanted : [...Object.keys(SHOTS), 'walk'];
+  const sizes = Object.entries(SIZES).filter(([size]) => !process.env.LOOK_SIZES || process.env.LOOK_SIZES.split(',').includes(size));
   await withApp(async (browser) => {
-    await Promise.all(Object.entries(SIZES).map(async ([size, opts]) => {
+    await Promise.all(sizes.map(async ([size, opts]) => {
       const page = await openPage(browser, opts);
       let clip = null;
       if (where === 'stand-ins') {
@@ -425,12 +449,24 @@ async function show(where, wanted, tag) {
       }
       at(`${size}: setting the scene`);
       await page.evaluate(stage, { place, people, clip });
-      const shoot = (name) => page.screenshot({ path: join(dir, `${where}${tag ? `-${tag}` : ''}-${size}-${name}.png`) });
+      const shoot = (name) => page.screenshot({ path: join(dir, `${where}${tag ? `-${tag}` : ''}${PHOTOS_ONLY ? '-photos' : ''}-${size}-${name}.png`) });
       for (const name of names.filter((n) => SHOTS[n])) {
         at(`${size}: ${name}`);
         await page.evaluate((args) => window.look(...args), SHOTS[name]);
         await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
         await shoot(name);
+      }
+      if (names.includes('glide')) {
+        at(`${size}: glide`);
+        await page.evaluate(() => window.look('day', 'clear'));
+        for (const [part, who] of [['in', 1], ['over', 2], ['out', null]]) {
+          let was = 0;
+          for (const [i, seconds] of GLIDE.entries()) {
+            await page.evaluate((args) => window.after(...args), [who, seconds - was]);
+            was = seconds;
+            await shoot(`glide-${part}${i}`);
+          }
+        }
       }
       if (names.includes('walk')) {
         await page.evaluate(() => {

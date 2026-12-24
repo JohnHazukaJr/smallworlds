@@ -4,31 +4,39 @@ import { after, artJob, jobTitle, pastPrice, personJobs, priceText, sceneJobs, s
 const quay = { id: 'q', name: 'The Quay' };
 const mara = { id: 'm', name: 'Mara' };
 const jo = { id: 'j', name: 'Jo' };
+const you = { id: 'you', name: 'Rowan', isPlayer: true };
 const ids = (jobs: Array<{ id: string }>) => jobs.map((j) => j.id);
+const all = { walks: true, faces: true };
 
 describe('what a scene needs', () => {
   it('the place and the people come first, so the scene can open', () => {
-    expect(ids(sceneJobs({ place: quay, people: [mara, jo], walks: true }))).toEqual([
-      'place:q', 'standing:m', 'standing:j', 'night:q', 'front:q', 'side:m', 'walk:m', 'side:j', 'walk:j'
+    expect(ids(sceneJobs({ place: quay, people: [mara, jo], ...all }))).toEqual([
+      'place:q', 'standing:m', 'standing:j', 'face:m', 'face:j', 'night:q', 'front:q', 'side:m', 'walk:m', 'side:j', 'walk:j'
     ]);
-    expect(ids(sceneJobs({ place: null, people: [mara], walks: false }))).toEqual(['standing:m']);
+    expect(ids(sceneJobs({ place: null, people: [mara], walks: false, faces: false }))).toEqual(['standing:m']);
+  });
+
+  it('never the player’s own face: the scene is seen through their eyes', () => {
+    expect(ids(sceneJobs({ place: null, people: [you, mara], walks: false, faces: true }))).toEqual(['standing:you', 'standing:m', 'face:m']);
   });
 
   it('asks for what a picture is made from first, once, unless it is there', () => {
     expect(ids(withSources([artJob('walk', mara)], new Set()))).toEqual(['standing:m', 'side:m', 'walk:m']);
     expect(ids(withSources([artJob('walk', mara)], new Set(['side:m'])))).toEqual(['walk:m']);
-    expect(ids(withSources(personJobs(mara, true), new Set(['standing:m'])))).toEqual(['standing:m', 'side:m', 'walk:m']);
+    expect(ids(withSources([artJob('face', mara)], new Set()))).toEqual(['standing:m', 'face:m']);
+    expect(ids(withSources(personJobs(mara, all), new Set(['standing:m'])))).toEqual(['standing:m', 'face:m', 'side:m', 'walk:m']);
   });
 
   it('says what is being made in plain words', () => {
-    expect((['place', 'night', 'front', 'walk'] as const).map((kind) => jobTitle(artJob(kind, quay)))).toEqual([
-      'The Quay', 'The Quay at night', 'the foreground of The Quay', 'The Quay walking'
+    expect((['place', 'night', 'front'] as const).map((kind) => jobTitle(artJob(kind, quay)))).toEqual([
+      'The Quay', 'The Quay at night', 'the foreground of The Quay'
     ]);
+    expect((['standing', 'face', 'walk'] as const).map((kind) => jobTitle(artJob(kind, mara)))).toEqual(['Mara', 'Mara up close', 'Mara walking']);
   });
 });
 
 describe('what can start', () => {
-  const waiting = sceneJobs({ place: quay, people: [mara], walks: true }).map((j) => ({ ...j, state: 'waiting' }));
+  const waiting = sceneJobs({ place: quay, people: [mara], ...all }).map((j) => ({ ...j, state: 'waiting' }));
 
   it('waits for the picture something is made from', () => {
     expect(ids(startable(waiting, 9))).toEqual(['place:q', 'standing:m']);
@@ -41,17 +49,17 @@ describe('what can start', () => {
   it('never starts one twice, and knows what falls away with a failure', () => {
     const making = waiting.map((j) => (j.id === 'place:q' ? { ...j, state: 'making' } : j));
     expect(ids(startable(making, 9))).toEqual(['standing:m']);
-    expect([...after({ kind: 'standing', ownerId: 'm' })]).toEqual(['side:m', 'walk:m']);
+    expect([...after({ kind: 'standing', ownerId: 'm' })]).toEqual(['face:m', 'side:m', 'walk:m']);
   });
 });
 
 describe('the price', () => {
-  const prices: ArtPrices = { place: 0.043, night: 0.043, front: 0.028, standing: 0.028, side: 0.036, walk: 0.12, map: 0.035 };
-  const jobs = sceneJobs({ place: quay, people: [mara], walks: true });
+  const prices: ArtPrices = { place: 0.043, night: 0.043, front: 0.028, standing: 0.028, face: 0.036, side: 0.036, walk: 0.12, map: 0.035 };
+  const jobs = sceneJobs({ place: quay, people: [mara], ...all });
 
   it('adds up, and is honest about what it does not know', () => {
-    expect(priceText(jobs, prices)).toBe('about $0.30');
-    expect(priceText(jobs, { ...prices, walk: null })).toBe('about $0.18, and more for the walking clips');
+    expect(priceText(jobs, prices)).toBe('about $0.33');
+    expect(priceText(jobs, { ...prices, walk: null })).toBe('about $0.21, and more for the walking clips');
     expect(priceText(jobs, { ...prices, place: null })).toBe('your picture model gives no price beforehand');
     expect(priceText([], prices)).toBe('');
     expect(priceText(jobs, null)).toBe('');

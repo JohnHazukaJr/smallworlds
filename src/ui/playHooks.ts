@@ -63,6 +63,9 @@ function useLiveLines(stream: PlayStream, active: boolean): { lines: StageLine[]
   return { lines, writing, reply };
 }
 
+/** Enough of a line to know it again by, however it is tidied up when it is saved. */
+const startOf = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').slice(0, 24);
+
 /** The reply, one line at a time from the first, starting while the rest is still being written. */
 export function useReading(saved: StageLine[], stream: PlayStream, streaming: boolean) {
   const live = useLiveLines(stream, streaming);
@@ -74,10 +77,22 @@ export function useReading(saved: StageLine[], stream: PlayStream, streaming: bo
   if (now !== reading) setReading(now);
   const lines = now.live ? [...saved, ...live.lines] : saved;
   const to = (at: number) => setReading((r) => ({ ...r, at }));
+  const current = lines[now.at] as StageLine | undefined;
+  // Lines get other keys when the reply is saved, and the written ones count from nought in every
+  // reply. What the player chose while a line was up goes by a name that lasts as long as it does.
+  const key = current?.key ?? '';
+  const written = now.live && now.at >= saved.length;
+  const named = useRef({ key: '', name: '', start: '', written: false });
+  const start = startOf(current?.text ?? '');
+  const stays = !written && named.current.written && !!start && start.startsWith(named.current.start);
+  const name = stays || (key === named.current.key && written === named.current.written) ? named.current.name : written ? `${live.reply}/${key}` : key;
+  useEffect(() => { named.current = { key, name, start, written }; });
   return {
     lines,
     at: now.at,
-    current: lines[now.at] as StageLine | undefined,
+    current,
+    /** Stays the same for as long as this line is up, and is never another line's. */
+    name,
     /** The line on screen is still being written. */
     growing: now.live && streaming && now.at === lines.length - 1,
     hasNext: now.at + 1 < lines.length,

@@ -4,12 +4,13 @@ import type { KeptArt } from '../components/PlayPictures';
 import { db } from '../db';
 import { artId } from '../play/artRows';
 import { bubbleAt, bubbleOn, type BubblePlace } from '../play/bubble';
-import { castOf, focusOf, type Arrival, type Cast, type PersonHere } from '../play/figures';
+import { castOf, facedAt, focusOf, type Arrival, type Cast, type PersonHere } from '../play/figures';
 import { eyesOf, NEAR_CAPTION, safeFloor, type Floor, type Spot } from '../play/floor';
 import { isIndoors, readSky, skyLook, skySources } from '../play/sky';
 import { heightOf } from '../play/stature';
 import type { LostWhy } from '../play/scene';
 import { artUrl } from '../store/artDesk';
+import { useSettings } from '../store/settings';
 import { storyNow } from '../storyClock';
 import type { Episode, Location, Turn, World } from '../types';
 import { characterPortraits, worldCalendar } from '../worldOps';
@@ -76,6 +77,15 @@ const HEADROOM_MOST = 0.42;
 const hasBubbles = ({ w, h }: { w: number; h: number }) => !stacks({ w, h }) && w >= 640 && h * HEADROOM_MOST >= CHIP_PX + BUBBLE_PX;
 /** A bubble taller than this share of the scene would hide it, so those words go along the bottom. */
 const BUBBLE_MOST = 0.5;
+/** The chip in the corner reaches the middle of a scene narrower than this, where the face is. */
+const CHIP_REACHES = 760;
+/**
+ * How much of the scene the words along its bottom lie over, in steps: a line more or less doesn't
+ * move the view. The shade above them runs out softly, so half of it doesn't count.
+ */
+const wordsOver = (words: number, scene: number) => (
+  Math.min(0.6, Math.max(0.2, Math.ceil(((words - Math.min(28, scene * 0.045)) / Math.max(1, scene)) * 10) / 10))
+);
 
 /**
  * The place you are in, drawn, with the people who are there. What they say is read a line at a
@@ -100,7 +110,9 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
 }) {
   const roomRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<HTMLDivElement>(null);
+  const wordsRef = useRef<HTMLElement>(null);
   const box = useBox(roomRef);
+  const wordsBox = useBox(wordsRef);
   const stacked = stacks(box);
   /** Too narrow to take everyone in at once. */
   const narrow = box.w < box.h * 1.3;
@@ -221,10 +233,13 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
   const byId = new Map(stage.people.map((p) => [p.id, p]));
   /** Lines name walk-ons without saying who they are on the floor. */
   const saidBy = (line: StageLine) => line.speakerId ?? stage.people.find((p) => p.name === line.speaker)?.id;
+  const lineKey = current?.key ?? '';
+  const lineName = reading.name;
   /** The line that was up when the player last walked or turned to someone. Until the next one, the view is theirs. */
   const [ownView, setOwnView] = useState<string | null>(null);
-  const lineKey = current?.key ?? '';
-  const speaking = ownView === lineKey ? null : speakerAt(lines.map((l) => ({ speakerId: saidBy(l) })), at) ?? null;
+  /** The line that was up when they last stepped back from someone. */
+  const [stoodBack, setStoodBack] = useState<string | null>(null);
+  const speaking = ownView === lineName ? null : speakerAt(lines.map((l) => ({ speakerId: saidBy(l) })), at) ?? null;
   const close = useCloseUp({
     world, episode: story.episode, turns: story.turns, cast: stage.cast, people: stage.people, lines, at, onMake: story.onCloseUp
   });
@@ -233,11 +248,36 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
   // Under a picture there is nothing to draw.
   const covered = !!close.picture;
   useEffect(() => { scene?.setPaused(covered); }, [scene, covered]);
-  const bubbles = hasBubbles(box);
-  const headroom = (CHIP_PX + (bubbles ? BUBBLE_PX : NAME_PX)) / Math.max(1, stacked ? box.h * 0.63 : box.h);
-  const above = focus.close ? Math.min(HEADROOM_MOST, headroom) : 0;
-  const focusKey = `${focus.close} ${above.toFixed(2)} ${focus.ids.join()}`;
-  useEffect(() => { if (ready) scene.watch(focus.ids, focus.close, above); }, [scene, ready, focusKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const faces = useSettings((s) => s.playOptions?.faces !== false);
+  /** The view is wanted for something else: a place just come to, a way out, or what the player does. */
+  const elsewhere = !ready || covered || closeOn.length > 0 || adjusting || !!travel.asking || titled === place.id
+    || ownView === lineName || stoodBack === lineName;
+  const speaks = !faces || elsewhere ? null
+    : facedAt({ lines: lines.map(saidBy), at, more: stage.streaming, you: player?.id ?? null, talking });
+  /** Whom the player looks in the face. */
+  const faced = cast.figures.some((f) => f.id === speaks && (f.standing || f.portrait)) ? speaks : null;
+  const bubbles = hasBubbles(box) && !faced;
+  const sceneHeight = Math.max(1, stacked ? box.h * 0.63 : box.h);
+  const above = focus.close ? Math.min(HEADROOM_MOST, (CHIP_PX + (bubbles ? BUBBLE_PX : NAME_PX)) / sceneHeight) : 0;
+  const cover = { top: talking && box.w < CHIP_REACHES ? CHIP_PX / sceneHeight : 0, bottom: stacked ? 0 : wordsOver(wordsBox.h, sceneHeight) };
+  const focusKey = faced ? `${faced} ${cover.top.toFixed(2)} ${cover.bottom}` : `${focus.close} ${above.toFixed(2)} ${focus.ids.join()}`;
+  // Before the bubble is placed, which goes by where the view is heading.
+  useLayoutEffect(() => {
+    if (!ready) return;
+    if (faced) scene.meet(faced, cover, youId);
+    else scene.watch(focus.ids, focus.close, above);
+  }, [scene, ready, focusKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Away from their face until the next line, and from the talk. */
+  const stepBack = () => {
+    setStoodBack(lineName);
+    onTalk(null);
+  };
+  /** Up close a tap reads on, wherever it lands. False once all is said. */
+  const tapReadsOn = () => {
+    if (!faced || !(reading.hasNext || stage.streaming)) return false;
+    reading.next();
+    return true;
+  };
 
   // ---------- your own feet ----------
 
@@ -249,13 +289,19 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
     else if (at instanceof HTMLElement && at.matches('.play-exit')) at.blur();
   };
   const { go, mark } = useFeet({
-    scene: ready && !covered ? scene : null, you: youId, drawn, talking, onTalk, onStep: () => setOwnView(lineKey), onEdge
+    scene: ready && !covered ? scene : null, you: youId, drawn, talking, onTalk, onStep: () => setOwnView(lineName), onEdge
   });
   const talkTo = (id: string) => {
     if (!ready) return;
     travel.cancel();
-    setOwnView(lineKey);
+    // Whoever they look at already, they go on looking at.
+    if (id !== faced) setOwnView(lineName);
     onTalk(id);
+  };
+  const onPerson = (id: string) => (e: React.MouseEvent<HTMLElement>) => {
+    // The keyboard has Enter to read on, so there this button only does what it says.
+    if (e.detail === 0 || !tapReadsOn()) return talkTo(id);
+    e.currentTarget.blur();
   };
 
   // ---------- leaving ----------
@@ -266,7 +312,7 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
     travel.scene.current = {
       walkOff: (side, ids) => {
         onTalk(null);
-        setOwnView(lineKey);
+        setOwnView(lineName);
         left.current = [...(youId ? [youId] : []), ...ids.filter((id) => drawn.includes(id))]
           .flatMap((id) => { const spot = scene.spotOf(id); return spot ? [{ id, spot }] : []; });
         walkingOff.current = Promise.race([Promise.all(left.current.map(({ id }) => scene.walkOff(id, side))), wait(WALK_OFF_MS)]);
@@ -376,6 +422,8 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
   const onTapped = (e: React.MouseEvent<HTMLElement>) => {
     if (!scene || !ready || (e.target as Element).closest('button, [data-over]')) return;
     if (travel.asking) return travel.cancel();
+    if (tapReadsOn()) return;
+    if (faced) return setStoodBack(lineName);
     const edge = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - edge.left;
     // With no body of your own, you look that way instead.
@@ -393,10 +441,9 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
         e.preventDefault();
         return close.hide();
       }
-      if (e.key === 'Escape' && talking) {
+      if (e.key === 'Escape' && (talking || faced)) {
         e.preventDefault();
-        onTalk(null);
-        return;
+        return stepBack();
       }
       if (onMap && e.key.toLowerCase() === 'm') {
         e.preventDefault();
@@ -412,13 +459,13 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
 
   const waiting = stage.streaming && !reading.growing && !reading.hasNext ? story.status : null;
   const partner = talking ? byId.get(talking) : undefined;
-  /** While you talk, or under a picture, the map is in the menu instead. */
-  const mapButton = !!onMap && !partner && !covered;
+  /** While you talk, up close, or under a picture, the map is in the menu instead. */
+  const mapButton = !!onMap && !partner && !covered && !faced;
 
   return (
     <div ref={roomRef} className="play-room" data-stacked={stacked || undefined}>
       <div
-        ref={sceneRef} className="play-scene" data-light={sky.light} data-weather={sky.weather}
+        ref={sceneRef} className="play-scene" data-light={sky.light} data-weather={sky.weather} data-faced={faced ?? undefined}
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onPointerLeave={onUp}
         onClickCapture={(e) => { if (dragged.current) e.stopPropagation(); }} onClick={onTapped}
       >
@@ -441,7 +488,7 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
               <div key={f.id} role="listitem">
                 <button
                   ref={keepTag(f.id)} type="button" className="play-person" data-person={f.id} data-said={bubbling === f.id || undefined}
-                  aria-pressed={talking === f.id} aria-label={`Talk to ${p.name}${p.mood ? `, ${p.mood}` : ''}`} onClick={() => talkTo(f.id)}
+                  aria-pressed={talking === f.id} aria-label={`Talk to ${p.name}${p.mood ? `, ${p.mood}` : ''}`} onClick={onPerson(f.id)}
                 >
                   <span className="play-name">
                     {p.name}
@@ -460,9 +507,10 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
         )}
         {close.picture && <CloseUp key={close.picture.id} picture={close.picture} onNext={reading.next} />}
         <div className="play-left play-dark" data-over>
-          {partner && <TalkingTo person={partner} onAbout={() => setProfileId(partner.id)} onBack={() => onTalk(null)} />}
+          {partner && <TalkingTo person={partner} onAbout={() => setProfileId(partner.id)} onBack={stepBack} />}
+          {faced && !partner && <Button size="sm" variant="quiet" data-chip onClick={stepBack}>Step back</Button>}
           {close.making && <CloseUpMaking />}
-          {cast.apart.length > 0 && !covered && (
+          {cast.apart.length > 0 && !covered && !faced && (
             <p className="play-apart">
               Also here: {cast.apart.flatMap((id) => byId.get(id) ?? []).map((p, i) => (
                 <span key={p.id}>{i > 0 && ', '}<button type="button" onClick={() => talkTo(p.id)}>{p.name}</button></span>
@@ -471,7 +519,7 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
           )}
         </div>
         <div className="play-corner play-dark" data-over>
-          {missing > 0 && !covered && box.w >= 640 && <Button size="sm" variant="quiet" data-chip onClick={onPictures}>{missing} {missing === 1 ? 'picture' : 'pictures'} missing</Button>}
+          {missing > 0 && !covered && !faced && box.w >= 640 && <Button size="sm" variant="quiet" data-chip onClick={onPictures}>{missing} {missing === 1 ? 'picture' : 'pictures'} missing</Button>}
           {covered && <span className="play-menu"><IconButton label="Back to the scene" onClick={close.hide}><CloseIcon size={20} /></IconButton></span>}
           {mapButton && <span className="play-menu"><IconButton label="Map" onClick={onMap}><MapIcon size={20} /></IconButton></span>}
           <span className="play-menu">
@@ -486,7 +534,7 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
             />
           </span>
         </div>
-        {ready && !partner && !adjusting && !travel.asking && !covered && <Exits here={place} travel={travel} most={box.w >= 1000 && box.h >= 480 ? 3 : 2} />}
+        {ready && !partner && !adjusting && !travel.asking && !covered && !faced && <Exits here={place} travel={travel} most={box.w >= 1000 && box.h >= 480 ? 3 : 2} />}
         <ExitPanel travel={travel} drawn={hasPicture} />
         {adjusting && (
           <AdjustView
@@ -500,11 +548,11 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
         )}
       </div>
 
-      <section className={cx('play-text', !stacked && 'play-dark')} aria-label="The story">
+      <section ref={wordsRef} className={cx('play-text', !stacked && 'play-dark')} aria-label="The story">
         <div role="log" aria-live="polite" className={cx('play-line', bubbling && 'sr-only')} data-more={reading.hasNext || undefined} onClick={reading.next}>
           {!current && !stage.streaming && <p className="m-0 text-sm text-fg-muted">Nothing here yet. Write the first turn.</p>}
-          {/* A bubble already shows whoever says it, so here it is only kept for screen readers. */}
-          {current && !between && <Words line={current} speaker={bubbling ? undefined : speaker} />}
+          {/* A bubble already shows whoever says it, so here it is only kept for screen readers. Up close they are there to see. */}
+          {current && !between && <Words line={current} speaker={bubbling || faced ? undefined : speaker} />}
         </div>
         <div className="flex items-center gap-1">
           {!between && lines.length > 1 && <span className="text-xs text-fg-muted">{at + 1}/{lines.length}</span>}

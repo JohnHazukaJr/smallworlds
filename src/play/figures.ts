@@ -47,9 +47,11 @@ export function castOf(
   const figure = (p: PersonHere, spot: Spot, facing: 1 | -1): PlayFigure => {
     const standing = art.get(artId('standing', p.id));
     const walk = art.get(artId('walk', p.id));
+    const face = art.get(artId('face', p.id));
     return {
       id: p.id, metres: p.metres, spot, facing, ...(comes(p) ? { enters: comes(p) } : {}),
       standing: standing?.feet ? { url: urlOf(standing), feet: standing.feet } : null,
+      face: standing?.feet && face ? { url: urlOf(face) } : null,
       portrait: p.photo ?? null,
       walking: standing?.feet && walk?.backing && walk.body
         ? { url: urlOf(walk), backing: walk.backing, body: walk.body, ...(walk.pace ? { pace: walk.pace } : {}) }
@@ -64,6 +66,29 @@ export function castOf(
   });
   if (you && art.get(artId('standing', you.id))?.feet) figures.unshift(figure(you, start, comes(you) === 1 ? -1 : YOU_FACE));
   return { figures, seats, apart: others.filter((p) => !seats.has(p.id)).map((p) => p.id) };
+}
+
+/**
+ * Whom the player looks in the face: whoever has the line that is up, and through the words between
+ * two lines of theirs. In a talk it is the one they talk to, until someone else has a say. `lines`
+ * is who has each line, and `more` that the reply is still being written: what comes next isn't known.
+ */
+export function facedAt(o: {
+  lines: ReadonlyArray<string | undefined>; at: number; more: boolean; you: string | null; talking: string | null;
+}): string | null {
+  const { lines, at, you, talking } = o;
+  const up = lines[at];
+  if (up && up !== you) return up;
+  /** The nearest to speak on that side, as far as the player's own words. */
+  const nearest = (step: 1 | -1) => {
+    let i = at + step;
+    while (i >= 0 && i < lines.length && !lines[i]) i += step;
+    return lines[i] && lines[i] !== you ? lines[i] : undefined;
+  };
+  const before = nearest(-1);
+  const after = nearest(1) ?? (o.more ? before : undefined);
+  if (before && before === after) return before;
+  return [before, after].every((id) => !id || id === talking) ? talking : null;
 }
 
 /** Whom the view keeps in sight, and whether it leans in on them. */

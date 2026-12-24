@@ -123,6 +123,7 @@ async function makeOne(job: DeskJob, signal: AbortSignal): Promise<void> {
     night: async () => makeNightArt({ ...shared, place: await place(), day: await blobToDataUrl(await kept('place')) }),
     front: async () => makeFrontArt({ ...shared, place: await place(), day: await blobToDataUrl(await kept('place')) }),
     standing: async () => makePersonArt({ ...shared, character: await person(), view: 'standing', eyes }),
+    face: async () => makePersonArt({ ...shared, character: await person(), view: 'face', eyes, standing: await blobToDataUrl(await kept('standing')) }),
     side: async () => makePersonArt({ ...shared, character: await person(), view: 'side', eyes, standing: await blobToDataUrl(await kept('standing')) }),
     walk: async () => makeWalkArt({ side: await kept('side'), signal }),
     map: async () => makeMapArt({ ...shared, places: await db.locations.where('worldId').equals(world.id).toArray() })
