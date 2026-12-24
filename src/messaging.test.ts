@@ -5,7 +5,7 @@ import { captionOnPhoto } from './components/MessagesPhoto';
 import { imageSizeCandidates, openRouterImageBody } from './ai/image';
 import {
   DEFAULT_MEDIUM, answeredAfter, chatIntimacy, hasTheirNumber, inviteDay, invitesMissed, leftOnRead, nextInvite, readInvite, standingUp, unansweredRun, memoryDue, messageContacts, noNumberYet, normalizeMedium, nothingToSay, parseReply, photoAllowed, repeatedHabits, threadWith,
-  typingPause, whoMightText, withYouNow, forwardable, forwardTargets
+  typingPause, withYouNow, forwardable, forwardTargets, laterAt, readSilence
 } from './messaging';
 import type { Character, ContinuityFact, Episode, Season, TextMessage, Turn, World } from './types';
 
@@ -153,45 +153,44 @@ describe('what a chat may hold', () => {
   });
 });
 
-describe('who might write first', () => {
-  const lover = person({ id: 'l', name: 'Lena', relationships: [{ targetId: 'you', kind: 'lover', note: '' }] as Character['relationships'] });
-  const cast = [rowan, mara, ada, lover, gone];
-  const ask = (over: Partial<Parameters<typeof whoMightText>[0]> = {}) =>
-    whoMightText({ characters: cast, messages: [], here: new Set(), episodeId: 'e', ...over })?.id;
-  const firstText = (id: string, at: number, over: Partial<TextMessage> = {}) =>
-    msg('them', 'hey', at, { id: `f${id}`, characterId: id, read: true, first: { episodeId: 'e' }, ...over });
+describe('no answer for now', () => {
+  const weekday = (d: number) => ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d % 7];
 
-  it('is the closest person who is not in the room', () => {
-    expect(ask()).toBe('l');
-    expect(ask({ here: new Set(['l']) })).toBe('mara');
-    expect(ask({ here: new Set(['l', 'mara', 'ada']) })).toBeUndefined();
+  it('is read out of the whole of a reply: when, why, and whether they have looked', () => {
+    expect(readSilence('[later: 8am · asleep]')).toEqual({ until: '8am', why: 'asleep', seen: false });
+    expect(readSilence('[Later: at work, after 6]')).toEqual({ until: 'after 6', why: 'at work', seen: false });
+    expect(readSilence('[later: in a meeting · 3pm]')).toEqual({ until: '3pm', why: 'in a meeting', seen: false });
+    expect(readSilence('[later: tomorrow · hurt, needs time')).toEqual({ until: 'tomorrow', why: 'hurt, needs time', seen: true });
+    expect(readSilence('[later: asleep until 8am]')).toEqual({ until: 'asleep until 8am', why: 'asleep', seen: false });
+    expect(readSilence('[read]')).toEqual({ seen: true });
+    expect(readSilence('[left on read]')).toEqual({ seen: true });
+    expect(readSilence('i read that later')).toBeNull();
   });
 
-  it('is nobody whose last message is still waiting', () => {
-    expect(ask({ messages: [msg('them', 'you there?', 1, { characterId: 'l', read: false })] })).toBe('mara');
-    expect(ask({ messages: [firstText('l', 1, { first: { episodeId: 'old' } })] })).toBe('mara');
-    expect(ask({ messages: [firstText('l', 1, { first: { episodeId: 'old' } }), msg('player', 'hi', 2, { characterId: 'l' })] })).toBe('l');
+  it('never shows as text, and beside words it means nothing', () => {
+    expect(parseReply('gotta run [later: 6pm · work]\n\n[read]', 'phone', 'Mara').bubbles).toEqual([{ text: 'gotta run' }]);
+    expect(parseReply('[react: heart] [read]', 'phone', 'Mara')).toEqual({ bubbles: [], reaction: 'heart' });
   });
 
-  it('sends one nudge after a day unanswered, then waits', () => {
-    const waiting = msg('them', 'you around?', 1, { characterId: 'l', read: true, storyDay: 10 });
-    expect(ask({ messages: [waiting], today: 10 })).toBe('mara');
-    expect(ask({ messages: [waiting], today: 11 })).toBe('l');
-    const nudged = msg('them', 'hello??', 2, { characterId: 'l', read: true, storyDay: 11, followUp: true });
-    expect(ask({ messages: [waiting, nudged], today: 14 })).toBe('mara');
-    expect(ask({ messages: [waiting, nudged, msg('player', 'sorry!', 3, { characterId: 'l', storyDay: 14 })], today: 14 })).toBe('l');
-  });
-
-  it('texts mid-scene once a chapter, apart from the ones between chapters', () => {
-    const between = [firstText('l', 1), msg('player', 'hi', 2, { characterId: 'l' }), firstText('mara', 3), msg('player', 'hi', 4)];
-    expect(ask({ messages: between })).toBeUndefined();
-    expect(ask({ messages: between, during: true })).toBe('l');
-    expect(ask({ messages: [...between, firstText('ada', 5, { first: { episodeId: 'e', during: true } })], during: true })).toBeUndefined();
-  });
-
-  it('stops at two a chapter, never the same person twice', () => {
-    expect(ask({ messages: [firstText('l', 1), msg('player', 'hi', 2, { characterId: 'l' })] })).toBe('mara');
-    expect(ask({ messages: [firstText('l', 1), firstText('mara', 2)] })).toBeUndefined();
+  it('ends some time today or the next day, and never at once', () => {
+    const late = { day: 13, clock: 23 * 60 + 50 };
+    const at = (when: string, now: { day: number; clock?: number } = late) => laterAt(when, now, weekday);
+    expect(at('8am')).toEqual({ day: 14, clock: 480 });
+    expect(at('8 am', { day: 13, clock: 60 })).toEqual({ day: 13, clock: 480 });
+    expect(at('in an hour')).toEqual({ day: 14, clock: 50 });
+    expect(at('half an hour', { day: 13, clock: 600 })).toEqual({ day: 13, clock: 630 });
+    expect(at('in 20 min', { day: 13, clock: 600 })).toEqual({ day: 13, clock: 620 });
+    expect(at('in a couple of hours', { day: 13, clock: 600 })).toEqual({ day: 13, clock: 720 });
+    expect(at('after work', { day: 13, clock: 600 })).toEqual({ day: 13, clock: 18 * 60 });
+    expect(at('tonight', { day: 13, clock: 20 * 60 })).toEqual({ day: 13, clock: 22 * 60 });
+    expect(at('when she wakes up')).toEqual({ day: 14, clock: 480 });
+    expect(at('tomorrow')).toEqual({ day: 14, clock: 480 });
+    expect(at('Friday', { day: 7, clock: 600 }).day).toBe(9);
+    expect(at('in 1 minute', { day: 13, clock: 600 })).toEqual({ day: 13, clock: 610 });
+    expect(at('later', { day: 13, clock: 600 })).toEqual({ day: 13, clock: 720 });
+    // Nobody has said what time it is.
+    expect(at('8am', { day: 13 })).toEqual({ day: 14, clock: 480 });
+    expect(at('in an hour', { day: 13 })).toEqual({ day: 13 });
   });
 });
 

@@ -2,12 +2,15 @@
  * Messages (beta): group chat screens inside the phone: making a group, and the group's chat.
  * The phone (MessagesPhone) holds the state and the calls; these only draw and report taps.
  */
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { GROUP_MAX, GROUP_MIN } from '../messaging';
+import { stopAnswer, useTextDesk } from '../store/textDesk';
 import type { Character, ChatGroup, MessagingStyle, TextMessage, World } from '../types';
 import { Face } from '../ui/Face';
+import { useStayAtEnd } from '../ui/stayAtEnd';
 import { timeAbove } from '../messageTimes';
 import { characterPortraits } from '../worldOps';
+import { ChatBox, Dots } from './ChatParts';
 
 function Avatar({ c, size }: { c: Character; size: 30 | 46 | 56 }) {
   return (
@@ -80,7 +83,7 @@ export function GroupMaker({ contacts, busy, onBack, onMake }: {
 
 /** A group's chat: everyone's messages with their names, and a box to write to all of them. */
 export function GroupThread({
-  world, today, group, members, characters, thread, here, look, replying, landing, busyElsewhere, onLand, onBack, onSend, onDelete, onLeave, onStop
+  world, today, group, members, characters, thread, here, look, onBack, onSend, onRetry, onDelete, onLeave
 }: {
   world: World;
   today: number;
@@ -90,41 +93,19 @@ export function GroupThread({
   thread: TextMessage[];
   here: Set<string>;
   look: MessagingStyle;
-  replying: boolean;
-  landing: boolean;
-  busyElsewhere: boolean;
-  onLand: () => void;
   onBack: () => void;
   onSend: (text: string) => void;
+  onRetry: () => void;
   onDelete: (m: TextMessage) => void;
   onLeave: () => void;
-  onStop: () => void;
 }) {
-  const [draft, setDraft] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
   const [info, setInfo] = useState(false);
-  const scroll = useRef<HTMLDivElement>(null);
-  const busy = replying || landing;
+  const coming = useTextDesk((s) => group.id in s.chats);
+  const last = thread[thread.length - 1];
+  const scroll = useStayAtEnd(group.id, last);
   const nearby = members.filter((c) => here.has(c.id));
   const free = members.filter((c) => !here.has(c.id));
-
-  useEffect(() => {
-    const el = scroll.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [thread.length, replying, landing, group.id]);
-
-  const submit = () => {
-    const text = draft.trim();
-    if (!text || busy || busyElsewhere || !free.length) return;
-    setDraft('');
-    onSend(text);
-  };
-  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey && (look !== 'letter' || e.ctrlKey || e.metaKey)) {
-      e.preventDefault();
-      submit();
-    }
-  };
 
   const pieces: ReactNode[] = [];
   thread.forEach((m, i) => {
@@ -147,6 +128,9 @@ export function GroupThread({
           </button>
           {picked === m.id && (
             <div className="msg-actions">
+              {coming && mine && m.id === last.id && (
+                <button type="button" className="msg-action" onClick={() => { setPicked(null); void stopAnswer(group.id); }}>Stop answer</button>
+              )}
               <button type="button" className="msg-action msg-action-danger" onClick={() => { setPicked(null); onDelete(m); }}>Delete</button>
             </div>
           )}
@@ -180,39 +164,27 @@ export function GroupThread({
         </div>
       )}
       <div className="msg-thread" ref={scroll}>
-        {thread.length === 0 && !replying && <p className="msg-empty">Nothing yet. Say something to everyone.</p>}
-        {pieces}
-        {busy && (
-          <div className="msg-line msg-theirs msg-end msg-start">
-            <span className="msg-face" />
-            <div className="msg-stack">
-              <button type="button" className="msg-bubble msg-typing" onClick={landing ? onLand : onStop} aria-label={`Someone is writing. ${landing ? 'Show the rest' : 'Stop'}`}>
-                {look === 'phone' ? <><i /><i /><i /></> : <span className="msg-text">…</span>}
-              </button>
-            </div>
-          </div>
-        )}
+        <div className="msg-lines">
+          {thread.length === 0 && !coming && <p className="msg-empty">Nothing yet. Say something to everyone.</p>}
+          {pieces}
+          {!coming && free.length > 0 && last?.from === 'player' && (
+            <button type="button" className="msg-again" onClick={onRetry}>Ask again</button>
+          )}
+          <Dots
+            chatId={group.id}
+            look={look}
+            writer={(id) => {
+              const who = members.find((c) => c.id === id);
+              return who ? { name: who.name, over: firstName(who), face: <Avatar c={who} size={30} /> } : {};
+            }}
+          />
+        </div>
       </div>
       {nearby.length > 0 && (
         <p className="msg-here">{nearby.map(firstName).join(' and ')} {nearby.length === 1 ? 'is' : 'are'} with you and won’t write here.</p>
       )}
       {free.length > 0 && (
-        <div className="msg-compose">
-          <textarea
-            rows={look === 'letter' ? 3 : 1}
-            value={draft}
-            maxLength={2000}
-            placeholder="Message"
-            aria-label={`Message to ${group.name}`}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={onKey}
-          />
-          <button type="button" className="msg-send" disabled={!draft.trim() || busy || busyElsewhere} onClick={submit} aria-label="Send">
-            {look === 'letter' ? 'Send' : (
-              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" fill="none" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
-            )}
-          </button>
-        </div>
+        <ChatBox chatId={group.id} look={look} label={`Message to ${group.name}`} placeholder="Message" onSend={onSend} />
       )}
     </div>
   );

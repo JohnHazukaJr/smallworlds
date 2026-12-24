@@ -3,22 +3,24 @@
  * has) laid over the story. Deliberately not the story's look, so it reads as its own thing.
  * The player writes to people their character knows; they answer in their own voice.
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
-import {
-  answerInvite, deleteMessage, forwardMessage, markRead, peopleHere, reactTo, fileChat, replyAsMessage, sendMessage, setMedium, takeBackReply
-} from '../ai/messages';
+import { answerInvite, deleteMessage, forwardMessage, markRead, peopleHere, reactTo, sendMessage, setMedium, takeBackReply } from '../ai/messages';
+import { unanswered } from '../ai/chatRead';
 import { expressionFor, expressionPicture } from '../expressions';
-import { createGroup, deleteGroup, fileGroupChat, replyInGroup, sendToGroup } from '../ai/groupChat';
+import { createGroup, deleteGroup, sendToGroup } from '../ai/groupChat';
 import { GroupFaces, GroupMaker, GroupThread } from './GroupChat';
 import { StoryRings, StoryViewer, postSummary, type PostRing } from './StoryViewer';
 import {
-  FORWARD_WORD, GROUP_MIN, MESSAGING_STYLES, forwardTargets, forwardable, groupMembers, livePosts, postRings, mediumOf, messageContacts, noNumberYet, threadWith, typingPause
+  FORWARD_WORD, GROUP_MIN, MESSAGING_STYLES, forwardTargets, forwardable, groupMembers, livePosts, postRings, mediumOf, messageContacts, noNumberYet, threadWith
 } from '../messaging';
+import { answer, clearError, lookAt, say, setDraft, stopAnswer, useTextDesk, type Asking } from '../store/textDesk';
+import { ChatBox, Dots } from './ChatParts';
 import type { Character, ChatGroup, MessagingStyle, StoryTime, TextMessage, World } from '../types';
 import { Face } from '../ui/Face';
+import { useStayAtEnd } from '../ui/stayAtEnd';
 import { listTime, planWhen, timeAbove } from '../messageTimes';
 import { shownTime } from '../storyClock';
 import { timeNow } from '../storyTime';
@@ -32,12 +34,7 @@ const STYLE_LABEL: Record<MessagingStyle, string> = {
   phone: 'Phone', letter: 'Letters', telegram: 'Telegram', stone: 'Stone', terminal: 'Terminal'
 };
 
-const isAbortError = (e: unknown) => (e as Error)?.name === 'AbortError';
 const NOBODY = new Set<string>();
-
-/** They see it a moment after it lands, and only then start typing. */
-const SEEN_AFTER_MS = 1100;
-const wantsStill = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
 /** The camera button with nothing typed still says something. */
 const ASK_PHOTO: Record<MessagingStyle, string> = {
@@ -72,16 +69,13 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
   const style = medium.style;
   const [threadId, setThreadId] = useState<string | null>(null);
   const [contactOpen, setContactOpen] = useState(false);
-  const [replying, setReplying] = useState<string | null>(null);
-  /** They have seen it: "Delivered" turns to "Read" and the dots start. */
-  const [seen, setSeen] = useState(false);
-  /** Messages of the latest answer that have not come in yet. */
-  const [incoming, setIncoming] = useState<Set<string>>(NOBODY);
-  const timers = useRef<number[]>([]);
-  const [error, setError] = useState<unknown>(null);
+  const unshown = useTextDesk((s) => s.unshown);
+  const wentWrong = useTextDesk((s) => (threadId ? s.errors[threadId] : undefined));
+  const [problem, setProblem] = useState<unknown>(null);
   const [editing, setEditing] = useState(false);
-  const ctrl = useRef<AbortController | null>(null);
-  const messages = useLiveQuery(() => (open ? db.messages.where('worldId').equals(world.id).sortBy('createdAt') : []), [open, world.id]) ?? [];
+  const kept = useLiveQuery(() => (open ? db.messages.where('worldId').equals(world.id).sortBy('createdAt') : []), [open, world.id]);
+  /** What has come in so far. */
+  const messages = useMemo(() => (kept ?? []).filter((m) => !unshown.has(m.id)), [kept, unshown]);
   const contacts = useMemo(() => messageContacts(characters, messages), [characters, messages]);
   const noNumber = useMemo(() => noNumberYet(characters, messages), [characters, messages]);
   const person = contacts.find((c) => c.id === threadId) ?? null;
@@ -99,39 +93,21 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
   const viewingRef = useRef(false);
   viewingRef.current = photos.viewing != null || storyAt != null;
 
-  // Leaving a thread (or closing) files it into the story, quietly, if enough was said.
-  const leave = (id: string | null) => {
-    if (!id) return;
-    const filing = (world.chatGroups ?? []).some((g) => g.id === id) ? fileGroupChat(world, id) : fileChat(world, id);
-    void filing.catch(() => undefined);
-  };
-  const leaveRef = useRef(leave);
-  leaveRef.current = leave;
-  const threadRef = useRef(threadId);
-  threadRef.current = threadId;
-  const landAll = () => {
-    timers.current.forEach((t) => window.clearTimeout(t));
-    timers.current = [];
-    setIncoming(NOBODY);
-  };
+  // The chat on show. The one before it, left or shut, goes into the story.
+  const onShow = open ? threadId : null;
+  useEffect(() => { lookAt(world.id, onShow); }, [world.id, onShow]);
+  useEffect(() => () => lookAt(world.id, null), [world.id]);
   useEffect(() => {
     if (open) return;
-    leaveRef.current(threadRef.current);
-    ctrl.current?.abort();
-    landAll();
     setThreadId(null);
     setContactOpen(false);
     setEditing(false);
     setMaking(false);
     setStoryAt(null);
+    setProblem(null);
   }, [open]);
-  useEffect(() => () => {
-    ctrl.current?.abort();
-    timers.current.forEach((t) => window.clearTimeout(t));
-    leaveRef.current(threadRef.current);
-  }, []);
   // They walked into the room: whatever they were writing, they can say.
-  useEffect(() => { if (personHere) ctrl.current?.abort(); }, [personHere]);
+  useEffect(() => { if (personHere && threadId) void stopAnswer(threadId); }, [personHere, threadId]);
 
   useEffect(() => {
     if (!open) return;
@@ -142,15 +118,13 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
   }, [open, onClose]);
 
   useEffect(() => {
-    if (open && threadId) void markRead(world.id, threadId, incoming);
-  }, [open, threadId, world.id, messages.length, incoming]);
+    if (open && threadId) void markRead(world.id, threadId, unshown);
+  }, [open, threadId, world.id, messages.length, unshown]);
 
   const openThread = (id: string | null) => {
-    if (threadId && threadId !== id) leave(threadId);
-    landAll();
     setThreadId(id);
     setContactOpen(false);
-    setError(null);
+    setProblem(null);
   };
   // Opened from a notification: straight to that chat.
   useEffect(() => {
@@ -158,90 +132,30 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, openTo]);
 
-  /** Bring an answer in one message at a time, as someone typing would send it. */
-  const bringIn = (rows: TextMessage[]) => {
-    if (rows.length < 2 || style === 'letter' || wantsStill()) return;
-    setIncoming(new Set(rows.slice(1).map((r) => r.id)));
-    let wait = 0;
-    for (const row of rows.slice(1)) {
-      wait += typingPause(row);
-      timers.current.push(window.setTimeout(() => {
-        setIncoming((cur) => new Set([...cur].filter((id) => id !== row.id)));
-      }, wait));
-    }
-  };
-
-  const askReply = async (id: string, wantsPhoto = false) => {
-    const c = new AbortController();
-    ctrl.current = c;
-    landAll();
-    setReplying(id);
-    setError(null);
-    const still = wantsStill() || style !== 'phone';
-    setSeen(still);
-    const seenLater = still ? undefined : window.setTimeout(() => setSeen(true), SEEN_AFTER_MS);
+  /** Send something, and have it answered. What was wrong with sending it is said here. */
+  const write = async (id: string, sending: () => Promise<unknown>, asking?: Asking) => {
     try {
-      await replyAsMessage({
-        world, characterId: id, wantsPhoto, signal: c.signal,
-        onRows: (rows) => { if (threadRef.current === id) bringIn(rows); }
-      });
+      await say(world, id, sending, asking);
     } catch (e) {
-      if (!isAbortError(e) && !c.signal.aborted) setError(e);
-    } finally {
-      window.clearTimeout(seenLater);
-      if (ctrl.current === c) ctrl.current = null;
-      setReplying((cur) => (cur === id ? null : cur));
+      setProblem(e);
     }
-  };
-
-  const send = async (text: string, wantsPhoto = false) => {
-    if (!person || personHere) return;
-    await sendMessage(world, person.id, text);
-    if (!replying) await askReply(person.id, wantsPhoto);
   };
 
   /** Pass a message on, then go to that chat: they answer it as they would any message. */
   const forward = async (m: TextMessage, toId: string) => {
-    try {
+    let gone = false;
+    await write(toId, async () => {
       await forwardMessage(world, m.id, toId);
-    } catch (e) {
-      setError(e);
-      return;
-    }
-    openThread(toId);
-    if (!replying) await askReply(toId);
-  };
-
-  /** A group answers as askReply does for one person: whoever would, one message at a time. */
-  const askGroupReply = async (id: string) => {
-    const c = new AbortController();
-    ctrl.current = c;
-    landAll();
-    setReplying(id);
-    setError(null);
-    try {
-      await replyInGroup({ world, groupId: id, signal: c.signal, onRows: (rows) => { if (threadRef.current === id) bringIn(rows); } });
-    } catch (e) {
-      if (!isAbortError(e) && !c.signal.aborted) setError(e);
-    } finally {
-      if (ctrl.current === c) ctrl.current = null;
-      setReplying((cur) => (cur === id ? null : cur));
-    }
-  };
-
-  const sendGroup = async (text: string) => {
-    if (!group) return;
-    await sendToGroup(world, group.id, text);
-    if (!replying) await askGroupReply(group.id);
+      gone = true;
+    });
+    if (gone) openThread(toId);
   };
 
   /** An answer to a story post goes to their chat, quoting the post, and they answer it there. */
   const replyToPost = async (to: Character, post: TextMessage, text: string) => {
     setStoryAt(null);
     openThread(to.id);
-    if (here.has(to.id)) return;
-    await sendMessage(world, to.id, text, { storyReply: postSummary(post) });
-    if (!replying) await askReply(to.id);
+    if (!here.has(to.id)) await write(to.id, () => sendMessage(world, to.id, text, { storyReply: postSummary(post) }));
   };
 
   const makeGroup = async (name: string, memberIds: string[]) => {
@@ -250,14 +164,30 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
       setMaking(false);
       openThread(id);
     } catch (e) {
-      setError(e);
+      setProblem(e);
     }
   };
 
-  const retry = async () => {
-    if (!person || replying || personHere) return;
-    await takeBackReply(world.id, person.id);
-    await askReply(person.id);
+  /** Their last answer again, or one to what they never answered. */
+  const askAgain = async (to: Character) => {
+    if (personHere) return;
+    await stopAnswer(to.id);
+    await takeBackReply(world.id, to.id);
+    answer(world, to.id, { late: true });
+  };
+
+  /** One message fewer. What is being written to it is written again without it, or not at all. */
+  const remove = async (id: string, m: TextMessage) => {
+    const waiting = id in useTextDesk.getState().chats && unanswered(threadWith(messages, id)).some((x) => x.id === m.id);
+    if (waiting) await stopAnswer(id);
+    await deleteMessage(m.id);
+    if (waiting && unanswered(threadWith(messages, id).filter((x) => x.id !== m.id)).length) answer(world, id);
+  };
+
+  const error = problem ?? wentWrong;
+  const dismissError = () => {
+    setProblem(null);
+    if (threadId) clearError(threadId);
   };
 
   // Every hook is above: closing must not change how many run.
@@ -290,20 +220,14 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
             world={world}
             today={today}
             person={person}
-            thread={threadWith(messages, person.id).filter((m) => !incoming.has(m.id))}
+            thread={threadWith(messages, person.id)}
             here={personHere}
-            replying={replying === person.id}
-            seen={seen}
-            landing={incoming.size > 0}
             photos={photos}
-            onLand={landAll}
             onContact={() => setContactOpen(true)}
-            busyElsewhere={!!replying && replying !== person.id}
             onBack={() => openThread(null)}
-            onSend={(t, wantsPhoto) => void send(t, wantsPhoto)}
-            onRetry={() => void retry()}
-            onDelete={(m) => void deleteMessage(m.id)}
-            onStop={() => ctrl.current?.abort()}
+            onSend={(t, wantsPhoto) => void write(person.id, () => sendMessage(world, person.id, t), { wantsPhoto })}
+            onRetry={() => void askAgain(person)}
+            onDelete={(m) => void remove(person.id, m)}
             player={player}
             passTo={forwardTargets(contacts, person, here)}
             onForward={(m, toId) => void forward(m, toId)}
@@ -315,18 +239,14 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
             group={group}
             members={groupMembers(group, characters)}
             characters={characters}
-            thread={threadWith(messages, group.id).filter((m) => !incoming.has(m.id))}
+            thread={threadWith(messages, group.id)}
             here={here}
             look={style}
-            replying={replying === group.id}
-            landing={incoming.size > 0}
-            busyElsewhere={!!replying && replying !== group.id}
-            onLand={landAll}
             onBack={() => openThread(null)}
-            onSend={(t) => void sendGroup(t)}
-            onDelete={(m) => void deleteMessage(m.id)}
-            onLeave={() => { const id = group.id; openThread(null); void deleteGroup(world, id); }}
-            onStop={() => ctrl.current?.abort()}
+            onSend={(t) => void write(group.id, () => sendToGroup(world, group.id, t))}
+            onRetry={() => answer(world, group.id)}
+            onDelete={(m) => void remove(group.id, m)}
+            onLeave={() => { const id = group.id; openThread(null); void stopAnswer(id).then(() => deleteGroup(world, id)); }}
           />
         ) : making ? (
           <GroupMaker contacts={contacts} busy={false} onBack={() => setMaking(false)} onMake={(n, ids) => void makeGroup(n, ids)} />
@@ -336,7 +256,7 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
             today={today}
             groups={groups}
             characters={characters}
-            onNewGroup={() => { setError(null); setMaking(true); }}
+            onNewGroup={() => { setProblem(null); setMaking(true); }}
             rings={rings}
             onStory={setStoryAt}
             contacts={contacts}
@@ -353,7 +273,7 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
           <StoryViewer world={world} rings={rings} start={storyAt} today={today} desk={photos} onClose={() => setStoryAt(null)} onReply={(p, post, t) => void replyToPost(p, post, t)} />
         )}
         {error != null && (
-          <div className="msg-error"><ClassifiedErrorNote error={error} onDismiss={() => setError(null)} /></div>
+          <div className="msg-error"><ClassifiedErrorNote error={error} onDismiss={dismissError} /></div>
         )}
         {photos.note && (
           <div className="msg-note" role="status">
@@ -413,6 +333,7 @@ function Inbox({ world, today, groups, characters, onNewGroup, rings, onStory, c
   onClose: () => void;
 }) {
   const medium = mediumOf(world);
+  const chats = useTextDesk((s) => s.chats);
   const [name, setName] = useState(medium.name);
   useEffect(() => { setName(medium.name); }, [medium.name]);
   const rows = contacts
@@ -441,7 +362,7 @@ function Inbox({ world, today, groups, characters, onNewGroup, rings, onStory, c
               <span className="msg-row-time">{last ? listTime(world, last, today) : ''}</span>
             </span>
             <span className="msg-row-last">
-              {last ? `${sender ? `${sender.name.trim().split(/\s+/)[0]}: ` : ''}${lastLine(last, medium.style)}` : members.map((c) => c.name.trim().split(/\s+/)[0]).join(', ')}
+              {chats[g.id]?.typing.length ? 'typing…' : last ? `${sender ? `${sender.name.trim().split(/\s+/)[0]}: ` : ''}${lastLine(last, medium.style)}` : members.map((c) => c.name.trim().split(/\s+/)[0]).join(', ')}
             </span>
           </span>
           {unread && <span className="sr-only">Unread</span>}
@@ -461,7 +382,7 @@ function Inbox({ world, today, groups, characters, onNewGroup, rings, onStory, c
             <span className="msg-row-time">{last ? listTime(world, last, today) : ''}</span>
           </span>
           <span className="msg-row-last">
-            {last ? lastLine(last, medium.style)
+            {chats[c.id]?.typing.length ? 'typing…' : last ? lastLine(last, medium.style)
               : here.has(c.id) ? 'In the scene with you'
                 : c.role || `${medium.verb[0]?.toUpperCase() ?? ''}${medium.verb.slice(1)} ${c.name.split(/\s+/)[0]}`}
           </span>
@@ -579,8 +500,7 @@ function InviteCard({ message, world, today }: { message: TextMessage; world: Wo
 }
 
 function Thread({
-  world, today, person, thread, here, replying, seen, landing, busyElsewhere, photos, onLand, onContact, onBack, onSend, onRetry, onDelete, onStop,
-  player, passTo, onForward
+  world, today, person, thread, here, photos, onContact, onBack, onSend, onRetry, onDelete, player, passTo, onForward
 }: {
   world: World;
   today: number;
@@ -588,19 +508,12 @@ function Thread({
   thread: TextMessage[];
   /** In the room with the player: the chat can be read, not written in. */
   here: boolean;
-  replying: boolean;
-  seen: boolean;
-  /** More of their answer is still coming in. */
-  landing: boolean;
-  busyElsewhere: boolean;
   photos: PhotoDesk;
-  onLand: () => void;
   onContact: () => void;
   onBack: () => void;
   onSend: (text: string, wantsPhoto?: boolean) => void;
   onRetry: () => void;
   onDelete: (m: TextMessage) => void;
-  onStop: () => void;
   player: Character | undefined;
   /** Who a message here could be passed on to. */
   passTo: Character[];
@@ -608,18 +521,14 @@ function Thread({
 }) {
   const medium = mediumOf(world);
   const style = medium.style;
-  const [draft, setDraft] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
   const [passing, setPassing] = useState(false);
   useEffect(() => { setPassing(false); }, [picked]);
-  const scroll = useRef<HTMLDivElement>(null);
-  const input = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => {
-    const el = scroll.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [thread.length, replying, seen, landing, person.id]);
-  useEffect(() => { input.current?.focus(); }, [person.id, here]);
+  /** An answer is on its way, and they have read what it is to. */
+  const coming = useTextDesk((s) => person.id in s.chats);
+  const seen = useTextDesk((s) => !!s.chats[person.id]?.seen);
+  const last = thread[thread.length - 1];
+  const scroll = useStayAtEnd(person.id, last);
   // What a tapped message offers must not open below the fold.
   useEffect(() => {
     if (picked) scroll.current?.querySelector('.msg-actions')?.scrollIntoView({ block: 'nearest' });
@@ -630,23 +539,8 @@ function Thread({
   for (let i = thread.length - 1; i >= 0 && thread[i].from === 'them' && !thread[i].remembered; i--) lastRun.add(thread[i].id);
   const lastPlayer = [...thread].reverse().find((m) => m.from === 'player');
   const answered = !!lastPlayer && thread.some((m) => m.from === 'them' && m.createdAt > lastPlayer.createdAt);
-  const read = answered || !!lastPlayer?.reaction || (replying && seen);
-  const busy = replying || landing;
+  const read = answered || !!lastPlayer?.reaction || !!lastPlayer?.quiet?.seen || seen;
   const first = person.name.split(/\s+/)[0];
-
-  const submit = (wantsPhoto = false) => {
-    const text = draft.trim() || (wantsPhoto ? ASK_PHOTO[style] : '');
-    if (!text || busy || busyElsewhere || here) return;
-    setDraft('');
-    onSend(text, wantsPhoto);
-  };
-  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    const letterish = style === 'letter';
-    if (e.key === 'Enter' && !e.shiftKey && (!letterish || e.ctrlKey || e.metaKey)) {
-      e.preventDefault();
-      submit();
-    }
-  };
 
   const pieces: ReactNode[] = [];
   thread.forEach((m, i) => {
@@ -690,10 +584,13 @@ function Thread({
               {!mine && style === 'phone' && (
                 <ReactionPicker current={m.reaction} onPick={(r) => { setPicked(null); void reactTo(m, r); }} />
               )}
-              {(lastRun.has(m.id) || (m.id === lastPlayer?.id && !answered)) && !busy && !here && (
+              {(lastRun.has(m.id) || (m.id === lastPlayer?.id && !answered)) && !coming && !here && (
                 <button type="button" className="msg-action" onClick={() => { setPicked(null); onRetry(); }}>Try again</button>
               )}
-              {!passing && passTo.length > 0 && !busy && forwardable(m, person, player) && (
+              {coming && m.id === lastPlayer?.id && (
+                <button type="button" className="msg-action" onClick={() => { setPicked(null); void stopAnswer(person.id); }}>Stop answer</button>
+              )}
+              {!passing && passTo.length > 0 && forwardable(m, person, player) && (
                 <button type="button" className="msg-action" onClick={() => setPassing(true)}>{FORWARD_WORD[style]}</button>
               )}
               <button type="button" className="msg-action msg-action-danger" onClick={() => { setPicked(null); onDelete(m); }}>Delete</button>
@@ -736,61 +633,45 @@ function Thread({
         <span className="msg-head-pad" />
       </div>
       <div className="msg-thread" ref={scroll}>
-        {thread.length === 0 && !replying && !here && (
-          <p className="msg-empty">Nothing yet. {`${medium.verb[0]?.toUpperCase() ?? ''}${medium.verb.slice(1)}`} {person.name.split(/\s+/)[0]}.</p>
-        )}
-        {pieces}
-        {((replying && seen) || landing) && (
-          <div className="msg-line msg-theirs msg-end msg-start">
-            <span className="msg-face">
-              <Avatar c={person} size={30} />
-            </span>
-            <div className="msg-stack">
-              <button type="button" className="msg-bubble msg-typing" onClick={landing ? onLand : onStop} aria-label={`${person.name} is writing. ${landing ? 'Show the rest' : 'Stop'}`}>
-                {style === 'phone' ? <><i /><i /><i /></> : <span className="msg-text">{style === 'letter' ? 'Writing back…' : '…'}</span>}
-              </button>
-            </div>
-          </div>
-        )}
+        <div className="msg-lines">
+          {thread.length === 0 && !coming && !here && (
+            <p className="msg-empty">Nothing yet. {`${medium.verb[0]?.toUpperCase() ?? ''}${medium.verb.slice(1)}`} {first}.</p>
+          )}
+          {pieces}
+          {!coming && last?.quiet?.until && !last.quiet.seen && style === 'phone' && (
+            <p className="msg-silenced">{first} has notifications silenced</p>
+          )}
+          {!coming && !here && last?.from === 'player' && !last.quiet && !last.reaction && (
+            <button type="button" className="msg-again" onClick={onRetry}>Ask again</button>
+          )}
+          <Dots chatId={person.id} look={style} writer={() => ({ name: person.name, face: <Avatar c={person} size={30} /> })} />
+        </div>
       </div>
       {here ? (
         <p className="msg-here">{first} is here with you. Talk to them in the story.</p>
       ) : (
-        <div className="msg-compose">
-          {style !== 'telegram' && (
+        <ChatBox
+          chatId={person.id}
+          look={style}
+          label={`Message to ${person.name}`}
+          placeholder={style === 'letter' ? `Dear ${first},` : style === 'telegram' ? 'Wire text' : 'Message'}
+          focus
+          before={(draft) => style !== 'telegram' && (
             <button
               type="button"
               className="msg-camera"
-              disabled={busy || busyElsewhere}
-              onClick={() => submit(true)}
+              onClick={() => {
+                setDraft(person.id, '');
+                onSend(draft.trim() || ASK_PHOTO[style], true);
+              }}
               aria-label={`Ask ${first} for a photo`}
               title={`Ask ${first} for a photo`}
             >
               <svg width="24" height="20" viewBox="0 0 24 20" aria-hidden><path d="M3 4.5h3.6L8.4 2h7.2l1.8 2.5H21a1.5 1.5 0 011.5 1.5v10.5A1.5 1.5 0 0121 18H3a1.5 1.5 0 01-1.5-1.5V6A1.5 1.5 0 013 4.5z" fill="none" strokeWidth="1.7" strokeLinejoin="round" /><circle cx="12" cy="11" r="3.8" fill="none" strokeWidth="1.7" /></svg>
             </button>
           )}
-          <textarea
-            ref={input}
-            rows={style === 'letter' ? 3 : 1}
-            value={draft}
-            maxLength={2000}
-            placeholder={style === 'letter' ? `Dear ${first},` : style === 'telegram' ? 'Wire text' : 'Message'}
-            aria-label={`Message to ${person.name}`}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={onKey}
-          />
-          <button
-            type="button"
-            className="msg-send"
-            disabled={!draft.trim() || busy || busyElsewhere}
-            onClick={() => submit()}
-            aria-label="Send"
-          >
-            {style === 'letter' ? 'Send' : (
-              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" fill="none" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
-            )}
-          </button>
-        </div>
+          onSend={(text) => onSend(text)}
+        />
       )}
     </div>
   );

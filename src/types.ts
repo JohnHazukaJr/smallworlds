@@ -799,8 +799,13 @@ export interface TextMessage {
   storyReply?: string;
   /** What the other side reacted with. */
   reaction?: TextReaction;
+  /**
+   * They have not answered this. `until`: when they will, if they put it off; otherwise they left it
+   * at that. `seen`: they had read it.
+   */
+  quiet?: { seen: boolean; why?: string; until?: StoryTime };
   /** They wrote first, unasked, during this chapter. On the first message of the run only. */
-  first?: { episodeId: string; during?: boolean };
+  first?: { episodeId: string };
   /** A nudge after the player left them unanswered ("hello??"). At most one per unanswered run. */
   followUp?: boolean;
   /** The nudge was ignored too, and it cost a step on their tie. Once. */

@@ -6,8 +6,8 @@
 import { isDeparted } from './ai/characterWeight';
 import { adultPicturesAllowed, textLooksSexual, unfitForMinor } from './ai/portrait';
 import { sceneNamesMinor } from './ai/ageRead';
-import { bondScore } from './bonds';
-import type { Character, ChatGroup, Episode, MessagingMedium, MessagingStyle, TextInvite, TextMessage, TextReaction } from './types';
+import { DAY, MORNING, isLater, minutesOn, pastMidnight, planClock } from './storyClock';
+import type { Character, ChatGroup, Episode, MessagingMedium, MessagingStyle, StoryTime, TextInvite, TextMessage, TextReaction } from './types';
 
 export const MESSAGING_STYLES: MessagingStyle[] = ['phone', 'letter', 'telegram', 'stone', 'terminal'];
 
@@ -190,6 +190,52 @@ export function inviteDay(when: string, today: number, weekdayOf: (day: number) 
   return today + 1;
 }
 
+// ---------- no answer for now ----------
+
+/** `[later: 8am · asleep]`, or `[read]`. The closing bracket may be missing when the reply was cut short. */
+const SILENCE_TAG = /\[\s*(later|(?:left on )?read|seen)\b\s*[:–—-]?\s*([^[\]\n]*)\]?/gi;
+/** The part of it that says when. */
+const SAYS_WHEN = /\d|\b(?:minutes?|mins?|hours?|hrs?|morning|noon|midday|afternoon|evening|tonight|night|tomorrow|after|later|until|till|when|once|wak\w+|week\w*|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
+/** Why someone would read a message and still not answer it. For anything else they have not looked. */
+const READ_ANYWAY = /\b(?:hurt|upset|angry|mad|furious|annoyed|sulk\w*|ignor\w*|avoid\w*|think\w*|(?:needs?|wants?) (?:time|space)|not ready|what to say|embarrass\w*|asham\w*|shy|scared|nervous|unsure|torn|crying|stung|jealous|stubborn|cool|wait|confus\w*|overwhelm\w*)\b/i;
+
+/** An answer that is none for now: put off (`until`, as they put it), or read and left at that. */
+export interface Silence { until?: string; why?: string; seen: boolean }
+
+export function readSilence(text: string): Silence | null {
+  const [, kind, body] = new RegExp(SILENCE_TAG.source, 'i').exec(text) ?? [];
+  if (!kind) return null;
+  const parts = body.split(/\s*[·|;,]\s*|\s+[-–—]\s+/).map((p) => p.trim()).filter(Boolean);
+  if (kind.toLowerCase() !== 'later') return { seen: true, ...(parts.length ? { why: parts.join(', ').slice(0, 80) } : {}) };
+  const until = parts.find((p) => SAYS_WHEN.test(p)) ?? '';
+  const why = (parts.filter((p) => p !== until).join(', ') || until.replace(/\b(?:until|till|for|in)\b.*$/i, '').trim()).slice(0, 80);
+  return { until, seen: READ_ANYWAY.test(why), ...(why && why !== until ? { why } : {}) };
+}
+
+const COUNTS: Record<string, number> = { 'half an': 0.5, a: 1, an: 1, one: 1, two: 2, couple: 2, three: 3, few: 3, four: 4, five: 5, six: 6 };
+const SPAN = /(\d+)\s*(h|m)(?:ou)?(?:rs?|ins?|inutes?)?\b|\b(half an|an?|one|two|three|four|five|six|couple|few)\s+(?:of\s+)?(h|m)(?:ou)?(?:rs?|ins?|inutes?)\b/;
+
+/** When "later" is: "in an hour", "8am", "after work", "when she wakes up", "tomorrow". Some time today or the next, and never at once. */
+export function laterAt(when: string, now: StoryTime, weekdayOf: (day: number) => string): StoryTime {
+  const w = when.toLowerCase();
+  const soonest = minutesOn(now, 10);
+  const span = SPAN.exec(w);
+  if (span) {
+    const many = span[1] ? Number(span[1]) : COUNTS[span[3]];
+    return minutesOn(now, Math.max(10, Math.min(2 * DAY, many * ((span[2] ?? span[4]) === 'h' ? 60 : 1))));
+  }
+  const told = planClock(w) ?? (/\bwak\w+|\bup\b/.test(w) ? { clock: MORNING, exact: false } : null);
+  const named = /\btomorrow\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/.test(w);
+  if (named) {
+    const day = Math.min(now.day + 2, inviteDay(w, now.day, weekdayOf, pastMidnight(now.clock)));
+    const at = { day, clock: told?.clock ?? MORNING };
+    return isLater(at, soonest) ? at : soonest;
+  }
+  if (told && (now.clock == null || told.clock > now.clock)) return { day: now.day + (now.clock == null ? 1 : 0), clock: told.clock };
+  // It has gone by today: that hour, or that morning, is tomorrow's. "Tonight" said at night is later on.
+  return told && (told.exact || told.clock < 12 * 60) ? { day: now.day + 1, clock: told.clock } : minutesOn(now, 2 * 60);
+}
+
 /** The nearest plan the player said yes to that has not happened yet: today or later. */
 export function nextInvite(messages: TextMessage[], today: number): TextMessage | null {
   return messages
@@ -210,14 +256,15 @@ function readReaction(word: string): TextReaction | undefined {
 /**
  * A reply as the messages it sends. A letter is one letter; anything else splits on blank
  * lines. `[photo: what it shows]` becomes a photo with the rest of its paragraph as the caption
- * (one per reply), and `[react: heart]` a reaction. Tags never show as text, however broken.
- * Name tags and wrapping quotes the model adds are taken off.
+ * (one per reply), and `[react: heart]` a reaction. Tags never show as text, however broken, and
+ * neither does saying there is no answer (see readSilence). Name tags and wrapping quotes the
+ * model adds are taken off.
  */
 export function parseReply(text: string, style: MessagingStyle, name: string): ParsedReply {
   let photo = '';
   let reaction: TextReaction | undefined;
   let invite: ReplyBubble['invite'];
-  const withoutInvites = text.replace(INVITE_TAG, (_all, closed: string | undefined, open: string | undefined) => {
+  const withoutInvites = text.replace(SILENCE_TAG, '').replace(INVITE_TAG, (_all, closed: string | undefined, open: string | undefined) => {
     if (invite) return '';
     invite = readInvite(closed ?? open ?? '');
     return invite ? INVITE_SLOT : '';
@@ -281,54 +328,10 @@ export function namedIn(name: string, text: string): boolean {
   return name.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => w.length > 1 && w !== 'the' && words.includes(w));
 }
 
-/** How long they take to write a message, so a run of them lands like a person typing. */
+/** Between two telegrams. */
 export function typingPause(bubble: Pick<TextMessage, 'text' | 'photo'>): number {
   if (bubble.photo) return 1500;
   return Math.min(2800, 500 + bubble.text.length * 26);
-}
-
-/** Times people may write first in one chapter. */
-export const FIRST_TEXTS_MAX = 2;
-/** Texts in the middle of a scene, a chapter. */
-export const DURING_TEXTS_MAX = 1;
-
-/**
- * Who might write first: someone the player knows who is not with them, closest tie first. Nobody
- * twice in a chapter, and nobody whose last message is still waiting for an answer or a read.
- */
-export function whoMightText(opts: {
-  characters: Character[];
-  messages: TextMessage[];
-  /** In the room with the player (see withYouNow). */
-  here: Set<string>;
-  episodeId: string;
-  /** The story day now. With it, someone left unanswered a day or more may send one nudge. */
-  today?: number;
-  /** In the middle of a scene: one a chapter, apart from the ones between chapters. */
-  during?: boolean;
-}): Character | null {
-  const { characters, messages, here, episodeId, today, during } = opts;
-  const already = messages.filter((m) => m.first?.episodeId === episodeId && !!m.first.during === !!during);
-  if (already.length >= (during ? DURING_TEXTS_MAX : FIRST_TEXTS_MAX)) return null;
-  const player = characters.find((c) => c.isPlayer);
-  const closeness = (c: Character) => {
-    const ties = [
-      ...c.relationships.filter((r) => r.targetId === player?.id),
-      ...(player?.relationships ?? []).filter((r) => r.targetId === c.id)
-    ];
-    return Math.max(0, ...ties.map((r) => bondScore(r)));
-  };
-  return messageContacts(characters, messages)
-    .filter((c) => {
-      if (here.has(c.id) || already.some((m) => m.characterId === c.id)) return false;
-      const thread = threadWith(messages, c.id);
-      const waiting = unansweredRun(thread);
-      // Left unanswered: one nudge after a day, then they wait for the player.
-      if (waiting.length) return today != null && !waiting.some((m) => m.followUp) && (leftOnRead(thread, today)?.days ?? 0) >= 1;
-      const lastFirst = thread.map((m) => !!m.first).lastIndexOf(true);
-      return lastFirst < 0 || thread.slice(lastFirst).some((m) => m.from === 'player' || m.letGo);
-    })
-    .sort((a, b) => closeness(b) - closeness(a) || a.name.localeCompare(b.name))[0] ?? null;
 }
 
 /** The plan the player was a no-show for, when they have not written since. */

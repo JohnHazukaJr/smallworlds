@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Character, OffscreenBeat, TextMessage, World } from '../types';
 import { DEFAULT_AI } from '../worldOps';
-import { FEED_ID, livePosts, postRings, threadWith, whoMightText } from '../messaging';
+import { whoMightText } from '../firstTexts';
+import { FEED_ID, livePosts, postRings, threadWith } from '../messaging';
 import { bannerMessage } from '../components/PhoneBanner';
 
 const fake = vi.hoisted(() => {
@@ -61,7 +62,8 @@ describe('the feed', () => {
     expect(livePosts(all, 12).map((m) => m.id)).toEqual(['c', 'b']);
     expect(threadWith(all, 'mara')).toEqual([]);
     expect(bannerMessage(all, 0, new Set())).toBeNull();
-    expect(whoMightText({ characters: [rowan, mara], messages: all, here: new Set(), episodeId: 'e1' })?.id).toBe('mara');
+    const began = { id: 'e1', createdAt: 0, storyDay: 1 };
+    expect(whoMightText({ characters: [rowan, mara], messages: all, taken: new Set(), now: { day: 90 }, replies: () => 0, began, passed: new Map() })?.id).toBe('mara');
   });
 
   it('one ring a person, unseen first, each ring oldest first', () => {

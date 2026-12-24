@@ -101,13 +101,10 @@ describe('what a person was not there for never reaches the model that writes th
     expect(read).toContain('Places they know: The mill, The boatyard.');
   });
 
-  it('in a text nobody asked for, between scenes and in the middle of one', async () => {
+  it('in a text nobody asked for', async () => {
     await tables.messages.delete('m1');
-    // Jo is with Rowan and Ada has no number, so it is Mara who may write.
-    await maybeTextFirst('w', { during: true });
-    heldBack();
-    model.seen.length = 0;
-    resetFirst();
+    // Weeks have gone by, Jo is with Rowan and Ada has no number, so it is Mara who may write.
+    await tables.episodes.update('e2', { storyDay: 1 });
     await maybeTextFirst('w');
     heldBack();
   });
@@ -130,8 +127,3 @@ describe('what a person was not there for never reaches the model that writes th
     expect(model.seen[0]).toContain('tomorrow: Roof picnic with Jo');
   });
 });
-
-/** Nobody has written first yet. */
-function resetFirst() {
-  for (const m of [...tables.messages.rows.values()]) if (m.first) tables.messages.rows.delete(m.id);
-}

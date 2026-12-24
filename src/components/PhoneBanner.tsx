@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
+import { useTextDesk } from '../store/textDesk';
 import type { Character, ChatGroup, TextMessage } from '../types';
 import { characterPortraits } from '../worldOps';
 
@@ -29,7 +30,8 @@ export function PhoneBanner({ worldId, characters, groups = [], hidden, appName,
   const since = useRef(Date.now());
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
   const messages = useLiveQuery(() => db.messages.where('worldId').equals(worldId).toArray(), [worldId]) ?? [];
-  const shown = hidden ? null : bannerMessage(messages, since.current, dismissed);
+  const unshown = useTextDesk((s) => s.unshown);
+  const shown = hidden ? null : bannerMessage(messages.filter((m) => !unshown.has(m.id)), since.current, dismissed);
   const dismiss = (id: string) => setDismissed((d) => new Set(d).add(id));
 
   useEffect(() => {

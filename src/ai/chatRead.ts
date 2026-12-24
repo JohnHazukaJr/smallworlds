@@ -62,11 +62,18 @@ export function splitChat(thread: TextMessage[], room = CHAT_ROOM): { before: Te
   return { before: read.slice(0, -LIVE), live: read.slice(-LIVE) };
 }
 
+/** That they did not answer a message, for whoever writes the next one. */
+function unansweredNote({ quiet }: TextMessage, who: string): string {
+  if (!quiet) return '';
+  if (!quiet.seen) return `${who} did not see this then${quiet.why ? `: ${quiet.why}` : ''}`;
+  return `${who} read this and ${quiet.until ? 'did not answer yet' : 'left it at that'}${quiet.why ? `: ${quiet.why}` : ''}`;
+}
+
 /** Who wrote what, under the day and time they did. */
 export function chatRecord(world: World, messages: TextMessage[], today: number, nameOf: (m: TextMessage) => string): string {
   return messages.flatMap((m, i) => {
     const when = timeAbove(world, m, messages[i - 1], today, timeOfDay);
-    const reacted = m.reaction ? ` (got a reaction: ${REACTION_WORD[m.reaction]})` : '';
+    const reacted = m.reaction ? ` (got a reaction: ${REACTION_WORD[m.reaction]})` : m.quiet ? ' (not answered then)' : '';
     return [...(when ? [`${when}:`] : []), `${nameOf(m)}: ${asWritten(m)}${reacted}`];
   }).join('\n');
 }
@@ -123,6 +130,7 @@ export function liveChat(world: World, live: TextMessage[], today: number, opts:
     // The first needs no note when it is from today: that is said elsewhere.
     if (when && (i > 0 || m.storyDay !== today)) chat.note(`${when}.`);
     chat.add(m.from === 'player' ? 'user' : 'assistant', opts.say(m, asWritten(m)));
+    if (m.quiet && opts.who) chat.note(`${unansweredNote(m, opts.who)}.`);
     if (!m.reaction) return;
     if (m.from === 'player') chat.add('assistant', `[react: ${REACTION_WORD[m.reaction]}]`);
     else chat.note(`${opts.them} reacted to ${m.photo ? 'the photo' : `"${clip(m.text, 60)}"`}: ${REACTION_WORD[m.reaction]}.`);

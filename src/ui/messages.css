@@ -323,11 +323,14 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 12px 14px;
+  overscroll-behavior: contain;
+}
+
+.msg-lines {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  overscroll-behavior: contain;
+  padding: 10px 12px 14px;
 }
 
 .msg-when {
@@ -457,6 +460,23 @@
   text-align: center;
   color: var(--msg-muted);
 }
+
+.msg-silenced {
+  margin: 10px 0 6px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--msg-muted);
+}
+
+/* A moment late: an answer that has just ended may still be on its way to the page. */
+.msg-again {
+  align-self: flex-end;
+  padding: 6px 4px !important;
+  font-size: 13px;
+  color: var(--msg-link) !important;
+  animation: msg-again 0.2s ease 0.8s backwards;
+}
+@keyframes msg-again { from { opacity: 0; visibility: hidden; } }
 
 .msg-receipt {
   margin: 2px 4px 0;
@@ -841,7 +861,7 @@
 
 .msg-style-letter .msg-title { font-weight: 400; font-style: italic; font-size: 30px; }
 .msg-style-letter .msg-head { background: transparent; }
-.msg-style-letter .msg-thread { gap: 14px; padding: 16px 18px 20px; }
+.msg-style-letter .msg-lines { gap: 14px; padding: 16px 18px 20px; }
 .msg-style-letter .msg-stack { max-width: 92%; }
 
 .msg-style-letter .msg-bubble {

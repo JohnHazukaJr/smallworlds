@@ -245,21 +245,39 @@ async function clock(browser, base, label, device) {
   await at.close();
 }
 
+/** An answer takes as long as people take. */
+const COMES = { timeout: 30_000 };
+
+/** The phone, and what to do with it. */
+function phoneOf(page) {
+  const phone = page.locator('.msg-device');
+  const chat = async (name) => {
+    // On a small screen a notification lies over the button.
+    const dismiss = page.locator('.phone-banner-close');
+    if (await dismiss.isVisible()) await dismiss.click();
+    if (!await phone.isVisible()) await page.getByRole('button', { name: /^(Unread)?\s*Messages$/ }).click();
+    if (await phone.locator('.msg-back').isVisible()) await phone.locator('.msg-back').click();
+    await phone.getByRole('button', { name }).first().click();
+    await phone.locator('.msg-compose textarea').waitFor();
+  };
+  const answers = (...replies) => page.evaluate((r) => { window.models.says.push(...r); }, replies);
+  const text = async (words, reply) => {
+    if (reply) await answers(reply);
+    await phone.locator('.msg-compose textarea').fill(words);
+    await phone.getByRole('button', { name: 'Send', exact: true }).click();
+  };
+  return { phone, chat, text, answers };
+}
+
 /** Writing to someone and hearing back. */
 async function texts(browser, base, label, device) {
   const at = await open(browser, base, label, device);
   const { page, step, shot, asked } = at;
-  const phone = page.locator('.msg-device');
-  const text = async (words, reply) => {
-    if (reply) await page.evaluate((r) => { window.models.says.push(r); }, reply);
-    await phone.locator('.msg-compose textarea').fill(words);
-    await phone.getByRole('button', { name: 'Send', exact: true }).click();
-  };
+  const { phone, chat, text } = phoneOf(page);
   await step('they answer, having read the whole chat', async () => {
-    await page.getByRole('button', { name: /^(Unread)?\s*Messages$/ }).click();
-    await phone.getByRole('button', { name: /Mara/ }).first().click();
+    await chat(/Mara/);
     await text('how are the bees', 'Six hives and one swarm.');
-    await phone.getByText('Six hives and one swarm.').waitFor();
+    await phone.getByText('Six hives and one swarm.').waitFor(COMES);
     const read = await asked();
     for (const words of ['My sister keeps bees now. Six hives.', 'Tide notes, number 0.', 'The early boat is running again.', 'how are the bees']) {
       expect(read.split(words).length === 2, `not read just once: ${words}`);
@@ -271,8 +289,88 @@ async function texts(browser, base, label, device) {
   await at.close();
 }
 
+/** When things come: answers belong to no screen, and may take until the morning. */
+async function pace(browser, base, label, device) {
+  const at = await open(browser, base, label, device);
+  const { page, step, shot, say, asked } = at;
+  const { phone, chat, text, answers } = phoneOf(page);
+  const banner = page.locator('.phone-banner');
+  const calls = () => page.evaluate(() => window.models.asked.length);
+  await step('several in a row get one answer to all of them', async () => {
+    await chat(/Lena/);
+    await text('you there');
+    await text('are we still on for tomorrow', 'yes\n\n8 at the Hook, bring cash');
+    await phone.locator('.msg-typing').waitFor(COMES);
+    await shot('typing');
+    await phone.getByText('8 at the Hook, bring cash').waitFor(COMES);
+    expect(await calls() === 1, `asked ${await calls()} times`);
+    expect(/you there[\s\S]*are we still on for tomorrow[\s\S]*Rowan sent those 2/.test(await asked()), 'did not read both');
+    await fits(page);
+  });
+  await step('shut the phone, and the answer comes as a notification that opens the chat', async () => {
+    await text('should I bring Cole', 'if he behaves');
+    await page.keyboard.press('Escape');
+    await banner.getByText('if he behaves').waitFor(COMES);
+    await fits(page);
+    await shot('banner');
+    await banner.locator('.phone-banner-open').click();
+    await phone.getByText('if he behaves').waitFor();
+  });
+  await step('what is typed stays with its chat', async () => {
+    await phone.locator('.msg-compose textarea').fill('one more th');
+    await chat(/Mara/);
+    expect(await phone.locator('.msg-compose textarea').inputValue() === '', 'typed in another chat');
+    await chat(/Lena/);
+    expect(await phone.locator('.msg-compose textarea').inputValue() === 'one more th', 'the draft is gone');
+  });
+  await step('an answer can be called off, and asked for after all', async () => {
+    await text('never mind');
+    await phone.locator('.msg-mine .msg-bubble').last().click();
+    await phone.getByRole('button', { name: 'Stop answer' }).click();
+    const again = phone.getByRole('button', { name: 'Ask again' });
+    await again.waitFor();
+    await fits(page);
+    await shot('ask-again');
+    await answers('no go on, tell me');
+    await again.click();
+    await phone.getByText('no go on, tell me').waitFor(COMES);
+    expect(await again.count() === 0, 'still offers to ask again');
+  });
+  await step('asleep, she has not seen it, and answers in the morning', async () => {
+    await chat(/Mara/);
+    await text('still awake?', '[later: 8am · asleep]');
+    await phone.getByText('Mara has notifications silenced').waitFor(COMES);
+    expect(await phone.locator('.msg-receipt').textContent() === 'Delivered', 'reads as seen');
+    await shot('silenced');
+    await page.keyboard.press('Escape');
+    await answers('Morning. I was out cold.');
+    await page.locator('.story-head-sub').getByRole('button').click();
+    await page.getByRole('button', { name: 'Next morning' }).click();
+    await page.getByRole('button', { name: /^Skip to/ }).click();
+    await banner.getByText('Morning. I was out cold.').waitFor(COMES);
+    expect(/Mara did not see this then: asleep[\s\S]*answers now, at 8:0\d AM/.test(await asked()), 'does not know it was asleep');
+  });
+  await step('left on read, there is only that', async () => {
+    await chat(/Lena/);
+    await text('fine. night', '[read]');
+    await phone.locator('.msg-receipt').getByText('Read').waitFor(COMES);
+    await page.waitForTimeout(1500);
+    expect(await phone.locator('.msg-typing, .msg-silenced, .msg-error').count() === 0, 'something is still coming');
+    await page.keyboard.press('Escape');
+  });
+  await step('days later somebody writes first', async () => {
+    await page.evaluate(async () => { (await import('/src/store/settings.ts')).useSettings.setState({ messagesFirst: true }); });
+    await answers('@narration\nDays go by.', 'guess what the tide brought in');
+    await say('I keep to myself for a while.', { kept: { time: '10:00', daysLater: 9 } });
+    await banner.getByText('guess what the tide brought in').waitFor(COMES);
+  });
+  await at.close();
+}
+
 const each = (group, run) => Object.entries(DEVICES).map(([name, device]) => [`${group}:${name}`, (browser, base) => run(browser, base, `${group}:${name}`, device)]);
-const GROUPS = Object.fromEntries([...each('clock', clock), ...each('texts', texts)]);
+const GROUPS = Object.fromEntries([
+  ...each('pace', pace).filter(([name]) => /desktop|cover/.test(name)), ...each('clock', clock), ...each('texts', texts)
+]);
 
 // ---------- running them ----------
 

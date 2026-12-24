@@ -19,7 +19,7 @@ vi.mock('./models', async (original) => ({
 }));
 
 import { resetFakeDb, tables } from '../test/fakeDb';
-import { buildGroupPrompt, createGroup, groupMightWrite, replyInGroup, sendToGroup } from './groupChat';
+import { buildGroupPrompt, createGroup, replyInGroup, sendToGroup } from './groupChat';
 import type { MessageScene } from './messages';
 
 const person = (id: string, name: string, over: Partial<Character> = {}) => ({
@@ -83,17 +83,6 @@ describe('the group prompt', () => {
     expect(messages[0]).toEqual({ role: 'user', content: 'who is around saturday' });
     expect(messages[1]).toEqual({ role: 'assistant', content: 'Jo: me' });
     expect(messages[2].content).toContain('Someone may start something in the group');
-  });
-});
-
-describe('which group writes first', () => {
-  const g2: ChatGroup = { id: 'g2', name: 'Work', memberIds: ['mara', 'ada'], createdAt: 5 };
-  const base = { characters: [rowan, mara, jo, ada], here: new Set<string>(), episodeId: 'e1' };
-  it('the quietest with someone free, never one waiting on the player or already heard from this chapter', () => {
-    expect(groupMightWrite({ ...base, groups: [group, g2], messages: [] })?.id).toBe('g1');
-    const waiting = { id: 'x', worldId: 'w', characterId: 'g1', groupId: 'g1', senderId: 'jo', from: 'them', text: 'hey', createdAt: 9 } as TextMessage;
-    expect(groupMightWrite({ ...base, groups: [group, g2], messages: [waiting] })?.id).toBe('g2');
-    expect(groupMightWrite({ ...base, here: new Set(['mara', 'ada']), groups: [g2], messages: [] })).toBeNull();
   });
 });
 

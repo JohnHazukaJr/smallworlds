@@ -6,9 +6,9 @@
  * id, so no one-to-one thread, number or cap ever counts them.
  */
 import { db, uid } from '../db';
+import { groupMightWrite } from '../firstTexts';
 import {
-  DEFAULT_MEDIUM, FIRST_TEXTS_MAX, GROUP_MAX, GROUP_MIN, bothAdults, groupMembers, memoryDue, messageContacts, nothingToSay,
-  parseGroupReply, threadWith, trackFiling
+  DEFAULT_MEDIUM, GROUP_MAX, GROUP_MIN, bothAdults, groupMembers, memoryDue, messageContacts, nothingToSay, parseGroupReply, threadWith, trackFiling
 } from '../messaging';
 import { addMemories } from '../npcMemory';
 import { minutesPass, sentNow } from '../storyTime';
@@ -17,8 +17,8 @@ import { chatRecord, fitted, liveChat, splitChat, unanswered, withoutSexual } fr
 import { streamChat, type ChatMessage } from './client';
 import { promptCharBudget } from './contextBudget';
 import {
-  REPLY_TIMEOUT_MS, loadMessageScene, messagesOf, notePhoneUse, nowFor, peopleHere, playerError, presence, readChatFiling, rulesOf,
-  safeReply, type MessageScene
+  REPLY_TIMEOUT_MS, letPass, loadMessageScene, meanwhile, messagesOf, notePhoneUse, nowFor, peopleHere, playerError, readChatFiling,
+  rulesOf, safeReply, whenWriting, type MessageScene
 } from './messages';
 import { contextWindowFor, proseModelFor } from './models';
 import { textLooksSexual, unfitForMinor } from './portrait';
@@ -152,6 +152,7 @@ export async function replyInGroup(opts: {
   groupId: string;
   first?: { episodeId: string };
   signal?: AbortSignal;
+  onWriting?: () => void;
   onRows?: (rows: TextMessage[]) => void;
 }): Promise<TextMessage[]> {
   const world = (await db.worlds.get(opts.world.id)) ?? opts.world;
@@ -184,7 +185,7 @@ export async function replyInGroup(opts: {
       temperature: 0.95,
       signal: opts.signal ?? AbortSignal.timeout(REPLY_TIMEOUT_MS),
       job: 'prose',
-      onDelta: () => undefined
+      onDelta: whenWriting(opts.onWriting)
     });
     if (opts.first && nothingToSay(text)) return [];
     const said = parseGroupReply(text, speakers)
@@ -195,7 +196,7 @@ export async function replyInGroup(opts: {
     // Whoever walked into the room meanwhile can say it themselves.
     const here = await peopleHere(world.id);
     const kept = said.filter((s) => !here.has(s.senderId));
-    if (!kept.length) return [];
+    if (!kept.length || !(await db.worlds.get(world.id))?.chatGroups?.some((g) => g.id === group.id)) return [];
     if (!opts.first) await minutesPass(world.id, 1);
     const sent = await sentNow(world.id);
     const now = Date.now();
@@ -212,53 +213,16 @@ export async function replyInGroup(opts: {
   throw playerError(`No one in ${group.name} answered. Try again.`);
 }
 
-/**
- * The group that might start something now: someone in it is free to write, it has not written
- * first this chapter, and the player answered the last time it did. The quietest goes first.
- */
-export function groupMightWrite(opts: {
-  groups: ChatGroup[];
-  characters: Character[];
-  messages: TextMessage[];
-  here: Set<string>;
-  episodeId: string;
-}): ChatGroup | null {
-  const { groups, characters, messages, here, episodeId } = opts;
-  const already = messages.filter((m) => m.first?.episodeId === episodeId && !m.first.during);
-  if (already.length >= FIRST_TEXTS_MAX) return null;
-  return groups
-    .map((g) => ({ g, thread: threadWith(messages, g.id) }))
-    .filter(({ g, thread }) => {
-      if (!groupSpeakers(groupMembers(g, characters), here).length) return false;
-      if (already.some((m) => m.characterId === g.id)) return false;
-      const last = thread[thread.length - 1];
-      if (last && last.from === 'them') return false;
-      return true;
-    })
-    .sort((a, b) => (a.thread[a.thread.length - 1]?.createdAt ?? a.g.createdAt) - (b.thread[b.thread.length - 1]?.createdAt ?? b.g.createdAt))[0]?.g ?? null;
-}
-
-let groupFirstInFlight = false;
-
-/** Between chapters, now and then: a group starts something. Shares the first-text cap. */
-export async function maybeGroupFirst(worldId: string): Promise<boolean> {
-  if (groupFirstInFlight) return false;
-  groupFirstInFlight = true;
-  try {
-    const world = await db.worlds.get(worldId);
-    if (!world?.chatGroups?.length) return false;
-    const { episode, here } = await presence(world);
-    if (!episode || episode.status !== 'active') return false;
-    const [characters, messages] = await Promise.all([
-      db.characters.where('worldId').equals(worldId).toArray(), messagesOf(worldId)
-    ]);
-    const group = groupMightWrite({ groups: world.chatGroups, characters, messages, here, episodeId: episode.id });
-    if (!group) return false;
-    const rows = await replyInGroup({ world, groupId: group.id, first: { episodeId: episode.id } });
-    return rows.length > 0;
-  } finally {
-    groupFirstInFlight = false;
-  }
+/** A group starts something, if the moment for it has come. As maybeTextFirst does for one person. */
+export async function maybeGroupFirst(
+  worldId: string, opts: { busy?: Iterable<string>; onRows?: (rows: TextMessage[]) => void } = {}
+): Promise<boolean> {
+  const story = await meanwhile(worldId, opts.busy);
+  const group = story && groupMightWrite({ ...story, groups: story.world.chatGroups ?? [] });
+  if (!group) return false;
+  const rows = await replyInGroup({ world: story.world, groupId: group.id, first: { episodeId: story.episode.id }, onRows: opts.onRows });
+  if (!rows.length) await letPass(worldId, group.id);
+  return rows.length > 0;
 }
 
 /** The filing prompt for a group: one memory for each who wrote, and facts and a thread as for a chat. */

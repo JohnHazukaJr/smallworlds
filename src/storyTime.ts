@@ -101,8 +101,18 @@ export async function setStoryTime(worldId: string, episodeId: string, to: Story
   if (last && !goes && goal.day !== start.day) await redate(episodeId, start.day, goal.day - start.day);
   if (goal.day > moved.from.day) await comesDue(worldId, moved.from.day, goal.day);
   if (goal.day < moved.from.day) await takeBack(worldId, goal.day);
+  if (last && isLater(moved.from, goal)) await sentBy(worldId, last.createdAt, goal);
   // Plans are not settled until the story goes on from there: until then this can be changed back.
   if (goes && goal.day - start.day > 1) await letGo(worldId);
+}
+
+/** What was texted after the last line was texted by then: nothing on the phone is from later than now. */
+async function sentBy(worldId: string, since: number, now: StoryTime): Promise<void> {
+  await db.messages.where('worldId').equals(worldId).modify((m) => {
+    if (m.createdAt < since || m.storyDay == null || !isLater({ day: m.storyDay, clock: m.storyClock }, now)) return;
+    m.storyDay = now.day;
+    m.storyClock = now.clock;
+  });
 }
 
 /**
@@ -126,6 +136,7 @@ async function redate(episodeId: string, until: number, days: number): Promise<v
         if (m.invite.eventId) planned.set(m.invite.eventId, m.invite.day);
       }
       if (m.createdAt >= episode.createdAt) m.storyDay = on(m.storyDay);
+      if (m.quiet?.until) m.quiet = { ...m.quiet, until: { ...m.quiet.until, day: Math.max(1, m.quiet.until.day + days) } };
     });
     for (const [id, storyDay] of planned) await db.calendarEvents.update(id, { storyDay, status: 'scheduled', updatedAt: Date.now() });
     await db.characters.where('worldId').equals(episode.worldId).modify((c) => {

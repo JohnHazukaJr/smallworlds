@@ -117,6 +117,20 @@ describe('the player setting the time', () => {
     expect(((await tables.calendarEvents.toArray()) as unknown as CalendarEvent[]).map((e) => [e.storyDay, e.status])).toEqual([[73, 'scheduled'], [76, 'scheduled']]);
   });
 
+  it('going back takes the texts that came meanwhile along, and an answer still to come moves with the date', async () => {
+    await lines([at(12, 22)], [at(12, 22)]);
+    await tables.episodes.update('e', { clock: 22 * 60 });
+    await say('night', { createdAt: 15, storyClock: 22 * 60 + 5, from: 'player', quiet: { seen: false, until: at(13, 8) } });
+    await setStoryTime('w', 'e', at(13, 8), true);
+    await say('morning', { createdAt: 30, storyDay: 13, storyClock: 8 * 60 + 2 });
+    await setStoryTime('w', 'e', at(12, 22, 10), true);
+    expect(await text('morning')).toMatchObject({ storyDay: 12, storyClock: 22 * 60 + 10 });
+    expect(await text('night')).toMatchObject({ storyDay: 12, storyClock: 22 * 60 + 5 });
+
+    await setStoryTime('w', 'e', at(40, 22, 10), false);
+    expect((await text('night')).quiet?.until).toEqual(at(41, 8));
+  });
+
   it('an earlier time than the last line can only be a correction', async () => {
     await lines([at(12, 21)]);
     await tables.episodes.update('e', { clock: 21 * 60 });

@@ -10,17 +10,20 @@
  */
 import { applyTrackedShifts, worldBondPace } from '../bonds';
 import { db, uid } from '../db';
-import { MORNING, pastMidnight, planClock, storyNow, timeOfDay } from '../storyClock';
+import { whoMightText, type Meanwhile, type Moment } from '../firstTexts';
+import { MORNING, isLater, pastMidnight, planClock, storyNow, timeOfDay } from '../storyClock';
 import { minutesPass, sentNow, settleInvites, timeNow } from '../storyTime';
 import { figureText } from '../looks';
 import {
-  DEFAULT_MEDIUM, REACTION_WORD, REACTIONS, STYLE_NOTES, bothAdults, chatIntimacy, forwardable, memoryDue, normalizeMedium,
-  answeredAfter, inviteDay, leftOnRead, namedIn, nothingToSay, parseReply, unansweredRun, photoAllowed, photoHasMinor, repeatedHabits, standingUp, threadWith, trackFiling, whoMightText, withYouNow
+  DEFAULT_MEDIUM, REACTION_WORD, REACTIONS, STYLE_NOTES, answeredAfter, bothAdults, chatIntimacy, forwardable, inviteDay, laterAt, leftOnRead,
+  memoryDue, namedIn, normalizeMedium, nothingToSay, parseReply, photoAllowed, photoHasMinor, readSilence, repeatedHabits, standingUp,
+  threadWith, trackFiling, unansweredRun, withYouNow, type Silence
 } from '../messaging';
 import { addMemories } from '../npcMemory';
 import type {
   Character, Episode, MessagingMedium, MessagingStyle, Season, TextForward, TextMessage, TextReaction, Turn, World
 } from '../types';
+import { drawFor } from '../textPace';
 import { emptyCalendarEvent } from '../calendarEvents';
 import { findPlaceByName, setScenePlace } from '../places';
 import { tombstoneFor } from '../worldRows';
@@ -202,7 +205,7 @@ function chatContent(scene: MessageScene, person: Character, player: Character |
 }
 
 /** What they can send besides words, in this medium. */
-function extrasLine(person: Character, player: Character | undefined, them: string, style: MessagingStyle, places: string[]): string {
+function extrasLine(person: Character, player: Character | undefined, them: string, style: MessagingStyle, places: string[], mayWait: boolean): string {
   const name = person.name.trim();
   const lines: string[] = [];
   const what: Partial<Record<MessagingStyle, string>> = {
@@ -227,6 +230,13 @@ function extrasLine(person: Character, player: Character | undefined, them: stri
   );
   if (style === 'phone') {
     lines.push(`- Now and then, instead of or beside words, they react to ${them}'s last message: [react: ${REACTIONS.map((r) => REACTION_WORD[r]).join(' | ')}], one of these.`);
+  }
+  if (mayWait) {
+    lines.push(
+      `- Most messages get an answer, but ${name} has a life and a will. Asleep, busy, or not ready to talk to ${them} yet: the whole reply is ` +
+      `[later: when · why], e.g. [later: 8am · asleep]. When the chat has said its goodbyes, or ${name} would leave ${them} on read: ` +
+      `the whole reply is [read].`
+    );
   }
   return lines.length ? `\n${lines.join('\n')}` : '';
 }
@@ -260,7 +270,7 @@ export function buildMessagePrompt(
   person: Character,
   chat: TextMessage[],
   medium: MessagingMedium,
-  opts: { first?: boolean; wantsPhoto?: boolean; room?: number } = {}
+  opts: { first?: boolean; wantsPhoto?: boolean; mayWait?: boolean; late?: boolean; room?: number } = {}
 ): { system: string; messages: ChatMessage[] } {
   const { today, world } = scene;
   const player = scene.characters.find((c) => c.isPlayer);
@@ -313,7 +323,7 @@ export function buildMessagePrompt(
       `It is words between two people: nothing happens in the world through it, nobody arrives, no events elsewhere.\n` +
       `- They call ${them} what they would call them${playerName ? ` (${playerName}, or a name of their own for them)` : ''}. ` +
       `"The player" is only how these instructions say it.` +
-      extrasLine(person, player, them, medium.style, placesTheyKnow(scene, person)),
+      extrasLine(person, player, them, medium.style, placesTheyKnow(scene, person), !!opts.mayWait),
     chatContent(scene, person, player, them),
     ...rulesOf(scene, [person]),
     whatTheyKnow(scene, person, them, recall, (t, text) => sceneLine(scene, t, text)),
@@ -347,8 +357,11 @@ export function buildMessagePrompt(
       `If they would let it go instead, answer only [nothing].`);
   } else if (opts.first) {
     note(
-      `${them} has not written. ${name} may write first, out of ${name}'s own life: something in their day, a plan, ` +
+      `${thread.length ? 'Nothing has been said since.' : `${name} and ${them} have not written to each other before.`} ` +
+      `${name} may write now, out of ${name}'s own life: something in their day, a plan, ` +
       `how things stand between the two of them, missing them. Short. If they honestly would not write now, answer only [nothing].`);
+  } else if (opts.late) {
+    note(`${name} answers now${scene.clock == null ? '' : `, at ${timeOfDay(scene.clock, world)}`}.`);
   } else {
     if (late >= 1) note(`${them} answers ${late === 1 ? 'a day' : `${late} days`} after ${name}'s last message. ${name} noticed.`);
     if (opts.wantsPhoto) note(`${them} is asking for a photo.`);
@@ -512,11 +525,24 @@ export function playerError(message: string): AIError {
   return err;
 }
 
+/** Says once when a reply turns out to be words, and not that there is no answer. */
+export function whenWriting(tell: (() => void) | undefined): (piece: string) => void {
+  let text = '';
+  let told = !tell;
+  return (piece) => {
+    if (told) return;
+    text = (text + piece).trimStart();
+    if (!text || (text.startsWith('[') && !text.includes(']') && text.length < 24)) return;
+    told = true;
+    if (!readSilence(text)) tell!();
+  };
+}
+
 /** One reply from the model, read into messages. Asked twice at most when nothing usable came back. */
 async function askFor(
   scene: MessageScene, person: Character, thread: TextMessage[], medium: MessagingMedium,
-  opts: { first?: boolean; wantsPhoto?: boolean; signal?: AbortSignal }
-): Promise<{ rows: TextMessage[]; reaction?: TextReaction; silent?: boolean }> {
+  opts: { first?: boolean; wantsPhoto?: boolean; mayWait?: boolean; late?: boolean; signal?: AbortSignal; onWriting?: () => void }
+): Promise<{ rows: TextMessage[]; reaction?: TextReaction; silence?: Silence }> {
   const player = scene.characters.find((c) => c.isPlayer);
   const { provider, model } = proseModelFor(scene.world);
   const maxTokens = medium.style === 'letter' ? 1200 : 600;
@@ -531,10 +557,12 @@ async function askFor(
       temperature: 0.9,
       signal: opts.signal ?? AbortSignal.timeout(REPLY_TIMEOUT_MS),
       job: 'prose',
-      onDelta: () => undefined
+      onDelta: whenWriting(opts.onWriting)
     });
-    if (opts.first && nothingToSay(text)) return { rows: [], silent: true };
+    if (opts.first && nothingToSay(text)) return { rows: [] };
     const reply = parseReply(safeReply(text, person), medium.style, person.name);
+    const silence = opts.mayWait && !reply.bubbles.length ? readSilence(text) : null;
+    if (silence) return { rows: [], silence, ...(reply.reaction ? { reaction: reply.reaction } : {}) };
     const bubbles = reply.bubbles
       .map((b) => (b.photo && !photoAllowed(b.photo, person, player, scene.characters) ? { text: b.text } : b))
       .filter((b) => (b.text || b.photo || b.invite) && (adults || !unfitForMinor(b.text)));
@@ -566,8 +594,14 @@ export async function replyAsMessage(opts: {
   characterId: string;
   /** The player pressed the camera button. */
   wantsPhoto?: boolean;
+  /** An answer they put off, now that it is due or the player asked again: there will be one. */
+  late?: boolean;
   signal?: AbortSignal;
-  /** The messages about to be stored, so the screen can bring them in one at a time. */
+  /** They are writing something: this will not be a silence. */
+  onWriting?: () => void;
+  /** Whether their phone already shows that they have read it. */
+  seen?: () => boolean;
+  /** The messages about to be stored, so they can come in one at a time. */
   onRows?: (rows: TextMessage[]) => void;
 }): Promise<TextMessage[]> {
   const { characterId } = opts;
@@ -586,14 +620,59 @@ export async function replyAsMessage(opts: {
   if (!bothAdults(person, player) && asked.some((m) => textLooksSexual(m.text))) {
     throw playerError(`Someone in this chat reads as under 18, so an explicit message can’t be sent. Delete it to go on.`);
   }
-  const { rows, reaction } = await askFor(scene, person, thread, medium, opts);
-  if (opts.signal?.aborted || (await peopleHere(world.id)).has(characterId)) return [];
-  if (!rows.length && !reaction) throw playerError(`${person.name} didn’t answer. Try again.`);
-  const last = asked[asked.length - 1];
-  if (reaction && last) await db.messages.update(last.id, { reaction });
+  // They may let one go. Written to again, or for the first time ever, they answer.
+  const mayWait = medium.style === 'phone' && !opts.late && !asked.some((m) => m.quiet) && thread.some((m) => m.from === 'them');
+  const { rows, reaction, silence } = await askFor(scene, person, thread, medium, { ...opts, mayWait });
+  // Whoever walked into the room by now can say it themselves, and whoever is gone can't.
+  if (opts.signal?.aborted || (await peopleHere(world.id)).has(characterId) || !(await db.characters.get(characterId))) return [];
+  if (!rows.length && !reaction && !silence) throw playerError(`${person.name} didn’t answer. Try again.`);
   opts.onRows?.(rows);
-  await db.messages.bulkAdd(rows);
+  if (rows.length) await db.messages.bulkAdd(rows);
+  const last = asked[asked.length - 1];
+  if (last && (reaction || silence)) {
+    const now = { day: scene.today, ...(scene.clock == null ? {} : { clock: scene.clock }) };
+    await db.messages.update(last.id, {
+      ...(reaction ? { reaction } : {}),
+      // A reaction can be all there is to a late answer.
+      ...(silence || last.quiet ? {
+        quiet: {
+          seen: !silence || silence.seen || !!opts.seen?.(),
+          ...(silence?.why ? { why: silence.why } : {}),
+          ...(silence?.until == null ? {} : { until: laterAt(silence.until, now, (d) => weekdayForDay(worldCalendar(world), d)) })
+        }
+      } : {})
+    });
+  }
   return rows;
+}
+
+/** Story replies to somebody after which an answer they put off comes, whatever the clock says. */
+const patience = (messageId: string) => 5 + Math.floor(5 * drawFor(messageId));
+
+/** Messages whose answer was put off and is due: its time has come, or the story has gone on long enough. */
+export async function answersDue(worldId: string): Promise<TextMessage[]> {
+  const put = (await messagesOf(worldId)).filter((m, i, all) => m.quiet?.until && !all.slice(i + 1).some((x) => x.characterId === m.characterId));
+  const world = await db.worlds.get(worldId);
+  const now = await timeNow(worldId);
+  if (!put.length || !world || !now) return [];
+  const { episode, here } = await presence(world);
+  const replies = await repliesSince(episode?.id);
+  const due: TextMessage[] = [];
+  for (const m of put) {
+    const { until, ...left } = m.quiet!;
+    if (here.has(m.characterId)) {
+      // They met: what there was to say can be said.
+      await db.messages.update(m.id, { quiet: left });
+    } else if (isLater(now, { day: m.storyDay ?? 0, clock: m.storyClock ?? 0 }) && !isLater(until!, now)) due.push(m);
+    else if (replies(m.createdAt) >= patience(m.id)) due.push(m);
+  }
+  return due;
+}
+
+/** Counts the story replies in a chapter since a moment. */
+async function repliesSince(episodeId: string | undefined): Promise<(since: number) => number> {
+  const at = !episodeId ? [] : (await db.turns.where('episodeId').equals(episodeId).toArray()).filter((t) => t.role === 'narrator').map((t) => t.createdAt);
+  return (since) => at.filter((t) => t > since).length;
 }
 
 /**
@@ -637,49 +716,76 @@ async function nudgesIgnored(world: World, characters: Character[], all: TextMes
   }
 }
 
-let firstInFlight = false;
+/** Who was asked for a first text and had nothing to say, and when: their moment starts over from there. */
+const passed = new Map<string, Moment>();
+
+/** They, or a group, had nothing to say just now. */
+export async function letPass(worldId: string, id: string): Promise<void> {
+  passed.set(id, { id: uid(), createdAt: Date.now(), ...await sentNow(worldId) });
+}
 
 /**
- * Someone who is not with the player may write first. Quiet from end to end: it holds nothing
- * up, and nothing is sent when nobody would, or when they have joined the scene meanwhile.
+ * How the story stands for whoever might write first. Null while no chapter is open, and when the
+ * player has moved the time by hand and the story has not gone on from there.
  */
-export async function maybeTextFirst(worldId: string, opts: { during?: boolean } = {}): Promise<boolean> {
-  const during = !!opts.during;
-  if (firstInFlight) return false;
-  firstInFlight = true;
-  try {
-    let world = await db.worlds.get(worldId);
-    if (!world) return false;
-    const { episode, here } = await presence(world);
-    if (!episode || episode.status !== 'active') return false;
-    const [characters, all] = await Promise.all([
-      db.characters.where('worldId').equals(worldId).toArray(), messagesOf(worldId)
-    ]);
-    const today = storyNow(episode, worldCalendar(world)).day;
-    await nudgesIgnored(world, characters, all, today, episode.id);
-    const who = whoMightText({ characters, messages: all, here, episodeId: episode.id, today, during });
-    if (!who) return false;
-    const medium = await ensureMedium(world);
-    world = (await db.worlds.get(worldId)) ?? world;
-    const scene = await loadMessageScene(world, [who.id]);
-    const found = scene.characters.find((c) => c.id === who.id);
-    if (!found) return false;
-    const person = await ensureTextVoice(world, found, medium);
-    const thread = threadWith(all, person.id);
-    const { rows } = await askFor(scene, person, thread, medium, { first: true });
-    if (!rows.length) return false;
-    // A chat that moved on while this was written answers itself.
-    const since = threadWith(await messagesOf(worldId), person.id);
-    if (since.length !== thread.length || (await peopleHere(worldId)).has(person.id)) return false;
-    rows[0].first = { episodeId: episode.id, ...(during ? { during } : {}) };
-    const ignored = unansweredRun(thread).length > 0 ? leftOnRead(thread, today) : null;
-    if (ignored) rows[0].followUp = true;
-    await db.messages.bulkAdd(rows);
-    if (ignored?.seen) await feelIgnored(world, person, ignored.days, episode.id, false);
-    return true;
-  } finally {
-    firstInFlight = false;
+export async function meanwhile(worldId: string, busy: Iterable<string> = []): Promise<(Meanwhile & { world: World; episode: Episode }) | null> {
+  const world = await db.worlds.get(worldId);
+  const { episode, here } = world ? await presence(world) : { episode: null, here: new Set<string>() };
+  if (!world || episode?.status !== 'active') return null;
+  const linesOf = (id: string) => db.turns.where('episodeId').equals(id).sortBy('createdAt');
+  const lines = await linesOf(episode.id);
+  if (episode.timeMoved && episode.timeMoved.afterTurnId === lines.at(-1)?.id) return null;
+  const [characters, messages, chapters, replies] = await Promise.all([
+    db.characters.where('worldId').equals(worldId).toArray(), messagesOf(worldId),
+    db.episodes.where('seasonId').equals(episode.seasonId).sortBy('number'), repliesSince(episode.id)
+  ]);
+  const opened = chapters[0].id === episode.id ? lines[0] : (await linesOf(chapters[0].id))[0];
+  return {
+    world, episode, characters, messages, passed, replies,
+    taken: new Set([...here, ...busy]),
+    now: storyNow(episode, worldCalendar(world)),
+    began: {
+      id: chapters[0].id, createdAt: opened?.createdAt ?? chapters[0].createdAt, storyDay: opened?.at?.day ?? chapters[0].storyDay ?? undefined,
+      storyClock: opened?.at?.clock
+    }
+  };
+}
+
+/**
+ * Someone who is not with the player writes first, if their moment has come. Quiet from end to end:
+ * it holds nothing up, and nothing is sent when they would not, or have joined the scene meanwhile.
+ */
+export async function maybeTextFirst(
+  worldId: string, opts: { busy?: Iterable<string>; onRows?: (rows: TextMessage[]) => void } = {}
+): Promise<boolean> {
+  const story = await meanwhile(worldId, opts.busy);
+  if (!story) return false;
+  const { episode, characters, messages, now } = story;
+  await nudgesIgnored(story.world, characters, messages, now.day, episode.id);
+  const who = whoMightText(story);
+  if (!who) return false;
+  const medium = await ensureMedium(story.world);
+  const world = (await db.worlds.get(worldId)) ?? story.world;
+  const scene = await loadMessageScene(world, [who.id]);
+  const found = scene.characters.find((c) => c.id === who.id);
+  if (!found) return false;
+  const person = await ensureTextVoice(world, found, medium);
+  const thread = threadWith(messages, person.id);
+  const { rows } = await askFor(scene, person, thread, medium, { first: true });
+  if (!rows.length) {
+    await letPass(worldId, person.id);
+    return false;
   }
+  // A chat that moved on while this was written answers itself.
+  const since = threadWith(await messagesOf(worldId), person.id);
+  if (since.length !== thread.length || (await peopleHere(worldId)).has(person.id)) return false;
+  rows[0].first = { episodeId: episode.id };
+  const ignored = unansweredRun(thread).length > 0 ? leftOnRead(thread, now.day) : null;
+  if (ignored) rows[0].followUp = true;
+  opts.onRows?.(rows);
+  await db.messages.bulkAdd(rows);
+  if (ignored?.seen) await feelIgnored(world, person, ignored.days, episode.id, false);
+  return true;
 }
 
 /** The player's reaction to one of their messages; the same one again takes it off. */
@@ -862,12 +968,12 @@ export async function takeBackReply(worldId: string, characterId: string): Promi
   let i = thread.length - 1;
   for (; i >= 0 && thread[i].from === 'them' && !thread[i].remembered; i--) ids.push(thread[i].id);
   if (ids.length) await deleteMessages(ids);
-  // Their reaction came with that answer.
+  // Their reaction came with that answer, or was all of it.
   if (thread[i]?.from === 'player' && thread[i].reaction) await db.messages.update(thread[i].id, { reaction: undefined });
 }
 
 /** `except`: messages still on their way in, which the player has not seen yet. */
-export async function markRead(worldId: string, characterId: string, except: Set<string> = new Set()): Promise<void> {
+export async function markRead(worldId: string, characterId: string, except: ReadonlySet<string> = new Set()): Promise<void> {
   const unread = threadWith(await messagesOf(worldId), characterId).filter((m) => !m.read && !except.has(m.id));
   for (const m of unread) await db.messages.update(m.id, { read: true });
 }
@@ -876,7 +982,7 @@ export async function markRead(worldId: string, characterId: string, except: Set
 function memoryLine(m: TextMessage): string {
   const photo = m.photo ? (m.photo.explicit ? '(sent a private photo)' : `(sent a photo: ${m.photo.shows})`) : '';
   const replied = m.storyReply ? `(answering their story: ${clip(m.storyReply, 120)})` : '';
-  return [replied, photo, forwardedLine(m), m.text].filter(Boolean).join(' ');
+  return [replied, photo, forwardedLine(m), m.text, m.quiet ? '(not answered then)' : ''].filter(Boolean).join(' ');
 }
 
 /** What the story keeps from a chat, read from the model's answer and made safe. */

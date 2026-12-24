@@ -49,10 +49,11 @@ import { altPosition, editAltPatch } from '../turnAlts';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { JournalSheet } from '../components/JournalSheet';
 import { SequelSheet } from '../components/SequelSheet';
+import { MessagesButton } from '../components/ChatParts';
 import { MessagesPhone } from '../components/MessagesPhone';
 import { PhoneBanner } from '../components/PhoneBanner';
-import { ensureMedium, goToInvite, maybeTextFirst } from '../ai/messages';
-import { maybeGroupFirst } from '../ai/groupChat';
+import { ensureMedium, goToInvite } from '../ai/messages';
+import { phoneLives } from '../store/textDesk';
 import { draftStories } from '../ai/stories';
 import { PlanBar } from '../components/PlanBar';
 import { PlayMoves } from '../components/PlayMoves';
@@ -78,7 +79,7 @@ import { Face } from '../ui/Face';
 import { attributionRun, isDialogueBlock, lastSpokenBy } from '../ui/attribution';
 import { abortWriteNotice, NOTICE_ADD_MODEL, noticeNavAction } from '../ui/writeNotices';
 import { avatarStyle, speakerInk, MOODS, ACCENT_RGBA } from '../ui/theme';
-import { Button, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, choiceDialog, confirmDialog, IconButton, JournalIcon, LoadingView, Menu, MessageIcon, PlaceIcon, cx, toast, type MenuItem } from '../ui/kit';
+import { Button, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, choiceDialog, confirmDialog, IconButton, JournalIcon, LoadingView, Menu, PlaceIcon, cx, toast, type MenuItem } from '../ui/kit';
 import { withoutLine } from '../turnLines';
 import { lookOf, Ornament, ThemeScope } from '../ui/worldLook';
 import {
@@ -110,11 +111,6 @@ const PlayView = lazy(() => Promise.race([
 // ---------- prose rendering ----------
 
 /** The open world's look, for the parts of the page that draw with it (drop cap, ornaments). */
-/** How often, after an ordinary reply, someone elsewhere may text mid-scene (still at most once a chapter). */
-const DURING_TEXT_CHANCE = 0.25;
-/** How often, between chapters, a group chat may start something. */
-const GROUP_FIRST_CHANCE = 0.35;
-
 const WorldLookContext = createContext<WorldLook | null>(null);
 
 interface ProseBlock {
@@ -1175,34 +1171,6 @@ export function Story() {
   const unsettled = messagesBeta && !!world && !world.messaging ? world : null;
   const unsettledId = unsettled?.id;
   useEffect(() => { if (unsettled) void ensureMedium(unsettled); }, [unsettledId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const unreadMessages = useLiveQuery(
-    async () => (messagesBeta && currentWorldId
-      ? (await db.messages.where('worldId').equals(currentWorldId).toArray()).some((m) => m.from === 'them' && !m.read)
-      : false),
-    [messagesBeta, currentWorldId]
-  ) ?? false;
-  /** Someone away from the scene may write first. In the background, and quiet when it fails. */
-  const offerFirstText = async () => {
-    const s = useSettings.getState();
-    if (!currentWorldId || !s.messagesBeta || s.messagesFirst === false) return;
-    try {
-      await waitForPostTurn();
-      await maybeTextFirst(currentWorldId);
-      // Now and then a group starts something too; it shares the cap.
-      if (Math.random() < GROUP_FIRST_CHANCE) await maybeGroupFirst(currentWorldId);
-    } catch { /* nobody was waiting for it */ }
-  };
-  /** Now and then, mid-scene, someone elsewhere texts. At most once a chapter (see whoMightText). */
-  const offerDuringText = async () => {
-    const s = useSettings.getState();
-    if (!currentWorldId || !s.messagesBeta || s.messagesFirst === false || Math.random() > DURING_TEXT_CHANCE) return;
-    try {
-      await waitForPostTurn();
-      await maybeTextFirst(currentWorldId, { during: true });
-    } catch { /* nobody was waiting for it */ }
-  };
-  const offerFirstTextRef = useRef(offerFirstText);
-  offerFirstTextRef.current = offerFirstText;
   // A chapter closed, by hand or on its own.
   const chapterSeen = useRef<{ seasonId: string; number: number } | null>(null);
   const chapterSeason = episode?.seasonId;
@@ -1212,17 +1180,25 @@ export function Story() {
     const was = chapterSeen.current;
     chapterSeen.current = { seasonId: chapterSeason, number: chapterNumber };
     if (was?.seasonId === chapterSeason && chapterNumber > was.number) {
-      // Plans whose day has gone by are settled first, so whoever was stood up can say so.
       const worldId = currentWorldId;
-      void (async () => {
-        const beta = !!worldId && useSettings.getState().messagesBeta;
-        if (beta) await settleInvites(worldId).catch(() => 0);
-        await offerFirstTextRef.current();
-        // People elsewhere may post about what they did.
-        if (beta) await draftStories(worldId).catch(() => 0);
-      })();
+      if (worldId && useSettings.getState().messagesBeta) {
+        void (async () => {
+          // Plans whose day has gone by are settled first, so whoever was stood up can say so.
+          await settleInvites(worldId).catch(() => 0);
+          await phoneLives(worldId);
+          // People elsewhere may post about what they did.
+          await draftStories(worldId).catch(() => 0);
+        })();
+      }
     }
   }, [chapterSeason, chapterNumber]);
+  // The story went on, by a reply or by hand: there may be something on the phone by now.
+  const lastTurnId = turns[turns.length - 1]?.id;
+  useEffect(() => {
+    if (!messagesBeta || !currentWorldId || !episode?.id || streaming) return;
+    const t = window.setTimeout(() => void phoneLives(currentWorldId), 1200);
+    return () => window.clearTimeout(t);
+  }, [messagesBeta, currentWorldId, streaming, lastTurnId, episode?.id, episode?.storyDay, episode?.storyDayEnd, episode?.clock]);
   const [sequelUndo, setSequelUndo] = useState<RedraftUndo | null>(null);
   const [writeAnyway, setWriteAnyway] = useState(false);
   const [recoverBusy, setRecoverBusy] = useState(false);
@@ -1546,8 +1522,6 @@ export function Story() {
       setTailHasText(false);
       setPageReveal((n) => n + 1);
       void pictureReply(episode.id, size, castBefore);
-      if (size === 'big') void offerFirstText();
-      else void offerDuringText();
       return { status: 'ok', beatsCompleted: 1, remaining: 0 };
     } catch (e) {
       setTailHasText(false);
@@ -1668,7 +1642,6 @@ export function Story() {
     return true;
   };
 
-  const lastTurnId = turns[turns.length - 1]?.id;
   // Ideas belong to the turn they were written after; a newer turn makes them stale.
   const nextIdeas = episode?.suggestions && episode.suggestions.afterTurnId === lastTurnId
     ? episode.suggestions.items
@@ -2708,11 +2681,7 @@ export function Story() {
             </div>
           )}
           {messagesBeta && (
-            <Button variant="quiet" size="sm" icon={<span className={unreadMessages ? 'msg-unread' : undefined}><MessageIcon size={16} /></span>} onClick={() => { setMessagesOpen(true); setHudTucked(false); }}>
-              {unreadMessages && <span className="sr-only">Unread</span>}
-              {narrow ? null : messagingName}
-              {narrow && <span className="sr-only">{messagingName}</span>}
-            </Button>
+            <MessagesButton worldId={world.id} name={messagingName} narrow={narrow} onOpen={() => { setMessagesOpen(true); setHudTucked(false); }} />
           )}
           <Button variant="quiet" size="sm" icon={<JournalIcon size={16} />} onClick={() => { setJournalOpen(true); setHudTucked(false); }}>
             {narrow ? null : 'Journal'}
