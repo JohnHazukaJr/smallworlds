@@ -53,6 +53,13 @@ describe('the map of a world', () => {
     for (const r of rooms) expect(sideOf(r.id, 'hub', at)).toBe(-sideOf('hub', r.id, at));
   });
 
+  it('makes no room for what is only a room', () => {
+    const at = mapLayout([quay, place('kitchen', 2, { parentId: 'quay', mapAt: { x: 0.9, y: 0.9 } }), light, market], new Set(['kitchen']));
+    const without = mapLayout([quay, light, market]);
+    for (const id of ['quay', 'light', 'market']) expect(at.get(id)).toEqual(without.get(id));
+    expect(far(at.get('quay')!, at.get('kitchen')!)).toBeLessThan(0.45);
+  });
+
   it('survives places that are inside each other', () => {
     expect(mapLayout([place('a', 1, { parentId: 'b' }), place('b', 2, { parentId: 'a' })]).size).toBe(2);
   });

@@ -113,6 +113,7 @@
   text-align: center;
   text-wrap: balance;
 }
+.map-pin-name small { display: block; font-size: inherit; opacity: 0.72; }
 .map-pin:hover .map-pin-photo { scale: 1.06; }
 .map-pin[aria-pressed='true'] { z-index: 2; }
 .map-pin[aria-pressed='true'] .map-pin-photo { border-color: var(--color-accent); scale: 1.12; }
@@ -188,6 +189,9 @@
 .map-about { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
 .map-about p { margin: 0; color: var(--color-fg-muted); }
 .map-about [data-go] { min-width: 7rem; }
+/* However much there is to say, setting off stays in reach. */
+.map-about .play-go-foot { position: sticky; bottom: 0; margin: -8px -16px -16px; padding: 8px 16px 16px; background: linear-gradient(transparent, var(--color-surface) 8px); }
+.map-rooms .play-chip { padding-inline: 12px; }
 .map-company { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; padding: 0; list-style: none; }
 .map-company li { display: flex; align-items: center; gap: 8px; }
 
@@ -199,9 +203,14 @@
 /* Upright: the map above, the place under it. */
 @media (max-width: 639px), (max-aspect-ratio: 1 / 1) {
   .map { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
-  .map-card { flex-direction: row; align-items: flex-start; max-height: 44dvh; border-left: 0; border-top: 1px solid var(--color-line); }
+  .map-card { flex-direction: row; align-items: flex-start; max-height: 47dvh; border-left: 0; border-top: 1px solid var(--color-line); }
   .map-banner { width: 88px; height: 88px; margin: 14px 0 14px 16px; border-radius: var(--radius-md); }
-  .map-about { flex: 1; min-width: 0; padding: 14px 16px; }
+  .map-about { flex: 1; min-width: 0; gap: 8px; padding: 12px 16px 16px; }
+  .map-about .play-go-head { flex-flow: row wrap; align-items: baseline; column-gap: 10px; }
+  .map-about .play-along-title { flex: none; align-self: center; margin-right: 4px; }
+  /* One line to slide along, so the way to go there stays in view. */
+  .map-rooms { flex-wrap: nowrap; margin-inline: -16px; padding-inline: 16px; overflow-x: auto; scrollbar-width: none; }
+  .map-rooms > * { flex: none; }
   /* Between the two, so it never lies over a place. */
   .map-note { position: static; max-width: none; border-top: 1px solid var(--color-line); border-radius: 0; }
   /* While places are moved, all the room is the map's. */

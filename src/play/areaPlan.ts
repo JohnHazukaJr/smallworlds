@@ -1,6 +1,13 @@
+import { onTheMap, oneBuilding } from '../samePlace';
 import type { Location } from '../types';
 import { mapLayout, waysBetween, type MapPoint } from './mapLayout';
-import { isIndoors } from './sky';
+
+/** The map of a world: the places on it, and where everything lies, rooms too. */
+export function worldMap(places: readonly Location[]): { shown: Location[]; layout: Map<string, MapPoint> } {
+  const shown = onTheMap(places);
+  const on = new Set(shown.map((p) => p.id));
+  return { shown, layout: mapLayout(places, new Set(places.filter((p) => !on.has(p.id)).map((p) => p.id))) };
+}
 
 /**
  * What a painted map of the area has to show: the places you could make out from the air, where
@@ -24,15 +31,9 @@ const short = (text: string, max: number) => {
 
 /** What each place looks like comes from its card. Its secrets stay out. */
 export function areaPlan(places: readonly Location[]): AreaPlan {
-  const layout = mapLayout(places);
-  const byId = new Map(places.map((p) => [p.id, p]));
-  const rooms = places.length > 1 && places.every((p) => isIndoors(p));
   // A room in a building can't be seen from the air, but an office on a quay can.
-  const hidden = (p: Location) => {
-    const parent = p.parentId ? byId.get(p.parentId) : undefined;
-    return !rooms && !!parent && isIndoors(p) && isIndoors(parent);
-  };
-  const shown = places.filter((p) => !hidden(p) && p.name.trim())
+  const { shown: onMap, layout } = worldMap(places);
+  const shown = onMap.filter((p) => p.name.trim())
     .sort((a, b) => Number(!!a.parentId) - Number(!!b.parentId) || a.createdAt - b.createdAt)
     .slice(0, MOST);
   const ids = new Set(shown.map((p) => p.id));
@@ -40,7 +41,7 @@ export function areaPlan(places: readonly Location[]): AreaPlan {
   return {
     marks: shown.map((p, i) => ({ n: i + 1, name: short(p.name, 60), look: short(p.tagline || p.summary, 120), at: at(p.id) })),
     ways: waysBetween(shown).filter((w) => ids.has(w.a) && ids.has(w.b)).map((w) => [at(w.a), at(w.b)] as const),
-    rooms
+    rooms: oneBuilding(places)
   };
 }
 

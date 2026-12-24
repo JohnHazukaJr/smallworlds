@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Location } from '../types';
 import { emptyLocation } from '../worldOps';
-import { areaPlan, whereabouts } from './areaPlan';
+import { areaPlan, whereabouts, worldMap } from './areaPlan';
 import { mapLayout } from './mapLayout';
 
 let made = 0;
@@ -33,6 +33,14 @@ describe('what a painted map has to show', () => {
     const plan = areaPlan([place('k', 'The Kitchen'), place('h', 'The Hall'), place('b', 'The Blue Bedroom', { parentId: 'h' })]);
     expect(plan.rooms).toBe(true);
     expect(plan.marks).toHaveLength(3);
+  });
+
+  it('is not one building because every place has a roof', () => {
+    const [flat, inn2] = [place('flat', 'Ada’s flat'), place('inn2', 'The Hook Tavern')];
+    const map = worldMap([flat, inn2, place('k2', 'Kitchen', { parentId: 'flat' })]);
+    expect(map.shown.map((p) => p.id)).toEqual(['flat', 'inn2']);
+    expect(map.layout.size).toBe(3);
+    expect(areaPlan([flat, inn2]).rooms).toBe(false);
   });
 
   it('leaves out places without a name, and stops at what a model can keep apart', () => {

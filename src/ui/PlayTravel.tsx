@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { waysOut, type Exit } from '../play/exits';
-import { mapLayout, sideOf, type MapPoint } from '../play/mapLayout';
+import { worldMap } from '../play/areaPlan';
+import { sideOf, type MapPoint } from '../play/mapLayout';
 import { placeTree } from '../places';
+import { roomOf } from '../samePlace';
 import type { Character, Episode, Location } from '../types';
 import { whoIsWhere } from '../whoIsWhere';
 import { Sheet } from './bits';
@@ -20,6 +22,8 @@ export interface Leaving {
 
 export interface Travel {
   places: readonly Location[];
+  /** The ones on the map. The others are rooms, found in their home. */
+  shown: readonly Location[];
   layout: ReadonlyMap<string, MapPoint>;
   /** Where the player is about to go, while they choose who comes along. */
   asking: Exit | null;
@@ -49,7 +53,7 @@ export function useTravel({ episode, here, places, cast, company, met, writing, 
   /** Make the move. False when it couldn't be made. */
   onGo: (placeId: string, withIds: readonly string[]) => Promise<boolean>;
 }): Travel {
-  const layout = useMemo(() => mapLayout(places), [places]);
+  const { shown, layout } = useMemo(() => worldMap(places), [places]);
   const where = useMemo(
     () => whoIsWhere(cast, places, { placeId: here?.id, castIds: episode.castIds }),
     [cast, places, here?.id, episode.castIds]
@@ -72,7 +76,7 @@ export function useTravel({ episode, here, places, cast, company, met, writing, 
     });
   };
   return {
-    places, layout, asking, busy, company, scene, go,
+    places, shown, layout, asking, busy, company, scene, go,
     cameAlong: episode.walkedFrom?.with ?? [],
     foundAt: (placeId) => (where.get(placeId) ?? []).map((p) => p.person).filter((c) => met.has(c.id) && !episode.castIds.includes(c.id)),
     pick: (place) => {
@@ -150,7 +154,7 @@ export function GoThere({ to, about, travel, drawn, onCancel }: {
           ))}
         </div>
       )}
-      <div className="flex items-center justify-end gap-2">
+      <div className="play-go-foot flex items-center justify-end gap-2">
         {onCancel && <Button variant="quiet" size="sm" onClick={onCancel}>Stay here</Button>}
         <Button variant="primary" size="sm" disabled={travel.busy} data-go onClick={() => travel.go(to, [...along])}>
           {along.size > 0 ? 'Go together' : company.length > 0 ? 'Go alone' : 'Go'}
@@ -197,6 +201,7 @@ export function WhereBar({ places, busy, onPick, onAdd }: {
   onAdd: () => void;
 }) {
   const named = placeTree(places).flatMap(({ place }) => (place.name.trim() ? [place] : []));
+  const nameOf = (place: Location) => [place, roomOf(place, places)].flatMap((p) => (p ? [p.name.trim()] : [])).join(' · ');
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface px-4 py-2 text-sm text-fg">
       <span>
@@ -204,7 +209,7 @@ export function WhereBar({ places, busy, onPick, onAdd }: {
       </span>
       <div role="group" aria-label="Where this happens" className="flex max-w-full items-center gap-2 overflow-x-auto">
         {named.map((place) => (
-          <Button key={place.id} size="sm" className="shrink-0" disabled={busy} onClick={() => onPick(place.id)}>{place.name.trim()}</Button>
+          <Button key={place.id} size="sm" className="shrink-0" disabled={busy} onClick={() => onPick(place.id)}>{nameOf(place)}</Button>
         ))}
         <Button size="sm" variant={named.length > 0 ? 'quiet' : 'primary'} className="shrink-0" onClick={onAdd}>Add a place…</Button>
       </div>

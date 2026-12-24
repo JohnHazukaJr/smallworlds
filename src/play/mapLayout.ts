@@ -4,7 +4,8 @@ import type { Location } from '../types';
  * Where every place lies on the map of its world. Nobody has to draw it: a place inside another
  * lies close by it, a near one a little further off, and the rest where there is room. Places are
  * laid down in the order they were made, so a new one never moves the others. One that was dragged
- * stays where it was put.
+ * stays where it was put. Rooms are not on the map: they go down last, close to their home, so that
+ * nothing makes way for them, and are only there for which side of the scene they lie on.
  */
 
 /** Shares of the map's width and height, from the top left. */
@@ -41,10 +42,10 @@ function whim(id: string, i: number): number {
   return n / 9973;
 }
 
-export function mapLayout(places: readonly Placed[]): Map<string, MapPoint> {
+export function mapLayout(places: readonly Placed[], rooms: ReadonlySet<string> = new Set()): Map<string, MapPoint> {
   const out = new Map<string, MapPoint>();
   const byId = new Map(places.map((p) => [p.id, p]));
-  for (const p of places) if (p.mapAt && share(p.mapAt.x) && share(p.mapAt.y)) out.set(p.id, { x: p.mapAt.x, y: p.mapAt.y });
+  for (const p of places) if (!rooms.has(p.id) && p.mapAt && share(p.mapAt.x) && share(p.mapAt.y)) out.set(p.id, { x: p.mapAt.x, y: p.mapAt.y });
 
   /** What this one belongs beside, and how far from it. */
   const tiesOf = (p: Placed) => [
@@ -84,7 +85,8 @@ export function mapLayout(places: readonly Placed[]): Map<string, MapPoint> {
     });
     out.set(p.id, best);
   };
-  [...places].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)).forEach((p) => lay(p, new Set()));
+  [...places].sort((a, b) => Number(rooms.has(a.id)) - Number(rooms.has(b.id)) || a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+    .forEach((p) => lay(p, new Set()));
   return out;
 }
 

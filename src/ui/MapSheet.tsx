@@ -3,6 +3,7 @@ import { useMapPicture, type KeptArt } from '../components/PlayPictures';
 import { artId } from '../play/artRows';
 import { heightLines, MAP_BOX, mapSize, onMap, placeToward, waysBetween, wayPath, type MapPoint } from '../play/mapLayout';
 import { layMapAgain, putPlaceOnMap } from '../places';
+import { roomsByHome, standsAs } from '../samePlace';
 import { artUrl } from '../store/artDesk';
 import type { Character, Location, World } from '../types';
 import { characterPortraits } from '../worldOps';
@@ -27,8 +28,8 @@ const ROOM_TO_OFFER = { wide: 480, upright: 700 };
 
 /**
  * The map of the world: every place where it lies, and the people the player has met where they
- * should be. Pick a place to go there. Places can be moved, which also decides on which side of
- * the scene the way there is.
+ * should be. Pick a place to go there. A home or building is one pin, and its rooms are on its card.
+ * Places can be moved, which also decides on which side of the scene the way there is.
  */
 export function MapSheet({ world, here, travel: ways, kept, hasPicture, player, onClose }: {
   world: World;
@@ -39,7 +40,8 @@ export function MapSheet({ world, here, travel: ways, kept, hasPicture, player, 
   player: Character | undefined;
   onClose: () => void;
 }) {
-  const { places, layout, company, foundAt } = ways;
+  const { places, shown, company, foundAt } = ways;
+  const layout = useMemo(() => new Map(shown.map((p) => [p.id, ways.layout.get(p.id) ?? { x: 0.5, y: 0.5 }])), [shown, ways.layout]);
   const rootRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
   const groundRef = useRef<HTMLDivElement>(null);
@@ -52,6 +54,11 @@ export function MapSheet({ world, here, travel: ways, kept, hasPicture, player, 
 
   const [pickedId, setPickedId] = useState(here.id);
   const picked = places.find((p) => p.id === pickedId) ?? here;
+  /** The pin a place is found at: its own, or its home's. */
+  const pinOf = (p: Location) => (layout.has(p.id) ? p : standsAs(p, places));
+  const home = pinOf(picked);
+  const rooms = useMemo(() => (shown.length === places.length ? new Map<string, Location[]>() : roomsByHome(places)), [shown, places]);
+  const inside = rooms.get(home.id) ?? [];
   const [moving, setMoving] = useState(false);
   /** The place being dragged, or just put down and not saved yet. */
   const [held, setHeld] = useState<{ id: string; at: MapPoint } | null>(null);
@@ -67,19 +74,19 @@ export function MapSheet({ world, here, travel: ways, kept, hasPicture, player, 
   if (steady.current.on !== on || (!moving && fitting.h > steady.current.size.h)) steady.current = { size: fitting, on };
   const { size } = steady.current;
   const lines = useMemo(() => (picture.url ? [] : heightLines([...layout.values()], world.id)), [picture.url, layout, world.id]);
-  const paths = useMemo(() => waysBetween(places), [places]);
+  const paths = useMemo(() => waysBetween(shown), [shown]);
 
   // The picked place in the middle: at once when the map opens or changes size, else gliding there.
   const drawnAt = useRef('');
   useLayoutEffect(() => {
     const el = viewRef.current;
-    const spot = layout.get(picked.id);
+    const spot = layout.get(home.id);
     if (!el || !spot || view.w === 0 || grip.current) return;
     const as = `${view.w} ${view.h} ${size.w}`;
     const glide = drawnAt.current === as && !calm;
     drawnAt.current = as;
     el.scrollTo({ left: spot.x * size.w - view.w / 2, top: spot.y * size.h - view.h / 2, behavior: glide ? 'smooth' : 'instant' });
-  }, [picked.id, view.w, view.h, size.w, size.h]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [home.id, view.w, view.h, size.w, size.h]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- opening and closing ----------
 
@@ -154,7 +161,7 @@ export function MapSheet({ world, here, travel: ways, kept, hasPicture, player, 
     groundRef.current?.querySelector<HTMLElement>(`[data-place="${next}"]`)?.focus({ preventScroll: true });
   };
   const pick = (id: string) => {
-    if (id !== picked.id) return setPickedId(id);
+    if (id !== home.id) return setPickedId(id);
     // Pressing the one that is picked goes on to setting off.
     rootRef.current?.querySelector<HTMLElement>('.map-card [data-go]')?.focus({ preventScroll: true });
   };
@@ -183,7 +190,7 @@ export function MapSheet({ world, here, travel: ways, kept, hasPicture, player, 
     el.style.height = `${size.h}px`;
   }, [size.w, size.h]);
 
-  const moved = places.some((p) => p.mapAt);
+  const moved = shown.some((p) => p.mapAt);
   const items: MenuItem[] = [
     { label: 'Move places…', onSelect: () => setMoving(true), disabled: moving },
     ...(moved ? [{ label: 'Put places back…', onSelect: () => void again() }] : []),
@@ -192,8 +199,7 @@ export function MapSheet({ world, here, travel: ways, kept, hasPicture, player, 
     }]),
     ...(picture.url ? [{ label: 'Delete the painted map', onSelect: () => void picture.remove(), danger: true, disabled: picture.making }] : [])
   ];
-  const art = kept.get(artId('place', picked.id));
-  const banner = art ? artUrl(art) : picked.portrait;
+  const banner = photoOf(kept, picked.id) ?? picked.portrait ?? photoOf(kept, home.id) ?? home.portrait;
   const youAreHere = picked.id === here.id;
 
   return (
@@ -219,10 +225,11 @@ export function MapSheet({ world, here, travel: ways, kept, hasPicture, player, 
               {paths.map((w) => <path key={`${w.a} ${w.b}`} className="map-way" d={wayPath(at(w.a), at(w.b))} />)}
             </svg>
             <div role="group" aria-label="Places">
-              {places.map((p) => (
+              {shown.map((p) => (
                 <Pin
-                  key={p.id} place={p} at={at(p.id)} here={p.id === here.id} picked={p.id === picked.id}
-                  faces={p.id === here.id ? (player ? [player] : []) : foundAt(p.id)} photo={p.portrait ?? photoOf(kept, p.id)}
+                  key={p.id} place={p} at={at(p.id)} here={p.id === pinOf(here).id} picked={p.id === home.id} rooms={rooms.get(p.id)?.length ?? 0}
+                  faces={p.id === pinOf(here).id ? (player ? [player] : []) : [p, ...(rooms.get(p.id) ?? [])].flatMap((r) => foundAt(r.id))}
+                  photo={p.portrait ?? photoOf(kept, p.id)}
                   onPick={() => pick(p.id)} onGrab={(e) => onGrab(e, p.id)} onDrag={onDrag} onDrop={onDrop} onKey={(e) => onPinKey(e, p.id)}
                 />
               ))}
@@ -258,6 +265,16 @@ export function MapSheet({ world, here, travel: ways, kept, hasPicture, player, 
       <section className="map-card" aria-label={picked.name.trim()} aria-live="polite">
         {banner && <img src={banner} alt="" className="map-banner" />}
         <div className="map-about">
+          {inside.length > 0 && (
+            <div role="group" aria-label={`Rooms in ${home.name.trim()}`} className="play-along map-rooms">
+              {[home, ...inside].map((p) => (
+                <button key={p.id} type="button" className="play-chip" data-room={p.id} aria-pressed={p.id === picked.id} onClick={() => setPickedId(p.id)}>
+                  {p.id === here.id && <PlaceIcon size={14} />}
+                  {p.name.trim()}
+                </button>
+              ))}
+            </div>
+          )}
           {youAreHere ? (
             <>
               <div className="play-go-head">
@@ -290,11 +307,13 @@ function ownWords(place: Location): string {
   return first.length > 160 ? `${first.slice(0, 159).trimEnd()}…` : first;
 }
 
-function Pin({ place, at, here, picked, faces, photo, onPick, onGrab, onDrag, onDrop, onKey }: {
+function Pin({ place, at, here, picked, rooms, faces, photo, onPick, onGrab, onDrag, onDrop, onKey }: {
   place: Location;
   at: MapPoint;
   here: boolean;
   picked: boolean;
+  /** How many rooms its card lists. */
+  rooms: number;
   faces: Character[];
   photo: string | null;
   onPick: () => void;
@@ -306,6 +325,7 @@ function Pin({ place, at, here, picked, faces, photo, onPick, onGrab, onDrag, on
   const name = place.name.trim() || 'Unnamed place';
   const who = faces.map((c) => c.name.trim()).filter(Boolean);
   const more = faces.length - FACES;
+  const size = rooms > 0 ? `${rooms} ${rooms === 1 ? 'room' : 'rooms'}` : '';
   return (
     <button
       ref={(el) => {
@@ -314,7 +334,7 @@ function Pin({ place, at, here, picked, faces, photo, onPick, onGrab, onDrag, on
         el?.style.setProperty('--hue', String(place.hue));
       }}
       type="button" className="map-pin" data-place={place.id} data-here={here || undefined} data-within={place.parentId ? '' : undefined}
-      aria-pressed={picked} aria-label={`${name}${here ? ', you are here' : who.length ? `, you may find ${who.join(', ')} there` : ''}`}
+      aria-pressed={picked} aria-label={`${name}${size && `, ${size}`}${here ? ', you are here' : who.length ? `, you may find ${who.join(', ')} there` : ''}`}
       onClick={onPick} onPointerDown={onGrab} onPointerMove={onDrag} onPointerUp={onDrop} onPointerCancel={onDrop} onKeyDown={onKey}
     >
       <span className="map-pin-photo">{photo ? <img src={photo} alt="" draggable={false} /> : <PlaceIcon size={20} />}</span>
@@ -327,7 +347,7 @@ function Pin({ place, at, here, picked, faces, photo, onPick, onGrab, onDrag, on
           {more > 0 && <span className="map-pin-more">+{more}</span>}
         </span>
       )}
-      <span className="map-pin-name">{name}</span>
+      <span className="map-pin-name">{name}{size && <small>{size}</small>}</span>
     </button>
   );
 }
