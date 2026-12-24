@@ -185,6 +185,7 @@ export async function replyInGroup(opts: {
       temperature: 0.95,
       signal: opts.signal ?? AbortSignal.timeout(REPLY_TIMEOUT_MS),
       job: 'prose',
+      aside: true,
       onDelta: whenWriting(opts.onWriting)
     });
     if (opts.first && nothingToSay(text)) return [];

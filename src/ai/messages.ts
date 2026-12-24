@@ -557,6 +557,7 @@ async function askFor(
       temperature: 0.9,
       signal: opts.signal ?? AbortSignal.timeout(REPLY_TIMEOUT_MS),
       job: 'prose',
+      aside: true,
       onDelta: whenWriting(opts.onWriting)
     });
     if (opts.first && nothingToSay(text)) return { rows: [] };

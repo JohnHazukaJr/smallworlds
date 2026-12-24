@@ -33,6 +33,8 @@ export interface StreamRequest {
   onActivity?: () => void;
   job?: ChatJob;
   thinking?: boolean;
+  /** Prose that is not the story itself, such as a text message. */
+  aside?: boolean;
   jsonMode?: boolean;
   tools?: ToolSpec[];
   toolChoice?: 'auto' | { name: string };
@@ -203,10 +205,26 @@ function isOpenRouter(provider: ProviderConfig): boolean {
 const mandatoryReasoning = new Set<string>();
 const MANDATORY_REASONING = /(?:^|\/)(?:glm-5|gemini-)/i;
 
-export function openRouterReasoningOff(model: string): Record<string, unknown> {
-  return mandatoryReasoning.has(model) || MANDATORY_REASONING.test(model)
+/**
+ * Told not to think, Kimi K3.1 does it in the answer: asked how someone texts, it sent notes to itself
+ * 5 times in 8, and a text now and then held its own draft. At the lowest effort it keeps that to
+ * itself, for a few seconds more. Story replies hardly ever do it, and stay as they are.
+ */
+const THINKS_ALOUD = /(?:^|\/)~?(?:kimi-k3\.1|kimi-pro-latest)/i;
+/** Room for the little that is thought at the lowest effort. */
+const QUIET_THOUGHTS = 1000;
+
+export function openRouterReasoningOff(model: string, story = false): Record<string, unknown> {
+  return mandatoryReasoning.has(model) || MANDATORY_REASONING.test(model) || (!story && THINKS_ALOUD.test(model))
     ? { effort: 'minimal' }
     : { enabled: false };
+}
+
+/** Kimi's own markers around its thinking, where a host lets them through. The answer is what follows it. */
+function withoutMarkers(text: string): string {
+  if (!text.includes('<|')) return text;
+  const answer = text.split(/<\|close\|>\s*think\w*\s*<\|sep\|>/i).pop()!;
+  return answer.replace(/<\|(?:open|close)\|>\s*\w*\s*<\|sep\|>|<\|\w+\|>/g, '');
 }
 
 /** For tests. */
@@ -399,8 +417,11 @@ export function buildOpenAIChatBody(req: StreamRequest): Record<string, unknown>
     stream: true,
     messages: [systemMessage, ...(cacheSystem ? withTranscriptCacheMark(req.messages) : req.messages)]
   };
-  if (profile.usesMaxCompletionTokens) body.max_completion_tokens = req.maxTokens;
-  else body.max_tokens = req.maxTokens;
+  const off = !thinking && isOpenRouter(req.provider) ? openRouterReasoningOff(req.model, (req.job ?? 'prose') === 'prose' && !req.aside) : null;
+  // Whoever asks leaves this room already for the models known to reason.
+  const maxTokens = req.maxTokens + (off?.effort && !profile.reasoningCapable ? QUIET_THOUGHTS : 0);
+  if (profile.usesMaxCompletionTokens) body.max_completion_tokens = maxTokens;
+  else body.max_tokens = maxTokens;
   // Token counts, cache hits included, in the last chunk. Only where the field is known to be
   // accepted: an unknown body field is a 400 on some OpenAI-compatible hosts.
   if (isOpenRouter(req.provider)) body.usage = { include: true };
@@ -410,7 +431,7 @@ export function buildOpenAIChatBody(req: StreamRequest): Record<string, unknown>
     // OpenRouter ignores Z.ai's `thinking` field. Without this, hybrid models (GLM, Qwen,
     // Gemini Flash) reasoned on every call: a character draft on GLM 5.3 Flash took ~65s
     // instead of ~8s, and often spent its whole budget thinking and returned nothing.
-    if (!thinking) body.reasoning = openRouterReasoningOff(req.model);
+    if (off) body.reasoning = off;
     else if (profile.supportsThinkingToggle) body.reasoning = { effort: 'high' };
     const maxPrice = openRouterMaxPrice(req.model);
     if (maxPrice) body.provider = { max_price: maxPrice };
@@ -688,7 +709,8 @@ async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
   });
   if (!res.ok && res.status === 400 && (body.reasoning as { enabled?: boolean } | undefined)?.enabled === false) {
     const detail = await res.clone().text().catch(() => '');
-    if (/reasoning is mandatory/i.test(detail) && !mandatoryReasoning.has(req.model)) {
+    // Another request may have found out meanwhile; this one still has to be sent again.
+    if (/reasoning is mandatory/i.test(detail)) {
       mandatoryReasoning.add(req.model);
       return streamOpenAI(req);
     }
@@ -735,13 +757,14 @@ async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
   }, proseReadOpts(req));
   } catch (e) {
     const toolCalls = Object.values(toolBuf).filter((t) => t.name || t.arguments);
-    return partialStream(e, full, {
+    return partialStream(e, withoutMarkers(full), {
       finishReason,
       sawReasoning,
       ...(toolCalls.length ? { toolCalls } : {}),
       ...(usage ? { usage } : {})
     });
   }
+  full = withoutMarkers(full);
   const toolCalls = Object.values(toolBuf).filter((t) => t.name || t.arguments);
   if (!full.trim() && toolCalls.length === 0) {
     return { text: '', truncated, finishReason, sawReasoning, ...(usage ? { usage } : {}) };
