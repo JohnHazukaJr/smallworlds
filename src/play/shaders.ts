@@ -39,7 +39,10 @@ vec3 skyGrade(vec3 c) {
 }
 `;
 
-/** The place, day and night mixed. The ground slides as the view moves; the rest stays put. */
+/**
+ * The place, day and night mixed. The ground slides as the view moves; the rest stays put. Stepping
+ * up to someone is `unstepped` in stepUp.ts: the ground comes closer, the wall behind it hardly.
+ */
 const PLACE = /* glsl */ `
 uniform sampler2D uDay;
 uniform sampler2D uNight;
@@ -49,28 +52,42 @@ uniform float uPan;       // how far the view is from the middle, times how far 
 uniform float uFrom;      // where the ground begins
 uniform float uHorizon;
 uniform vec2 uPlaceSize;  // pixels
+uniform vec3 uStep;       // where we have stepped to, how far, and how much higher our eyes are
 float nearnessOf(float row) { return clamp((row - uFrom) / (1.0 - uFrom), 0.0, 1.4); }
-vec2 placeUv(vec2 p) { return vec2((p.x + uPan * nearnessOf(p.y)) / uWidth, p.y); }
+vec2 unstep(vec2 p) {
+  if (uStep.y <= 0.0001) return p;
+  float below = p.y - uHorizon;
+  float wall = max(0.05, 1.0 / max(0.0001, uFrom - uHorizon) - uStep.y);
+  float away = min((1.0 + uStep.z) / max(0.0001, below), wall);
+  float row = away >= wall ? (below * wall - uStep.z) / (wall + uStep.y) : 1.0 / (away + uStep.y);
+  return vec2(uStep.x + (p.x - uStep.x) * away / (away + uStep.y), uHorizon + row);
+}
+vec2 slidUv(vec2 p) { return vec2((p.x + uPan * nearnessOf(p.y)) / uWidth, p.y); }
+vec2 placeUv(vec2 p) { return slidUv(unstep(p)); }
 vec3 placeAt(vec2 uv, float lod) {
+  if (uNightMix >= 0.999) return textureLod(uNight, uv, lod).rgb;
   vec3 day = textureLod(uDay, uv, lod).rgb;
   return uNightMix <= 0.001 ? day : mix(day, textureLod(uNight, uv, lod).rgb, uNightMix);
 }
 vec3 placeSoft(vec2 uv, float lod) {
-  vec2 step = exp2(lod) / uPlaceSize * 0.9;
-  vec3 sum = placeAt(uv, lod) * 2.0;
-  sum += placeAt(uv + step * vec2(1.0, 0.35), lod) + placeAt(uv + step * vec2(-0.35, 1.0), lod);
-  sum += placeAt(uv + step * vec2(-1.0, -0.35), lod) + placeAt(uv + step * vec2(0.35, -1.0), lod);
-  return sum / 6.0;
+  vec3 sum = vec3(0.0);
+  vec2 reach = exp2(lod) / uPlaceSize * 1.15;
+  // Around a spiral, each a little soft already, so a light far behind becomes an even disc.
+  for (int i = 0; i < 12; i++) {
+    float turn = float(i) * 2.39996;
+    sum += placeAt(uv + reach * sqrt((float(i) + 0.5) / 12.0) * vec2(cos(turn), sin(turn)), max(0.0, lod - 1.2));
+  }
+  return sum / 12.0;
 }
 `;
 
+/** The whole screen: up close, the place goes on past the edges of its picture. */
 export const placeVertex = /* glsl */ `
 ${COMMON}
-uniform float uWidth;
 varying vec2 vPos;
 ${TO_SCREEN}
 void main() {
-  vPos = position.xy * vec2(uWidth, 1.0);
+  vPos = uView.xy + (position.xy - 0.5) * uView.zw;
   gl_Position = toScreen(vPos);
 }
 `;
@@ -84,14 +101,15 @@ uniform float uSoft;      // how far out of focus the background is
 uniform float uSharpLod;  // the picture's own detail at this size on screen
 varying vec2 vPos;
 void main() {
-  vec2 uv = placeUv(vPos);
-  float soft = uSoft * (1.0 - 0.85 * nearnessOf(vPos.y));
+  vec2 p = unstep(vPos);
+  vec2 uv = slidUv(p);
+  float soft = uSoft * (1.0 - 0.85 * nearnessOf(p.y));
   vec3 c = soft > 0.05 ? placeSoft(uv, uSharpLod + soft) : placeAt(uv, uSharpLod);
   c = skyGrade(c);
   if (uFog.a > 0.001) {
-    float drift = noise(vec2(vPos.x * 2.2 - uTime * 0.035, vPos.y * 5.0 + uTime * 0.01));
-    drift = 0.6 * drift + 0.4 * noise(vec2(vPos.x * 5.3 + uTime * 0.05, vPos.y * 9.0));
-    float far = 1.0 - 0.8 * nearnessOf(vPos.y);
+    float drift = noise(vec2(p.x * 2.2 - uTime * 0.035, p.y * 5.0 + uTime * 0.01));
+    drift = 0.6 * drift + 0.4 * noise(vec2(p.x * 5.3 + uTime * 0.05, p.y * 9.0));
+    float far = 1.0 - 0.8 * nearnessOf(p.y);
     c = mix(c, uFog.rgb, clamp(uFog.a * far * (0.72 + 0.56 * drift), 0.0, 0.94));
   }
   gl_FragColor = vec4(c, 1.0);
@@ -104,15 +122,17 @@ ${COMMON}
 uniform vec4 uRect;       // left, top, width, height
 uniform vec2 uSway;       // lean at the head, and rise, as shares of their height
 uniform float uFlip;
+uniform float uMargin;    // room around the picture for its blurred edge, as a share of it
 varying vec2 vUv;
 varying vec2 vPos;
 ${TO_SCREEN}
 void main() {
-  float up = 1.0 - position.y;
-  vPos = uRect.xy + position.xy * uRect.zw;
+  vec2 at = position.xy * (1.0 + 2.0 * uMargin) - uMargin;
+  float up = max(0.0, 1.0 - at.y);
+  vPos = uRect.xy + at * uRect.zw;
   vPos.x += uSway.x * up * up * uRect.w;
   vPos.y -= uSway.y * up * uRect.w;
-  vUv = vec2(uFlip > 0.5 ? 1.0 - position.x : position.x, position.y);
+  vUv = vec2(uFlip > 0.5 ? 1.0 - at.x : at.x, at.y);
   gl_Position = toScreen(vPos);
 }
 `;
@@ -147,22 +167,37 @@ uniform sampler2D uMap;
 uniform vec2 uMapSize;
 uniform float uLod;
 uniform float uFlip;
+uniform float uBlur;      // out of focus: this many halvings of its detail
+uniform float uSpan;      // how much of their height the picture shows, from the top
+uniform float uFoot;      // it runs out softly at the bottom, over this share of it
 varying vec2 vUv;
 varying vec2 vPos;
+vec4 blurred(float lod) {
+  vec4 sum = vec4(0.0);
+  vec2 reach = exp2(lod) / uMapSize * 1.15;
+  for (int i = 0; i < 10; i++) {
+    float turn = float(i) * 2.39996;
+    vec2 uv = vUv + reach * sqrt((float(i) + 0.5) / 10.0) * vec2(cos(turn), sin(turn));
+    vec2 inside = step(vec2(0.0), uv) * step(uv, vec2(1.0));
+    sum += textureLod(uMap, uv, max(0.0, lod - 1.2)) * inside.x * inside.y;
+  }
+  return sum / 10.0;
+}
 void main() {
-  vec4 t = textureLod(uMap, vUv, uLod);
-  float a = smoothstep(0.08, 0.94, t.a);
+  vec4 t = uBlur > 0.05 ? blurred(uLod + uBlur) : textureLod(uMap, vUv, uLod);
+  float a = uBlur > 0.05 ? t.a : smoothstep(0.08, 0.94, t.a);
+  if (uFoot > 0.0) a *= clamp((1.0 - vUv.y) / uFoot, 0.0, 1.0);
   if (a * uFade < 0.004) discard;
   vec3 c = t.rgb / max(t.a, 0.004);
   // Which way the body faces here, from how the soft outline falls away.
-  float soft = max(uLod, log2(uMapSize.y / 48.0));
+  float soft = max(uLod, log2(uMapSize.y / (48.0 * uSpan)));
   float dx = exp2(soft) / uMapSize.x;
   float side = (textureLod(uMap, vUv - vec2(dx, 0.0), soft).a - textureLod(uMap, vUv + vec2(dx, 0.0), soft).a);
   if (uFlip > 0.5) side = -side;
-  float inner = textureLod(uMap, vUv, max(uLod, log2(uMapSize.y / 110.0))).a;
+  float inner = textureLod(uMap, vUv, max(uLod, log2(uMapSize.y / (110.0 * uSpan)))).a;
   float rim = pow(clamp(1.0 - inner, 0.0, 1.0), 1.3);
   vec3 around = placeAt(placeUv(vPos), log2(uPlaceSize.y / 14.0));
-  c = litBy(c, around, clamp(side * 1.6, -1.0, 1.0), rim, 1.0 - vUv.y);
+  c = litBy(c, around, clamp(side * 1.6, -1.0, 1.0), rim, 1.0 - vUv.y * uSpan);
   gl_FragColor = vec4(c * a, a) * uFade;
 }
 `;
@@ -219,10 +254,11 @@ ${PLACE}
 ${LIT}
 uniform sampler2D uMap;
 uniform float uLod;
+uniform float uBlur;
 varying vec2 vUv;
 varying vec2 vPos;
 void main() {
-  vec3 c = textureLod(uMap, vUv, uLod).rgb;
+  vec3 c = textureLod(uMap, vUv, uLod + uBlur).rgb;
   vec2 d = (vUv - vec2(0.5, 0.44)) / vec2(0.5, 0.56);
   float a = (1.0 - smoothstep(0.62, 1.0, length(d))) * uFade;
   if (a < 0.004) discard;

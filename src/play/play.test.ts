@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { backingFor, cornersOf, feetOf, figureBox, groundedOnly, isSeeThrough, middleIsClear, type Pixels } from './cutout';
+import { backingFor, cornersOf, feetOf, figureBox, groundedOnly, headMarks, isSeeThrough, middleIsClear, type Pixels } from './cutout';
 import {
   besideSpot, clampView, cornerAt, DEFAULT_FLOOR, depthAt, eyesOf, figureHeight, NEAR_CAPTION, paceOf, PAN, playerSpot, rowAt, safeFloor,
   seatPeople, slideAt, spotAt, SPOTS_MAX, viewOf, viewSize, walkSeconds
@@ -344,6 +344,29 @@ describe('cut-out pictures', () => {
     const crossed = picture(60, 200, (x, y) => (x >= 10 && x < 50 && y < (x < 30 ? 200 : 192) ? [30, 30, 30, 255] : NONE));
     const { soles } = feetOf(crossed, figureBox(crossed)!);
     expect(soles.map((s) => Math.round(s.up * 200))).toEqual([0, 8]);
+  });
+
+  it('finds the same head in every picture of someone, however much of them it shows', () => {
+    /** Someone with their head at `x`, `size` pixels from crown to chin, a stray lock above it, and long hair on one side. */
+    const someone = (width: number, height: number, x: number, crown: number, size: number) => picture(width, height, (px, py) => {
+      const down = (py + 0.5 - crown) / size;
+      const across = Math.abs(px + 0.5 - x) / size;
+      const lock = down > -0.2 && down < 0 && across < 0.03;
+      const head = ((down - 0.5) / 0.5) ** 2 + (across / 0.38) ** 2 < 1;
+      const neck = down > 0.8 && down < 1.4 && across < 0.2;
+      const body = down >= 1.4 && across < 1.1;
+      return lock || head || neck || body ? [120, 90, 70, 255] : NONE;
+    });
+    const standing = headMarks(someone(160, 440, 70, 6, 56), 0.32)!;
+    expect(standing.x * 160).toBeCloseTo(70, 0);
+    expect(standing.shoulders * 440).toBeCloseTo(6 + 1.4 * 56, -1);
+    const face = headMarks(someone(300, 320, 150, 20, 100))!;
+    expect(face.x * 300).toBeCloseTo(150, 0);
+    // From crown to shoulders is as many heads in both, so one can be laid over the other.
+    const heads = [((standing.shoulders - standing.top) * 440) / 56, ((face.shoulders - face.top) * 320) / 100];
+    expect(heads[0] / heads[1]).toBeCloseTo(1, 1);
+    expect(headMarks(picture(40, 40, () => NONE))).toBeNull();
+    expect(headMarks(picture(40, 40, () => [90, 90, 90, 255]))).toBeNull();
   });
 
   it('keeps only what stands at the bottom edge for the layer in front', () => {

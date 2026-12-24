@@ -127,6 +127,47 @@ export function feetOf(p: Pixels, box: Box): Feet {
   return { x: (left + right) / 2, w: right - left, soles: kept };
 }
 
+/** Where a head is in a picture with nothing behind it, as shares of the picture. */
+export interface HeadMarks {
+  /** The middle of the head, across. */
+  x: number;
+  /** The top of it, hair and hat included, and the row where the shoulders are nearly at their widest. */
+  top: number;
+  shoulders: number;
+}
+
+/**
+ * Read from the outline alone. The same marks are found in every picture of someone in the same
+ * clothes, so one can be laid over another. `upTo` is how much of the picture to go by, from the top.
+ */
+export function headMarks(p: Pixels, upTo = 1): HeadMarks | null {
+  const rows = Math.max(1, Math.round(p.height * upTo));
+  const count = new Uint32Array(rows);
+  const middle = new Float64Array(rows);
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < p.width; x++) {
+      if (alphaAt(p, x, y) <= 128) continue;
+      count[y]++;
+      middle[y] += x + 0.5;
+    }
+  }
+  const widest = [...count].sort((a, b) => b - a)[Math.floor(rows * 0.04)];
+  const top = count.findIndex((n) => n >= Math.max(2, widest * 0.04));
+  if (top < 0) return null;
+  // A stray lock of hair or a collar is not a shoulder: it has to stay that wide.
+  const stays = Math.max(1, Math.round(rows * 0.03));
+  let shoulders = top;
+  while (shoulders < rows && !(count[shoulders] >= widest * 0.62 && count[Math.min(rows - 1, shoulders + stays)] >= widest * 0.62)) shoulders++;
+  if (shoulders <= top || shoulders >= rows) return null;
+  let sum = 0;
+  let n = 0;
+  for (let y = Math.round(top + (shoulders - top) * 0.15); y < top + (shoulders - top) * 0.7; y++) {
+    sum += middle[y];
+    n += count[y];
+  }
+  return n === 0 ? null : { x: sum / n / p.width, top: top / p.height, shoulders: shoulders / p.height };
+}
+
 /** How far apart their feet are on the ground, as a share of `height`. A lifted foot doesn't count. */
 export function footSpread(p: Pixels, box: Box, height: number): number {
   let from = Infinity;

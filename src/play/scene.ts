@@ -3,7 +3,7 @@ import {
   LinearMipmapLinearFilter, LinearSRGBColorSpace, Mesh, NoBlending, NoColorSpace, NormalBlending, Scene, ShaderMaterial,
   SrcColorFactor, Texture, Vector2, Vector3, Vector4, VideoTexture, WebGLRenderer, type IUniform
 } from 'three';
-import { cornersOf, type Feet, type Pixels } from './cutout';
+import { cornersOf, headMarks, type Feet, type HeadMarks, type Pixels } from './cutout';
 import {
   clamp, clampView, cornerAt, DEFAULT_EYES, DEFAULT_FLOOR, depthAt, figureHeight, nearness, PACE, PAN, rowAt, safeFloor,
   slideAt, viewOf, viewSize, walkSeconds, type Floor, type Spot, type View
@@ -14,6 +14,7 @@ import {
   screenVertex, shadowFragment, shadowVertex, weatherFragment
 } from './shaders';
 import { PLAIN_DAY, skyLook, type Rgb, type SkyLook } from './sky';
+import { blurAt, clampShot, faceShot, Glide, headFills, headFor, STANDING_BACK, stepped, unstepped, wallScale, type Head, type Shot } from './stepUp';
 
 /**
  * Draws a Play scene: the place, the people standing in it, and the weather. It knows nothing
@@ -43,7 +44,9 @@ export interface PlayFigure {
   /** Which way they look: 1 is right, as pictured. */
   facing: 1 | -1;
   standing?: StandingPicture | null;
-  /** All there is to go by without one: their head and shoulders. */
+  /** Them from the waist up, looking straight at us. */
+  face?: { url: string } | null;
+  /** All there is to go by without a standing picture: their head and shoulders. */
   portrait?: string | null;
   walking?: WalkingClip | null;
   /** They come in from this side as the scene opens, rather than being there already. */
@@ -56,6 +59,12 @@ export interface PlacePictures {
   /** What stands closest to us, see-through around it. */
   front?: string | null;
   floor?: Partial<Floor> | null;
+}
+
+/** How much of the screen something lies over, at the top and the bottom, as shares of it. */
+export interface Cover {
+  top: number;
+  bottom: number;
 }
 
 /** Where someone is on the screen, in CSS pixels from the canvas's top left. */
@@ -75,6 +84,16 @@ interface Person {
   at: Spot;
   /** Drawn from the standing picture, or the portrait when there is none. */
   still: Mesh<BufferGeometry, ShaderMaterial> | null;
+  /** Where their head is in it. */
+  marks: HeadMarks | null;
+  /** Them looking at us. It comes up over the standing picture, head over head. */
+  face: { mesh: Mesh<BufferGeometry, ShaderMaterial>; marks: HeadMarks; aspect: number; pixels: number; mirrored: boolean } | null;
+  /** 0 as they stand there, 1 while we look them in the face. */
+  near: number;
+  /** 0 while they are out of the way of someone's face, 1 when they are to be seen. */
+  there: number;
+  /** How far their head is beside their feet, in their own heights. */
+  askew: number;
   clip: { mesh: Mesh<BufferGeometry, ShaderMaterial>; video: HTMLVideoElement; state: 'loading' | 'ready' | 'broken' } | null;
   shadow: Mesh<BufferGeometry, ShaderMaterial>;
   /** Width over height of the standing picture. */
@@ -110,6 +129,24 @@ const OUT = 0.3;
 const IDLE_GAP = 38;
 /** Shoes sit this far into their shadow, as a share of their height. */
 const SINK = 0.006;
+/** How long someone takes to look at us, or away again, and to get out of the way or back. */
+const MEET_SECONDS = 0.35;
+const ASIDE_SECONDS = 0.2;
+/** Up close, whoever would be nearer than this is out of the way. */
+const IN_THE_WAY = 0.68;
+/** They look at us once their head takes up this much of the screen's height: from here, to here. */
+const LOOKS_UP = { from: 0.13, to: 0.24 };
+/** The picture of them looking at us runs out softly over this share of it, at the waist. */
+const WAIST = 0.08;
+/** Up close our eyes get used to the dark: how much more of a face there is to see at night. */
+const USED_TO_DARK = 0.25;
+/** Nobody stands still as a post: up close we sway this far to the side, and look past them by this much of a glance. */
+const SWAYS = 0.0035;
+const GLANCES = 0.12;
+/** Where a head and its eyes are in a portrait that stands in for someone. */
+const BUST: Head = { size: 0.228, eyes: 0.8 };
+/** How far out of focus the place is: not at all, behind two people talking, and behind a face. */
+const SOFT = { none: 0, talk: 1.7, face: 3 };
 
 async function loadPicture(url: string): Promise<HTMLImageElement> {
   const img = new Image();
@@ -166,6 +203,11 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const lerpRgb = (a: Rgb, b: Rgb, t: number): Rgb => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 /** How much of the way to go in `dt` seconds, whatever the frame rate. */
 const ease = (dt: number, speed: number) => 1 - Math.exp(-dt * speed);
+/** 0 up to `from`, 1 from `to` on, and smooth between. */
+const smooth = (n: number, from: number, to: number) => {
+  const t = clamp((n - from) / (to - from), 0, 1);
+  return t * t * (3 - 2 * t);
+};
 
 /** Why there is no scene: it could not start, the browser took the drawing back, or the place's picture can't be read. */
 export type LostWhy = 'start' | 'context' | 'picture';
@@ -193,8 +235,20 @@ export class PlayScene {
   private placeToken: symbol | null = null;
   private placePixels = 1000;
 
-  private view: View = { x: 21 / 18, y: 0.5, zoom: 1 };
+  private shot: Shot = { view: { x: 21 / 18, y: 0.5, zoom: 1 }, step: STANDING_BACK };
+  /** What the shot is made up of, each on its way. `aside` is how far the step still leads past whoever we look at. */
+  private readonly glide = {
+    x: new Glide(21 / 18), y: new Glide(0.5), zoom: new Glide(1), by: new Glide(0), rise: new Glide(0), aside: new Glide(0)
+  };
   private watching: { ids: string[]; close: boolean; above: number } = { ids: [], close: false, above: 0 };
+  /** Whom we look in the face. */
+  private meeting: { id: string; cover: Cover } | null = null;
+  /** Whom we looked at last: a step back is away from them. */
+  private met: string | null = null;
+  /** What lay over the screen's lower part when we last looked at someone, as a share of it. */
+  private overFeet = 0;
+  /** Whose eyes these are. Up close, their own figure is out of the way. */
+  private mine: string | null = null;
   private nudge = 0;
   private lean = 0;
   private leanTo = 0;
@@ -259,6 +313,7 @@ export class PlayScene {
       uPan: { value: 0 },
       uFrom: { value: this.floor.from },
       uHorizon: { value: this.floor.horizon },
+      uStep: { value: new Vector3() },
       uPlaceSize: { value: new Vector2(1, 1) },
       uAspect: { value: 1 }
     };
@@ -266,7 +321,7 @@ export class PlayScene {
     this.ground.material.blending = NoBlending;
     this.fronts = ([-1, 1] as const).map((side) => {
       const mesh = this.add(this.flat, figureVertex, frontFragment, {
-        uRect: { value: new Vector4() }, uSway: { value: new Vector2() }, uFlip: { value: 0 }, uMap: { value: this.blank },
+        uRect: { value: new Vector4() }, uSway: { value: new Vector2() }, uFlip: { value: 0 }, uMargin: { value: 0 }, uMap: { value: this.blank },
         uLod: { value: 0 }, uMapSize: { value: new Vector2(1, 1) }, uHalf: { value: side < 0 ? 0 : 0.5 },
         uGain: { value: new Vector3(1, 1, 1) }, uBlack: { value: new Vector3() }, uFade: { value: 0 }
       }, 900);
@@ -334,7 +389,7 @@ export class PlayScene {
       }
     }
     for (const person of this.people.values()) person.shade = null;
-    this.view = this.targetView();
+    this.jump();
     this.invalidate();
     return true;
   }
@@ -404,9 +459,10 @@ export class PlayScene {
         had.fadeTo = 1;
         void this.walk(figure.id, figure.spot).then(() => this.face(figure.id, figure.facing));
       }
-      if (before.standing?.url !== figure.standing?.url || before.portrait !== figure.portrait || before.walking?.url !== figure.walking?.url) {
-        void this.dress(figure.id);
-      }
+      if (
+        before.standing?.url !== figure.standing?.url || before.portrait !== figure.portrait
+        || before.walking?.url !== figure.walking?.url || before.face?.url !== figure.face?.url
+      ) void this.dress(figure.id);
     }
     if (figures.length > 0) this.peopled = true;
     this.invalidate();
@@ -469,13 +525,35 @@ export class PlayScene {
    */
   watch(ids: string[], close = false, above = 0) {
     this.watching = { ids, close, above };
+    this.meeting = null;
     this.nudge = 0;
+    this.invalidate();
+  }
+
+  /**
+   * Step up to someone, to look them in the face, until someone is watched again. `mine` is whose
+   * eyes these are. Someone there is no picture of can't be looked at.
+   */
+  meet(id: string, cover: Cover, mine: string | null = null) {
+    this.meeting = { id, cover };
+    this.overFeet = cover.bottom;
+    this.mine = mine;
+    this.nudge = 0;
+    if (this.met !== id) {
+      const from = this.shot.step;
+      this.met = id;
+      const person = this.people.get(id);
+      if (person) person.askew = this.askewOf(person);
+      // Already up close to someone else, the view turns from them to this one.
+      this.glide.aside.jump(person && from.by > 0.01 ? from.x - this.headAt(person) : 0);
+    }
     this.invalidate();
   }
 
   /** Look around by hand: this many CSS pixels to the side. Lasts until someone is watched again. */
   drag(px: number) {
-    const { w } = viewSize(this.view.zoom, this.aspect, this.width);
+    if (this.meeting) return;
+    const { w } = viewSize(this.shot.view.zoom, this.aspect, this.width);
     this.nudge -= (px / this.css.w) * w;
     this.invalidate();
   }
@@ -561,28 +639,35 @@ export class PlayScene {
   screenOf(id: string, settled = false): OnScreen | null {
     const person = this.people.get(id);
     if (!person) return null;
-    const view = settled ? this.targetView() : this.view;
-    const { row, tall, x } = this.standing(person, settled && person.path ? person.path.to : person.at, view);
-    const at = this.toScreen(x, row, view);
-    const top = this.toScreen(x, row - tall * (person.bust ? 1.02 : 1), view);
-    const { w } = viewSize(view.zoom, this.aspect, this.width);
-    return { x: at.x, top: top.y, bottom: at.y, width: ((tall * 0.4) / w) * this.css.w, shown: person.fade > 0.5 && !person.leaving };
+    const shot = settled ? this.targetShot() : this.shot;
+    const { row, tall, x, away } = this.standing(person, settled && person.path ? person.path.to : person.at, shot);
+    const at = this.toScreen(x, row, shot.view);
+    const top = this.toScreen(x, row - tall * (person.bust ? 1.02 : 1), shot.view);
+    const { w } = viewSize(shot.view.zoom, this.aspect, this.width);
+    // Up close they go by their shoulders alone, and there is always some room beside them.
+    const wide = person === this.faced ? Math.min((tall * 0.27) / w, 0.7) : (tall * 0.4) / w;
+    return {
+      x: at.x, top: top.y, bottom: at.y, width: wide * this.css.w,
+      shown: person.fade > 0.5 && !person.leaving && !this.inTheWay(person, away)
+    };
   }
 
   /** Where a spot on the ground is on screen. */
   screenAt(spot: Spot): { x: number; y: number } {
+    const { view, step } = this.shot;
     const row = rowAt(spot.depth, this.floor);
-    return this.toScreen(spot.x + slideAt(row, this.view.x, this.width, this.floor), row, this.view);
+    const at = stepped({ x: spot.x + slideAt(row, view.x, this.width, this.floor), row }, step, this.floor);
+    return this.toScreen(at.x, at.row, view);
   }
 
   /** The spot on the ground under a point on screen, or null when it isn't ground. */
   groundAt(cssX: number, cssY: number): Spot | null {
-    const { w, h } = viewSize(this.view.zoom, this.aspect, this.width);
-    const x = this.view.x + (cssX / this.css.w - 0.5) * w;
-    const row = this.view.y + (cssY / this.css.h - 0.5) * h;
-    if (row < this.floor.from - 0.02) return null;
-    const depth = depthAt(row, this.floor);
-    return { x: clamp(x - slideAt(rowAt(depth, this.floor), this.view.x, this.width, this.floor), SIDE, this.width - SIDE), depth };
+    const { view, step } = this.shot;
+    const { w, h } = viewSize(view.zoom, this.aspect, this.width);
+    const at = unstepped({ x: view.x + (cssX / this.css.w - 0.5) * w, row: view.y + (cssY / this.css.h - 0.5) * h }, step, this.floor);
+    if (at.row < this.floor.from - 0.02) return null;
+    const depth = depthAt(at.row, this.floor);
+    return { x: clamp(at.x - slideAt(rowAt(depth, this.floor), view.x, this.width, this.floor), SIDE, this.width - SIDE), depth };
   }
 
   /** Whoever is drawn under a point on screen, nearest first. */
@@ -608,7 +693,8 @@ export class PlayScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * this.quality);
     this.renderer.setSize(cssWidth, cssHeight, false);
     // After the first time it glides to its new framing, as it does for everything else.
-    this.view = this.sized && !this.still ? clampView(this.view, this.aspect, this.width) : this.targetView();
+    if (this.sized && !this.still) this.aim();
+    else this.jump();
     this.sized = true;
     // A canvas is wiped when its size changes, so it is drawn again before the page is shown.
     if (!this.paused && !document.hidden) this.draw();
@@ -632,10 +718,13 @@ export class PlayScene {
       person.fade = 1;
       person.fadeTo = 1;
       person.stride = 0;
+      person.near = person === this.faced ? 1 : 0;
+      person.askew = this.askewOf(person);
       person.shade = null;
     }
     this.sky = this.skyTo;
-    this.view = this.targetView();
+    this.jump();
+    for (const person of this.people.values()) person.there = this.inTheWay(person, this.standing(person).away) ? 0 : 1;
     this.soft = this.softTarget();
     this.frontShown = this.frontTarget();
     this.draw();
@@ -672,8 +761,9 @@ export class PlayScene {
     let seed = 0;
     for (const ch of figure.id) seed = (seed * 31 + ch.charCodeAt(0)) % 997;
     return {
-      figure, at: { ...figure.spot }, still: null, clip: null, shadow, aspect: 0.4, pixels: 1000, bust: false, facing: figure.facing,
-      turn: null, fade: 0, fadeTo: 1, stride: 0, phase: (seed / 997) * Math.PI * 2, shade: null, path: null, leaving: false, entering: false, loading: null
+      figure, at: { ...figure.spot }, still: null, marks: null, face: null, near: 0, there: 1, askew: 0, clip: null, shadow, aspect: 0.4, pixels: 1000,
+      bust: false, facing: figure.facing, turn: null, fade: 0, fadeTo: 1, stride: 0, phase: (seed / 997) * Math.PI * 2, shade: null, path: null,
+      leaving: false, entering: false, loading: null
     };
   }
 
@@ -683,31 +773,55 @@ export class PlayScene {
     if (!person) return;
     const token = Symbol(id);
     person.loading = token;
-    const { standing, portrait, walking } = person.figure;
+    const { standing, portrait, walking, face } = person.figure;
     const full = standing ? await loadPicture(standing.url).catch(() => null) : null;
     const img = full ?? (portrait ? await loadPicture(portrait).catch(() => null) : null);
-    if (this.closed || person.loading !== token || this.people.get(id) !== person) return;
+    const late = () => this.closed || person.loading !== token || this.people.get(id) !== person;
+    if (late()) return;
     this.dropMesh(person.still);
+    this.dropMesh(person.face?.mesh ?? null);
     person.still = null;
+    person.face = null;
+    person.marks = null;
     person.bust = !full;
     if (img) {
-      const map = textureOf(img, !!full);
       person.aspect = img.naturalWidth / img.naturalHeight;
       person.pixels = img.naturalHeight;
-      person.still = this.add(this.bendy, figureVertex, full ? figureFragment : bustFragment, {
-        ...this.litUniforms(), uMap: { value: map }, uMapSize: { value: new Vector2(img.naturalWidth, img.naturalHeight) }, uLod: { value: 0 }
-      }, 20);
+      person.still = this.addFigure(img, full ? figureFragment : bustFragment);
+      const small = full && smallCopy(full);
+      person.marks = small ? headMarks(small, 0.32) : null;
+      person.askew = this.askewOf(person);
     }
     this.dropClip(person);
     if (full && walking) this.addClip(person, walking);
     else this.letIn(person);
+    this.invalidate();
+    // They are there to see without it, so it comes after.
+    const looks = full && face ? await loadPicture(face.url).catch(() => null) : null;
+    if (late()) return;
+    const close = looks && smallCopy(looks);
+    const marks = close ? headMarks(close) : null;
+    if (looks && marks && person.marks) {
+      person.face = {
+        mesh: this.addFigure(looks, figureFragment), marks, aspect: looks.naturalWidth / looks.naturalHeight, pixels: looks.naturalHeight,
+        mirrored: person.facing < 0
+      };
+      person.face.mesh.visible = false;
+    }
     person.loading = null;
     this.invalidate();
   }
 
+  private addFigure(img: HTMLImageElement, fragment: string): Mesh<BufferGeometry, ShaderMaterial> {
+    return this.add(this.bendy, figureVertex, fragment, {
+      ...this.litUniforms(), uMap: { value: textureOf(img, fragment === figureFragment) }, uMapSize: { value: new Vector2(img.naturalWidth, img.naturalHeight) },
+      uLod: { value: 0 }, uBlur: { value: 0 }, uSpan: { value: 1 }, uFoot: { value: 0 }
+    }, 20);
+  }
+
   private litUniforms(): Uniforms {
     return {
-      uRect: { value: new Vector4() }, uSway: { value: new Vector2() }, uFlip: { value: 0 }, uGain: { value: new Vector3(1, 1, 1) },
+      uRect: { value: new Vector4() }, uSway: { value: new Vector2() }, uFlip: { value: 0 }, uMargin: { value: 0 }, uGain: { value: new Vector3(1, 1, 1) },
       uLean: { value: 0 }, uBlack: { value: new Vector3() }, uFade: { value: 0 }, uHaze: { value: 0 }, uVivid: { value: 1 }
     };
   }
@@ -764,6 +878,7 @@ export class PlayScene {
     if (!person) return;
     person.path?.done();
     this.dropMesh(person.still);
+    this.dropMesh(person.face?.mesh ?? null);
     this.dropClip(person);
     this.scene.remove(person.shadow);
     person.shadow.material.dispose();
@@ -789,11 +904,118 @@ export class PlayScene {
     return { x: ((x - view.x) / w + 0.5) * this.css.w, y: ((row - view.y) / h + 0.5) * this.css.h };
   }
 
-  /** Someone's feet row, height, and place across the picture as it is drawn. */
-  private standing(person: Person, at = person.at, view = this.view): { row: number; tall: number; x: number } {
+  /**
+   * Someone's feet row, height, and place across the picture as it is drawn, how far away they look,
+   * and what the first two are on the place's own floor.
+   */
+  private standing(person: Person, at = person.at, shot = this.shot): { row: number; tall: number; x: number; away: number; floor: { row: number; tall: number } } {
     const row = rowAt(at.depth, this.floor);
     const tall = figureHeight(row, this.floor, person.figure.metres, this.eyes);
-    return { row, tall, x: at.x + slideAt(row, view.x, this.width, this.floor) };
+    const now = stepped({ x: at.x + slideAt(row, shot.view.x, this.width, this.floor), row }, shot.step, this.floor);
+    return { row: now.row, tall: tall * now.scale, x: now.x, away: now.away, floor: { row, tall } };
+  }
+
+  /** Whom we look in the face, once there is a picture to look at. */
+  private get faced(): Person | null {
+    const person = this.meeting && this.people.get(this.meeting.id);
+    return person?.still && !person.leaving && !person.entering ? person : null;
+  }
+
+  /** How far someone's head is beside their feet, in their own heights: most people stand a little askew. */
+  private askewOf(person: Person): number {
+    const { standing } = person.figure;
+    if (person.bust || !standing || !person.marks) return 0;
+    return (person.marks.x - standing.feet.x) * person.aspect * (person.facing < 0 ? -1 : 1);
+  }
+
+  /** Where someone's head is across the picture, before any step. */
+  private headAt(person: Person, viewX = this.shot.view.x): number {
+    const row = rowAt(person.at.depth, this.floor);
+    const tall = figureHeight(row, this.floor, person.figure.metres, this.eyes);
+    return person.at.x + slideAt(row, viewX, this.width, this.floor) + person.askew * tall;
+  }
+
+  /** Where the picture of them looking at us goes: the same head, at the same size, as in the standing one. */
+  private faceRect(person: Person, x: number, row: number, tall: number): { left: number; top: number; wide: number; high: number } | null {
+    const { face, marks } = person;
+    const heads = this.headsShown(person);
+    if (!face || !marks || !heads) return null;
+    const high = heads * headFor(person.figure.metres).size * tall;
+    const wide = high * face.aspect;
+    const feet = person.figure.standing?.feet.x ?? 0.5;
+    const middle = x + (marks.x - feet) * person.aspect * tall * (face.mirrored ? -1 : 1);
+    return {
+      left: middle - (face.mirrored ? 1 - face.marks.x : face.marks.x) * wide,
+      top: row - tall * (1 - SINK - marks.top) - face.marks.top * high, wide, high
+    };
+  }
+
+  /** How many heads down from the crown the picture of them looking at us goes. */
+  private headsShown(person: Person): number | undefined {
+    const { face, marks } = person;
+    if (!face || !marks) return undefined;
+    const measured = (marks.shoulders - marks.top) / (face.marks.shoulders - face.marks.top) / headFor(person.figure.metres).size;
+    // An outline can be misread. Then it is what was asked for.
+    return measured > 2 && measured < 5.5 ? measured : 3.4;
+  }
+
+  /**
+   * Whether someone is out of the way of the face we look at: right at our eyes, or the figure whose
+   * eyes they are.
+   */
+  private inTheWay(person: Person, away: number): boolean {
+    const { id } = person.figure;
+    if (id === this.met) return false;
+    return id === this.mine ? !!this.faced || away < 1 : away < IN_THE_WAY;
+  }
+
+  /** Where the scene is seen from once everything has come to rest. */
+  private targetShot(): Shot {
+    const person = this.faced;
+    if (!person || !this.meeting) return { view: this.targetView(), step: { ...this.shot.step, by: 0, rise: 0 } };
+    const { cover } = this.meeting;
+    const { metres } = person.figure;
+    const { floor } = this.standing(person);
+    const head = person.bust ? BUST : headFor(metres);
+    const screen = this.renderer.domElement.height * (1 - cover.top - cover.bottom);
+    const shows = this.headsShown(person);
+    const pixels = person.face && shows ? person.face.pixels / shows : person.pixels * (person.bust ? BUST.size / 0.6 : head.size);
+    return faceShot({ x: person.at.x + person.askew * floor.tall, row: floor.row, metres, head }, {
+      eyes: this.eyes, floor: this.floor, aspect: this.aspect, width: this.width, cover,
+      share: headFills({ cover, shows: shows && shows * (1 - WAIST), pixels, screen })
+    });
+  }
+
+  /** The shot as far as it has got. The step is always towards whoever we look at, wherever the view is by then. */
+  private aim() {
+    const { x, y, zoom, by, rise, aside } = this.glide;
+    const met = this.met ? this.people.get(this.met) : undefined;
+    // Their face stays where it is while what is behind it moves a little, as it does when nobody holds quite still.
+    const sway = this.still ? 0 : Math.sin(this.clock * 0.7) * SWAYS + this.lean * GLANCES;
+    const row = met ? rowAt(met.at.depth, this.floor) : 1;
+    let shot = this.shot;
+    for (let i = 0; i < 3; i++) {
+      const step = { x: met ? this.headAt(met, shot.view.x) + aside.at + sway : this.shot.step.x, by: Math.max(0, by.at), rise: rise.at };
+      const follows = met ? sway * (1 - stepped({ x: 0, row }, step, this.floor).scale) : 0;
+      shot = { step, view: clampShot({ step, view: { x: x.at + follows, y: y.at, zoom: zoom.at } }, this.floor, this.aspect, this.width) };
+    }
+    this.shot = shot;
+  }
+
+  /** Be there at once. */
+  private jump() {
+    this.follow(this.targetShot(), (one, to) => one.jump(to));
+  }
+
+  private follow({ view, step }: Shot, go: (one: Glide, to: number) => void) {
+    const { x, y, zoom, by, rise, aside } = this.glide;
+    go(x, view.x);
+    go(y, view.y);
+    go(zoom, view.zoom);
+    go(by, step.by);
+    go(rise, step.rise);
+    go(aside, 0);
+    this.aim();
   }
 
   private targetView(): View {
@@ -810,8 +1032,8 @@ export class PlayScene {
     return clampView({ ...wanted, x: wanted.x + this.lean }, this.aspect, this.width);
   }
 
-  private softTarget = () => (this.watching.close ? 1.7 : 0);
-  private frontTarget = () => (this.watching.close ? 0 : 1);
+  private softTarget = () => (this.faced ? SOFT.face : this.watching.close ? SOFT.talk : SOFT.none);
+  private frontTarget = () => (this.faced || this.watching.close ? 0 : 1);
 
   // ---------- the loop ----------
 
@@ -831,11 +1053,15 @@ export class PlayScene {
   }
 
   private moving(): boolean {
-    const to = this.targetView();
-    if (Math.abs(to.x - this.view.x) + Math.abs(to.y - this.view.y) + Math.abs(to.zoom - this.view.zoom) > 0.0006) return true;
+    const { view, step } = this.targetShot();
+    const { x, y, zoom, by, rise, aside } = this.glide;
+    const left = Math.abs(view.x - x.at) + Math.abs(view.y - y.at) + Math.abs(view.zoom - zoom.at)
+      + Math.abs(step.by - by.at) + Math.abs(step.rise - rise.at) + Math.abs(aside.at);
+    if (left > 0.0006) return true;
     if (Math.abs(this.sky.night - this.skyTo.night) + Math.abs(this.sky.exposure - this.skyTo.exposure) > 0.004) return true;
     if ((!this.still && this.sky.rain + this.sky.snow > 0.01) || Math.abs(this.soft - this.softTarget()) > 0.02) return true;
-    return [...this.people.values()].some((p) => !!p.path || !!p.turn || p.stride > 0.01 || Math.abs(p.fade - p.fadeTo) > 0.01);
+    return [...this.people.values()].some((p) => !!p.path || !!p.turn || p.stride > 0.01 || Math.abs(p.fade - p.fadeTo) > 0.01
+      || p.near !== (p === this.faced ? 1 : 0) || (p.there > 0 && p.there < 1));
   }
 
   private loop = (now: number) => {
@@ -896,10 +1122,14 @@ export class PlayScene {
         if (person.turn.at >= 0.5) person.facing = person.turn.to;
         if (person.turn.at >= 1) person.turn = null;
       }
+      const met = person === this.faced;
+      person.near = this.still ? Number(met) : clamp(person.near + (met ? dt : -dt) / MEET_SECONDS, 0, 1);
+      const there = !this.inTheWay(person, this.standing(person).away);
+      person.there = this.still ? Number(there) : clamp(person.there + (there ? dt : -dt) / ASIDE_SECONDS, 0, 1);
+      person.askew += (this.askewOf(person) - person.askew) * (this.still ? 1 : ease(dt, 8));
     }
-    const to = this.targetView();
-    const k = this.still ? 1 : ease(dt, this.nudge !== 0 ? 12 : 3.4);
-    this.view = { x: lerp(this.view.x, to.x, k), y: lerp(this.view.y, to.y, k), zoom: lerp(this.view.zoom, to.zoom, k) };
+    const pace = this.nudge !== 0 ? 18 : this.faced || this.glide.by.at > 0.02 ? 5 : 6.5;
+    this.follow(this.targetShot(), (one, to) => (this.still ? one.jump(to) : one.go(to, dt, pace)));
     this.lean += (this.leanTo - this.lean) * ease(dt, 4);
     this.soft += (this.softTarget() - this.soft) * (this.still ? 1 : ease(dt, 3));
     this.frontShown += (this.frontTarget() - this.frontShown) * (this.still ? 1 : ease(dt, 5));
@@ -929,7 +1159,8 @@ export class PlayScene {
 
   private draw() {
     if (this.closed) return;
-    const { sky, view } = this;
+    const { sky } = this;
+    const { view, step } = this.shot;
     const { w, h } = viewSize(view.zoom, this.aspect, this.width);
     const u = this.shared;
     u.uView.value.set(view.x, view.y, w, h);
@@ -940,12 +1171,13 @@ export class PlayScene {
     u.uNightMix.value = this.nightLight ? sky.night : 0;
     u.uWidth.value = this.width;
     u.uPan.value = (view.x - this.width / 2) * PAN;
+    u.uStep.value.set(step.x, step.by, step.rise);
     u.uAspect.value = this.aspect;
 
     // How many screen pixels one picture height covers: pictures are read at the detail that needs.
     const onScreen = this.renderer.domElement.height / h;
     const g = this.ground.material.uniforms;
-    g.uSharpLod.value = Math.max(0, Math.log2(this.placePixels / onScreen));
+    g.uSharpLod.value = Math.max(0, Math.log2(this.placePixels / (onScreen * wallScale(step, this.floor))));
     g.uSoft.value = this.soft;
 
     for (const person of this.people.values()) this.drawPerson(person, onScreen);
@@ -967,32 +1199,48 @@ export class PlayScene {
   }
 
   private drawPerson(person: Person, onScreen: number) {
-    const { row, tall, x } = this.standing(person);
-    const fresh = this.shadeFor(person.at.x, row, tall);
+    const { row, tall, x, away, floor } = this.standing(person);
+    const fresh = this.shadeFor(person.at.x, floor.row, floor.tall);
     // The light changes smoothly as they move through it.
     person.shade = fresh && person.shade && !this.still ? mixShade(person.shade, fresh, 0.18) : fresh;
     const shade = person.shade;
-    const order = 100 + row * 500;
+    const order = 100 + floor.row * 500;
     const flip = person.facing < 0;
+    const { step, view } = this.shot;
+    const { there } = person;
+    const met = step.by > 0.01 && this.met ? this.people.get(this.met) : null;
+    const blur = met && met !== person ? this.soft * blurAt(away, this.standing(met).away, step, this.floor) : 0;
+    const walking = person.clip && person.figure.walking ? person.stride : 0;
+    const { h } = viewSize(view.zoom, this.aspect, this.width);
+    /** How far they have turned to us, once we are close enough to see it. */
+    const close = person.near * (1 - walking) * smooth((tall * headFor(person.figure.metres).size) / h, LOOKS_UP.from, LOOKS_UP.to);
+    if (person.face && close <= 0) person.face.mirrored = flip;
+    const turned = this.faceRect(person, x, row, tall);
+    // It ends at the waist, so it only comes up when that is below the screen, or behind the words.
+    const waist = turned ? (turned.top + turned.high * (1 - WAIST) - view.y) / h - 0.5 + this.overFeet * 0.6 : 0;
+    const looks = turned ? close * smooth(waist, -0.06, 0) : 0;
     const haze = 0.5 * (1 - clamp(nearness(row, this.floor), 0, 1));
     const breath = this.still ? 0 : this.clock * 1.35 + person.phase;
     const light = (mesh: Mesh<BufferGeometry, ShaderMaterial>, rect: [number, number, number, number], fade: number, sway: number) => {
       const m = mesh.material.uniforms;
-      mesh.visible = fade > 0.004;
+      mesh.visible = fade * there > 0.004;
       mesh.renderOrder = order;
       m.uRect.value.set(...rect);
       m.uSway.value.set(Math.sin(breath * 0.43) * 0.004 * sway, (Math.sin(breath) * 0.5 + 0.5) * 0.0035 * sway);
       m.uFlip.value = flip ? 1 : 0;
-      m.uFade.value = fade;
+      m.uFade.value = fade * there;
       m.uHaze.value = haze;
+      if (m.uBlur) {
+        m.uBlur.value = blur;
+        m.uMargin.value = blur > 0.05 && !person.bust ? 0.04 : 0;
+      }
       if (!shade) return;
-      m.uGain.value.set(...shade.gain);
+      m.uGain.value.set(...shade.gain).multiplyScalar(1 + USED_TO_DARK * close * this.sky.night);
       m.uLean.value = shade.lean;
       m.uBlack.value.set(...shade.black);
       m.uVivid.value = shade.vivid;
     };
 
-    const walking = person.clip && person.figure.walking ? person.stride : 0;
     // A picture can't turn round, so it thins out for a moment and comes back the other way.
     const seen = person.turn ? person.fade * (0.15 + 0.85 * Math.abs(1 - person.turn.at * 2)) : person.fade;
     // Where each shoe is: from their middle, half its width, and above the ground, in their own heights.
@@ -1010,10 +1258,23 @@ export class PlayScene {
         const { feet } = standing;
         const side = flip ? -1 : 1;
         soles = feet.soles.map((s) => [(s.x - feet.x) * person.aspect * side, (s.w * person.aspect) / 2, s.up]);
-        // It only goes once the walking one is all there, or they would be see-through in between.
-        light(person.still, [x - (flip ? 1 - feet.x : feet.x) * wide, row - tall * (1 - SINK), wide, tall], seen * clamp((1 - walking) / SWAP, 0, 1), 1);
+        // It only goes once the one over it is all there, or they would be see-through in between.
+        const stays = clamp((1 - Math.max(walking, looks)) / SWAP, 0, 1);
+        light(person.still, [x - (flip ? 1 - feet.x : feet.x) * wide, row - tall * (1 - SINK), wide, tall], seen * stays, 1);
         person.still.material.uniforms.uLod.value = this.detail(person.pixels / tall, onScreen);
       }
+    }
+    const { face } = person;
+    if (face && turned) {
+      const { left, top, wide, high } = turned;
+      light(face.mesh, [left, top, wide, high], person.fade * clamp(looks / (1 - SWAP), 0, 1), 1);
+      const m = face.mesh.material.uniforms;
+      m.uFlip.value = face.mirrored ? 1 : 0;
+      m.uSway.value.multiplyScalar(tall / high);
+      m.uSpan.value = clamp(high / tall, 0.1, 1);
+      m.uFoot.value = WAIST;
+      m.uLod.value = Math.max(0, Math.log2(face.pixels / high / onScreen));
+      face.mesh.renderOrder = order + 0.05;
     }
     const walk = person.figure.walking;
     if (person.clip && walk) {
@@ -1040,8 +1301,8 @@ export class PlayScene {
       else v.set(0, 0, 0, 0);
     });
     person.shadow.renderOrder = order - 1;
-    person.shadow.visible = person.fade > 0.004 && !!person.still;
-    s.uFade.value = person.fade;
+    person.shadow.visible = person.fade * there > 0.004 && !!person.still;
+    s.uFade.value = person.fade * there;
     s.uLean.value = shade?.lean ?? 0;
     // With no body to stand on the ground, only a hint of one. Lifted feet touch it only now and then.
     s.uStrength.value = person.bust ? 0.35 : 1 - 0.35 * walking;
@@ -1053,19 +1314,21 @@ export class PlayScene {
   }
 
   private drawFront(viewWidth: number, onScreen: number) {
+    // It would stand between us and whoever we have stepped up to.
+    const shown = this.frontShown * (1 - smooth(this.shot.step.by, 0, 0.6));
     for (const { side, mesh, size } of this.fronts) {
-      mesh.visible = !!size && this.frontShown > 0.004;
+      mesh.visible = !!size && shown > 0.004;
       if (!size || !mesh.visible) continue;
       const m = mesh.material.uniforms;
       const map = m.uMapSize.value as Vector2;
       // Its picture covers the whole place, and each half is drawn from its own corner.
       const natural = (this.width * map.y) / map.x;
-      const { scale, edge } = cornerAt(side, { w: size.w * this.width, h: size.h * natural }, { x: this.view.x, w: viewWidth }, this.width);
+      const { scale, edge } = cornerAt(side, { w: size.w * this.width, h: size.h * natural }, { x: this.shot.view.x, w: viewWidth }, this.width);
       const wide = (this.width / 2) * scale;
       const high = natural * scale;
       m.uRect.value.set(side < 0 ? edge : edge - wide, 1.015 - high, wide, high);
       m.uLod.value = this.detail(map.y / high, onScreen) + 1.2;
-      m.uFade.value = this.frontShown;
+      m.uFade.value = shown;
       const shade = this.shadeFor(side < 0 ? 0.2 : this.width - 0.2, 0.98, 0.5);
       if (shade) {
         m.uGain.value.set(...shade.gain);
