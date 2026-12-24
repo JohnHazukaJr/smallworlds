@@ -173,7 +173,7 @@ try {
       await db.locations.add(made);
       await places.setScenePlace(ep3.id, made.id);
       await places.undoSceneMove({
-        episodeId: ep3.id, fromId: null, toId: made.id, toName: 'Harbour', created: true,
+        episodeId: ep3.id, fromId: null, toId: made.id, toName: 'Harbour', made: [made.id],
         before: { location: before.location, locationId: before.locationId, title: before.title, castIds: before.castIds, activeGuestIds: before.activeGuestIds }
       });
       const back = await db.episodes.get(ep3.id);

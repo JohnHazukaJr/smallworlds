@@ -8,6 +8,7 @@
 
 import type { InventoryChange } from '../mechanics';
 import type { MemoryDraft } from '../npcMemory';
+import type { MovedTo } from '../samePlace';
 import type { CurrentMoveRow } from './currents';
 import { cleanRow, isPlainObject, rowList, textList, type Row } from './modelShape';
 
@@ -25,7 +26,7 @@ export interface LiveMemoryResult {
   facts?: string[];
   threads?: string[];
   place?: { name?: string; currentState?: string; atmosphere?: string };
-  movedTo?: { place?: string; newPlace?: string } | null;
+  movedTo?: MovedTo | null;
   /** In-scene people who left the scene in the newest beats. */
   left?: string[];
   /** In-scene people who swapped phone numbers with the player in the newest beats (Messages). */

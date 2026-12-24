@@ -85,7 +85,7 @@ export function planWalk({ episode, characters, places, to, withIds, lastTurnId 
     ...byWeight(autoStagePool(at.filter((p) => !p.known).map((p) => p.person)))
   ].slice(0, Math.max(0, ROOM_NAMED_CAP - coming.length));
 
-  const isAt = (c: Character, place: Location | undefined) => !!place && placeNamed(c.state?.location ?? '', places)?.id === place.id;
+  const isAt = (c: Character, place: Location | undefined) => !!place && placeNamed(c.state?.location ?? '', places, c)?.id === place.id;
   const moved = (list: Character[], place: Location | undefined, name: string) => list
     .filter((c) => name && !isAt(c, place))
     .map((c) => ({ id: c.id, was: c.state?.location ?? '', now: name }));

@@ -9,7 +9,8 @@
 import { db, guardStorage } from './db';
 import { tombstoneFor } from './worldRows';
 import type { Episode, Location } from './types';
-import { emptyLocation } from './worldOps';
+import { emptyLocation, type RowLog } from './worldOps';
+import { artId } from './play/artRows';
 
 // ---------- pure helpers ----------
 
@@ -86,7 +87,8 @@ export function resolveScenePlace(
   }
   const name = (episode.location ?? '').trim().toLowerCase();
   if (!name) return undefined;
-  return places.find((p) => p.name.trim().toLowerCase() === name);
+  const called = (names: readonly string[] = []) => names.some((n) => n.trim().toLowerCase() === name);
+  return places.find((p) => called([p.name])) ?? places.find((p) => called(p.aliases));
 }
 
 /** Places worth naming to the writer from here: parent, children, nearby, siblings, then the rest. */
@@ -315,6 +317,79 @@ export async function removePlace(place: Location): Promise<void> {
   await db.sceneArt.where('ownerId').equals(place.id).delete().catch(() => undefined);
 }
 
+// ---------- two cards for one place ----------
+
+/** What a card holds once the other is folded in: its own words, its gaps filled from the other, and nothing lost that an author wrote. */
+export function mergedPlace(into: Location, from: Location): Partial<Location> {
+  const both = (a: readonly string[] = [], b: readonly string[] = []) => [...new Set([...a, ...b])];
+  const add = (a = '', b = '') => (a.includes(b.trim()) ? a : joinParas(a, b));
+  const own = into.name.trim().toLowerCase();
+  const patch: Partial<Location> = {
+    aliases: both(into.aliases, [from.name.trim(), ...(from.aliases ?? [])]).filter((n) => n && n.toLowerCase() !== own),
+    residentIds: both(into.residentIds, from.residentIds),
+    nearIds: both(into.nearIds, from.nearIds).filter((id) => id !== into.id && id !== from.id),
+    hidden: add(into.hidden, from.hidden),
+    customInstructions: add(into.customInstructions, from.customInstructions)
+  };
+  const marks = { ...into.aiDraft };
+  for (const key of ['summary', 'atmosphere', 'inhabitants', 'currentState'] as const) {
+    if (into[key].trim() || !from[key].trim()) continue;
+    patch[key] = from[key];
+    if (from.aiDraft?.[key]) marks[key] = from.aiDraft[key];
+  }
+  if (!into.rules.some((r) => r.trim())) patch.rules = from.rules;
+  if (!into.portrait && from.portrait) patch.portrait = from.portrait;
+  if (!into.mapAt && from.mapAt) patch.mapAt = from.mapAt;
+  if (into.parentId === from.id) patch.parentId = from.parentId ?? null;
+  return { ...patch, aiDraft: marks };
+}
+
+/**
+ * Two cards of one place become one: whatever pointed at `from` points at `into`, and `from` goes.
+ * Runs in the caller's transaction (places, chapters, people), which also keeps the tombstone.
+ */
+export async function mergePlaceRows(from: Location, into: Location, log: RowLog): Promise<void> {
+  const updatedAt = Date.now();
+  const name = into.name.trim();
+  const here = (id: string | null | undefined) => id === from.id;
+  const folded = mergedPlace(into, from);
+  log('locations', into, Object.keys(folded));
+  await db.locations.update(into.id, { ...folded, updatedAt });
+  for (const other of await db.locations.where('worldId').equals(from.worldId).toArray()) {
+    if (other.id === from.id || other.id === into.id) continue;
+    const patch: Partial<Location> = {};
+    if (here(other.parentId)) patch.parentId = into.id;
+    if (other.nearIds?.some(here)) patch.nearIds = [...new Set(other.nearIds.map((id) => (here(id) ? into.id : id)))];
+    if (Object.keys(patch).length === 0) continue;
+    log('locations', other, Object.keys(patch));
+    await db.locations.update(other.id, { ...patch, updatedAt });
+  }
+  for (const ep of await db.episodes.where('worldId').equals(from.worldId).toArray()) {
+    const patch: Partial<Episode> = {};
+    if (here(ep.locationId)) Object.assign(patch, { locationId: into.id, location: name, title: titleAfterMove(ep, name, from.name) });
+    if (ep.guests?.some((g) => here(g.placeId))) patch.guests = ep.guests.map((g) => (here(g.placeId) ? { ...g, placeId: into.id } : g));
+    if (ep.walkedFrom && here(ep.walkedFrom.before.locationId)) {
+      patch.walkedFrom = { ...ep.walkedFrom, before: { ...ep.walkedFrom.before, locationId: into.id, location: name } };
+    }
+    if (Object.keys(patch).length === 0) continue;
+    log('episodes', ep, Object.keys(patch));
+    await db.episodes.update(ep.id, { ...patch, updatedAt });
+  }
+  for (const person of await db.characters.where('worldId').equals(from.worldId).toArray()) {
+    if (!from.name.trim() || (person.state?.location ?? '').trim() !== from.name.trim()) continue;
+    log('characters', person, ['state']);
+    await db.characters.update(person.id, { state: { ...person.state, location: name }, updatedAt });
+  }
+  await db.locations.delete(from.id);
+}
+
+/** A place that had no pictures for Play gets those of the one folded into it. That one's stay as they are, for Undo. */
+export async function copyPlaceArt(fromId: string, intoId: string): Promise<void> {
+  if (await db.sceneArt.where('ownerId').equals(intoId).count()) return;
+  const art = await db.sceneArt.where('ownerId').equals(fromId).toArray();
+  if (art.length) await guardStorage(() => db.sceneArt.bulkPut(art.map((a) => ({ ...a, id: artId(a.kind, intoId), ownerId: intoId }))));
+}
+
 // ---------- moves during play ----------
 
 /** What a move changed on the chapter, so Undo can put it back exactly. */
@@ -325,7 +400,8 @@ export interface SceneMove {
   fromId: string | null;
   toId: string;
   toName: string;
-  created: boolean;
+  /** Places the move made, the scene's own first, then the home it is a room of. */
+  made: readonly string[];
   before: SceneMoveBefore;
 }
 
@@ -342,15 +418,16 @@ export async function undoSceneMove(move: SceneMove): Promise<void> {
       location: b.location, locationId: b.locationId ?? null, title: b.title,
       castIds: b.castIds, activeGuestIds: b.activeGuestIds, updatedAt: now
     });
-    if (!move.created) return;
-    const place = await db.locations.get(move.toId);
-    if (!place) return;
-    const usedByChapter = await db.episodes.where('worldId').equals(place.worldId).filter((e) => e.locationId === place.id).count();
-    const usedByPlace = await db.locations.where('worldId').equals(place.worldId)
-      .filter((l) => l.parentId === place.id || (l.nearIds ?? []).includes(place.id)).count();
-    if (usedByChapter || usedByPlace) return;
-    await db.locations.delete(place.id);
-    await db.tombstones.put(tombstoneFor('locations', place, place.worldId, now));
+    for (const id of move.made) {
+      const place = await db.locations.get(id);
+      if (!place) return;
+      const usedByChapter = await db.episodes.where('worldId').equals(place.worldId).filter((e) => e.locationId === place.id).count();
+      const usedByPlace = await db.locations.where('worldId').equals(place.worldId)
+        .filter((l) => l.parentId === place.id || (l.nearIds ?? []).includes(place.id)).count();
+      if (usedByChapter || usedByPlace) return;
+      await db.locations.delete(place.id);
+      await db.tombstones.put(tombstoneFor('locations', place, place.worldId, now));
+    }
   }));
 }
 
@@ -370,27 +447,4 @@ export function announceSceneMove(move: SceneMove): void {
       // A screen that unmounted mid-call must not break the pass.
     }
   }
-}
-
-/**
- * Where the live-state pass says the scene went. A saved place by name, or a
- * new one placed beside the current place. Null when it did not move.
- */
-export function planSceneMove(
-  moved: { place?: string; newPlace?: string } | null | undefined,
-  current: Location | undefined,
-  all: Location[]
-): { kind: 'saved'; place: Location } | { kind: 'new'; name: string; parentId: string | null } | null {
-  if (!moved) return null;
-  const named = (moved.place ?? '').trim();
-  if (named && !/^(none|null|same|unchanged)$/i.test(named)) {
-    const hit = findPlaceByName(named, all);
-    if (hit && hit.id !== current?.id) return { kind: 'saved', place: hit };
-    if (hit) return null;
-  }
-  const fresh = (moved.newPlace ?? named).trim().replace(/[.]+$/, '');
-  if (!fresh || /^(none|null|same|unchanged)$/i.test(fresh) || fresh.length > 60) return null;
-  const existing = findPlaceByName(fresh, all);
-  if (existing) return existing.id === current?.id ? null : { kind: 'saved', place: existing };
-  return { kind: 'new', name: fresh, parentId: current?.parentId ?? null };
 }

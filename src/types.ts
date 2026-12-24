@@ -841,6 +841,8 @@ export interface Location {
   id: string;
   worldId: string;
   name: string;
+  /** Other names the story may call it by. A place merged into this one leaves its name here. */
+  aliases?: string[];
   /** The place this one sits inside (Saltmere > Harbour > The Long Room). Null or missing = top level. */
   parentId?: string | null;
   /** Story tint: the mood colour the Story screen takes while the scene is here. */

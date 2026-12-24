@@ -26,7 +26,8 @@ import type {
 } from '../types';
 import { drawFor } from '../textPace';
 import { emptyCalendarEvent } from '../calendarEvents';
-import { findPlaceByName, setScenePlace } from '../places';
+import { setScenePlace } from '../places';
+import { placeMeant } from '../samePlace';
 import { tombstoneFor } from '../worldRows';
 import { formatStoryDateLong, isGeneratedShapeTag, storyStanceOf, weekdayForDay, worldCalendar } from '../worldOps';
 import { chatRecord, fitted, forwardedLine, groupsLately, liveChat, splitChat, unanswered, withoutSexual } from './chatRead';
@@ -1288,9 +1289,11 @@ export async function goToInvite(
   const { what, where, when, day } = message.invite;
   const next = await turnOver(day, planClock(when, what)?.clock);
   if (!next) return null;
-  const place = where ? findPlaceByName(where, places) : undefined;
+  // It was written by them: their "my place" is theirs.
+  const at = where.replace(/^mine$/i, 'my place').replace(/^yours$/i, 'your place').replace(/^my\s+/i, `${person.name.trim().split(/\s+/)[0]}’s `);
+  const place = at ? placeMeant(at, places, { people: [person, player] }) : undefined;
   if (place) await setScenePlace(next.id, place.id);
-  else if (where) await db.episodes.update(next.id, { location: where, locationId: null, title: where });
+  else if (at) await db.episodes.update(next.id, { location: at, locationId: null, title: at });
   const stored = (await db.episodes.get(next.id)) ?? next;
   const meet = `${player.name.trim() || 'The player'} meets ${person.name.trim()} here for ${what}, as they planned by text.`;
   await db.episodes.update(next.id, {

@@ -462,8 +462,8 @@ export async function pruneDeletedCharacterFromEpisodes(
   return patches.length;
 }
 
-/** Hears about each row a character removal changes, so an undo log can record it. */
-export type CharacterRemovalLog = (
+/** Hears about each row a removal or a merge changes, so an undo log can record it. */
+export type RowLog = (
   table: 'characters' | 'locations' | 'episodes',
   row: Character | Location | Episode,
   keys: string[]
@@ -477,7 +477,7 @@ export type CharacterRemovalLog = (
 export async function removeCharacterRows(
   worldId: string,
   id: string,
-  log?: CharacterRemovalLog
+  log?: RowLog
 ): Promise<Character | undefined> {
   return db.transaction('rw', [db.characters, db.locations, db.episodes], async () => {
     const row = await db.characters.get(id);

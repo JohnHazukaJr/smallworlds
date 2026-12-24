@@ -122,12 +122,13 @@ export function skySources(turns: ReadonlyArray<SkyLine>, note: string | null | 
 
 // ---------- indoors ----------
 
-const INDOOR = /\b(?:rooms?|bedroom|bathroom|kitchen|hall(?:way)?|corridor|cellar|basement|attic|loft|parlou?r|lounge|lobby|foyer|office|study|librar(?:y|ies)|archive|shop|store|bookshop|bakery|caf[eé]|coffee shop|diner|restaurant|bar|pub|inn|tavern|club|hotel|motel|apartment|flat|suite|studio|house|home|cottage|cabin|hut|chapel|church|temple|cathedral|school|classroom|hospital|clinic|ward|gym|theat(?:re|er)|cinema|museum|gallery|warehouse|workshop|garage|factory|barn|stable|prison|cell|dungeon|crypt|vault|cave|tunnel|station|lab(?:oratory)?|bridge deck|hold|cockpit|train|carriage|tent|bathhouse|sauna|laundry|laundromat|salon|barbershop|surgery|courtroom|bank|post office|police station)\b/i;
+const INDOOR = /\b(?:rooms?|bedroom|bathroom|kitchen|hall(?:way)?|corridor|cellar|basement|attic|loft|parlou?r|lounge|lobby|foyer|office|study|librar(?:y|ies)|archive|shop|store|bookshop|bakery|caf[eé]|coffee shop|diner|restaurant|bar|pub|inn|tavern|club|hotel|motel|apartments?|flats?|suite|studio|house|home|cottage|cabin|hut|chapel|church|temple|cathedral|school|classroom|hospital|clinic|ward|gym|theat(?:re|er)|cinema|museum|gallery|warehouse|workshop|garage|factory|barn|stable|prison|cell|dungeon|crypt|vault|cave|tunnel|station|lab(?:oratory)?|bridge deck|hold|cockpit|train|carriage|tent|bathhouse|sauna|laundry|laundromat|salon|barbershop|surgery|courtroom|bank|post office|police station)\b/i;
 const OUTDOOR = /\b(?:street|road|lane|alley|square|plaza|market(?:place)?|harbou?r|quay|dock(?:s|yard)?|pier|wharf|beach|shore|coast|cove|cliffs?|sea|lake|river(?:side|bank)?|bank of|pond|bridge|field|meadow|farm(?:yard)?|orchard|garden|yard|courtyard|park|playground|forest|woods?|jungle|grove|clearing|trail|path|hill(?:side|top)?|mountain|pass|valley|ridge|canyon|desert|moor|marsh|swamp|cemetery|graveyard|roof(?:top)?|terrace|balcony|porch|veranda|campsite|camp|ruins|gates?|walls?|crossroads|parking lot|car park|town|village|city|district|quarter|neighbou?rhood|island|outside|outdoors)\b/i;
 
-/** Whether a place is under a roof. Its name says it best; then the first line about it. */
-export function isIndoors(place: Pick<Location, 'name' | 'summary' | 'tagline' | 'features'> | null | undefined): boolean {
-  if (!place) return false;
+type Told = Pick<Location, 'name' | 'summary' | 'tagline' | 'features'>;
+
+/** Whether a place is under a roof. Its name says it best; then the first line about it. Null when neither does. */
+export function underRoof(place: Told): boolean | null {
   const name = place.name ?? '';
   // "Harbour Office" is an office: the last word of a name is the thing itself.
   const last = (re: RegExp) => {
@@ -141,9 +142,11 @@ export function isIndoors(place: Pick<Location, 'name' | 'summary' | 'tagline' |
   const about = [place.tagline, place.summary, place.features].filter(Boolean).join('. ').slice(0, 280);
   const inFirst = about.search(INDOOR);
   const outFirst = about.search(OUTDOOR);
-  if (inFirst < 0) return false;
+  if (inFirst < 0) return outFirst < 0 ? null : false;
   return outFirst < 0 || inFirst < outFirst;
 }
+
+export const isIndoors = (place: Told | null | undefined): boolean => !!place && underRoof(place) === true;
 
 // ---------- what the picture does with it ----------
 

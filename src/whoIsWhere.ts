@@ -1,6 +1,7 @@
 import { isDeparted } from './ai/characterWeight';
 import { locationsMatch, placeIsClosed, roleMatchesRoom } from './ai/sceneFit';
-import { findPlaceByName, placeAncestors } from './places';
+import { placeAncestors } from './places';
+import { samePlace } from './samePlace';
 import type { Character, Episode, Location, Turn } from './types';
 
 /**
@@ -8,11 +9,13 @@ import type { Character, Episode, Location, Turn } from './types';
  * play has already filed.
  */
 
-/** The saved place these words are about: by its name, or else the innermost one they mention. */
-export function placeNamed(text: string, places: readonly Location[]): Location | undefined {
+/** The saved place these words about someone's whereabouts mean: by its name, or else the innermost one they mention. */
+export function placeNamed(text: string, places: readonly Location[], who?: Character): Location | undefined {
   const all = [...places];
-  const exact = findPlaceByName(text, all);
-  if (exact) return exact;
+  // "At home", "her flat": their own.
+  const said = text.trim().replace(/^(?:back )?(?:at|in|inside)\s+/i, '').replace(/^(?:her|his|their)\s+/i, 'my ');
+  const named = samePlace(said, all, { people: who ? [{ ...who, isPlayer: true }] : [] });
+  if (named) return named;
   const inside = (p: Location) => placeAncestors(p, all).length;
   return all
     .filter((p) => locationsMatch(text, p.name))
@@ -34,7 +37,7 @@ export function whereIs(
 ): Whereabouts | null {
   if (person.isPlayer || isDeparted(person)) return null;
   if (scene?.castIds.includes(person.id)) return scene.placeId ? { placeId: scene.placeId, known: true } : null;
-  const said = placeNamed(person.state?.location ?? '', places);
+  const said = placeNamed(person.state?.location ?? '', places, person);
   if (said) return { placeId: said.id, known: true };
   const home = places.find((p) => p.residentIds?.includes(person.id))
     ?? places.find((p) => placeIsClosed(p.inhabitants) && roleMatchesRoom(person, p.inhabitants));

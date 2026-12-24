@@ -17,6 +17,7 @@ import { deliveryPhrase, parseDeliveryTone } from './deliveryTone';
 import { offscreenLines } from './offscreenLife';
 import { isCurrent, outlineSection } from './currents';
 import { placesAround, placeWhereLine, resolveScenePlace } from '../places';
+import { roomOf } from '../samePlace';
 import { bibleFor, rankedBibleSections } from './worldBible';
 
 
@@ -129,16 +130,21 @@ export function whereYouAreBlock(
   return lines.filter(Boolean).join('\n');
 }
 
-/** Saved places the scene can go to, one line each, nearest in the tree first. */
+/** Saved places the scene can go to: the nearest in the tree with a line each, the rest by name, so none is invented twice. */
 export function otherPlacesBlock(current: Location | undefined, all: Location[], limit = 8): string {
-  const others = placesAround(current, all, limit);
+  const around = placesAround(current, all, 60).filter((p) => p.name.trim());
+  const others = around.slice(0, limit);
   if (others.length === 0) return '';
   const line = (p: Location) => {
     const where = placeWhereLine(p, all);
     const what = clipText(p.summary.trim().split(/(?<=[.!?])\s/)[0] ?? '', 110);
     return `- ${p.name.trim()}${where ? ` (in ${where})` : ''}${what ? `: ${what}` : ''}`;
   };
-  return `## Other places in this world (the scene can move to one of these)\n${others.map(line).join('\n')}`;
+  const rest = around.slice(limit).map((p) => {
+    const home = roomOf(p, all)?.name.trim();
+    return `${p.name.trim()}${home ? ` (${home})` : ''}`;
+  });
+  return `## Other places in this world (the scene can move to one of these)\n${others.map(line).join('\n')}${rest.length ? `\n- Also: ${rest.join(', ')}` : ''}`;
 }
 
 export interface PromptContext {

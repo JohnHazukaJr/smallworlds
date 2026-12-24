@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { otherPlacesBlock, whereYouAreBlock } from './ai/prompts';
 import {
   findPlaceByName, placeAncestors, placeNeedsMigration, placeTree, placeWhereLine, placesAround,
-  planPlaceMigration, planSceneMove, resolveScenePlace, wouldCreateLoop
+  planPlaceMigration, resolveScenePlace, wouldCreateLoop
 } from './places';
 import type { Location } from './types';
 import { emptyLocation } from './worldOps';
@@ -55,24 +55,6 @@ describe('the chapter place', () => {
 
   it('finds a place by name with or without "the"', () => {
     expect(findPlaceByName('Long Room', all)?.id).toBe('room');
-  });
-});
-
-describe('scene moves', () => {
-  it('moves to a saved place by name', () => {
-    expect(planSceneMove({ place: 'Docks' }, room, all)).toEqual({ kind: 'saved', place: docks });
-  });
-
-  it('ignores a move to where the scene already is', () => {
-    expect(planSceneMove({ place: 'The Long Room' }, room, all)).toBeNull();
-    expect(planSceneMove({ place: 'none' }, room, all)).toBeNull();
-    expect(planSceneMove(null, room, all)).toBeNull();
-  });
-
-  it('makes a new place beside the current one', () => {
-    expect(planSceneMove({ newPlace: 'The Fish Market' }, room, all)).toEqual({
-      kind: 'new', name: 'The Fish Market', parentId: 'harbour'
-    });
   });
 });
 

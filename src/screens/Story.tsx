@@ -2800,7 +2800,7 @@ export function Story() {
                 </button>
                 {sceneMove && sceneMove.toId === episode.locationId && (
                   <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', display: 'inline-flex', gap: 8, alignItems: 'center' }}>
-                    {sceneMove.created ? `New place: ${sceneMove.toName}` : `Moved to ${sceneMove.toName}`}
+                    {sceneMove.made.length > 0 ? `New place: ${sceneMove.toName}` : `Moved to ${sceneMove.toName}`}
                     <button type="button" className="btn-quiet" style={{ fontSize: 'var(--text-xs)' }} onClick={() => {
                       const move = sceneMove;
                       setSceneMove(null);

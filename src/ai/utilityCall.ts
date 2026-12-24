@@ -313,7 +313,8 @@ export const LIVE_MEMORY_TOOL: ToolSpec = {
         description: 'Only when the scene itself has now moved to a different place.',
         properties: {
           place: { type: 'string', description: 'Exact name of a saved place from the list' },
-          newPlace: { type: 'string', description: 'Short name of a place not on the list' }
+          newPlace: { type: 'string', description: 'Short name of a place not on the list' },
+          inside: { type: 'string', description: 'What it is in: the home or building of a room, or the saved place around a new one' }
         }
       },
       left: {

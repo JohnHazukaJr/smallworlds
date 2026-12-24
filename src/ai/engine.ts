@@ -101,8 +101,10 @@ import {
 import { checkFromRuling, ruleMove } from './checks';
 import { adultLooksShape, hasLooks, mergeLooks } from '../looks';
 import {
-  announceSceneMove, ensurePlacesMigrated, placesAround, placeWhereLine, planSceneMove, resolveScenePlace, setScenePlace
+  announceSceneMove, ensurePlacesMigrated, resolveScenePlace, setScenePlace, wouldCreateLoop
 } from '../places';
+import { looseName } from '../placeNames';
+import { placeMeant, placeOutline, planSceneMove, samePlace } from '../samePlace';
 import { freshNote, freshWalk, undoWalkAfter } from '../travel';
 import { intimateAllowed } from './portrait';
 import { sceneNamesMinor } from './ageRead';
@@ -1740,12 +1742,7 @@ async function maybeRefreshLiveMemory(
   const placeLine = loc?.name.trim() || ctx.episode.location || '(unnamed)';
   const was = storyNow(ctx.episode, worldCalendar(world));
   const nowLine = `${storyMoment(world, { day: was.day })}${was.clock == null ? '' : `, ${clockField(was.clock)}`}`;
-  const placeList = placesAround(loc, ctx.locations, 12)
-    .map((p) => {
-      const where = placeWhereLine(p, ctx.locations);
-      return `- ${p.name.trim()}${where ? ` (in ${where})` : ''}`;
-    })
-    .join('\n');
+  const placeList = placeOutline(ctx.locations, ctx.characters, loc);
 
   const directionList = (ctx.episode.directions ?? []).filter((d) => d.text.trim());
   const directionRules = directionList.length > 0
@@ -1797,7 +1794,11 @@ async function maybeRefreshLiveMemory(
         directionRules +
         chapterRules +
         'movedTo: only when the Newest beats end with the scene in a different place than Place (the player walked, rode, or was taken there). ' +
-        'Use place with the exact name from Saved places when it is one of them, else newPlace with a short name. Omit when they are still in the same place, only talk about going, or step briefly aside.\n' +
+        'A room in the list is a place too: from a home into its listed kitchen is a move. ' +
+        'Either place: its exact name, when it is one of Saved places, whatever the story calls it ("home", "her flat", "the bar"). Whose it is and what it is must fit. ' +
+        'Or newPlace: a short name for a place that is not in the list yet, such as somebody else\'s home. ' +
+        'inside: the home or building a room is in, or the saved place around a new one. ' +
+        'Omit when they are still in the same place, only talk about going, or step briefly aside.\n' +
         'time: what the story\'s clock says at the end of the Newest beats, as 24-hour "HH:MM". Always give it. It runs on from Now: talk takes minutes, a meal an hour, a night\'s sleep until morning. ' +
         'A memory, a dream, a plan, or a time someone only mentions does not move it.' +
         (was.clock == null ? ' Now has no hour yet: take it from the light, the meals, and what people are doing.' : '') + '\n' +
@@ -1809,7 +1810,7 @@ async function maybeRefreshLiveMemory(
       `World: ${world.title}. Episode ${ctx.episode.number}.\n` +
         `Now: ${nowLine}\n` +
         `Place: ${placeLine}${loc?.currentState ? ` (now: ${loc.currentState})` : ''}\n` +
-        `Saved places:\n${placeList || '(none)'}\n` +
+        `Saved places (indented: inside the one above; in brackets: who lives or works there):\n${placeList || '(none)'}\n` +
         `In-scene cast (current state):\n${castLines || '(nobody on stage)'}\n\n` +
         `Already established in this scene:\n${priorLedger || '(nothing yet)'}\n\n` +
         (inventoryRules ? `Player carries: ${carried || '(nothing)'}\n\n` : '') +
@@ -1872,7 +1873,9 @@ async function maybeRefreshLiveMemory(
       ? await applyLiveCharacterStateUpdates(scenePeople, result.updates ?? [])
       : 0;
     const tiesApplied = await applyLiveRelationshipUpdates(scenePeople, result.ties ?? [], ctx.characters.map((c) => c.id));
-    const moving = !!planSceneMove(result.movedTo, resolveScenePlace(ctx.episode, ctx.locations), ctx.locations);
+    // Fresh: a place made while the pass was running is not made twice.
+    ctx.locations = await db.locations.where('worldId').equals(world.id).toArray();
+    const moving = planSceneMove(result.movedTo, resolveScenePlace(ctx.episode, ctx.locations), ctx.locations, ctx.characters);
     let shiftsApplied = 0;
     if (askShifts && canonFiled) {
       const changes = applyTrackedShifts({
@@ -2042,7 +2045,7 @@ async function maybeRefreshLiveMemory(
     if (at && latestTurn && latestTurn.role !== 'user') await db.turns.update(latestTurn.id, { at });
     if (gone.length > 0) onNotice?.(`${gone.map((c) => c.name).join(' and ')} ${gone.length > 1 ? 'have' : 'has'} gone.`);
     if (chapterRules && result.chapterDone) turn.onChapterDone?.();
-    if (moving) await applySceneMove(world, ctx, result.movedTo);
+    if (moving) await applySceneMove(world, ctx, moving);
     if (newFacts.length > 0 || newThreads.length > 0) {
       // Now that it is settled who left, came along or stayed behind.
       const knownBy = sawAll(source, ctx.episode.castIds);
@@ -2132,27 +2135,29 @@ export function trimAskingBeats(beats: TurnBeat[], ctx: { turns: Turn[]; episode
 async function applySceneMove(
   world: World,
   ctx: Awaited<ReturnType<typeof loadContext>>,
-  moved: { place?: string; newPlace?: string } | null | undefined
+  plan: NonNullable<ReturnType<typeof planSceneMove>>
 ): Promise<void> {
-  const current = resolveScenePlace(ctx.episode, ctx.locations);
-  const plan = planSceneMove(moved, current, ctx.locations);
-  if (!plan) return;
   let target: Location;
+  const made: Location[] = [];
   if (plan.kind === 'saved') {
     target = plan.place;
   } else {
-    target = emptyLocation(world.id, { name: plan.name, parentId: plan.parentId });
-    await db.locations.add(target);
-    ctx.locations = [...ctx.locations, target];
-    // Fill the new sheet in the background; the scene does not wait for it.
-    void fleshOutLocation(world, target, { cast: ctx.characters, places: ctx.locations })
-      .then(async (sheet) => {
-        const fresh = await db.locations.get(target.id);
-        if (!fresh) return;
-        const { name: _name, parentId: _parent, ...rest } = sheet;
-        await db.locations.update(target.id, { ...withPlaceMarks(fresh, rest), updatedAt: Date.now() });
-      })
-      .catch(() => undefined);
+    const home = plan.home && emptyLocation(world.id, plan.home);
+    target = emptyLocation(world.id, { name: plan.name, parentId: home?.id ?? plan.parentId });
+    made.push(target, ...(home ? [home] : []));
+    await db.locations.bulkAdd(made);
+    ctx.locations = [...ctx.locations, ...made];
+    // Fill the new sheets in the background; the scene does not wait for them.
+    for (const place of made) {
+      void fleshOutLocation(world, place, { cast: ctx.characters, places: ctx.locations })
+        .then(async (sheet) => {
+          const fresh = await db.locations.get(place.id);
+          if (!fresh) return;
+          const { name: _name, parentId: _parent, ...rest } = sheet;
+          await db.locations.update(place.id, { ...withPlaceMarks(fresh, rest), updatedAt: Date.now() });
+        })
+        .catch(() => undefined);
+    }
   }
   const fromId = ctx.episode.locationId ?? null;
   const before = {
@@ -2185,7 +2190,7 @@ async function applySceneMove(
     fromId,
     toId: target.id,
     toName: target.name.trim(),
-    created: plan.kind === 'new',
+    made: made.map((p) => p.id),
     before
   });
 }
@@ -3729,8 +3734,8 @@ function partialFromSheet(sheet: PlaceDraftSheet, places: { id?: string; name: s
     currentState: sheet.currentState,
     residentIds: sheet.residentIds
   };
-  const inside = sheet.inside?.trim().toLowerCase();
-  const parent = inside ? places.find((p) => p.id && p.name.trim().toLowerCase() === inside) : undefined;
+  const inside = looseName(sheet.inside ?? '');
+  const parent = inside ? places.find((p) => p.id && looseName(p.name) === inside) : undefined;
   if (parent?.id) patch.parentId = parent.id;
   return patch;
 }
@@ -4509,15 +4514,16 @@ export function normalizeWorldPlan(
     characters.push(plannedPerson(row));
     if (characters.length >= counts.characters) break;
   }
-  const placeNames = new Set(known.places.map((n) => n.toLowerCase()));
+  const saved = known.places.map((name) => emptyLocation('', { name }));
   const locations: PlannedPlace[] = [];
   for (const row of rowList<Record<string, unknown>>(r.locations, 'description')) {
     const name = planStr(row.name);
     const description = planStr(row.description);
     if (!description && !name) continue;
-    if (name && placeNames.has(name.toLowerCase())) continue;
-    if (name) placeNames.add(name.toLowerCase());
-    locations.push({ name, description, inside: planStr(row.inside), people: textList(row.people).map((p) => p.trim()).filter(Boolean) });
+    const inside = planStr(row.inside);
+    if (name && samePlace(name, saved, { inside })) continue;
+    if (name) saved.push(emptyLocation('', { name, summary: description, parentId: samePlace(inside, saved)?.id ?? null }));
+    locations.push({ name, description, inside, people: textList(row.people).map((p) => p.trim()).filter(Boolean) });
     if (locations.length >= counts.locations) break;
   }
   const people = new Set([...known.people, ...characters.map((c) => c.name)].filter(Boolean).map((n) => n.toLowerCase()));
@@ -5330,6 +5336,12 @@ export async function fleshOutWorldEverything(
   } catch (e) {
     await settle(memoryJob, placesJob, linksJob);
     throw e;
+  }
+  // Written side by side: a room can be done before the home it is in is saved.
+  for (const [i, p] of placePlans.entries()) {
+    const all = await db.locations.where('worldId').equals(live.id).toArray();
+    const within = p.inside && placeIds[i] ? placeMeant(p.inside, all.filter((l) => l.id !== placeIds[i])) : undefined;
+    if (within && !wouldCreateLoop(placeIds[i], within.id, all)) await db.locations.update(placeIds[i], { parentId: within.id, updatedAt: Date.now() });
   }
   const createdLocationIds = placeIds.filter(Boolean);
   if (!liveEpisode.locationId) {
