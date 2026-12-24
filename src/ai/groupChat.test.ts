@@ -36,7 +36,7 @@ const world = { id: 'w', title: 'Harbour', line: 'A harbour town.', ai: { ...DEF
 const group: ChatGroup = { id: 'g1', name: 'Saturday crew', memberIds: ['mara', 'jo', 'ada'], createdAt: 1 };
 
 const scene = (over: Partial<MessageScene> = {}): MessageScene => ({
-  world, season: null, chapters: [], episode: null, characters: [rowan, mara, jo, ada, kid],
+  world, season: null, chapters: [], episode: null, characters: [rowan, mara, jo, ada, kid], messages: [],
   continuity: [], threads: [], calendarEvents: [], today: 12, began: new Map(), lived: new Map(), here: new Set(), ...over
 });
 

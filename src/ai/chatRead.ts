@@ -1,0 +1,145 @@
+/**
+ * How a chat reads to whoever writes its next message: the last of it as the chat it is, and all
+ * that came before as a record. They remember the record, and do not go on typing like it. Pure.
+ */
+import { timeAbove } from '../messageTimes';
+import { REACTION_WORD } from '../messaging';
+import { timeOfDay } from '../storyClock';
+import type { Character, TextInvite, TextMessage, World } from '../types';
+import type { ChatMessage } from './client';
+import { unfitForMinor } from './portrait';
+
+/** How much of a chat is read, in characters. */
+export const CHAT_ROOM = 40_000;
+/** The newest messages, read as a live chat. */
+const LIVE = 40;
+/** What is read of the groups they are both in: the latest few, and the end of each. */
+const GROUPS_READ = 3;
+const GROUP_LATELY = 12;
+
+const clip = (text: string, max: number) => {
+  const t = text.trim();
+  return t.length <= max ? t : `${t.slice(0, max - 1).trimEnd()}…`;
+};
+
+/** How the player's answer to an invite reads back. */
+const INVITE_ANSWER: Record<TextInvite['status'], string> = {
+  open: '', yes: ' (they said yes)', no: ' (they said they can\'t)', played: ' (they went)', missed: ' (they never showed up)',
+  passed: ' (they said yes; then the day went by)'
+};
+
+/** A passed-on message, as the one shown it reads it. */
+export function forwardedLine(m: TextMessage): string {
+  const f = m.forwarded;
+  if (!f) return '';
+  const said = [f.shows ? `a photo of ${f.shows}` : '', f.text.trim() ? `"${clip(f.text, 400)}"` : ''].filter(Boolean).join(', ');
+  return `[forwarded from ${f.fromName}: ${said}]`;
+}
+
+/** A message as it was written, photos and invites included. */
+function asWritten(m: TextMessage): string {
+  const invite = m.invite ? `[invite: ${m.invite.what} · ${m.invite.where} · ${m.invite.when}]${INVITE_ANSWER[m.invite.status]}` : '';
+  const replied = m.storyReply ? `[replying to your story: ${clip(m.storyReply, 200)}]` : '';
+  return [replied, m.photo ? `[photo: ${m.photo.shows}]` : '', forwardedLine(m), m.text, invite].filter(Boolean).join(' ');
+}
+
+/** Without anything sexual, for a chat with someone under 18 in it. */
+export function withoutSexual(thread: TextMessage[]): TextMessage[] {
+  return thread.filter((m) => !m.photo?.explicit
+    && ![m.text, m.photo?.shows, m.storyReply, m.forwarded?.text, m.forwarded?.shows].some((t) => t && unfitForMinor(t)));
+}
+
+/** The whole chat, or its newest part when there is no room for it all: what is read live, and what came before. */
+export function splitChat(thread: TextMessage[], room = CHAT_ROOM): { before: TextMessage[]; live: TextMessage[] } {
+  let from = thread.length;
+  let left = room;
+  while (from > 0) {
+    left -= asWritten(thread[from - 1]).length + 20;
+    if (left < 0 && from < thread.length) break;
+    from--;
+  }
+  const read = thread.slice(from);
+  return { before: read.slice(0, -LIVE), live: read.slice(-LIVE) };
+}
+
+/** Who wrote what, under the day and time they did. */
+export function chatRecord(world: World, messages: TextMessage[], today: number, nameOf: (m: TextMessage) => string): string {
+  return messages.flatMap((m, i) => {
+    const when = timeAbove(world, m, messages[i - 1], today, timeOfDay);
+    const reacted = m.reaction ? ` (got a reaction: ${REACTION_WORD[m.reaction]})` : '';
+    return [...(when ? [`${when}:`] : []), `${nameOf(m)}: ${asWritten(m)}${reacted}`];
+  }).join('\n');
+}
+
+/** What was said lately in the groups someone shares with the player, by group. */
+export function groupsLately(
+  world: World, messages: TextMessage[], today: number, characters: Character[], person: Character, them: string, clean: boolean
+): string[] {
+  const nameOf = (m: TextMessage) => (m.from === 'player' ? them : characters.find((c) => c.id === m.senderId)?.name.trim() || 'Someone');
+  return (world.chatGroups ?? [])
+    .filter((g) => g.memberIds.includes(person.id))
+    .map((g) => ({ g, said: messages.filter((m) => m.characterId === g.id).sort((a, b) => a.createdAt - b.createdAt).slice(-GROUP_LATELY) }))
+    .filter(({ said }) => said.length)
+    .sort((a, b) => b.said.at(-1)!.createdAt - a.said.at(-1)!.createdAt)
+    .slice(0, GROUPS_READ)
+    .flatMap(({ g, said }) => {
+      const read = clean ? withoutSexual(said) : said;
+      return read.length ? [`## Lately in the group chat "${g.name}"\n${chatRecord(world, read, today, nameOf)}`] : [];
+    });
+}
+
+/** What the player has written since anyone last answered. */
+export function unanswered(thread: TextMessage[]): TextMessage[] {
+  let from = thread.length;
+  while (from > 0 && thread[from - 1].from === 'player') from--;
+  return thread.slice(from);
+}
+
+/** Collects a chat as the model takes it: runs from one side are one turn, and notes come from the player's side. */
+export function chatTurns(gap = '\n\n') {
+  const turns: ChatMessage[] = [];
+  const add = (role: 'user' | 'assistant', content: string) => {
+    const last = turns[turns.length - 1];
+    if (last?.role === role) last.content += `${gap}${content}`;
+    else turns.push({ role, content });
+  };
+  return { turns, add, note: (text: string) => add('user', `(${text})`) };
+}
+
+/**
+ * The live part of a chat, with the day and time where it had gone quiet, and a word on the
+ * messages still waiting when there are several, so none of them is passed over.
+ */
+export function liveChat(world: World, live: TextMessage[], today: number, opts: {
+  gap?: string;
+  them: string;
+  /** Who is to answer. Nobody in particular in a group. */
+  who?: string;
+  say: (m: TextMessage, written: string) => string;
+}): ReturnType<typeof chatTurns> {
+  const chat = chatTurns(opts.gap);
+  live.forEach((m, i) => {
+    const when = timeAbove(world, m, live[i - 1], today, timeOfDay);
+    // The first needs no note when it is from today: that is said elsewhere.
+    if (when && (i > 0 || m.storyDay !== today)) chat.note(`${when}.`);
+    chat.add(m.from === 'player' ? 'user' : 'assistant', opts.say(m, asWritten(m)));
+    if (!m.reaction) return;
+    if (m.from === 'player') chat.add('assistant', `[react: ${REACTION_WORD[m.reaction]}]`);
+    else chat.note(`${opts.them} reacted to ${m.photo ? 'the photo' : `"${clip(m.text, 60)}"`}: ${REACTION_WORD[m.reaction]}.`);
+  });
+  const waiting = unanswered(live).length;
+  if (waiting > 1) {
+    chat.note(`${opts.them} sent those ${waiting} since ${opts.who ?? 'anyone else'} last wrote.${opts.who ? ` ${opts.who} has read every one of them.` : ''}`);
+  }
+  return chat;
+}
+
+/** A prompt the model has room for: the older part of the chat gives way first. */
+export function fitted<T extends { system: string; messages: ChatMessage[] }>(build: (room: number) => T, budget: number): T {
+  let prompt = build(CHAT_ROOM);
+  for (let room = CHAT_ROOM / 2; room > 2000 && sizeOf(prompt) > budget; room /= 2) prompt = build(room);
+  return prompt;
+}
+
+const sizeOf = (p: { system: string; messages: ChatMessage[] }) =>
+  p.messages.reduce((n, m) => n + (typeof m.content === 'string' ? m.content.length : 0), p.system.length);

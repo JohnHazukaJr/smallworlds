@@ -75,6 +75,9 @@ async function seed() {
     id: uid(), worldId: world.id, characterId: who.id, from, text: words, createdAt: storyDay < 12 ? before++ : t++, storyDay, storyClock, read: true, ...over
   });
   await db.messages.bulkAdd([
+    // A long chat, so its start is well out of the last few dozen messages.
+    text(mara, 'them', 'My sister keeps bees now. Six hives.', 2, 9 * 60),
+    ...Array.from({ length: 60 }, (_, i) => text(mara, i % 2 ? 'them' : 'player', `Tide notes, number ${i}.`, 3, 9 * 60 + i)),
     text(lena, 'them', 'you still up?', 9, 23 * 60),
     text(lena, 'player', 'barely', 9, 23 * 60 + 2),
     text(lena, 'them', 'come to the Hook tomorrow', 12, 20 * 60 + 5, { invite: { what: 'Drinks', where: 'the Hook', when: 'tomorrow at 8', day: 13, status: 'yes' } }),
@@ -242,7 +245,34 @@ async function clock(browser, base, label, device) {
   await at.close();
 }
 
-const GROUPS = Object.fromEntries(Object.entries(DEVICES).map(([name, device]) => [`clock:${name}`, (browser, base) => clock(browser, base, `clock:${name}`, device)]));
+/** Writing to someone and hearing back. */
+async function texts(browser, base, label, device) {
+  const at = await open(browser, base, label, device);
+  const { page, step, shot, asked } = at;
+  const phone = page.locator('.msg-device');
+  const text = async (words, reply) => {
+    if (reply) await page.evaluate((r) => { window.models.says.push(r); }, reply);
+    await phone.locator('.msg-compose textarea').fill(words);
+    await phone.getByRole('button', { name: 'Send', exact: true }).click();
+  };
+  await step('they answer, having read the whole chat', async () => {
+    await page.getByRole('button', { name: /^(Unread)?\s*Messages$/ }).click();
+    await phone.getByRole('button', { name: /Mara/ }).first().click();
+    await text('how are the bees', 'Six hives and one swarm.');
+    await phone.getByText('Six hives and one swarm.').waitFor();
+    const read = await asked();
+    for (const words of ['My sister keeps bees now. Six hives.', 'Tide notes, number 0.', 'The early boat is running again.', 'how are the bees']) {
+      expect(read.split(words).length === 2, `not read just once: ${words}`);
+    }
+    expect(!/The stove ticks/.test(read), 'was told of a scene she was not in');
+    await fits(page);
+    await shot('answered');
+  });
+  await at.close();
+}
+
+const each = (group, run) => Object.entries(DEVICES).map(([name, device]) => [`${group}:${name}`, (browser, base) => run(browser, base, `${group}:${name}`, device)]);
+const GROUPS = Object.fromEntries([...each('clock', clock), ...each('texts', texts)]);
 
 // ---------- running them ----------
 

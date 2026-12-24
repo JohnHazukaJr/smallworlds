@@ -266,7 +266,7 @@ describe('what the character knows', () => {
   } as unknown as Episode);
   const scene: MessageScene = {
     world, season: s2, chapters: [ch(0, 'Rowan came home and the mill burned.'), ch(1, 'Mara took the ferry contract.'), ch(2, '', 'active')],
-    episode: ch(2, '', 'active'), characters: [rowan, mara, ada], today: 40, began: new Map([['e0', 1], ['e1', 1]]),
+    episode: ch(2, '', 'active'), characters: [rowan, mara, ada], messages: [], today: 40, began: new Map([['e0', 1], ['e1', 1]]),
     continuity: [{ id: 'f1', text: 'The ferry runs at dawn only.', pinned: true, createdAt: 1 } as unknown as ContinuityFact],
     threads: [], calendarEvents: [],
     lived: new Map([['mara', {
@@ -352,16 +352,12 @@ describe('what the character knows', () => {
     expect(late.messages.at(-1)?.content).toContain('Rowan answers 3 days after');
   });
 
-  it('writes mid-scene from their own day, not told that Rowan has company', () => {
-    const { messages } = buildMessagePrompt(scene, mara, [], DEFAULT_MEDIUM, { first: true, during: true });
-    expect(messages.at(-1)?.content).toContain("out of Mara Vell's own day");
-    expect(messages.at(-1)?.content).not.toMatch(/busy|other people/);
-  });
-
-  it('asks them whether they would write first', () => {
+  it('asks them whether they would write first, out of their own life', () => {
     const { messages } = buildMessagePrompt(scene, mara, [], DEFAULT_MEDIUM, { first: true });
     expect(messages).toHaveLength(1);
     expect(messages[0].content).toContain('[nothing]');
+    expect(messages[0].content).toContain("out of Mara Vell's own life");
+    expect(messages[0].content).not.toMatch(/busy|other people/);
   });
 
   it('pictures a photo as they took it, where they are', () => {

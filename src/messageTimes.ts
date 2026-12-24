@@ -23,18 +23,18 @@ export function listTime(world: World, m: Sent, today: number): string {
   return m.storyDay === today && m.storyClock != null ? shownTime(m.storyClock, world) : dayLabel(world, m.storyDay, today);
 }
 
-function heading(world: World, m: Sent, today: number): string {
-  if (m.storyDay == null) return '';
-  return [dayLabel(world, m.storyDay, today), m.storyClock == null ? '' : shownTime(m.storyClock, world)].filter(Boolean).join(', ');
-}
-
-/** What stands over a message in its chat when it came on another day, or an hour or more after the last. */
-export function timeAbove(world: World, m: Sent, prev: Sent | undefined, today: number): string | null {
-  const label = heading(world, m, today);
+/**
+ * What stands over a message in its chat when it came on another day, or an hour or more after the
+ * last. `say` writes the time: as this device does, unless it is for a prompt.
+ */
+export function timeAbove(world: World, m: Sent, prev: Sent | undefined, today: number, say = shownTime): string | null {
+  const heading = ({ storyDay, storyClock }: Sent) => (storyDay == null ? ''
+    : [dayLabel(world, storyDay, today), storyClock == null ? '' : say(storyClock, world)].filter(Boolean).join(', '));
+  const label = heading(m);
   if (!label || !prev) return label || null;
   const [then, now] = [sentAt(prev), sentAt(m)!];
   const apart = then?.day !== now.day || Math.abs(minutesBetween(then, now) ?? 0) >= 60;
-  return apart && label !== heading(world, prev, today) ? label : null;
+  return apart && label !== heading(prev) ? label : null;
 }
 
 /** When a plan is: "Tomorrow, 8:00 PM", or the day and how they put it. */

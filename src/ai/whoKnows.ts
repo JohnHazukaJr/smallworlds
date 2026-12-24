@@ -303,6 +303,13 @@ export function datesTheyKnow(file: Pick<StoryOnFile, 'calendarEvents' | 'today'
     });
 }
 
+/** Where they have been in the story, latest first. */
+export function placesTheyKnow(file: Pick<StoryOnFile, 'chapters' | 'lived'>, person: Character, max = 6): string[] {
+  const lived = file.lived.get(person.id);
+  const been = file.chapters.filter((e) => lived?.chapters.has(e.id) || lived?.lastScene?.episodeId === e.id);
+  return [...new Set(been.reverse().map((e) => clip(e.location ?? '', 60)).filter(Boolean))].slice(0, max);
+}
+
 // ---------- what it comes to ----------
 
 const RECAP_ROOM = 6000;

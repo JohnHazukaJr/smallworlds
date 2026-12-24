@@ -48,9 +48,9 @@ beforeEach(async () => {
   await tables.seasons.add({ id: 's2', worldId: 'w', number: 2, bible: { recap: 'Before: the kiss on the roof.', carriedBeats: [] } } as never);
   const chapter = (id: string, seasonId: string, number: number, over: Record<string, unknown>) =>
     tables.episodes.add({ id, seasonId, worldId: 'w', number, title: '', status: 'ended', castIds: ['p', 'mara'], guests: [], updatedAt: 1, ...over } as never);
-  await chapter('e1', 's1', 1, { storyDay: 9, wrap: { recap: 'Rowan and Mara fixed the boat together.', beats: [], guestEffects: [] } });
-  await chapter('e2', 's2', 1, { storyDay: 29, castIds: ['p', 'jo'], wrap: { recap: 'Rowan kissed Jo on the roof.', beats: [], guestEffects: [] } });
-  await chapter('e3', 's2', 2, { storyDay: 30, castIds: ['p', 'jo'], status: 'active' });
+  await chapter('e1', 's1', 1, { storyDay: 9, location: 'The boatyard', wrap: { recap: 'Rowan and Mara fixed the boat together.', beats: [], guestEffects: [] } });
+  await chapter('e2', 's2', 1, { storyDay: 29, location: 'The mill', castIds: ['p', 'jo'], wrap: { recap: 'Rowan kissed Jo on the roof.', beats: [], guestEffects: [] } });
+  await chapter('e3', 's2', 2, { storyDay: 30, location: 'The sapphire vault', castIds: ['p', 'jo'], status: 'active' });
   await turn('a1', 'e1', 10, '"Hold the hull," Mara says.', { beats: [{ role: 'character', kind: 'cast', speakerId: 'mara', text: '"Hold the hull," Mara says.' }] });
   await turn('a2', 'e1', 11, 'You hold the hull.', { role: 'user', toCharacterId: 'mara' });
   // Mara leaves partway through this one; what follows is not hers.
@@ -98,6 +98,7 @@ describe('what a person was not there for never reaches the model that writes th
     expect(read).toContain('Keep it light.');
     expect(read).toContain('The last scene Mara was in (yesterday)');
     expect(read).toContain('"See you," Mara says, and goes.');
+    expect(read).toContain('Places they know: The mill, The boatyard.');
   });
 
   it('in a text nobody asked for, between scenes and in the middle of one', async () => {

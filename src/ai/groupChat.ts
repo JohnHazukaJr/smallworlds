@@ -13,17 +13,17 @@ import {
 import { addMemories } from '../npcMemory';
 import { minutesPass, sentNow } from '../storyTime';
 import type { Character, ChatGroup, MessagingMedium, TextMessage, World } from '../types';
+import { chatRecord, fitted, liveChat, splitChat, unanswered, withoutSexual } from './chatRead';
 import { streamChat, type ChatMessage } from './client';
+import { promptCharBudget } from './contextBudget';
 import {
   REPLY_TIMEOUT_MS, loadMessageScene, messagesOf, notePhoneUse, nowFor, peopleHere, playerError, presence, readChatFiling, rulesOf,
   safeReply, type MessageScene
 } from './messages';
-import { proseModelFor } from './models';
+import { contextWindowFor, proseModelFor } from './models';
 import { textLooksSexual, unfitForMinor } from './portrait';
 import { utilityCall } from './utilityCall';
 import { ownCard, whatTheyAllKnow } from './whoKnows';
-
-const GROUP_TURNS = 30;
 
 const clip = (s: string | undefined, n: number) => {
   const t = (s ?? '').replace(/\s+/g, ' ').trim();
@@ -91,15 +91,19 @@ export function buildGroupPrompt(
   group: ChatGroup,
   members: Character[],
   speakers: Character[],
-  thread: TextMessage[],
+  chat: TextMessage[],
   medium: MessagingMedium,
-  opts: { first?: boolean } = {}
+  opts: { first?: boolean; room?: number } = {}
 ): { system: string; messages: ChatMessage[] } {
   const player = scene.characters.find((c) => c.isPlayer);
   const them = player?.name.trim() || 'the player';
   const names = members.map((c) => c.name.trim());
   const away = members.filter((c) => !speakers.includes(c)).map((c) => c.name.trim());
   const minor = !members.every((c) => bothAdults(c, player));
+  const thread = minor ? withoutSexual(chat) : chat;
+  const { before, live } = splitChat(thread, opts.room);
+  const nameOf = (m: TextMessage) => (m.from === 'player' ? them
+    : scene.characters.find((c) => c.id === m.senderId)?.name.trim().split(/\s+/)[0] ?? 'Someone');
   const bounds = scene.world.ai.contentNotes?.trim() ? `\nWorld-specific boundaries: ${scene.world.ai.contentNotes.trim()}` : '';
   const example = speakers[0]?.name.trim().split(/\s+/)[0] ?? 'Mara';
   const system = [
@@ -109,8 +113,9 @@ export function buildGroupPrompt(
       `- The medium: ${medium.note}\n` +
       `- Each message on its own line, starting with the sender's first name: "${example}: ok but who's driving". ` +
       `No narration, no *actions*, nothing from outside.\n` +
-      `- It goes the way groups do: not everyone answers every time. They answer each other as well as ${them}, tease, agree, ` +
-      `pile on, drift to a side thing. Usually one to four messages; who writes follows who would.\n` +
+      `- It goes the way groups do: not everyone answers every time. They answer what is written here, by ${them} and by each other, ` +
+      `tease, agree, pile on, drift to a side thing. Usually one to four messages; who writes follows who would.\n` +
+      `- The story is there so that nothing they say is wrong; it comes up only when a message touches on it.\n` +
       `- Each stays in their own voice and their own way of typing. They do not all sound alike.\n` +
       `- What is said here is real: plans and promises count, and the story will hold them to it. It is words between people apart: ` +
       `nothing happens in the world through it.\n` +
@@ -119,28 +124,22 @@ export function buildGroupPrompt(
     `## Content\nA group chat: nothing sexual or explicit, in any message, whatever anyone asks.` +
       `${minor ? ' Someone in it is under 18: nothing romantic or suggestive either.' : ''}${bounds}`,
     ...rulesOf(scene, members),
-    whatTheyAllKnow(scene, speakers, members, them, thread.slice(-6).map((m) => m.text).join(' ')),
+    whatTheyAllKnow(scene, speakers, members, them, thread.slice(-Math.max(6, unanswered(thread).length)).map((m) => m.text).join(' ')),
+    before.length ? `## This chat until now, oldest first\n${chatRecord(scene.world, before, scene.today, nameOf)}` : '',
     `## Who is in it\n${members.map((c) => memberCard(ownCard(c), scene.characters)).join('\n')}`,
     `## Right now\n${nowFor(scene, members).join('\n')}`
   ].filter(Boolean).join('\n\n');
 
-  const messages: ChatMessage[] = [];
-  const add = (role: 'user' | 'assistant', content: string) => {
-    const last = messages[messages.length - 1];
-    if (last && last.role === role) last.content += `\n${content}`;
-    else messages.push({ role, content });
-  };
-  for (const m of thread.slice(-GROUP_TURNS)) {
-    if (m.from === 'player') add('user', m.text);
-    else add('assistant', `${scene.characters.find((c) => c.id === m.senderId)?.name.trim().split(/\s+/)[0] ?? 'Someone'}: ${m.text}`);
-  }
-  if (messages[0]?.role === 'assistant') messages.unshift({ role: 'user', content: `(${them} opens the chat.)` });
+  const { turns: messages, note } = liveChat(scene.world, live, scene.today, {
+    gap: '\n', them, say: (m, written) => (m.from === 'player' ? written : `${nameOf(m)}: ${written}`)
+  });
   if (opts.first) {
-    add('user',
-      `(Some time later. ${them} has not written. Someone may start something in the group: a plan, a thing that happened, ` +
-      `a joke, a question for everyone. Short. If nobody would, answer only [nothing].)`);
+    note(
+      `${them} has not written. Someone may start something in the group, out of their own life: a plan, a thing that happened, ` +
+      `a joke, a question for everyone. Short. If nobody would, answer only [nothing].`);
   }
-  if (messages[messages.length - 1]?.role !== 'user') messages.push({ role: 'user', content: `(${them} waits for a reply.)` });
+  if (messages[messages.length - 1]?.role !== 'user') note(`${them} waits for a reply.`);
+  if (messages[0].role === 'assistant') messages.unshift({ role: 'user', content: `(${them} opens the chat.)` });
   return { system, messages };
 }
 
@@ -168,18 +167,20 @@ export async function replyInGroup(opts: {
   const player = scene.characters.find((c) => c.isPlayer);
   const minor = !members.every((c) => bothAdults(c, player));
   const thread = threadWith(await messagesOf(world.id), group.id);
-  const asked: TextMessage[] = [];
-  for (let i = thread.length - 1; i >= 0 && thread[i].from === 'player'; i--) asked.unshift(thread[i]);
-  if (minor && asked.some((m) => unfitForMinor(m.text))) {
+  if (minor && unanswered(thread).some((m) => unfitForMinor(m.text))) {
     throw playerError('Someone in this group reads as under 18, so that message can’t be sent. Delete it to go on.');
   }
   const medium = world.messaging ?? DEFAULT_MEDIUM;
-  const { system, messages } = buildGroupPrompt(scene, group, members, speakers, thread, medium, { first: !!opts.first });
   const { provider, model } = proseModelFor(world);
+  const maxTokens = 700;
+  const { system, messages } = fitted(
+    (room) => buildGroupPrompt(scene, group, members, speakers, thread, medium, { first: !!opts.first, room }),
+    promptCharBudget(model, maxTokens, { windowTokens: contextWindowFor() })
+  );
   for (let attempt = 0; attempt < 2; attempt++) {
     const { text } = await streamChat({
       provider, model, system, messages,
-      maxTokens: 700,
+      maxTokens,
       temperature: 0.95,
       signal: opts.signal ?? AbortSignal.timeout(REPLY_TIMEOUT_MS),
       job: 'prose',
