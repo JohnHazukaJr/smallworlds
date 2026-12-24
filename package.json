@@ -17,6 +17,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "eval:world": "node scripts/eval-npc.mjs --world",
+    "eval:texts": "node scripts/eval-texts.mjs",
     "style:budget": "node scripts/style-budget.mjs"
   },
   "dependencies": {
