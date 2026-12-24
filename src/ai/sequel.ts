@@ -19,6 +19,7 @@ import { isContextOverflowError, streamChat } from './client';
 import { openNextSeason } from './engine';
 import { rowList, textList } from './modelShape';
 import { utilityModelFor } from './models';
+import { isShortName, showsShortName } from './nameMatch';
 import { playerMoveLabel } from './prompts';
 import { snapshotWorld, undoRedraft, type RedraftUndo } from './redraft';
 import { utilityCall } from './utilityCall';
@@ -153,8 +154,9 @@ function chunk<T>(items: T[], size: number): T[][] {
 const WEIGHTS: BeatDisposition[] = ['raise', 'keep', 'soften'];
 
 /** Whose names the story mentions, as a cheap test for "was in it". */
-function mentioned(name: string, text: string): boolean {
+export function mentioned(name: string, text: string): boolean {
   const n = name.trim();
+  if (isShortName(n)) return showsShortName(text, n);
   if (n.length < 3) return false;
   return new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text);
 }

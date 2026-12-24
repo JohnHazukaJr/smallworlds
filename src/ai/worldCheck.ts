@@ -11,6 +11,7 @@ import type { Character, Location, Season, World } from '../types';
 import { aiMayRewrite, characterTexts, placeTexts, stampAiWrite, seasonTexts, worldTexts, type DraftMarks } from '../provenance';
 import { BIBLE_SECTIONS, bibleFor, fillerIn, missingSections, parseBible, sectionBody, withSection, type BibleSectionKey } from './worldBible';
 import { creationBrief } from './creationBrief';
+import { showsShortName } from './nameMatch';
 import { utilityCall } from './utilityCall';
 import { rowList } from './modelShape';
 
@@ -135,11 +136,14 @@ export function auditWorld(input: WorldAuditInput): WorldIssue[] {
     ...input.locations.map((l) => l.name.trim()),
     ...input.characters.map((c) => c.name.trim().split(/\s+/)[0])
   ].filter((n) => n.length >= 3).map((n) => n.toLowerCase());
+  const firstNames = input.characters.map((c) => c.name.trim().split(/\s+/)[0]);
   for (const c of npcs) {
     const own = new Set(c.name.toLowerCase().split(/\s+/));
-    const text = [c.role, c.summary, c.backstory, c.desires, c.secrets, c.state?.goal ?? ''].join(' ').toLowerCase();
+    const text = [c.role, c.summary, c.backstory, c.desires, c.secrets, c.state?.goal ?? ''].join(' ');
     if (!text.trim()) continue;
-    const rooted = names.some((n) => !own.has(n) && text.includes(n));
+    const lower = text.toLowerCase();
+    const rooted = names.some((n) => !own.has(n) && lower.includes(n)) ||
+      firstNames.some((n) => !own.has(n.toLowerCase()) && showsShortName(text, n));
     if (!rooted) {
       issues.push({ kind: 'unrooted', target: `character:${c.id}`, detail: `${c.name}'s sheet names nothing in the world: no place, group, or person.` });
     }

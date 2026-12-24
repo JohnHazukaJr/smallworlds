@@ -4794,19 +4794,21 @@ export async function repitchCast(world: World, creation: WorldCreation, call: C
   return withNewPeople(plan, { characters: named, links: fresh.links });
 }
 
-/** People the author's notes describe who are neither already in the world nor in the plan. Matched by any shared name word. */
+/** People the author's notes describe who are neither already in the world nor in the plan. Matched by any shared name word; a two-letter word (Jo, Li) speaks for a name only when it has no longer one. */
 export function notesPeopleLeftOut(fromNotes: string[], plan: Pick<WorldPlan, 'characters'>, existing: string[]): string[] {
   const words = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}' -]/gu, ' ').split(/\s+/)
-    .filter((w) => w.length >= 3 && !NAME_TITLES.has(w));
+    .filter((w) => w.length >= 2 && !NAME_TITLES.has(w));
   const have = new Set([...existing, ...plan.characters.map((c) => c.name)].flatMap(words));
   return fromNotes.filter((n) => {
-    const own = words(n);
+    const all = words(n);
+    const long = all.filter((w) => w.length >= 3);
+    const own = long.length > 0 ? long : all;
     return own.length > 0 && !own.some((w) => have.has(w));
   });
 }
 
 /** Titles that come with a name in notes ("Deputy Wade Hollis", "Mother Sallow") and say nothing about who it is. */
-const NAME_TITLES = new Set(['the', 'old', 'mrs', 'mr.', 'mrs.', 'miss', 'mister', 'mother', 'father', 'aunt', 'uncle', 'deputy', 'sheriff', 'doctor', 'dr.', 'sister', 'brother', 'grandma', 'grandpa', 'officer', 'captain', 'lady', 'lord', 'sir', 'madam']);
+const NAME_TITLES = new Set(['the', 'old', 'mr', 'ms', 'dr', 'st', 'mrs', 'mr.', 'mrs.', 'miss', 'mister', 'mother', 'father', 'aunt', 'uncle', 'deputy', 'sheriff', 'doctor', 'dr.', 'sister', 'brother', 'grandma', 'grandpa', 'officer', 'captain', 'lady', 'lord', 'sir', 'madam']);
 
 /** A planned person as the brief their sheet is drafted from. */
 function plannedBrief(p: PlannedPerson): string {

@@ -11,6 +11,7 @@
 import { bibleFor, notAboutPlayer } from './worldBible';
 import type { Character, OffscreenBeat, World } from '../types';
 import { characterImportance, isDeparted } from './characterWeight';
+import { showsShortName } from './nameMatch';
 import { speakLeaksMustNotKnow } from './knowledgeWall';
 import { recallMemories } from '../npcMemory';
 import type { MemoryDraft } from '../npcMemory';
@@ -49,7 +50,8 @@ export function pickOffscreenCast(
       const goal = !!c.state?.goal?.trim();
       // Occasional people only move when they have somewhere to go.
       if (importance === 'background' || (importance === 'occasional' && !goal)) return null;
-      const named = [c.name, ...(c.aliases ?? [])].some((n) => n.trim().length >= 3 && text.includes(n.trim().toLowerCase()));
+      const named = [c.name, ...(c.aliases ?? [])].some((n) =>
+        (n.trim().length >= 3 && text.includes(n.trim().toLowerCase())) || showsShortName(chapterText, n));
       const score = (IMPORTANCE_SCORE[importance] ?? 2) + (goal ? 2 : 0) + (named ? 1.5 : 0) +
         (c.relationships?.length ? 0.5 : 0);
       return { c, score };

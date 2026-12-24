@@ -22,6 +22,53 @@ export function isCommonLabel(label: string): boolean {
   return COMMON_LABELS.has(label.trim().toLowerCase());
 }
 
+/** Two-letter words that open a sentence. There the capital says nothing: "Do you know?", "An apple." */
+const SHORT_OPENERS = new Set([
+  'am', 'an', 'as', 'at', 'be', 'by', 'do', 'he', 'if', 'is', 'it', 'me', 'my', 'of', 'or', 'to', 'us', 'we'
+]);
+/** Openers that also stand alone before a comma: "So, what now?" */
+const SHORT_ASIDES = new Set([
+  'ah', 'eh', 'er', 'go', 'ha', 'hi', 'hm', 'in', 'mm', 'no', 'oh', 'ok', 'on', 'ow', 'so', 'uh', 'um', 'up', 'yo'
+]);
+const SENTENCE_OPEN = /(?:^|[.!?…:;\n—–]|["“”'‘*([])[\s"“”'‘*([]*$/;
+
+/** A two-letter name or alias: Jo, Al, Li, TJ. */
+export function isShortName(label: string): boolean {
+  return /^\p{L}{2}$/u.test(label.trim());
+}
+
+/**
+ * The line with a two-letter name left only where it is really the name: written with the
+ * capitals on the card, and not an everyday word opening a sentence. Every other "al" or "do"
+ * becomes "_", so the usual patterns can run on the rest. Longer names leave the line unchanged.
+ */
+export function keepShortName(text: string, label: string): string {
+  const name = label.trim();
+  if (!isShortName(name)) return text;
+  const lower = name.toLowerCase();
+  const aside = SHORT_ASIDES.has(lower);
+  const everyday = aside || SHORT_OPENERS.has(lower);
+  // A hyphen joins it to a longer name: Li-Wen is not Li.
+  const word = new RegExp(`(?<![\\p{L}\\p{N}]|[\\p{L}\\p{N}]-)${name}(?![\\p{L}\\p{N}]|-[\\p{L}\\p{N}])`, 'u');
+  return text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name}(?![\\p{L}\\p{N}])`, 'giu'), (found, at: number) => {
+    const after = text.slice(at + found.length);
+    const around = text.slice(Math.max(0, at - 2), at + found.length + 2);
+    if (found !== name || !word.test(around)) return '_';
+    if (lower === 'al' && /^\s+(?:dente|fresco|forno)\b/i.test(after)) return '_';
+    if (!everyday) return found;
+    if (name === lower) return '_';
+    if (!SENTENCE_OPEN.test(text.slice(0, at))) return found;
+    return !aside && /^\s*(?:[,!?:]|and\b|$)/i.test(after) ? found : '_';
+  });
+}
+
+/** True when a two-letter name stands in the text as a name. False for any longer label. */
+export function showsShortName(text: string, label: string): boolean {
+  const name = label.trim();
+  return isShortName(name) &&
+    new RegExp(`(?<![\\p{L}\\p{N}])${name}(?![\\p{L}\\p{N}])`, 'u').test(keepShortName(text, name));
+}
+
 /** Words long enough to tell people apart. Short and ordinary words are skipped. */
 export function distinctiveTokens(text: string): string[] {
   const out: string[] = [];

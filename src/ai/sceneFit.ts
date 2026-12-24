@@ -13,6 +13,7 @@ import {
   tokensLooselyMatch
 } from './roomDynamics';
 import { escapeRe } from './escapeRe';
+import { isShortName, keepShortName, showsShortName } from './nameMatch';
 
 /** Named bodies kept on the scene card when a place fits many people. */
 export const ROOM_NAMED_CAP = 6;
@@ -54,6 +55,7 @@ export interface ScenePlace {
 
 function wordIn(hay: string, needle: string): boolean {
   const n = needle.trim();
+  if (isShortName(n)) return showsShortName(hay, n);
   if (n.length < 3 || !hay.trim()) return false;
   return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(n)}([^\\p{L}\\p{N}]|$)`, 'iu').test(hay);
 }
@@ -133,6 +135,7 @@ export function characterFitsPlace(character: Character, place: ScenePlace): boo
 
 /**
  * The line summons them by name, alias, a role word only they have, or "I take my uncle".
+ * A two-letter name counts only as written on the card, so "al dente" does not summon Al.
  * With `everyone`, a role word two people share ("guard") summons nobody: it is not clear who.
  */
 export function lineBringsCharacter(playerText: string, character: Character, everyone?: Character[]): boolean {
@@ -140,15 +143,16 @@ export function lineBringsCharacter(playerText: string, character: Character, ev
     !c.isPlayer && distinctiveTokens(c.role).some((t) => tokensLooselyMatch(t, tok))
   ).length <= 1);
   const labels = [character.name, ...(character.aliases ?? []), ...roleWords]
-    .map((l) => l.trim()).filter((l) => l.length >= 3);
+    .map((l) => l.trim()).filter((l) => l.length >= 3 || isShortName(l));
   for (const label of labels) {
+    const line = keepShortName(playerText, label);
     // Strict: asking *about* someone ("What do you make of Corin?") must not bring them in.
-    const strength = addressStrength(playerText, label, { strict: true });
+    const strength = addressStrength(line, label, { strict: true });
     if (strength === 'vocative' || strength === 'directed') return true;
     // "took the guard's sword" takes the sword, not the guard.
     const n = `${escapeRe(label)}\\b(?!['’]s\\b)`;
-    if (new RegExp(`\\b(?:${BRING})\\b(?:\\s+\\w+){0,4}\\s+${n}`, 'iu').test(playerText)) return true;
-    if (new RegExp(`\\b(?:${GO_WITH})\\b(?:\\s+\\w+){0,4}\\s+with\\s+(?:\\w+\\s+){0,2}${n}`, 'iu').test(playerText)) return true;
+    if (new RegExp(`\\b(?:${BRING})\\b(?:\\s+\\w+){0,4}\\s+${n}`, 'iu').test(line)) return true;
+    if (new RegExp(`\\b(?:${GO_WITH})\\b(?:\\s+\\w+){0,4}\\s+with\\s+(?:\\w+\\s+){0,2}${n}`, 'iu').test(line)) return true;
   }
   return false;
 }
