@@ -21,6 +21,8 @@ export interface ScenePiece {
   text: string;
   speakerId?: string;
   kind?: 'cast' | 'guest';
+  /** As the reply named them. */
+  name?: string;
 }
 
 const QUOTE_RE = /[“"]([^“”"]+)[”"]/g;

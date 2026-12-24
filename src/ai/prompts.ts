@@ -93,14 +93,16 @@ function joinPlaceNames(names: string[]): string {
   return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
 }
 
-/** Cast who belong to a place, unless the who's-here line already names them all. */
-function placeResidentsLine(l: Location, characters?: Character[]): string {
-  const names = (l.residentIds ?? [])
-    .map((id) => characters?.find((person) => person.id === id)?.name.trim())
-    .filter((name): name is string => !!name);
-  if (names.length === 0) return '';
-  if (names.every((name) => l.inhabitants.toLowerCase().includes(name.toLowerCase()))) return '';
-  return `Belongs to: ${joinPlaceNames(names)}`;
+/** Who lives or works at a place, and what they are to the player: whoever goes there may meet them. */
+function placePeople(l: Location, characters: Character[] = []): string[] {
+  const player = characters.find((c) => c.isPlayer);
+  return (l.residentIds ?? []).flatMap((id) => {
+    const c = characters.find((person) => person.id === id);
+    if (!c?.name.trim()) return [];
+    const tie = c.relationships.find((r) => r.targetId === player?.id)?.kind.trim();
+    const about = c.isPlayer ? '' : [c.role.trim(), tie && `to ${player?.name.trim() || 'the player'}: ${tie}`].filter(Boolean).join('; ');
+    return [`${c.name.trim()}${about ? ` (${about})` : ''}`];
+  });
 }
 
 /**
@@ -115,6 +117,7 @@ export function whereYouAreBlock(
   const where = placeWhereLine(place, all);
   const now = [place.currentState.trim(), (opts.sceneNote ?? '').trim()].filter(Boolean).join(' ');
   const rules = place.rules.map((r) => r.trim()).filter(Boolean);
+  const people = placePeople(place, opts.characters);
   const lines = [
     `## Where you are\n### ${place.name.trim() || 'Unnamed place'}${where ? ` (in ${where})` : ''}`,
     opts.placeNote?.trim() && `Exactly where: ${clipText(opts.placeNote.trim(), 160)}`,
@@ -122,7 +125,7 @@ export function whereYouAreBlock(
     place.atmosphere.trim() && `Feel: ${clipText(place.atmosphere.trim(), 320)}`,
     now && `Right now: ${clipText(now, 220)}`,
     place.inhabitants.trim() && `Who's usually here: ${clipText(place.inhabitants.trim(), 220)}`,
-    placeResidentsLine(place, opts.characters),
+    people.length > 0 && `Belongs to: ${joinPlaceNames(people)}`,
     rules.length > 0 && `Rules here (hold to them):\n${rules.slice(0, 5).map((r) => `- ${clipText(r, 160)}`).join('\n')}`,
     place.hidden?.trim() && `Hidden (you know it; reveal only when the story earns it, never as exposition): ${clipText(place.hidden.trim(), 360)}`,
     place.customInstructions.trim() && `Author's notes for this place: ${clipText(place.customInstructions.trim(), 300)}`
@@ -130,17 +133,22 @@ export function whereYouAreBlock(
   return lines.filter(Boolean).join('\n');
 }
 
+/** Places given a line of their own. */
+const PLACE_LINES = 8;
+
 /** Saved places the scene can go to: the nearest in the tree with a line each, the rest by name, so none is invented twice. */
-export function otherPlacesBlock(current: Location | undefined, all: Location[], limit = 8): string {
+export function otherPlacesBlock(current: Location | undefined, all: Location[], characters?: Character[]): string {
   const around = placesAround(current, all, 60).filter((p) => p.name.trim());
-  const others = around.slice(0, limit);
+  const others = around.slice(0, PLACE_LINES);
   if (others.length === 0) return '';
   const line = (p: Location) => {
     const where = placeWhereLine(p, all);
     const what = clipText(p.summary.trim().split(/(?<=[.!?])\s/)[0] ?? '', 110);
-    return `- ${p.name.trim()}${where ? ` (in ${where})` : ''}${what ? `: ${what}` : ''}`;
+    const people = placePeople(p, characters);
+    const about = [what, people.length > 0 && `Belongs to: ${joinPlaceNames(people)}`].filter(Boolean).join(' ');
+    return `- ${p.name.trim()}${where ? ` (in ${where})` : ''}${about ? `: ${about}` : ''}`;
   };
-  const rest = around.slice(limit).map((p) => {
+  const rest = around.slice(PLACE_LINES).map((p) => {
     const home = roomOf(p, all)?.name.trim();
     return `${p.name.trim()}${home ? ` (${home})` : ''}`;
   });
@@ -654,7 +662,7 @@ function currentLocationBlock(ctx: PromptContext): string[] {
   } else if (ctx.episode.location.trim()) {
     out.push(`## Where you are\n${clipText(ctx.episode.location.trim(), 200)}`);
   }
-  const others = otherPlacesBlock(current, ctx.locations);
+  const others = otherPlacesBlock(current, ctx.locations, ctx.characters);
   if (others) out.push(others);
   return out;
 }
@@ -1386,6 +1394,8 @@ export interface SceneReplyInput {
   speakers: SceneVoice[];
   /** Who should answer. Everyone else here may still speak. */
   answerers?: Array<{ name: string }>;
+  /** People the move is about who are somewhere else: only who they are. */
+  elsewhere?: SceneVoice[];
   /** Everyone physically here. */
   present: Array<{ name: string; role?: string }>;
   pack?: PromptPack;
@@ -1480,9 +1490,14 @@ const DIRECTION_CAST =
   'The direction happens first, in action and narration. Then anyone here reacts to it in their own words and deeds, ' +
   'and anyone it brings in arrives. Do not turn it into a conversation about what should happen.';
 
-function answerLine(names: string[], reacting = true): string {
-  if (names.length === 0) {
-    return 'Nobody is here to speak. Write the consequence in narration. No quoted dialogue.';
+/** For someone the move is about who is not here. Talking about them is not calling them in. */
+const ELSEWHERE =
+  'They are not in this scene. Talking about someone does not bring them in. When the move goes to them, fetches them, or has them arrive, that happens now and they take part. On a phone they are only a voice.';
+
+function answerLine(names: string[], reacting = true, alone = names.length === 0): string {
+  if (alone) {
+    return 'None of the cast is with the player. Write what happens in narration. Someone speaks only when the move reaches them: ' +
+      'whoever is behind the counter, opens the door, or picks up the phone.';
   }
   if (!reacting) {
     return [
@@ -1496,7 +1511,9 @@ function answerLine(names: string[], reacting = true): string {
       ? `${names[0]} and ${names[1]}`
       : `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
   return [
-    `This is most for ${aimed}, who ${names.length === 1 ? 'answers' : 'answer'} in their own voice.`,
+    names.length === 0
+      ? 'Whoever this is for answers in their own voice.'
+      : `This is most for ${aimed}, who ${names.length === 1 ? 'answers' : 'answer'} in their own voice.`,
     'Anyone else here speaks or acts when they would. Narration shows what happens, as much as the moment needs. Stop when it is the player\'s turn.'
   ].join(' ');
 }
@@ -1525,13 +1542,13 @@ export function sceneTurnCue(opts: {
     ? opts.narrationOnly
       ? 'Nobody new speaks. Write narration only. No quoted dialogue.'
       : opts.rewrite.speakerName === 'the narrator'
-        ? 'Rewrite this as one continuous scene. Anyone already here may speak or act when the moment needs them. Do not write the player\'s next line, and do not bring in anyone who is not here.'
+        ? 'Rewrite this as one continuous scene. Anyone already here may speak or act when the moment needs them. Do not write the player\'s next line, and do not bring in anyone new.'
         : `Stay with ${opts.rewrite.speakerName}. Do not hand the line to anyone else.`
     : opts.narrationOnly
       ? 'Nobody new speaks. Write narration only. No quoted dialogue.'
       : direction
         ? DIRECTION_CAST
-        : answerLine(names, !(opts.mode === 'continue' && !opts.playerText.trim()));
+        : answerLine(names, !(opts.mode === 'continue' && !opts.playerText.trim()), opts.speakers.length === 0);
   const said = !opts.narrationOnly && !direction && saidTo ? `This is said to ${saidTo}.` : '';
   const move = opts.rewrite
     ? ''
@@ -1623,7 +1640,8 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
     const intimacy = c ? characterIntimacyLine(ctx.world, c) : '';
     return { ...voice, ...(looks ? { looks } : {}), ...(figure ? { figure } : {}), ...(intimacy ? { intimacy } : {}) };
   });
-  const tags = cardTags(cardVoices);
+  const elsewhere = opts.elsewhere ?? [];
+  const tags = cardTags([...cardVoices, ...elsewhere]);
   const cards = cardVoices.map((voice) => sceneSpeakerCard(voice, tags.get(voice.id))).filter(Boolean);
   const listed = new Set(cardVoices.map((s) => s.name.trim().toLowerCase()));
   const also: Array<{ name: string; role?: string }> = [];
@@ -1667,10 +1685,13 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
     '## Here',
     goalBlock,
     carriesLine,
-    cards.length > 0 ? cards.join('\n\n') : 'Nobody has a speaking part on this turn.',
+    cards.length > 0 ? cards.join('\n\n') : opts.present.length > 0 ? 'Nobody has a speaking part on this turn.' : 'None of the cast is with the player.',
     alsoShown ? `Also here: ${alsoShown}.` : ''
   ].filter(Boolean).join('\n\n');
   scene.push(here);
+  if (elsewhere.length > 0) {
+    scene.push(`## Elsewhere\n${ELSEWHERE}\n\n${elsewhere.map((voice) => sceneSpeakerCard(voice, tags.get(voice.id))).join('\n\n')}`);
+  }
   const facts = continuityBlock(ctx, 'narrator', 'hard', tight ? 6 : SCENE_FACT_CAP, query);
   if (facts) scene.push(facts);
   scene.push(...currentLocationBlock(ctx));

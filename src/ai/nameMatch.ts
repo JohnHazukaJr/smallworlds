@@ -3,6 +3,8 @@
  * Kept apart so those two modules can call each other without a cycle.
  */
 
+import { escapeRe } from './escapeRe';
+
 /**
  * Whole labels that are also ordinary words. A mention of "will" is not the
  * person Will. "Will," and "tell Will" still count.
@@ -42,7 +44,7 @@ export function isShortName(label: string): boolean {
  * capitals on the card, and not an everyday word opening a sentence. Every other "al" or "do"
  * becomes "_", so the usual patterns can run on the rest. Longer names leave the line unchanged.
  */
-export function keepShortName(text: string, label: string): string {
+function keepShortName(text: string, label: string): string {
   const name = label.trim();
   if (!isShortName(name)) return text;
   const lower = name.toLowerCase();
@@ -67,6 +69,19 @@ export function showsShortName(text: string, label: string): boolean {
   const name = label.trim();
   return isShortName(name) &&
     new RegExp(`(?<![\\p{L}\\p{N}])${name}(?![\\p{L}\\p{N}])`, 'u').test(keepShortName(text, name));
+}
+
+/**
+ * Whether a text says this name. Capitals only matter for a two-letter name, and for one that is an
+ * ordinary word too: "Will you?" and "I will, Dan" do not name Will, "I told Will" does.
+ */
+export function saysName(text: string, label: string): boolean {
+  const name = label.trim();
+  if (isShortName(name)) return showsShortName(text, name);
+  if (!name) return false;
+  const common = isCommonLabel(name);
+  return [...text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(name)}(?![\\p{L}\\p{N}])`, common ? 'gu' : 'giu'))].some((m) =>
+    !common || !SENTENCE_OPEN.test(text.slice(0, m.index)) || /^(?:\s*[,!?:]|['’]s\b)/.test(text.slice(m.index + name.length)));
 }
 
 /** Words long enough to tell people apart. Short and ordinary words are skipped. */

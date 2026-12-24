@@ -20,7 +20,7 @@ import {
   selectFactsPinnedFirst,
   selectThreadsPinnedFirst
 } from './prompts';
-import { characterFitsPlace, lineBringsCharacter, namedNewcomer, openingFittingIds, rosterChangeNotice, stageSceneCast } from './sceneFit';
+import { characterFitsPlace, maybeOnlyAVoice, namedElsewhere, namedNewcomer, openingFittingIds, stageSceneCast, whoMoved } from './sceneFit';
 import { ARCHIVIST_TOOL, KEEPER_TOOL, LIVE_MEMORY_TOOL } from './utilityCall';
 import type { Character, CharacterImportance, ContinuityFact, OpenThread, Turn } from '../types';
 
@@ -297,7 +297,7 @@ describe('KEEPER_TOOL and ARCHIVIST_TOOL', () => {
   it('split the after-turn work: the scene every turn, the records now and then', () => {
     const keeper = Object.keys(KEEPER_TOOL.parameters.properties as object);
     const archivist = Object.keys(ARCHIVIST_TOOL.parameters.properties as object);
-    expect(keeper).toEqual(expect.arrayContaining(['updates', 'scene', 'movedTo', 'left', 'currents', 'directionsDone']));
+    expect(keeper).toEqual(expect.arrayContaining(['people', 'updates', 'scene', 'movedTo', 'currents', 'directionsDone']));
     expect(archivist).toEqual(expect.arrayContaining(['facts', 'threads', 'knowledge', 'memories', 'ties', 'bonds', 'goals']));
     expect(keeper.filter((k) => archivist.includes(k))).toEqual([]);
     for (const k of [...keeper, ...archivist]) expect((KEEPER_TOOL.parameters.properties as Record<string, unknown>)[k] ?? (ARCHIVIST_TOOL.parameters.properties as Record<string, unknown>)[k]).toBeTruthy();
@@ -412,213 +412,81 @@ describe('stageSceneCast', () => {
   const student = person('s', 'Pip', { role: 'student', age: 'sixteen', location: 'the high school' });
   const merchant = person('m', 'Otto', { role: 'cloth merchant', age: 'late thirties', location: 'the market' });
   const ada = person('a', 'Ada', { role: 'harbour registrar', location: 'the harbour' });
-  const ben = person('b', 'Ben', { role: 'manor clerk', location: 'the manor' });
-  const keeper = person('k', 'Ned', { role: 'innkeeper', location: 'the inn' });
   const player = npc('p', 'you');
   player.isPlayer = true;
+  const classroom = { inhabitants: 'the teacher and the students' };
+  const office = { inhabitants: 'the registrar' };
+  const inn = { inhabitants: 'the keeper and whoever walks in' };
 
-  it('does not stage someone who left the story, even when their role fits', () => {
+  it('a closed room holds its own people, and nobody who left the story', () => {
     const gone = person('g', 'Hale', { role: 'history teacher', age: 'fifties', location: 'departed — not in this season' });
-    const scene = stageSceneCast({
-      castIds: ['p'],
-      characters: [player, gone, student],
-      placeName: 'Room 12',
-      inhabitants: 'the teacher and the students',
-      playerText: 'I sit down.',
-      placeChanged: true
-    });
-    expect(scene.castIds).not.toContain('g');
-    expect(scene.alsoFits.map((c) => c.id)).not.toContain('g');
+    const there = stageSceneCast({ castIds: ['p'], characters: [player, teacher, student, merchant, gone], place: classroom });
+    expect(there).toEqual(['p', 't', 's']);
+    expect(stageSceneCast({ castIds: ['p'], characters: [player, ada, merchant], place: office })).toEqual(['p', 'a']);
   });
 
-  it('stages the teacher in a class and leaves the adult merchant out', () => {
-    const scene = stageSceneCast({
-      castIds: ['p'],
-      characters: [player, teacher, student, merchant],
-      placeName: 'Room 12',
-      inhabitants: 'the teacher and the students',
-      playerText: 'I sit down.',
-      placeChanged: true
-    });
-    expect(scene.castIds).toContain('t');
-    expect(scene.castIds).toContain('s');
-    expect(scene.castIds).not.toContain('m');
+  it('whoever the page shows there comes along, into a closed room too, and nobody else does', () => {
+    expect(stageSceneCast({ castIds: ['p', 'm'], characters: [player, merchant, teacher], place: classroom, company: ['m'] })).toEqual(['p', 'm', 't']);
+    expect(stageSceneCast({ castIds: ['p', 'm'], characters: [player, merchant, ada], place: inn, company: [] })).toEqual(['p']);
+    expect(stageSceneCast({ castIds: ['p'], characters: [player, merchant], place: inn, company: ['m'] })).toEqual(['p', 'm']);
   });
 
-  it('lets the merchant in only when the line brings them', () => {
-    const scene = stageSceneCast({
-      castIds: ['p'],
-      characters: [player, teacher, merchant],
-      placeName: 'Room 12',
-      inhabitants: 'the teacher and the students',
-      playerText: 'I take Otto to class.',
-      placeChanged: true
-    });
-    expect(scene.castIds).toContain('m');
-    expect(scene.castIds).toContain('t');
+  it('someone who stayed behind is not there, even in a room that would hold them', () => {
+    expect(stageSceneCast({ castIds: ['p', 't', 's'], characters: [player, teacher, student], place: classroom, company: ['s'] })).toEqual(['p', 's']);
   });
 
-  it('stages Ada at the harbour office without her name in the line', () => {
-    const scene = stageSceneCast({
-      castIds: ['p'],
-      characters: [player, ada, ben],
-      placeName: 'Harbour office',
-      inhabitants: 'the registrar',
-      playerText: 'I look around.',
-      placeChanged: true
-    });
-    expect(scene.castIds).toContain('a');
-    expect(scene.castIds).not.toContain('b');
+  it('when the page did not say, company comes along, except into a closed room they do not belong in', () => {
+    expect(stageSceneCast({ castIds: ['p', 'm'], characters: [player, merchant], place: inn })).toEqual(['p', 'm']);
+    expect(stageSceneCast({ castIds: ['p', 'm'], characters: [player, merchant, teacher], place: classroom })).toEqual(['p', 't']);
   });
 
-  it('keeps company in an open inn and does not take them into class', () => {
-    const inn = stageSceneCast({
-      castIds: ['p', 'm'],
-      characters: [player, merchant, keeper],
-      placeName: 'The inn',
-      inhabitants: 'the keeper and whoever walks in',
-      playerText: 'We go to the inn.',
-      placeChanged: true
-    });
-    expect(inn.castIds).toContain('m');
-    expect(inn.castIds).not.toContain('k');
-
-    const room = stageSceneCast({
-      castIds: ['p', 'm'],
-      characters: [player, merchant, teacher],
-      placeName: 'Room 12',
-      inhabitants: 'the teacher and the students',
-      playerText: 'I go to class.',
-      placeChanged: true
-    });
-    expect(room.castIds).not.toContain('m');
-    expect(room.castIds).toContain('t');
-  });
-
-  it('leaves a fitting background out until the line names them', () => {
-    const gus = person('g', 'Gus', { role: 'dockhand', location: 'the harbour', importance: 'background' });
-    const quiet = stageSceneCast({
-      castIds: ['p'],
-      characters: [player, ada, gus],
-      placeName: 'Harbour office',
-      inhabitants: 'the registrar',
-      playerText: 'I look around.',
-      placeChanged: true
-    });
-    expect(quiet.castIds).toContain('a');
-    expect(quiet.castIds).not.toContain('g');
-    expect(quiet.alsoFits.map((c) => c.id)).not.toContain('g');
-
-    const named = stageSceneCast({
-      castIds: ['p'],
-      characters: [player, ada, gus],
-      placeName: 'Harbour office',
-      inhabitants: 'the registrar',
-      playerText: 'I ask Gus about the tide.',
-      placeChanged: true
-    });
-    expect(named.castIds).toContain('g');
-  });
-
-  it('keeps an occasional off the card and on the also-fits list', () => {
-    const nia = person('n', 'Nia', { role: 'assistant registrar', location: 'the harbour', importance: 'occasional' });
-    const scene = stageSceneCast({
-      castIds: ['p'],
-      characters: [player, ada, nia],
-      placeName: 'Harbour office',
-      inhabitants: 'the registrar',
-      playerText: 'I look around.',
-      placeChanged: true
-    });
-    expect(scene.castIds).toContain('a');
-    expect(scene.castIds).not.toContain('n');
-    expect(scene.alsoFits.map((c) => c.id)).toContain('n');
-  });
-
-  it('drops an occasional when the place changes and keeps them when it does not', () => {
-    const nia = person('n', 'Nia', { role: 'tide clerk', location: 'the harbour', importance: 'occasional' });
-    const stayed = stageSceneCast({
-      castIds: ['p', 'n'],
-      characters: [player, ada, nia],
-      placeName: 'Harbour office',
-      inhabitants: 'the registrar',
-      playerText: 'I look around.',
-      placeChanged: false
-    });
-    expect(stayed.castIds).toContain('n');
-
-    const moved = stageSceneCast({
-      castIds: ['p', 'n'],
-      characters: [player, ada, nia],
-      placeName: 'Harbour office',
-      inhabitants: 'the registrar',
-      playerText: 'I look around.',
-      placeChanged: true
-    });
-    expect(moved.castIds).not.toContain('n');
-    expect(moved.alsoFits.map((c) => c.id)).not.toContain('n');
-  });
-
-  it('does not pull someone in just because their location string matches', () => {
+  it('background and occasional people are not there by themselves, nor someone whose card only says the place', () => {
+    const gus = person('g', 'Gus', { role: 'registrar', importance: 'background' });
+    const nia = person('n', 'Nia', { role: 'assistant registrar', importance: 'occasional' });
     const rex = person('x', 'Rex', { role: 'sailor', location: 'Harbour office', importance: 'lead' });
-    const scene = stageSceneCast({
-      castIds: ['p'],
-      characters: [player, rex],
-      placeName: 'Harbour office',
-      inhabitants: 'the registrar',
-      playerText: 'I look around.',
-      placeChanged: true
-    });
-    expect(scene.castIds).not.toContain('x');
+    expect(stageSceneCast({ castIds: ['p'], characters: [player, ada, gus, nia, rex], place: office })).toEqual(['p', 'a']);
   });
 
-  it('does not pull a fitting regular into a room you are already in', () => {
-    const adaHere = person('a2', 'Ada', { role: 'registrar', importance: 'lead' });
-    const ben = person('b2', 'Ben', { role: 'registrar', importance: 'regular' });
-    const scene = stageSceneCast({
-      castIds: ['p', 'a2'],
-      characters: [player, adaHere, ben],
-      placeName: 'Harbour office',
-      inhabitants: 'the registrar',
-      playerText: 'I look around.',
-      placeChanged: false
-    });
-    expect(scene.castIds).toEqual(['p', 'a2']);
-    expect(scene.changes).toEqual([]);
+  it('keeps leads when more people fit than the room can hold', () => {
+    const regulars = Array.from({ length: 6 }, (_, i) => person(`r${i}`, `Reg${i}`, { role: 'clerk', importance: 'regular' }));
+    const leads = [person('l0', 'Lark', { role: 'clerk', importance: 'lead' }), person('l1', 'Ivo', { role: 'clerk', importance: 'lead' })];
+    expect(stageSceneCast({ castIds: ['p'], characters: [player, ...regulars, ...leads], place: { inhabitants: 'the clerks' } }))
+      .toEqual(['p', 'l0', 'l1', 'r0', 'r1', 'r2', 'r3']);
+  });
+});
+
+describe('whoMoved', () => {
+  const [ada, ben, otto] = [npc('a', 'Ada Vell'), npc('b', 'Ben'), npc('o', 'Otto')];
+  const ids = (people: Character[]) => people.map((p) => p.id);
+
+  it('reads who has gone, who has come, and who is a voice on the phone', () => {
+    const moved = whoMoved([{ name: 'Ada', now: 'away' }, { name: 'Ben', now: 'here' }, { name: 'Otto', now: ' Here ' }], [ada, ben], [otto]);
+    expect([ids(moved.gone), ids(moved.came), ids(moved.onPhone), ids(moved.there)]).toEqual([['a'], ['o'], [], ['b', 'o']]);
+    expect(ids(whoMoved([{ name: 'Otto', now: 'phone' }], [ada], [otto]).onPhone)).toEqual(['o']);
+    expect(ids(whoMoved([{ name: 'Ada Vell', now: 'phone' }], [ada], []).gone)).toEqual(['a']);
   });
 
-  it('keeps leads when more role-matching regulars fit than the room can hold', () => {
-    const regulars = Array.from({ length: 6 }, (_, i) =>
-      person(`r${i}`, `Reg${i}`, { role: 'clerk', importance: 'regular' })
-    );
-    const leads = [
-      person('l0', 'Lark', { role: 'clerk', importance: 'lead' }),
-      person('l1', 'Ivo', { role: 'clerk', importance: 'lead' })
-    ];
-    const scene = stageSceneCast({
-      castIds: ['p'],
-      characters: [player, ...regulars, ...leads],
-      placeName: 'Harbour office',
-      inhabitants: 'the clerks',
-      playerText: 'I look around.',
-      placeChanged: true
-    });
-    expect(scene.castIds).toEqual(['p', 'l0', 'l1', 'r0', 'r1', 'r2', 'r3']);
-    expect(scene.alsoFits.map((c) => c.id)).toEqual(['r4', 'r5']);
+  it('someone it leaves out, or a name it made up, changes nothing', () => {
+    for (const rows of [undefined, [], [{ name: 'Mira', now: 'here' }, { now: 'away' }]]) {
+      const moved = whoMoved(rows, [ada, ben], [otto]);
+      expect([ids(moved.gone), ids(moved.came), ids(moved.there)]).toEqual([[], [], ['a', 'b']]);
+    }
+  });
+});
+
+describe('maybeOnlyAVoice', () => {
+  const said = (text: string) => ({ role: 'character' as const, speakerId: 'a', kind: 'cast' as const, name: 'Ada', text });
+  const told = (text: string) => ({ role: 'narrator' as const, text });
+
+  it('when a phone comes up before their first line', () => {
+    expect(maybeOnlyAVoice('I call Ada.', [said('"Barely awake."')], 'a')).toBe(true);
+    expect(maybeOnlyAVoice('"Is anybody up?"', [told('Your phone buzzes.'), said('"I am."')], 'a')).toBe(true);
+    expect(maybeOnlyAVoice('I wait.', [said('*through the intercom* "Let me in."')], 'a')).toBe(true);
   });
 
-  it('says why someone entered or left', () => {
-    expect(rosterChangeNotice([
-      { id: 't', name: 'Mara', action: 'enter', reason: 'place' },
-      { id: 'm', name: 'Otto', action: 'enter', reason: 'named' },
-      { id: 'b', name: 'Ben', action: 'leave', reason: 'place' }
-    ])).toBe(
-      'Mara is here — this place holds them. Otto is here — you named them. Ben left — this place does not hold them.'
-    );
-    expect(namedNewcomer('I met Lila at the door.', ['Otto', 'Mara'])).toBe('Lila');
-    expect(namedNewcomer('I met Otto at the door.', ['Otto'])).toBeNull();
+  it('not when they simply walk in, whatever comes after', () => {
+    expect(maybeOnlyAVoice('There is a knock. I open the door.', [told('Ada shakes the rain off.'), said('"Move, it is cold."'), told('Her phone buzzes.')], 'a')).toBe(false);
   });
-
 });
 
 describe('openingFittingIds', () => {
@@ -646,30 +514,43 @@ describe('openingFittingIds', () => {
   });
 });
 
-describe('who a line brings in, and who is new', () => {
-  const role = (id: string, name: string, r: string, age = '') => {
+describe('who a line means, and who is new', () => {
+  const role = (id: string, name: string, r: string, age = '', aliases: string[] = []) => {
     const c = npc(id, name);
     c.role = r;
     c.age = age;
+    c.aliases = aliases;
     return c;
   };
   const guardA = role('ga', 'Bram', 'night guard');
   const guardB = role('gb', 'Tess', 'gate guard');
-  const smith = role('sm', 'Hollis', 'blacksmith');
+  const mara = role('ma', 'Mara Quill', 'barista at the harbour café', '', ['Quilly']);
+  const everyone = [guardA, guardB, mara];
+  const meant = (line: string, here: string[] = [], people = everyone) => namedElsewhere(line, people, here).map((c) => c.name);
 
-  it('a role word two people share summons nobody; one only they have still does', () => {
-    expect(lineBringsCharacter('I bring the guard along.', guardA, [guardA, guardB, smith])).toBe(false);
-    expect(lineBringsCharacter('I bring the blacksmith along.', smith, [guardA, guardB, smith])).toBe(true);
+  it('by full name, first name or alias, in any case, and not inside another word', () => {
+    for (const line of ['"Don\'t tell Mara."', 'where is mara', 'I look at Mara\'s photo.', '"Quilly knows."', 'Mara Quill waves.']) expect(meant(line), line).toEqual(['Mara Quill']);
+    expect(meant('The marathon starts at noon.')).toEqual([]);
+    expect(meant('I nod to Mara.', ['ma'])).toEqual([]);
   });
 
-  it('"with" summons only alongside a move', () => {
-    expect(lineBringsCharacter('I fight with Hollis over the price.', smith)).toBe(false);
-    expect(lineBringsCharacter('I head to the forge with Hollis.', smith)).toBe(true);
+  it('by their work, when only one person does it', () => {
+    for (const line of ['I ask the barista for a flat white.', '"Is your barista in?"', 'I wave to the harbour café\'s barista.']) expect(meant(line), line).toEqual(['Mara Quill']);
+    expect(meant('I bring the guard along.')).toEqual([]);
+    for (const line of ['I take the harbour road.', 'I walk into the café.', 'I take the night bus home.', 'Being a barista is hard.']) expect(meant(line), line).toEqual([]);
   });
 
-  it('taking someone\'s thing does not take them', () => {
-    expect(lineBringsCharacter('I took Bram\'s lantern.', guardA)).toBe(false);
-    expect(lineBringsCharacter('I took Bram to the gate.', guardA)).toBe(true);
+  it('a name that is an ordinary word too counts where it stands as a name', () => {
+    const will = [role('w', 'Will', '')];
+    for (const line of ['Will you pass the salt?', '"I will, Dan."', '"Will this do?"']) expect(meant(line, [], will), line).toEqual([]);
+    for (const line of ['"I told Will everything."', '"Will, come here."', '"Will\'s coat is wet."', '"Have you seen Will?"']) expect(meant(line, [], will), line).toEqual(['Will']);
+  });
+
+  it('a title or an article is not a first name', () => {
+    const people = [role('l', 'Dr. Li Wen', ''), role('r', 'The Registrar', '')];
+    expect(meant('"Dr. Hale was here."', [], people)).toEqual([]);
+    expect(meant('"Is Li in?"', [], people)).toEqual(['Dr. Li Wen']);
+    expect(meant('I knock at the registrar\'s door.', [], people)).toEqual(['The Registrar']);
   });
 
   it('a walk-on needs a person, and a known name is not a stranger', () => {

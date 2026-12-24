@@ -50,9 +50,10 @@ describe('normalizeLiveMemory', () => {
     expect(r.threadsRepeated).toEqual([5]);
   });
 
-  it('reads who left as a list of names', () => {
-    expect(normalizeLiveMemory({ left: 'Brannoc' }).left).toEqual(['Brannoc']);
-    expect(normalizeLiveMemory({ left: ['Brannoc', 'Ada'] }).left).toEqual(['Brannoc', 'Ada']);
+  it('reads where everyone is as rows, also when they come keyed by name', () => {
+    const rows = [{ name: 'Brannoc', now: 'away' }, { name: 'Ada', now: 'here' }];
+    expect(normalizeLiveMemory({ people: rows }).people).toEqual(rows);
+    expect(normalizeLiveMemory({ people: { Brannoc: { now: 'away' }, Ada: { now: 'here' } } }).people).toEqual(rows);
   });
 
   it('leaves absent fields absent, so "unchanged" still means unchanged', () => {

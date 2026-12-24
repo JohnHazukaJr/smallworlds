@@ -329,7 +329,7 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
       const guest = piece.kind === 'guest' ? guests.find((g) => g.id === piece.speakerId) : undefined;
       blocks.push({
         text,
-        speaker: who?.name ?? guest?.name ?? 'Someone',
+        speaker: who?.name ?? guest?.name ?? piece.name ?? 'Someone',
         hue: who?.hue ?? (guest ? guestHue(guest.id) : 200),
         ...(who ? { speakerId: who.id } : {}),
         ...lineFace(who, text, face),

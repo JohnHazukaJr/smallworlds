@@ -317,10 +317,16 @@ export const LIVE_MEMORY_TOOL: ToolSpec = {
           inside: { type: 'string', description: 'What it is in: the home or building of a room, or the saved place around a new one' }
         }
       },
-      left: {
+      people: {
         type: 'array',
-        description: 'Exact names of in-scene cast who left the scene in the newest beats.',
-        items: { type: 'string' }
+        description: 'Where each listed person is at the end of the newest beats.',
+        items: {
+          type: 'object',
+          properties: {
+            name: { type: 'string' },
+            now: { type: 'string', enum: ['here', 'phone', 'away'] }
+          }
+        }
       },
       knowledge: {
         type: 'array',
@@ -407,8 +413,8 @@ function pickTool(name: string, description: string, keys: string[], extra: Reco
 /** After every reply: the scene as it now stands. Small and focused, so the next reply reads it right. */
 export const KEEPER_TOOL: ToolSpec = pickTool(
   'keep_scene',
-  'Update who feels and wants what, the room, where the scene is, what time it is, who left, what the player carries, the outline, directions, and next-move ideas.',
-  ['updates', 'scene', 'movedTo', 'left', 'inventory', 'suggestions', 'currents'],
+  'Update who feels and wants what, the room, where the scene is, what time it is, who is there, what the player carries, the outline, directions, and next-move ideas.',
+  ['people', 'updates', 'scene', 'movedTo', 'inventory', 'suggestions', 'currents'],
   {
     time: { type: 'string', description: 'The story\'s clock at the end of the newest beats, 24-hour HH:MM.' },
     daysLater: { type: 'integer', description: 'How many days after the date in Now that is. 0 on the same date.' },
@@ -425,6 +431,11 @@ export const KEEPER_TOOL: ToolSpec = pickTool(
     chapterDone: { type: 'boolean', description: 'Only when asked for: the newest beats close the scene that ends this chapter.' }
   }
 );
+
+/** The form with the fields this pass always wants. A small model leaves a field out now and then unless it is required. */
+export function withRequired(tool: ToolSpec, required: string[]): ToolSpec {
+  return { ...tool, parameters: { ...tool.parameters, required } };
+}
 
 /** Now and then: what happened, filed for good. Facts, threads, what people know and remember, and how bonds moved. */
 export const ARCHIVIST_TOOL: ToolSpec = pickTool(

@@ -94,7 +94,7 @@ describe('stored beats', () => {
     const text = beatsToProse(beats);
     expect(scenePiecesOf({ text, beats }, speakers)).toEqual([
       { role: 'narrator', text: 'Fog.' },
-      { role: 'character', text: '"Cold."', speakerId: 'c2', kind: 'cast' }
+      { role: 'character', text: '"Cold."', speakerId: 'c2', kind: 'cast', name: 'Ben' }
     ]);
     const edited = scenePiecesOf({ text: 'Fog. "Colder," Ben said.', beats }, speakers);
     expect(edited.some((piece) => piece.speakerId === 'c2')).toBe(true);

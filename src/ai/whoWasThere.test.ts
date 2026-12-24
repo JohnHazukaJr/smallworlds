@@ -54,13 +54,13 @@ beforeEach(async () => {
 });
 
 describe('who was there is kept as the story is written', () => {
-  it('on every line, whoever it calls in included', async () => {
+  it('on every line, and not by someone it only names', async () => {
     const [mine, reply] = await say('I sit down.');
     expect(mine.seenBy).toEqual(['p', 'mara']);
     expect(reply.seenBy).toEqual(['p', 'mara']);
-    const lines = await say('"Ada, come here a second."');
-    expect(lines[2].seenBy).toEqual(['p', 'mara', 'ada']);
-    expect(lines[3].seenBy).toEqual(['p', 'mara', 'ada']);
+    const lines = await say('"Don\'t tell Ada."');
+    expect(lines[2].seenBy).toEqual(['p', 'mara']);
+    expect(lines[3].seenBy).toEqual(['p', 'mara']);
   });
 
   it('counts someone from elsewhere who was given a line', async () => {
@@ -72,7 +72,7 @@ describe('who was there is kept as the story is written', () => {
 
   it('a fact is known by whoever saw all it came from and is still there', async () => {
     model.archivist = { facts: ['Rowan pawned the silver compass.'], threads: ['The Council wants the silver compass back.'] };
-    model.keeper = { left: ['Mara'] };
+    model.keeper = { people: [{ name: 'Mara', now: 'away' }] };
     await say('I put the compass on the table.');
     const [fact] = (await tables.continuity.toArray()) as unknown as ContinuityFact[];
     expect(fact).toMatchObject({ text: 'Rowan pawned the silver compass.', knownBy: ['p'] });

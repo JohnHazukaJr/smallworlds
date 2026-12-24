@@ -4,43 +4,25 @@ import type { Character } from '../types';
 import { notesPeopleLeftOut } from './engine';
 import { pickOffscreenCast } from './offscreenLife';
 import { addressStrength, detectHardAddressee, type SpeakerCandidate } from './roomDynamics';
-import { characterFitsPlace, lineBringsCharacter, stageSceneCast } from './sceneFit';
+import { characterFitsPlace, namedElsewhere } from './sceneFit';
 import { mentioned } from './sequel';
 import { auditWorld } from './worldCheck';
 
 const person = (name: string, patch: Partial<Character> = {}): Character =>
   ({ ...emptyCharacter('w', { name, ...patch }), id: name });
-const brings = (line: string, name: string) => lineBringsCharacter(line, person(name));
+const means = (line: string, who: string | Character) => namedElsewhere(line, [typeof who === 'string' ? person(who) : who], []).length > 0;
 
-describe('a two-letter name summons like any other', () => {
-  it.each(['Jo', 'Al', 'Li', 'Joe'])('%s is called in and brought along', (name) => {
+describe('a two-letter name is understood like any other', () => {
+  it.each(['Jo', 'Al', 'Li', 'Joe'])('%s', (name) => {
     for (const line of [
-      `${name}, come over here!`, `"${name}! Over here."`, `*waves* ${name}, sit.`, `Hey ${name}, come in.`,
-      `I call ${name} over.`, `I bring ${name} along.`, `I take ${name} to the gate.`, `I head out with ${name}.`
-    ]) expect(brings(line, name), line).toBe(true);
+      `${name}, come over here!`, `"${name}! Over here."`, `I call ${name} over.`, `I head out with ${name}.`,
+      `What do you make of ${name}?`, `${name} was late again.`, `I took ${name}'s lantern.`
+    ]) expect(means(line, name), line).toBe(true);
   });
 
-  it.each(['Jo', 'Al', 'Li', 'Joe'])('%s only talked about stays out', (name) => {
-    for (const line of [
-      `What do you make of ${name}?`, `Have you seen ${name}?`, `I was talking about ${name}!`,
-      `${name} was late again.`, `I tell Ada that ${name} lied.`, `I took ${name}'s lantern.`,
-      `I fight with ${name} over the price.`
-    ]) expect(brings(line, name), line).toBe(false);
-  });
-
-  it('counts an alias, and initials, but not one letter with a full stop', () => {
-    expect(lineBringsCharacter('I call Jo over.', person('Joanna Marsh', { aliases: ['Jo'] }))).toBe(true);
-    expect(brings('TJ, come here.', 'TJ')).toBe(true);
-    expect(brings('J., come here.', 'J.')).toBe(false);
-  });
-
-  it('puts them in the scene, and only when called', () => {
-    const player = person('You', { isPlayer: true });
-    const cast = (playerText: string) => stageSceneCast({
-      castIds: ['You'], characters: [player, person('Jo')], placeName: 'Harbour', inhabitants: '', playerText, placeChanged: false
-    }).castIds;
-    expect(cast('Jo, come over here!')).toEqual(['You', 'Jo']);
-    expect(cast('Have you seen Jo?')).toEqual(['You']);
+  it('as an alias, or as initials', () => {
+    expect(means('I call Jo over.', person('Joanna Marsh', { aliases: ['Jo'] }))).toBe(true);
+    expect(means('TJ, come here.', 'TJ')).toBe(true);
   });
 });
 
@@ -52,19 +34,15 @@ describe('everyday words are not two-letter people', () => {
     ['So', 'So, what now?'], ['So', 'I take it, and so, we go.'], ['So', '*nods* So, what now?'],
     ['No', 'No, I will not.'], ['Go', 'Go! Now!'],
     ['Li', 'I take Li-Wen along.'], ['Jo', 'I bring Mary-Jo along.'], ['do', 'I ask what to do.']
-  ])('%s is not summoned by "%s"', (name, line) => {
-    expect(brings(line, name)).toBe(false);
+  ])('%s is not meant by "%s"', (name, line) => {
+    expect(means(line, name)).toBe(false);
   });
 
-  it('a person with such a name can still be called', () => {
-    expect(brings('Do, come over here!', 'Do')).toBe(true);
-    expect(brings('An, come over here!', 'An')).toBe(true);
-    expect(brings('I call So over.', 'So')).toBe(true);
-    expect(brings('I bring An along.', 'An')).toBe(true);
-  });
-
-  it('role words keep their minimum', () => {
-    expect(lineBringsCharacter('I call the DJ over.', person('Mara', { role: 'DJ' }))).toBe(false);
+  it('a person with such a name can still be meant', () => {
+    expect(means('Do, come over here!', 'Do')).toBe(true);
+    expect(means('An, come over here!', 'An')).toBe(true);
+    expect(means('I call So over.', 'So')).toBe(true);
+    expect(means('I bring An along.', 'An')).toBe(true);
   });
 });
 

@@ -27,8 +27,8 @@ export interface LiveMemoryResult {
   threads?: string[];
   place?: { name?: string; currentState?: string; atmosphere?: string };
   movedTo?: MovedTo | null;
-  /** In-scene people who left the scene in the newest beats. */
-  left?: string[];
+  /** Where everyone in the scene, and everyone the newest beats name, is at the end of them. */
+  people?: Array<{ name?: string; now?: string }>;
   /** In-scene people who swapped phone numbers with the player in the newest beats (Messages). */
   numbers?: string[];
   knowledge?: Array<{ name?: string; nowKnows?: string }>;
@@ -51,8 +51,8 @@ export interface LiveMemoryResult {
   daysLater?: number;
 }
 
-const ROW_FIELDS = ['updates', 'ties', 'knowledge', 'memories', 'inventory', 'bonds', 'goals', 'currents'] as const;
-const TEXT_LIST_FIELDS = ['scene', 'facts', 'threads', 'suggestions', 'left', 'numbers'] as const;
+const ROW_FIELDS = ['people', 'updates', 'ties', 'knowledge', 'memories', 'inventory', 'bonds', 'goals', 'currents'] as const;
+const TEXT_LIST_FIELDS = ['scene', 'facts', 'threads', 'suggestions', 'numbers'] as const;
 const OBJECT_FIELDS = ['place', 'movedTo'] as const;
 /** Numbers into a list the prompt showed, counted from 1. */
 const NUMBER_LIST_FIELDS = ['directionsDone', 'threadsDone', 'threadsRepeated'] as const;

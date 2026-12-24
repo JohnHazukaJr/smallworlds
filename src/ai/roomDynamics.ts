@@ -56,17 +56,10 @@ const ADDRESS_CONNECTORS =
  * Word-boundary match of a name in a line, graded by how directly it addresses them.
  * Substring matching is deliberately avoided — "Al" must not match "always".
  *
- * Default (broad) is for routing a reply among people already in the room: a name
- * anywhere before ?/!/, counts as address, so "Did you see it Ada?" gets Ada's answer
- * rather than narration. `strict` is for deciding whether a line *summons* someone who
- * is not here: there the name must open a sentence or clause, so "What do you make of
- * Corin?" talks about Corin without bringing him in.
+ * This routes a reply among people already in the room: a name anywhere before ?/!/, counts
+ * as address, so "Did you see it Ada?" gets Ada's answer rather than narration.
  */
-export function addressStrength(
-  text: string,
-  rawName: string,
-  opts: { strict?: boolean } = {}
-): AddressStrength | null {
+export function addressStrength(text: string, rawName: string): AddressStrength | null {
   const name = rawName.trim();
   const line = text.trim();
   if (name.length < 2 || !line) return null;
@@ -76,9 +69,8 @@ export function addressStrength(
     return null;
   }
   // "Ada, listen." / "Ada?" / "*nods* Ada!" — name followed by punctuation that turns it into address.
-  const lead = opts.strict ? `(^|["'*]\\s*|[,;.!?…]\\s+)` : `(^|["'*\\s])`;
   let strength: AddressStrength = 'mention';
-  if (new RegExp(`${lead}${n}\\s*[,!?:]`, 'iu').test(line)) strength = 'vocative';
+  if (new RegExp(`(^|["'*\\s])${n}\\s*[,!?:]`, 'iu').test(line)) strength = 'vocative';
   // "Ada, Ben and Clerk, listen." — the end of a list of people being called.
   else if (new RegExp(`\\b(?:and|or)\\s+${n}\\s*,`, 'iu').test(line)) strength = 'vocative';
   // "..., Ada?" — trailing vocative.
@@ -121,6 +113,13 @@ export function candidateAddressStrength(
     if (!best || rank[strength] > rank[best]) best = strength;
   }
   return best;
+}
+
+/** The line calls them, and does not only mention them. */
+export function calledByName(text: string, who: { id: string }, all: SpeakerCandidate[]): boolean {
+  const candidate = all.find((c) => c.id === who.id);
+  const strength = candidate && candidateAddressStrength(text, candidate, all);
+  return strength === 'vocative' || strength === 'directed';
 }
 
 /** Cast + active walk-ons as one addressable list (player excluded). */

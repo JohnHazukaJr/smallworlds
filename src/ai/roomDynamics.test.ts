@@ -72,17 +72,6 @@ describe('addressStrength', () => {
     expect(addressStrength('Have you seen Ada?', 'Ada')).toBe('vocative');
   });
 
-  it('strict (summoning): a name asked about mid-sentence is a topic, not address', () => {
-    const strict = { strict: true };
-    expect(addressStrength('What do you make of Councillor Corin Marsh?', 'Corin Marsh', strict)).toBe('mention');
-    expect(addressStrength('Have you seen Ada?', 'Ada', strict)).toBe('mention');
-    expect(addressStrength('I was talking about Ben!', 'Ben', strict)).toBe('mention');
-    expect(addressStrength('What do you make of Ada and Ben?', 'Ben', strict)).toBe('mention');
-    expect(addressStrength('Ada, Ben and Clerk, listen.', 'Clerk', strict)).toBe('vocative');
-    expect(addressStrength('Ada, come here.', 'Ada', strict)).toBe('vocative');
-    expect(addressStrength('*nods* Ada, sit.', 'Ada', strict)).toBe('vocative');
-  });
-
   it('reads address verbs as directed', () => {
     expect(addressStrength('I ask Ada about the ledger.', 'Ada')).toBe('directed');
     expect(addressStrength('*turns to Ben*', 'Ben')).toBe('directed');

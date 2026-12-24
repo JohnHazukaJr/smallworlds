@@ -358,7 +358,8 @@ export function scenePiecesOf(
         role: beat.role,
         text: beat.text,
         ...(beat.speakerId ? { speakerId: beat.speakerId } : {}),
-        ...(beat.kind ? { kind: beat.kind } : {})
+        ...(beat.kind ? { kind: beat.kind } : {}),
+        ...(beat.name ? { name: beat.name } : {})
       }];
     });
   }
@@ -369,7 +370,7 @@ export function scenePiecesOf(
 export const BEAT_FORMAT_RULES = [
   'Format: start every block with a tag on its own line, then the block\'s text on the lines below.',
   '@narration opens narration. Narration has no quoted dialogue.',
-  '@Name opens that person\'s beat, using their tag from Here: an optional *action* then their "dialogue". Every spoken line goes in its speaker\'s beat, never in narration. The gesture belongs in that beat. Do not narrate it again.',
+  '@Name opens that person\'s beat, using the tag on their card: an optional *action* then their "dialogue". Every spoken line goes in its speaker\'s beat, never in narration. The gesture belongs in that beat. Do not narrate it again.',
   'Open a new tag whenever the voice changes. Never tag the player.',
   'Example:\n@narration\nRain needles the window.\n@Ada\n*taps the ledger* "Read it again."'
 ].join('\n');
