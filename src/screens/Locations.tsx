@@ -9,6 +9,7 @@ import { foundFixes, proposeTidy } from '../ai/tidyPlaces';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { draftLocation, fleshOutLocation, seedBlankResidentLocations } from '../ai/engine';
 import { withPlaceMarks } from '../provenance';
+import { FromWorldButton } from '../components/FromWorld';
 import { PlacePhotoTools } from '../components/PlacePhotoTools';
 import { PlaceRooms } from '../components/PlaceRooms';
 import { PlaceRulesEditor, PlaceSettingFields } from '../components/PlaceSettingFields';
@@ -432,6 +433,10 @@ export function Locations() {
                 {aiBusy ? 'Drafting…' : 'Draft with AI'}
               </button>
               <button className="btn-ghost" onClick={() => void addLocation(aiDesc.trim() ? { summary: aiDesc.trim() } : undefined)}>Start blank</button>
+              <FromWorldButton
+                into={world.id} quiet
+                onDone={(copied) => { setCreating(false); if (copied?.places.length) setSelectedId(copied.places[0]); }}
+              />
               {aiBusy && <Spinner label="drafting the place" />}
             </div>
           </div>

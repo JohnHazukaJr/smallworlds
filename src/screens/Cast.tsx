@@ -15,6 +15,7 @@ import { MemoriesEditor } from '../components/MemoriesEditor';
 import { CharacterProfile } from '../components/CharacterProfile';
 import { AppearanceFields } from '../components/AppearanceFields';
 import { CharacterPortraitTools } from '../components/CharacterPortraitTools';
+import { FromWorldButton } from '../components/FromWorld';
 import { RelationshipMap, type RelationshipMapMode } from '../components/RelationshipMap';
 import { db, safeWrite } from '../db';
 import { formatUserError } from '../errors';
@@ -382,6 +383,13 @@ export function Cast() {
                 {aiBusy ? 'Drafting…' : 'Draft with AI'}
               </button>
               <button className="btn-ghost" onClick={() => void addCharacter()}>Start blank</button>
+              <FromWorldButton
+                into={world.id} quiet
+                onDone={async (copied) => {
+                  setCreating(false);
+                  if (copied?.people.length) { setSelectedId(copied.people[0]); setTab('profile'); } else await reloadDraft();
+                }}
+              />
               {aiBusy && <Spinner label="Writing them…" />}
             </div>
           </div>

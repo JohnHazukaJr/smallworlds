@@ -6,6 +6,7 @@ import type { Location, World } from '../types';
 import { ErrorNote } from '../ui/bits';
 import { fileToSceneImage } from '../ui/image';
 import { ACCENT } from '../ui/theme';
+import { PhotosFromWorldButton } from './FromWorld';
 
 function aborted(e: unknown): boolean {
   return e instanceof Error && e.name === 'AbortError';
@@ -130,6 +131,7 @@ export function PlacePhotoTools({
         >
           {generating ? 'Stop' : photo ? 'Generate again' : 'Generate photo'}
         </button>
+        <PhotosFromWorldButton into={location.worldId} disabled={busy} onPick={async ([p]) => { await onChange({ portrait: p.url }); }} />
         {photo && (
           <button
             type="button"

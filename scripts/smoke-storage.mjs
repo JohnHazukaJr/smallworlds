@@ -104,6 +104,36 @@ try {
         .then(() => db.sceneArt.where('worldId').equals(w.id).toArray(), (e) => e.message);
       ok(pictures.length === 1 && pictures[0].blob?.size === 1, `with the vault on, a finished picture for Play is kept (${typeof pictures === 'string' ? pictures : pictures.length})`);
 
+      // Copying someone into another world, with both sealed.
+      const { copyInto } = await import('/src/copyOver.ts');
+      const { emptyCharacter, emptyLocation } = await import('/src/worldOps.ts');
+      const blob = new Blob(['x'], { type: 'video/mp4' });
+      await db.characters.update(owner.id, { name: 'Rowan', age: '29' });
+      await db.characters.add(emptyCharacter(w.id, { id: 'mara', name: 'Mara', summary: 'sealed words', avatarClipId: 'her-clip', relationships: [{ targetId: owner.id, kind: 'sister', note: '' }] }));
+      await db.locations.bulkAdd([emptyLocation(w.id, { id: 'inn', name: 'The Inn', summary: 'A low bar.' }), emptyLocation(w.id, { id: 'cellar', name: 'Cellar', parentId: 'inn' })]);
+      await db.avatarClips.add({ id: 'her-clip', worldId: w.id, characterId: 'mara', blob, model: 'v', createdAt: 1 });
+      await db.sceneArt.add({ id: 'face:mara', worldId: w.id, ownerId: 'mara', kind: 'face', blob, model: 'm', createdAt: 1 });
+      const copyAll = (people, places, more = {}) => within(copyInto(w.id, elsewhere.id, { people: new Set(people), places: new Set(places), ...more }), 8000, 'copying').catch((e) => e.message);
+      const copied = await copyAll(['mara'], ['inn'], { you: true, knowYou: true });
+      const hers = await db.characters.get(copied.people?.[0] ?? '');
+      const atRest = await new Promise((res, rej) => {
+        const req = db.backendDB().transaction('characters', 'readonly').objectStore('characters').get(hers?.id ?? '');
+        req.onsuccess = () => res(req.result);
+        req.onerror = () => rej(req.error);
+      });
+      ok(hers?.summary === 'sealed words' && hers.worldId === elsewhere.id && hers.relationships.length === 1 && typeof atRest?.summary !== 'string',
+        `with the vault on, someone copied into another world reads back, and is sealed at rest (${typeof copied === 'string' ? copied : 'copied'})`);
+      ok(await db.locations.where('worldId').equals(elsewhere.id).count() === 2 && await db.sceneArt.where('worldId').equals(elsewhere.id).count() === 2
+        && !!(await db.avatarClips.get(hers?.avatarClipId ?? '')), 'and so are a home with its room, the pictures and the clip');
+      const { undoCopy } = await import('/src/copyOver.ts');
+      const undone = typeof copied === 'string' ? copied : await within(undoCopy(copied), 8000, 'taking it back').then(() => '', (e) => e.message);
+      const left = await db.characters.where('worldId').equals(elsewhere.id).toArray();
+      ok(!undone && left.length === 1 && left[0].name === 'you' && !left[0].age && !left[0].relationships.length
+        && !(await db.locations.where('worldId').equals(elsewhere.id).count()) && !(await db.sceneArt.where('worldId').equals(elsewhere.id).count()),
+        `and taking it back leaves nothing behind (${undone || JSON.stringify(left.map((c) => [c.name, c.age]))})`);
+      const alone = [await copyAll(['mara'], []), await copyAll([], ['inn']), await copyAll([], [], { you: true })];
+      ok(alone.every((c) => typeof c !== 'string'), `one of them alone can be copied too (${alone.map((c) => (typeof c === 'string' ? c : 'copied')).join(', ')})`);
+
       // Device backup without a vault, onto a device with one.
       await within(ser.importDevice(plainBackup), 15000, 'restore');
       ok(!useVault.getState().enabled, 'restoring a backup without a vault turns the vault off');
@@ -169,7 +199,6 @@ try {
 
       // Undo of an automatic move to a place the move made, from a chapter with a written-in place.
       const places = await import('/src/places.ts');
-      const { emptyLocation } = await import('/src/worldOps.ts');
       await db.episodes.update(ep3.id, { location: 'the old mill', locationId: null });
       const before = await db.episodes.get(ep3.id);
       const made = emptyLocation(w3.id, { name: 'Harbour' });

@@ -9,6 +9,7 @@ import type { Character, World } from '../types';
 import { ErrorNote } from '../ui/bits';
 import { Button } from '../ui/kit';
 import { ExpressionTools } from './ExpressionTools';
+import { PhotosFromWorldButton } from './FromWorld';
 import { LivingAvatarTools } from './LivingAvatarTools';
 import { fileToPortraitImage } from '../ui/image';
 import { ACCENT } from '../ui/theme';
@@ -280,6 +281,18 @@ export function CharacterPortraitTools({
         >
           {generateLabel}
         </button>
+        {character.worldId && (
+          <PhotosFromWorldButton
+            into={character.worldId} who={character} disabled={busy || (full && figuresFull)}
+            onPick={async (photos) => {
+              setError('');
+              for (const p of photos) {
+                if (await save((row) => (p.figure ? addFigureTo(row, p.url) : addPortraitTo(row, p.url, p.style)))) continue;
+                setError(`Up to ${MAX_CHARACTER_PORTRAITS} ${p.figure ? 'full-body and scene pictures' : 'photos'} per character.`);
+              }
+            }}
+          />
+        )}
         {gallery.length > 0 && (
           <span style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)', opacity: 0.55 }}>
             {gallery.length}/{MAX_CHARACTER_PORTRAITS}

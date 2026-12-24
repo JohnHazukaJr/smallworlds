@@ -115,11 +115,12 @@ interface ToastState { toasts: Toast[] }
 const useToastStore = create<ToastState>(() => ({ toasts: [] }));
 let nextToast = 1;
 
-/** A short note at the bottom of the screen: "Saved", or "Archived" with Undo. */
-export function toast(message: string, opts: { action?: Toast['action']; tone?: Toast['tone']; ms?: number } = {}): void {
+/** A short note at the bottom of the screen: "Saved", or "Archived" with Undo. Gives back a way to clear it early. */
+export function toast(message: string, opts: { action?: Toast['action']; tone?: Toast['tone']; ms?: number } = {}): () => void {
   const id = nextToast++;
   useToastStore.setState((s) => ({ toasts: [...s.toasts.slice(-2), { id, message, action: opts.action, tone: opts.tone ?? 'default' }] }));
   window.setTimeout(() => dismissToast(id), opts.ms ?? (opts.action ? 7000 : 3500));
+  return () => dismissToast(id);
 }
 
 function dismissToast(id: number) {
