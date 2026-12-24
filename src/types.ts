@@ -580,8 +580,10 @@ export interface Character {
   sexting?: boolean;
   /** Messages (beta): the player has their number. Missing goes by the tie (hasTheirNumber). */
   inPhone?: boolean;
-  /** Messages (beta): how they type, in a line or two ("all lowercase, no full stops, sends three in a row"). Drafted at the first chat; editable. */
+  /** Messages (beta): how they type, in a line or two ("all lowercase, no full stops, laughs in capitals"). Drafted at the first chat; editable. */
   textVoice?: string;
+  /** It stays as it is: written as habits only, or by the player. Older ones also say how many messages they send, which made every answer alike. */
+  textVoiceKept?: boolean;
   /** Nicknames and forms of address. Missing on older cards means none. */
   aliases?: string[];
   hue: number;

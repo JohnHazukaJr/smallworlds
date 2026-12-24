@@ -4,8 +4,8 @@ import { buildMessagePrompt, phoneShot, photoScene, safeReply, textVoicePrompt, 
 import { captionOnPhoto } from './components/MessagesPhoto';
 import { imageSizeCandidates, openRouterImageBody } from './ai/image';
 import {
-  DEFAULT_MEDIUM, answeredAfter, chatIntimacy, hasTheirNumber, inviteDay, invitesMissed, leftOnRead, nextInvite, readInvite, standingUp, unansweredRun, memoryDue, messageContacts, noNumberYet, normalizeMedium, nothingToSay, parseReply, photoAllowed, repeatedHabits, threadWith,
-  typingPause, withYouNow, forwardable, forwardTargets, laterAt, readSilence
+  DEFAULT_MEDIUM, chatIntimacy, hasTheirNumber, inviteDay, invitesMissed, leftOnRead, nextInvite, readInvite, standingUp, unansweredRun, memoryDue, messageContacts, noNumberYet, normalizeMedium, nothingToSay, parseReply, photoAllowed, repeatedHabits, threadWith,
+  typingPause, withYouNow, forwardable, forwardTargets, lastingStyle, laterAt, parseGroupReply, readSilence
 } from './messaging';
 import type { Character, ContinuityFact, Episode, Season, TextMessage, Turn, World } from './types';
 
@@ -60,8 +60,15 @@ describe('a reply as messages', () => {
     expect(said('Dear Rowan,\n\nThe river is high.\n\nYours, M.', 'letter')).toEqual(['Dear Rowan,\n\nThe river is high.\n\nYours, M.']);
   });
 
-  it('sends at most four messages', () => {
-    expect(said('a\n\nb\n\nc\n\nd\n\ne\n\nf')).toEqual(['a', 'b', 'c', 'd\ne\nf']);
+  it('sends at most six messages', () => {
+    expect(said('a\n\nb\n\nc\n\nd\n\ne\n\nf')).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+    expect(said('a\n\nb\n\nc\n\nd\n\ne\n\nf\n\ng')).toEqual(['a', 'b', 'c', 'd', 'e', 'f\ng']);
+  });
+
+  it('never shows the times that stand over messages in a prompt', () => {
+    expect(said('(Tuesday, 2:11 PM.)\n\nhe DID\n\n(Today, 9:42 PM)\n\nwork was fine\n\n(Thursday, late evening.)\n\nyou?')).toEqual(['he DID', 'work was fine', 'you?']);
+    expect(said('(7:30 works too)\n\n(today was a lot)\n\n(ok, bye)')).toEqual(['(7:30 works too)', '(today was a lot)', '(ok, bye)']);
+    expect(parseGroupReply('(Today, 9:42 PM.)\nMara: in\n(Today, 9:43 PM.)', [mara])).toEqual([{ senderId: 'mara', text: 'in' }]);
   });
 
   it('reads a photo, with the rest of its paragraph as the caption', () => {
@@ -202,12 +209,6 @@ describe('left on read', () => {
     expect(leftOnRead([...t, msg('player', 'sorry', 4, { storyDay: 6 })], 6)).toBeNull();
   });
 
-  it('knows how long the player took to answer', () => {
-    const t = [msg('them', 'hey', 1, { storyDay: 3 }), msg('player', 'sorry, busy', 2, { storyDay: 5 })];
-    expect(answeredAfter(t)).toBe(2);
-    expect(answeredAfter([msg('them', 'hey', 1, { storyDay: 3 }), msg('player', 'hi', 2, { storyDay: 3 })])).toBe(0);
-    expect(answeredAfter([msg('them', 'hey', 1, { storyDay: 3 })])).toBe(0);
-  });
 });
 
 describe('the light memory', () => {
@@ -225,17 +226,38 @@ describe('the light memory', () => {
   });
 });
 
-describe('habits they keep repeating', () => {
-  it('names an opener used twice and an emoji used three times, only theirs', () => {
-    const t = [
-      msg('them', 'Honestly I think so 🙂', 1), msg('player', 'Honestly I think so too 🙂', 2),
-      msg('them', 'honestly, I think not 🙂', 3), msg('them', 'fine 🙂', 4), msg('them', 'ok 😂', 5)
-    ];
-    expect(repeatedHabits(t)).toEqual(['"honestly i…"', '🙂']);
+describe('three answers built the same way', () => {
+  /** Their answers, each to a message from the player. */
+  const chat = (...answers: string[][]) => answers.flatMap((a, i) => [
+    msg('player', 'and then?', i * 10), ...a.map((text, j) => msg('them', text, i * 10 + j + 1))
+  ]);
+
+  it('says what they all had in common', () => {
+    expect(repeatedHabits(chat(['no idea'], ['Ok so listen', 'you there? 😭'], ['ok but how', 'who told you?? 😭'], ['ok ok 😭', 'are you coming?'])))
+      .toEqual(['came as 2 messages', 'ended on a question', 'began with "ok"', 'used 😭']);
   });
 
-  it('is empty when nothing repeats', () => {
-    expect(repeatedHabits([msg('them', 'hey there you', 1), msg('them', 'what now then', 2)])).toEqual([]);
+  it('says nothing while they vary, before there are three, or of someone who sends one at a time', () => {
+    expect(repeatedHabits(chat(['ok so', 'what now?'], ['ok fine', 'see you?', 'hm?'], ['no', 'later']))).toEqual([]);
+    expect(repeatedHabits(chat(['ok so', 'you there?'], ['ok but', 'you there?']))).toEqual([]);
+    expect(repeatedHabits(chat(['Lovely, see you then.'], ['He is well.'], ['Around one.']))).toEqual([]);
+  });
+});
+
+describe('how someone types', () => {
+  it('loses what would make every answer alike, and keeps the rest', () => {
+    // As models wrote them.
+    expect(lastingStyle('Mostly lowercase with minimal punctuation, dashes off 3-5 short messages in a row instead of one long one ("ok WAIT" / "back up"), quick to reply at all hours, uses "lmao" "omg" and the occasional mild swear'))
+      .toBe('Mostly lowercase with minimal punctuation, uses "lmao" "omg" and the occasional mild swear.');
+    expect(lastingStyle('All lowercase, no punctuation except the odd comma. Short messages, one line, sometimes just a word or two — \'yeah\' or \'busy til 6\'. No emoji, no slang. Doesn\'t send bursts; one message, then nothing until you reply. Answers slow, hours sometimes, but always answers.'))
+      .toBe('All lowercase, no punctuation except the odd comma. Short messages, one line, sometimes just a word or two — \'yeah\' or \'busy til 6\'. No emoji, no slang.');
+    // Cut off by the limit there was.
+    expect(lastingStyle('Uses "lol" "omg" and "lmaooo" as punctuation more than actual emoji, though…')).toBe('Uses "lol" "omg" and "lmaooo" as punctuation more than actual emoji.');
+    expect(lastingStyle('She rarely ends a line with a full stop, using ... or nothing at all instead.')).toBe('She rarely ends a line with a full stop, using ... or nothing at all instead.');
+  });
+
+  it('leaves a style with none of that as it was, and never nothing', () => {
+    for (const style of ['Capitals and full stops. Signs off with x or xx, never emoji.', 'Sends three in a row.']) expect(lastingStyle(style)).toBe(style);
   });
 });
 
@@ -251,6 +273,9 @@ describe('the medium', () => {
     expect(m.note).toMatch(/letter/i);
   });
 });
+
+/** What every text ends on. */
+const NOW = '(What does Mara Vell do now: a word back, a line or more, or only a reaction?)';
 
 describe('what the character knows', () => {
   const world = {
@@ -287,7 +312,7 @@ describe('what the character knows', () => {
     expect(system).toContain('Mara Vell and Rowan are apart.');
     expect(system).toContain('What is said here is real');
     expect(system).not.toMatch(/does not move the story|plan only in general terms/);
-    expect(messages).toEqual([{ role: 'user', content: 'you up?' }]);
+    expect(messages).toEqual([{ role: 'user', content: `you up?\n\n${NOW}` }]);
   });
 
   it('leaves the latest scene out for someone who was not in it', () => {
@@ -298,7 +323,7 @@ describe('what the character knows', () => {
 
   it('an answer to their story says which post it answers', () => {
     const { messages } = buildMessagePrompt(scene, mara, [msg('player', 'congrats!!', 2, { storyReply: 'a photo of the regatta cup' })], DEFAULT_MEDIUM);
-    expect(messages[0].content).toBe('[replying to your story: a photo of the regatta cup] congrats!!');
+    expect(messages[0].content).toBe(`[replying to your story: a photo of the regatta cup] congrats!!\n\n${NOW}`);
   });
 
   it('shows a passed-on message for what it is, and asks for a reaction in step with the one who wrote it', () => {
@@ -347,8 +372,10 @@ describe('what the character knows', () => {
     expect(left.messages.at(-1)?.content).toContain('Rowan read Mara Vell\'s last message 2 days ago and never answered');
     const unopened = buildMessagePrompt(scene, mara, [msg('them', 'drink later?', 1, { storyDay: 39 })], DEFAULT_MEDIUM, { first: true });
     expect(unopened.messages.at(-1)?.content).toContain('delivered, not read');
+    // The days between are there to see. Whether anyone was kept waiting is theirs to say: that chat may just have ended.
     const late = buildMessagePrompt(scene, mara, [msg('them', 'drink later?', 1, { storyDay: 37 }), msg('player', 'sorry', 2, { storyDay: 40 })], DEFAULT_MEDIUM);
-    expect(late.messages.at(-1)?.content).toContain('Rowan answers 3 days after');
+    expect(late.messages.at(-1)?.content).toMatch(/^\(Today\.\)\n\nsorry/);
+    expect(late.messages.at(-1)?.content).not.toMatch(/days after|noticed/);
   });
 
   it('asks them whether they would write first, out of their own life', () => {
@@ -407,35 +434,45 @@ describe('what the character knows', () => {
     expect(messages).toEqual([
       { role: 'user', content: 'hi' },
       { role: 'assistant', content: 'hey\n\nwhat' },
-      { role: 'user', content: '(Rowan waits for a reply.)' }
+      { role: 'user', content: NOW }
     ]);
   });
 
-  it('types the way they do, and is told what they keep repeating', () => {
-    const typed = { ...mara, textVoice: 'all lowercase, no full stops, sends three in a row' } as Character;
+  it('types the way they do, and is told when their last answers were all alike', () => {
+    const typed = { ...mara, textVoice: 'All lowercase, no full stops.' } as Character;
     const thread = [
-      msg('them', 'okay so the ferry is late 😭', 1), msg('player', 'ha', 2),
-      msg('them', 'okay so guess who called 😭', 3), msg('player', 'who', 4),
-      msg('them', 'your uncle 😭', 5)
+      msg('them', 'okay the ferry is late 😭', 1), msg('player', 'ha', 2),
+      msg('them', 'okay guess who called 😭', 3), msg('player', 'who', 4),
+      msg('them', 'okay your uncle 😭', 5)
     ];
     const { system } = buildMessagePrompt(scene, typed, thread, DEFAULT_MEDIUM);
-    expect(system).toContain('How Mara Vell types: all lowercase, no full stops, sends three in a row.');
-    expect(system).toContain('"okay so…"');
-    expect(system).toContain('😭');
-    expect(system).not.toContain('usually one to three short ones');
+    expect(system).toContain('How Mara Vell types: All lowercase, no full stops.\n');
+    expect(system).toContain('last three answers all began with "okay", used 😭. This one goes another way.');
     const plain = buildMessagePrompt(scene, mara, [msg('player', 'hi', 1)], DEFAULT_MEDIUM).system;
     expect(plain).toContain('as someone of their age and upbringing would');
-    expect(plain).not.toContain('kept using');
+    expect(plain).not.toContain('last three answers');
   });
 
-  it('asks how someone types from their age, card and world', () => {
+  it('is asked what they do now: write, react, or say nothing where they may', () => {
+    const thread = [msg('them', 'hey', 1), msg('player', 'ok bed. night', 2)];
+    const asked = (medium = DEFAULT_MEDIUM, mayWait = true) => String(buildMessagePrompt(scene, mara, thread, medium, { mayWait }).messages.at(-1)?.content);
+    expect(asked()).toContain('(What does Mara Vell do now: a word back, a line or more, only a reaction, nothing ([read]), or [later: when · why]?)');
+    expect(asked(DEFAULT_MEDIUM, false)).toContain('a line or more, or only a reaction?');
+    expect(asked(normalizeMedium({ name: 'Letters', verb: 'write to', style: 'letter', note: '' }), false)).toBe('ok bed. night');
+  });
+
+  it('asks how someone types from their age, card and world: habits, and nothing that would make every answer alike', () => {
     const teen = { ...mara, age: '16', role: 'student', exampleLines: ['no way, seriously?'] } as Character;
     const { system, user } = textVoicePrompt(world, teen, DEFAULT_MEDIUM);
-    expect(system).toContain('a teenager writes like a teenager of their time');
+    expect(system).toContain('not how much they write, how many messages they send, how fast they answer');
+    expect(system).toContain('people in their teens and twenties mostly type lowercase');
     expect(system).toContain('No dialect or words from another language');
     expect(user).toContain('Mara Vell, 16 — student');
-    expect(user).toContain('no way, seriously?');
+    // A line of theirs on the card would come back in message after message.
+    expect(user).not.toContain('no way, seriously?');
     expect(user).toContain('floods every spring');
+    // How people text today says nothing about a link of stones.
+    expect(textVoicePrompt(world, teen, normalizeMedium({ name: 'Stones', verb: 'call', style: 'stone', note: '' })).system).not.toContain('twenties');
   });
 
   it('takes a leaked secret out of a reply and keeps the rest', () => {

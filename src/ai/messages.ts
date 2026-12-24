@@ -15,7 +15,7 @@ import { MORNING, isLater, pastMidnight, planClock, storyNow, timeOfDay } from '
 import { minutesPass, sentNow, settleInvites, timeNow } from '../storyTime';
 import { figureText } from '../looks';
 import {
-  DEFAULT_MEDIUM, REACTION_WORD, REACTIONS, STYLE_NOTES, answeredAfter, bothAdults, chatIntimacy, forwardable, inviteDay, laterAt, leftOnRead,
+  DEFAULT_MEDIUM, REACTION_WORD, REACTIONS, STYLE_NOTES, TEXT_VOICE_MAX, bothAdults, chatIntimacy, forwardable, inviteDay, lastingStyle, laterAt, leftOnRead,
   memoryDue, namedIn, normalizeMedium, nothingToSay, parseReply, photoAllowed, photoHasMinor, readSilence, repeatedHabits, standingUp,
   threadWith, trackFiling, unansweredRun, withYouNow, type Silence
 } from '../messaging';
@@ -225,17 +225,16 @@ function extrasLine(person: Character, player: Character | undefined, them: stri
   }
   lines.push(
     `- To make a plan to meet ${them} (${name} asks, or says yes to what ${them} asked), add [invite: what · where · when], ` +
-    `e.g. [invite: drinks · ${places[0] ?? 'the pub'} · Friday 8pm]. ${them} answers it with a tap. Only for a real plan, at most one per reply.` +
+    `e.g. [invite: drinks · ${places[0] ?? 'the pub'} · Friday 8pm]. ${them} answers it with a tap. Only for something the two of them will do together, at most one per reply.` +
     (places.length > 1 ? ` Places they know: ${places.join(', ')}.` : '')
   );
   if (style === 'phone') {
-    lines.push(`- Now and then, instead of or beside words, they react to ${them}'s last message: [react: ${REACTIONS.map((r) => REACTION_WORD[r]).join(' | ')}], one of these.`);
+    lines.push(`- A reaction to ${them}'s last message can be the whole answer: [react: ${REACTIONS.map((r) => REACTION_WORD[r]).join(' | ')}], one of these.`);
   }
   if (mayWait) {
     lines.push(
-      `- Most messages get an answer, but ${name} has a life and a will. Asleep, busy, or not ready to talk to ${them} yet: the whole reply is ` +
-      `[later: when · why], e.g. [later: 8am · asleep]. When the chat has said its goodbyes, or ${name} would leave ${them} on read: ` +
-      `the whole reply is [read].`
+      `- So can silence. [read]: ${name} sees it and leaves it at that, because it needs no answer or because ${name} won't give one. ` +
+      `[later: when · why], e.g. [later: 8am · asleep]: ${name} is asleep, busy, or not ready to talk yet.`
     );
   }
   return lines.length ? `\n${lines.join('\n')}` : '';
@@ -311,14 +310,12 @@ export function buildMessagePrompt(
       `it comes up only when a message touches on it.\n` +
       `- ${letter
         ? 'Write one letter.'
-        : 'Separate messages with a blank line. How many and how long follows them and the moment: one word, a burst of quick ones, or a long one when it matters.'} ` +
-      `No narration, no name tag, no *actions*, no description from outside. Their own words, as they would send them.\n` +
-      `- Stay exactly in ${name}'s voice: their words, rhythm, humour, temper and what they care about.\n` +
-      `- ${letter ? `How ${name} writes` : `How ${name} types`}: ${person.textVoice?.trim()
-        || 'their own capitals, punctuation, emoji or none, slang and abbreviations, as someone of their age and upbringing would'}. ` +
-      `Real ${letter ? 'letters' : 'messages'}, not tidy paragraphs, and not every one ends on a question.` +
-      `${letter ? '' : ' A small typo is fine if it is like them.'}\n` +
-      (habits.length ? `- Their last messages kept using ${habits.join(', ')}. Not again this time.\n` : '') +
+        : `Separate messages with a blank line. Most texts are a few plain words, typed between two other things. ${name} is not performing: ` +
+          'more, or longer, only when there is something to tell or to settle, and then small again.'} ` +
+      `No narration, no name tag, no *actions*, no description from outside.\n` +
+      `- ${letter ? `How ${name} writes` : `How ${name} types`}: ${person.textVoice?.trim().replace(/[.\s]+$/, '')
+        || 'their own capitals, punctuation, emoji or none, slang and abbreviations, as someone of their age and upbringing would'}.\n` +
+      (habits.length ? `- ${name}'s last three answers all ${habits.join(', ')}. This one goes another way.\n` : '') +
       `- What is said here is real. Plans, promises, confessions and fights count, and the story will hold them to it. ` +
       `It is words between two people: nothing happens in the world through it, nobody arrives, no events elsewhere.\n` +
       `- They call ${them} what they would call them${playerName ? ` (${playerName}, or a name of their own for them)` : ''}. ` +
@@ -335,7 +332,6 @@ export function buildMessagePrompt(
 
   const { turns: messages, note } = liveChat(world, live, today, { them, who: name, say: (_m, written) => written });
   const ignored = leftOnRead(thread, today);
-  const late = answeredAfter(thread);
   const stoodUp = standingUp(thread);
   const shown = opts.first ? undefined : shownJustNow(thread);
   if (shown) {
@@ -363,8 +359,10 @@ export function buildMessagePrompt(
   } else if (opts.late) {
     note(`${name} answers now${scene.clock == null ? '' : `, at ${timeOfDay(scene.clock, world)}`}.`);
   } else {
-    if (late >= 1) note(`${them} answers ${late === 1 ? 'a day' : `${late} days`} after ${name}'s last message. ${name} noticed.`);
     if (opts.wantsPhoto) note(`${them} is asking for a photo.`);
+    if (medium.style === 'phone') {
+      note(`What does ${name} do now: a word back, a line or more, ${opts.mayWait ? 'only a reaction, nothing ([read]), or [later: when · why]' : 'or only a reaction'}?`);
+    }
   }
   if (messages[messages.length - 1]?.role !== 'user') note(`${them} waits for a reply.`);
   if (messages[0].role === 'assistant') messages.unshift({ role: 'user', content: `(${them} opens the chat.)` });
@@ -418,51 +416,85 @@ export function textVoicePrompt(world: World, person: Character, medium: Messagi
   const setting = sectionBody(world.bible, 'setting') || world.line || '';
   return {
     system:
-      `Say how ${name} ${letter ? 'writes letters' : `writes ${medium.name.toLowerCase()}`}, in one or two plain lines of concrete habits: ` +
+      `Say how ${name} ${letter ? 'writes letters' : `writes ${medium.name.toLowerCase()}`}, in two or three short lines: ` +
       (letter
-        ? 'how they open and sign off, how long they run, how formal they are, their spelling and punctuation, what they always mention. '
-        : 'capitals or not, punctuation, emoji (which, or none at all), slang and abbreviations, how long their messages run, ' +
-          'whether they send several in a row, how fast or slow they seem to answer. ') +
-      `Go by their age, upbringing, personality and the time and place they live in: a teenager writes like a teenager of their time, ` +
-      `a parent like a parent, and not everyone uses emoji. No dialect or words from another language unless their card already has them. ` +
-      `Habits, not adjectives: "all lowercase, no full stops, \u{201C}lmao\u{201D}" rather than "casual".\n{"textVoice":""}`,
+        ? 'how they open and sign off, how long they run, how formal they are, their spelling and punctuation. '
+        : 'capitals or none, punctuation, spelling, abbreviations, how they laugh, which few emoji or none at all. ' +
+          'Only habits that hold whatever they write about: not how much they write, how many messages they send, how fast they answer, or words they always begin with. ') +
+      `Go by who they are, their age, and the time and place they live in. ` +
+      (medium.style === 'phone'
+        ? 'Today, people in their teens and twenties mostly type lowercase and in fragments, and to them a full stop at the end can sound cross; ' +
+          'past fifty it is whole sentences with capitals. Plenty of people break the habits of their age. '
+        : '') +
+      `No dialect or words from another language unless their card already has them. ` +
+      `Say what could be checked on the page, not adjectives like "casual".\n{"textVoice":""}`,
     user: [
       `World: ${world.title}\n${clip(setting || world.line, 600)}`,
       `${name}${person.age?.trim() ? `, ${person.age.trim()}` : ''}${person.role?.trim() ? ` — ${person.role.trim()}` : ''}`,
       person.summary?.trim() ? `Who they are: ${clip(person.summary, 500)}` : '',
       person.traits?.trim() ? `Personality: ${clip(person.traits, 300)}` : '',
-      person.speechStyle?.trim() ? `How they talk: ${clip(person.speechStyle, 300)}` : '',
-      person.exampleLines?.length ? `Things they say:\n${person.exampleLines.slice(0, 4).map((l) => `- ${clip(l, 160)}`).join('\n')}` : ''
+      person.speechStyle?.trim() ? `How they talk: ${clip(person.speechStyle, 300)}` : ''
     ].filter(Boolean).join('\n')
   };
 }
 
-/** People whose texting style was asked for this session, so a model that cannot write one is not asked on every message. */
-const voiceAsked = new Set<string>();
+/** What a model said of how someone types, as it is kept: habits only, ended where a sentence ends. Nothing when it holds no real words. */
+function readTextVoice(raw: unknown, letter: boolean): string {
+  const said = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
+  if ((said.match(/\p{L}{2,}/gu) ?? []).length < 3) return '';
+  const kept = letter ? said : lastingStyle(said);
+  return kept.length <= TEXT_VOICE_MAX ? kept : kept.slice(0, TEXT_VOICE_MAX).replace(/[^.!?]*$/, '').trim() || clip(kept, TEXT_VOICE_MAX);
+}
 
-/** How they type. Written once by the writing model, then kept on their card; none when it fails. */
-export async function ensureTextVoice(world: World, person: Character, medium: MessagingMedium, signal?: AbortSignal): Promise<Character> {
-  if (person.textVoice?.trim() || medium.style === 'telegram' || voiceAsked.has(person.id)) return person;
-  voiceAsked.add(person.id);
-  try {
-    const { system, user } = textVoicePrompt(world, person, medium);
-    const raw = await utilityCall<Record<string, unknown>>({
-      world, system, user, maxTokens: 300, signal, timeoutMs: 45_000, job: 'wrap', create: 'write'
-    });
-    const textVoice = typeof raw.textVoice === 'string' ? clip(raw.textVoice, 300) : '';
-    if (!textVoice) return person;
-    // Someone may have typed one while this was written.
-    const fresh = await db.characters.get(person.id);
-    if (fresh?.textVoice?.trim()) return fresh;
-    await db.characters.update(person.id, { textVoice, updatedAt: Date.now() });
-    return { ...person, textVoice };
-  } catch (e) {
-    if ((e as Error).name === 'AbortError') {
-      voiceAsked.delete(person.id);
-      throw e;
-    }
-    return person;
+type Style = Pick<Character, 'textVoice' | 'textVoiceKept'>;
+/** Styles being written, and those no model could write: it is not asked again on every message. */
+const stylesAsked = new Map<string, Promise<Style | null>>();
+
+/** How they type. Written once by the writing model, then kept on their card; none when it fails. An older one is tidied once. */
+export async function ensureTextVoice(world: World, person: Character, medium: MessagingMedium): Promise<Character> {
+  if (medium.style === 'telegram') return person;
+  const letter = medium.style === 'letter';
+  if (person.textVoice?.trim()) {
+    if (person.textVoiceKept || letter) return person;
+    const tidied: Style = { textVoice: lastingStyle(person.textVoice), textVoiceKept: true };
+    await db.characters.update(person.id, { ...tidied, updatedAt: Date.now() });
+    return { ...person, ...tidied };
   }
+  let asked = stylesAsked.get(person.id);
+  if (!asked) {
+    asked = writeTextVoice(world, person, medium).catch(() => null);
+    stylesAsked.set(person.id, asked);
+    void asked.then((style) => { if (style) stylesAsked.delete(person.id); });
+  }
+  return { ...person, ...await asked };
+}
+
+async function writeTextVoice(world: World, person: Character, medium: MessagingMedium): Promise<Style | null> {
+  const onCard = async (): Promise<Style | null> => {
+    const c = await db.characters.get(person.id);
+    return c?.textVoice?.trim() ? { textVoice: c.textVoice, textVoiceKept: c.textVoiceKept } : null;
+  };
+  const had = await onCard();
+  if (had) return had;
+  const { system, user } = textVoicePrompt(world, person, medium);
+  const raw = await utilityCall<Record<string, unknown>>({ world, system, user, maxTokens: 300, timeoutMs: 45_000, create: 'write' });
+  const letter = medium.style === 'letter';
+  const textVoice = readTextVoice(raw.textVoice, letter);
+  // Someone may have typed one while this was written.
+  const typed = await onCard();
+  if (typed || !textVoice) return typed;
+  const written: Style = { textVoice, ...(letter ? {} : { textVoiceKept: true }) };
+  await db.characters.update(person.id, { ...written, updatedAt: Date.now() });
+  return written;
+}
+
+/** The player has begun to write to someone: how they type is worked out meanwhile, so the first answer need not wait for it. */
+export async function getStylesReady(worldId: string, chatId: string): Promise<void> {
+  const world = await db.worlds.get(worldId);
+  if (!world) return;
+  const ids = world.chatGroups?.find((g) => g.id === chatId)?.memberIds ?? [chatId];
+  const people = (await db.characters.bulkGet(ids)).filter((c): c is Character => !!c && !c.isPlayer);
+  await Promise.all(people.map((c) => ensureTextVoice(world, c, world.messaging ?? DEFAULT_MEDIUM)));
 }
 
 /** Rename the medium, or change its look. */
@@ -614,7 +646,7 @@ export async function replyAsMessage(opts: {
   if (!found) throw playerError('They are no longer in this world.');
   if (scene.here.has(characterId)) return [];
   const medium = world.messaging ?? DEFAULT_MEDIUM;
-  const person = await ensureTextVoice(world, found, medium, opts.signal);
+  const person = await ensureTextVoice(world, found, medium);
   const thread = threadWith(await messagesOf(world.id), characterId);
   const asked = unanswered(thread);
   const player = scene.characters.find((c) => c.isPlayer);

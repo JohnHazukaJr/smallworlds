@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { waitForPostTurn } from '../ai/engine';
 import { fileGroupChat, maybeGroupFirst, replyInGroup } from '../ai/groupChat';
-import { answersDue, fileChat, maybeTextFirst, messagesOf, replyAsMessage } from '../ai/messages';
+import { answersDue, fileChat, getStylesReady, maybeTextFirst, messagesOf, replyAsMessage } from '../ai/messages';
 import { unanswered } from '../ai/chatRead';
 import { db } from '../db';
 import { mediumOf, threadWith, typingPause } from '../messaging';
@@ -55,8 +55,9 @@ const jobs = new Map<string, Job>();
 /** When someone last had each chat in front of them, for real. */
 const lookedAt = new Map<string, number>();
 const typedAt = new Map<string, number>();
-/** The chat on show. */
+/** The chat on show, and the world it is in. */
 let onShow: string | null = null;
+let shownIn = '';
 
 /** Someone who answered or read a message this long ago is still holding the phone. */
 const CHATTING_MS = 2 * 60_000;
@@ -236,6 +237,7 @@ export const stopAnswer = drop;
 
 /** The player goes on typing. */
 export function setDraft(chatId: string, text: string): void {
+  if (text && !typedAt.has(chatId) && onShow === chatId) void getStylesReady(shownIn, chatId).catch(() => undefined);
   typedAt.set(chatId, Date.now());
   useTextDesk.setState((s) => ({ drafts: text ? { ...s.drafts, [chatId]: text } : without(s.drafts, chatId) }));
 }
@@ -246,6 +248,7 @@ export const clearError = (chatId: string): void => useTextDesk.setState((s) => 
 export function lookAt(worldId: string, chatId: string | null): void {
   const left = onShow;
   onShow = chatId;
+  shownIn = worldId;
   if (left && left !== chatId && !jobs.has(left)) void file(worldId, left);
 }
 

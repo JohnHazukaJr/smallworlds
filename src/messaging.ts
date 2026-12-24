@@ -121,7 +121,8 @@ export const FORWARD_WORD: Record<MessagingStyle, string> = {
   phone: 'Screenshot', letter: 'Show the letter', telegram: 'Pass it on', stone: 'Pass it on', terminal: 'Forward'
 };
 
-const MAX_BUBBLES = 4;
+/** More than this is one message running on. */
+const MAX_BUBBLES = 6;
 
 export const REACTIONS: TextReaction[] = ['heart', 'laugh', 'thumbs', 'wow', 'sad', 'fire'];
 
@@ -148,6 +149,9 @@ export interface ParsedReply {
 export function nothingToSay(text: string): boolean {
   return /^\s*\[?\s*(nothing|no message|silence)\s*\]?[.\s]*$/i.test(text);
 }
+
+/** "(Today, 9:42 PM.)": the time over a message, as a prompt writes it and a model may copy it. */
+const TIME_NOTE = /^[ \t]*\((?:[^()\n,.]{2,24}, \d{1,2}:\d\d(?: ?[AP]M)?\.?|(?:today|yesterday|[a-z]+day)(?:, [^()\n.]{2,24})?\.)\)[ \t]*$/gim;
 
 const PHOTO_WORD = '(?:(?:sends?|sent|attached|encloses?|enclosed)\\s+)?(?:an?\\s+)?(?:photo(?:graph)?|picture|pic|image|selfie|sketch|vision)';
 /** A photo or reaction tag. The closing bracket may be missing when the reply was cut short. */
@@ -264,7 +268,7 @@ export function parseReply(text: string, style: MessagingStyle, name: string): P
   let photo = '';
   let reaction: TextReaction | undefined;
   let invite: ReplyBubble['invite'];
-  const withoutInvites = text.replace(SILENCE_TAG, '').replace(INVITE_TAG, (_all, closed: string | undefined, open: string | undefined) => {
+  const withoutInvites = text.replace(TIME_NOTE, '').replace(SILENCE_TAG, '').replace(INVITE_TAG, (_all, closed: string | undefined, open: string | undefined) => {
     if (invite) return '';
     invite = readInvite(closed ?? open ?? '');
     return invite ? INVITE_SLOT : '';
@@ -365,39 +369,84 @@ export function leftOnRead(thread: TextMessage[], today: number): { days: number
   return { days: Math.max(0, today - last.storyDay), seen: waiting.every((m) => m.read) };
 }
 
+/** How long the note on how someone types can be, on the card and in the field where the player edits it. */
+export const TEXT_VOICE_MAX = 500;
+
 /**
- * How long the player took to answer, when they have just written after a gap: their last
- * message before the player's newest run, in story days. Zero when it was the same day.
+ * How many messages someone sends, how fast they answer, what they open with. Said of them once, it
+ * comes true in every answer they ever write.
  */
-export function answeredAfter(thread: TextMessage[]): number {
-  let i = thread.length - 1;
-  while (i >= 0 && thread[i].from === 'player') i--;
-  const theirs = thread[i];
-  const mine = thread[thread.length - 1];
-  if (!theirs || theirs.from !== 'them' || theirs.letGo || mine?.from !== 'player' || theirs.storyDay == null || mine.storyDay == null) return 0;
-  return Math.max(0, mine.storyDay - theirs.storyDay);
+const SAME_EVERY_TIME = new RegExp([
+  '\\bin a row\\b', '\\bbursts?\\b', '\\bback[- ]to[- ]back\\b', '\\brapid[- ]fire\\b', '\\bone after (?:another|the other)\\b', '\\bdouble[- ]?texts?\\b',
+  '\\b(?:two|three|four|five|six|several|multiple|separate|\\d+)\\b[^,;.]*\\b(?:messages|texts|bubbles)\\b', '\\bone (?:\\w+ )?message\\b',
+  '\\b(?:seconds?|minutes?|hours?)\\b', '\\bon read\\b', '\\balways (?:answers|replies)\\b',
+  '\\b(?:answers?|repl(?:y|ies)|responds?|texts? back)\\b.*\\b(?:fast|quick(?:ly)?|slow(?:ly)?|instant(?:ly)?|immediately|days|late)\\b',
+  '\\b(?:fast|quick|slow) to (?:answer|reply|respond)\\b', '\\bopener\\b', '\\b(?:opens|starts|begins) (?:with|every|each|most)\\b', '\\buntil you (?:answer|reply)\\b'
+].join('|'), 'i');
+
+/** A text in parts, split where `at` matches outside quotes and brackets. Each part keeps what it was split at. */
+function partsOf(text: string, at: RegExp): { part: string; after: string }[] {
+  const hidden = text.replace(/\([^()]*\)|[“"][^“”"]*[”"]|(?<![\p{L}\p{N}])['‘][^'‘’]*['’](?![\p{L}])/gu, (m) => '\u0003'.repeat(m.length));
+  const out: { part: string; after: string }[] = [];
+  let from = 0;
+  for (const m of hidden.matchAll(new RegExp(at.source, 'gu'))) {
+    out.push({ part: text.slice(from, m.index), after: text.slice(m.index, m.index + m[0].length) });
+    from = m.index + m[0].length;
+  }
+  out.push({ part: text.slice(from), after: '' });
+  return out;
+}
+
+/** How someone types, without what would make all their answers alike. Never leaves nothing. */
+export function lastingStyle(style: string): string {
+  // One that ran out of room ends in the middle of something.
+  const cut = /(?:…|\.{3})\s*$/.test(style);
+  const sentences = partsOf(style.trim(), /(?<![\s.])[.!?]+(?=\s|$)\s*|;\s*|\n+/).filter((s) => s.part.trim()).map((s, i, all) => {
+    const clauses = partsOf(s.part, /[,:]\s+|\s+[—–-]\s+/);
+    if (cut && i === all.length - 1) clauses.pop();
+    const kept = clauses.flatMap(({ part, after }) => {
+      if (!SAME_EVERY_TIME.test(part)) return [{ part, after }];
+      const halves = partsOf(part, /\s+(?:and|but|then)\s+/).filter((h) => h.part.trim() && !SAME_EVERY_TIME.test(h.part));
+      return halves.length ? [{ part: halves.map((h) => h.part.trim()).join(' and '), after }] : [];
+    });
+    const text = kept.map((k, j) => k.part + (j < kept.length - 1 ? k.after : '')).join('').trim()
+      .replace(/(?:[\s,:]+(?:and|or|but|with|like|(?:lots |plenty )?of|an?|the))*[\s,:]*$/i, '');
+    return { text, end: /[.!?]/.exec(s.after)?.[0] ?? (s.after.includes(';') ? ';' : '.') };
+  }).filter((s) => /\p{L}{2}/u.test(s.text));
+  const tidy = sentences.map((s, i) => {
+    const text = s.text.replace(/^(?:and|but|then|with|or)\s+/i, '');
+    return `${i && sentences[i - 1].end === ';' ? text : text[0].toUpperCase() + text.slice(1)}${i === sentences.length - 1 && s.end === ';' ? '.' : s.end}`;
+  }).join(' ');
+  return tidy || style.trim();
 }
 
 /** Pictographs, and the joiners and variation marks inside them. */
 const EMOJI = /\p{Extended_Pictographic}/gu;
 
-/**
- * Openers and emoji they keep reaching for in their last few messages, so the next one can do
- * something else. An opener is the first two words; it counts when used twice, an emoji three times.
- */
-export function repeatedHabits(thread: TextMessage[], recent = 6): string[] {
-  const theirs = thread.filter((m) => m.from === 'them' && m.text.trim()).slice(-recent);
-  const openers = new Map<string, number>();
-  const emoji = new Map<string, number>();
-  for (const m of theirs) {
-    const words = m.text.toLowerCase().replace(EMOJI, ' ').replace(/[^\p{L}\p{N}'\s]/gu, ' ').split(/\s+/).filter(Boolean);
-    const open = words.slice(0, Math.min(2, words.length)).join(' ');
-    if (open && words.length > 2) openers.set(open, (openers.get(open) ?? 0) + 1);
-    for (const e of new Set(m.text.match(EMOJI) ?? [])) emoji.set(e, (emoji.get(e) ?? 0) + 1);
-  }
+/** What their last three answers all had in common, so the next one can go another way. Nothing when they varied. */
+export function repeatedHabits(thread: TextMessage[]): string[] {
+  const answers: string[][] = [];
+  thread.forEach((m, i) => {
+    if (m.from !== 'them' || !m.text.trim()) return;
+    if (answers.length && thread[i - 1]?.from === 'them') answers[answers.length - 1].push(m.text);
+    else answers.push([m.text]);
+  });
+  const last = answers.slice(-3);
+  if (last.length < 3) return [];
+  const every = (f: (a: string[]) => string) => {
+    const [one, ...rest] = last.map(f);
+    return one && rest.every((x) => x === one) ? one : '';
+  };
+  // One message at a time is how plenty of people text; it is no pattern to break.
+  const count = every((a) => (a.length > 1 ? String(a.length) : ''));
+  const asks = every((a) => (/\?(?:["”')\]\s\uFE0F]|\p{Extended_Pictographic})*$/u.test(a[a.length - 1]) ? 'yes' : ''));
+  const opener = every((a) => /[\p{L}\p{N}']+/u.exec(a[0].toLowerCase())?.[0] ?? '');
+  const emoji = [...new Set(last[0].join(' ').match(EMOJI) ?? [])].filter((e) => last.every((a) => a.join(' ').includes(e)));
   return [
-    ...[...openers].filter(([, n]) => n >= 2).map(([o]) => `"${o}…"`),
-    ...[...emoji].filter(([, n]) => n >= 3).map(([e]) => e)
+    ...(count ? [`came as ${count} messages`] : []),
+    ...(asks ? ['ended on a question'] : []),
+    ...(opener ? [`began with "${opener}"`] : []),
+    ...(emoji.length ? [`used ${emoji.join(' and ')}`] : [])
   ];
 }
 
@@ -458,7 +507,7 @@ export function parseGroupReply(text: string, speakers: Character[]): { senderId
       ?? speakers.find((c) => c.name.trim().split(/\s+/)[0].toLowerCase() === n);
   };
   let current: Character | null | undefined;
-  for (const raw of text.split('\n')) {
+  for (const raw of text.replace(TIME_NOTE, '').split('\n')) {
     const line = raw.replace(/\[(?:photo|invite|react)[^\]]*\]/gi, '').trim();
     if (!line) continue;
     const tagged = /^\**([^:*\n]{1,40}?)\**\s*:\s*(.*)$/.exec(line);

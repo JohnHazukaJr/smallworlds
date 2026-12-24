@@ -17,7 +17,7 @@ import { chatRecord, fitted, liveChat, splitChat, unanswered, withoutSexual } fr
 import { streamChat, type ChatMessage } from './client';
 import { promptCharBudget } from './contextBudget';
 import {
-  REPLY_TIMEOUT_MS, letPass, loadMessageScene, meanwhile, messagesOf, notePhoneUse, nowFor, peopleHere, playerError, readChatFiling,
+  REPLY_TIMEOUT_MS, ensureTextVoice, letPass, loadMessageScene, meanwhile, messagesOf, notePhoneUse, nowFor, peopleHere, playerError, readChatFiling,
   rulesOf, safeReply, whenWriting, type MessageScene
 } from './messages';
 import { contextWindowFor, proseModelFor } from './models';
@@ -79,7 +79,7 @@ function memberCard(c: Character, everyone: Character[]): string {
   return [
     `- ${c.name.trim()}${c.age?.trim() ? `, ${c.age.trim()}` : ''}${c.role?.trim() ? ` — ${clip(c.role, 60)}` : ''}: ${clip(c.summary, 220)}`,
     c.speechStyle?.trim() ? `  Talks: ${clip(c.speechStyle, 140)}` : '',
-    `  Types: ${clip(c.textVoice, 200) || 'their own way, as someone their age and upbringing would'}`,
+    `  Types: ${clip(c.textVoice, 300) || 'their own way, as someone their age and upbringing would'}`,
     c.state?.location?.trim() ? `  Where they are: ${clip(c.state.location, 100)}` : '',
     ties.length ? `  To the others: ${ties.join('; ')}` : ''
   ].filter(Boolean).join('\n');
@@ -113,10 +113,10 @@ export function buildGroupPrompt(
       `- The medium: ${medium.note}\n` +
       `- Each message on its own line, starting with the sender's first name: "${example}: ok but who's driving". ` +
       `No narration, no *actions*, nothing from outside.\n` +
-      `- It goes the way groups do: not everyone answers every time. They answer what is written here, by ${them} and by each other, ` +
-      `tease, agree, pile on, drift to a side thing. Usually one to four messages; who writes follows who would.\n` +
+      `- They answer what is written here, by ${them} and by each other, the way groups do: whoever has something to say says it, often only one of them. ` +
+      `Most texts are a few plain words, and nobody is performing.\n` +
       `- The story is there so that nothing they say is wrong; it comes up only when a message touches on it.\n` +
-      `- Each stays in their own voice and their own way of typing. They do not all sound alike.\n` +
+      `- Each types their own way. They do not all sound alike.\n` +
       `- What is said here is real: plans and promises count, and the story will hold them to it. It is words between people apart: ` +
       `nothing happens in the world through it.\n` +
       `- They call ${them} what they would call them. "The player" is only how these instructions say it.` +
@@ -159,19 +159,21 @@ export async function replyInGroup(opts: {
   const group = world.chatGroups?.find((g) => g.id === opts.groupId);
   if (!group) throw playerError('That group is gone.');
   const scene = await loadMessageScene(world, group.memberIds);
-  const members = groupMembers(group, scene.characters);
-  const speakers = groupSpeakers(members, scene.here);
-  if (!speakers.length) {
+  const found = groupMembers(group, scene.characters);
+  const writing = groupSpeakers(found, scene.here);
+  if (!writing.length) {
     if (opts.first) return [];
     throw playerError(`Everyone in ${group.name} is right here with you.`);
   }
   const player = scene.characters.find((c) => c.isPlayer);
-  const minor = !members.every((c) => bothAdults(c, player));
+  const minor = !found.every((c) => bothAdults(c, player));
   const thread = threadWith(await messagesOf(world.id), group.id);
   if (minor && unanswered(thread).some((m) => unfitForMinor(m.text))) {
     throw playerError('Someone in this group reads as under 18, so that message can’t be sent. Delete it to go on.');
   }
   const medium = world.messaging ?? DEFAULT_MEDIUM;
+  const members = await Promise.all(found.map((c) => (writing.includes(c) ? ensureTextVoice(world, c, medium) : c)));
+  const speakers = groupSpeakers(members, scene.here);
   const { provider, model } = proseModelFor(world);
   const maxTokens = 700;
   const { system, messages } = fitted(

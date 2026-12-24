@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { deletePhoto, openPhoto } from '../ai/messages';
 import { dataUrlToBlob, db } from '../db';
-import { bothAdults, REACTION_WORD, REACTIONS } from '../messaging';
+import { bothAdults, REACTION_WORD, REACTIONS, TEXT_VOICE_MAX } from '../messaging';
 import type { Character, MessagePhoto, MessagingStyle, TextMessage, TextReaction, World } from '../types';
 import { ClassifiedErrorNote } from '../ui/bits';
 import { downloadBlob, fileSlug } from '../ui/download';
@@ -189,8 +189,8 @@ export function ContactPage({ person, player, look, thread, avatar, onBack, onVi
   const [voice, setVoice] = useState(person.textVoice ?? '');
   useEffect(() => { setVoice(person.textVoice ?? ''); }, [person.textVoice]);
   const saveVoice = () => {
-    const next = voice.trim().slice(0, 300);
-    if (next !== (person.textVoice ?? '').trim()) void db.characters.update(person.id, { textVoice: next || undefined, updatedAt: Date.now() });
+    const next = voice.trim().slice(0, TEXT_VOICE_MAX);
+    if (next !== (person.textVoice ?? '').trim()) void db.characters.update(person.id, { textVoice: next || undefined, textVoiceKept: true, updatedAt: Date.now() });
   };
   return (
     <div className="msg-screen">
@@ -223,7 +223,7 @@ export function ContactPage({ person, player, look, thread, avatar, onBack, onVi
             <textarea
               id="msg-voice"
               rows={2}
-              maxLength={300}
+              maxLength={TEXT_VOICE_MAX}
               value={voice}
               placeholder={`Written at the first chat. Say how ${first} types: capitals, emoji, slang, how much.`}
               onChange={(e) => setVoice(e.target.value)}
