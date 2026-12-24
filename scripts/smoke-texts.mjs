@@ -9,25 +9,7 @@
  *
  * Each group has a browser profile of its own, so they run side by side.
  */
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { withPlayBrowser } from './playBrowser.mjs';
-
-const PORT = Number(process.env.SMOKE_PORT || 5195);
-const SHOTS = process.env.SMOKE_SHOTS || '';
-if (SHOTS) mkdirSync(SHOTS, { recursive: true });
-const ONLY = (process.env.SMOKE_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean);
-const VERBOSE = !!process.env.SMOKE_VERBOSE;
-const AT_ONCE = Number(process.env.SMOKE_AT_ONCE || 6);
-
-const touch = (width, height) => ({ viewport: { width, height }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
-const DEVICES = {
-  desktop: { viewport: { width: 1280, height: 860 } },
-  // The regular Galaxy Z Fold8, less the browser's own bars: open, open and upright, and its cover.
-  'fold8-open': touch(816, 528),
-  'fold8-upright': touch(616, 728),
-  'fold8-cover': touch(416, 569)
-};
+import { each, expect, fits, inView, open, runGroups } from './smokeKit.mjs';
 
 // ---------- what runs in the page ----------
 
@@ -88,107 +70,11 @@ async function seed() {
   return { worldId: world.id, episodeId: episode.id, ids: { player: player.id, ada: ada.id, cole: cole.id, lena: lena.id, mara: mara.id } };
 }
 
-/**
- * Stands in for both models. `window.models.says` is what the writing model answers next, one entry a
- * call, and `asked` what it was sent. It says nothing while `held` is still pending. `kept` is what the
- * other one, which files what happened, says.
- */
-function standInModels() {
-  const real = window.fetch;
-  window.models = { says: [], asked: [], kept: {}, held: null };
-  window.fetch = async (input, init) => {
-    if (!String(input?.url ?? input).endsWith('/chat/completions')) return real(input, init);
-    const body = JSON.parse(init.body);
-    const { says, asked, kept } = window.models;
-    const writing = /kimi/.test(body.model);
-    if (writing) asked.push(body.messages.map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content))).join('\n'));
-    if (writing) await window.models.held;
-    // Called off by then, it answers nothing.
-    init.signal?.throwIfAborted();
-    const answer = writing ? says.shift() ?? '@narration\nThe stove ticks on.' : JSON.stringify(kept);
-    if (!body.stream) return Response.json({ choices: [{ message: { content: answer }, finish_reason: 'stop' }] });
-    const say = (o) => `data: ${typeof o === 'string' ? o : JSON.stringify(o)}\n\n`;
-    return new Response(
-      say({ choices: [{ delta: { content: answer } }] }) + say({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + say('[DONE]'),
-      { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
-    );
-  };
-}
-
 // ---------- the groups ----------
-
-const results = [];
-
-function expect(ok, message) {
-  if (!ok) throw new Error(message);
-}
-
-/** One profile: a page on a seeded world, with `step` to check things on it. */
-async function open(browser, base, label, device) {
-  const context = await browser.newContext(device);
-  await context.addInitScript(standInModels);
-  const page = await context.newPage();
-  page.setDefaultTimeout(6_000);
-  const errors = [];
-  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
-  await page.goto(base, { timeout: 30_000 });
-  await page.waitForFunction(() => document.querySelector('#root')?.childElementCount > 0, null, { timeout: 30_000 });
-  const seeded = await page.evaluate(seed);
-  const shot = async (name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label.replace(':', '-')}-${name}.png`) }); };
-  const step = async (name, fn) => {
-    const began = Date.now();
-    try {
-      await fn();
-      results.push({ name: `[${label}] ${name}`, ok: true });
-    } catch (e) {
-      await shot(`FAIL-${name.replace(/[^a-z0-9]+/gi, '-').slice(0, 40)}`).catch(() => undefined);
-      const message = String(e?.message ?? e);
-      results.push({ name: `[${label}] ${name}`, ok: false, error: VERBOSE ? message.slice(0, 2500) : message.split('\n')[0] });
-    }
-    if (VERBOSE) console.log(`${results.at(-1).ok ? 'ok  ' : 'FAIL'} [${label}] ${name} (${((Date.now() - began) / 1000).toFixed(1)}s)`);
-  };
-  const close = async () => {
-    await step('no page errors', async () => {
-      const serious = errors.filter((e) => !/favicon|manifest|service worker|sw\.js|workbox/i.test(e));
-      expect(!serious.length, serious.slice(0, 3).join(' | '));
-    });
-    await context.close();
-  };
-  /** Say something in the story, with what the models will answer. */
-  const say = async (words, { reply, kept = {} } = {}) => {
-    await page.evaluate(({ reply: r, kept: k }) => { if (r) window.models.says.push(r); window.models.kept = k; }, { reply, kept });
-    await page.locator('textarea').last().fill(words);
-    await page.getByRole('button', { name: 'Send', exact: true }).click();
-  };
-  const asked = () => page.evaluate(() => window.models.asked.at(-1) ?? '');
-  return { page, seeded, step, shot, close, say, asked };
-}
-
-/** Nothing on show runs off the side of the screen. */
-const fits = async (page) => {
-  const over = await page.evaluate(() => {
-    const out = [...document.querySelectorAll('button, input, select, textarea')].filter((el) => {
-      const r = el.getBoundingClientRect();
-      // A book's other pages are drawn beside the one on top.
-      if (!r.width || (el.closest('.story-body') && document.querySelector('.book-face-front') && !el.closest('.book-face-front')) || (r.right <= innerWidth + 1 && r.left >= -1)) return false;
-      for (let a = el.parentElement; a; a = a.parentElement) if (getComputedStyle(a).overflowX !== 'visible' && a.scrollWidth > a.clientWidth + 1) return false;
-      return true;
-    });
-    return { wide: document.documentElement.scrollWidth - innerWidth, out: out.map((el) => el.textContent || el.getAttribute('aria-label')) };
-  });
-  expect(over.wide <= 1 && over.out.length === 0, `runs off the screen: ${JSON.stringify(over)}`);
-};
-
-/** Whether something is really there to see: on the screen, with nothing lying over it. */
-const inView = (locator) => locator.evaluate((el) => {
-  const r = el.getBoundingClientRect();
-  return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
-});
 
 /** The clock beside the story, in the date sheet, and on the phone. */
 async function clock(browser, base, label, device) {
-  const at = await open(browser, base, label, device);
+  const at = await open(browser, base, label, device, seed);
   const { page, step, shot, say, asked } = at;
   const head = page.locator('.story-head-sub');
   await step('the header says the day and the time', async () => {
@@ -287,7 +173,7 @@ function phoneOf(page) {
 
 /** Writing to someone and hearing back. */
 async function texts(browser, base, label, device) {
-  const at = await open(browser, base, label, device);
+  const at = await open(browser, base, label, device, seed);
   const { page, step, shot, asked } = at;
   const { phone, chat, text } = phoneOf(page);
   await step('they answer, having read the whole chat', async () => {
@@ -307,7 +193,7 @@ async function texts(browser, base, label, device) {
 
 /** When things come: answers belong to no screen, and may take until the morning. */
 async function pace(browser, base, label, device) {
-  const at = await open(browser, base, label, device);
+  const at = await open(browser, base, label, device, seed);
   const { page, step, shot, say, asked } = at;
   const { phone, chat, text, answers, hold, letGo, settled } = phoneOf(page);
   const banner = page.locator('.phone-banner');
@@ -390,7 +276,7 @@ async function pace(browser, base, label, device) {
 
 /** What people do in a chat besides writing: answer one message, react, take one back, speak. */
 async function extras(browser, base, label, device) {
-  const at = await open(browser, base, label, device);
+  const at = await open(browser, base, label, device, seed);
   const { page, seeded, step, shot, asked } = at;
   const { phone, chat, text, hold, letGo } = phoneOf(page);
   const box = phone.locator('.msg-compose textarea');
@@ -505,37 +391,9 @@ async function extras(browser, base, label, device) {
   await at.close();
 }
 
-const each = (group, run) => Object.entries(DEVICES).map(([name, device]) => [`${group}:${name}`, (browser, base) => run(browser, base, `${group}:${name}`, device)]);
 const GROUPS = Object.fromEntries([
   ...each('pace', pace).filter(([name]) => /desktop|cover/.test(name)), ...each('extras', extras).filter(([name]) => !/upright/.test(name)),
   ...each('clock', clock), ...each('texts', texts)
 ]);
 
-// ---------- running them ----------
-
-const names = Object.keys(GROUPS).filter((n) => ONLY.length === 0 || ONLY.some((o) => n.startsWith(o)));
-let stopServer = () => {};
-const giveUp = setTimeout(() => {
-  console.log('Gave up after 150 s.');
-  stopServer();
-  process.exit(1);
-}, 150_000);
-giveUp.unref();
-try {
-  await withPlayBrowser({ port: PORT, onStop: (stop) => { stopServer = stop; } }, async (browser, base) => {
-    const waiting = [...names];
-    await Promise.all(Array.from({ length: AT_ONCE }, async () => {
-      for (let name = waiting.shift(); name; name = waiting.shift()) {
-        await GROUPS[name](browser, base).catch((e) => {
-          results.push({ name: `[${name}] could not finish`, ok: false, error: String(e?.message ?? e).split('\n')[0] });
-        });
-      }
-    }));
-  });
-} catch (e) {
-  results.push({ name: 'setup', ok: false, error: String(e?.message ?? e) });
-}
-for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.ok ? '' : `\n      ${r.error}`}`);
-const failed = results.filter((r) => !r.ok).length;
-console.log(`\n${results.length - failed}/${results.length} passed`);
-process.exit(failed ? 1 : 0);
+await runGroups(GROUPS, { port: 5195 });
