@@ -274,7 +274,15 @@ function phoneOf(page) {
   /** Nobody gets to answer until this is let go. */
   const hold = () => page.evaluate(() => { window.models.held = new Promise((go) => { window.models.letGo = go; }); });
   const letGo = () => page.evaluate(() => { window.models.held = null; window.models.letGo(); });
-  return { phone, chat, text, answers, hold, letGo };
+  /** Until nothing more is coming, in any chat. */
+  const settled = async () => {
+    for (const until = Date.now() + COMES.timeout; ; await page.waitForTimeout(100)) {
+      const chats = await page.evaluate(async () => (await import('/src/store/textDesk.ts')).useTextDesk.getState().chats);
+      if (!Object.keys(chats).length) return;
+      expect(Date.now() < until, `still on its way: ${JSON.stringify(chats)}`);
+    }
+  };
+  return { phone, chat, text, answers, hold, letGo, settled };
 }
 
 /** Writing to someone and hearing back. */
@@ -301,7 +309,7 @@ async function texts(browser, base, label, device) {
 async function pace(browser, base, label, device) {
   const at = await open(browser, base, label, device);
   const { page, step, shot, say, asked } = at;
-  const { phone, chat, text, answers, hold, letGo } = phoneOf(page);
+  const { phone, chat, text, answers, hold, letGo, settled } = phoneOf(page);
   const banner = page.locator('.phone-banner');
   const calls = () => page.evaluate(() => window.models.asked.length);
   await step('several in a row get one answer to all of them', async () => {
@@ -364,8 +372,11 @@ async function pace(browser, base, label, device) {
     await chat(/Lena/);
     await text('fine. night', '[read]');
     await phone.locator('.msg-receipt').getByText('Read').waitFor(COMES);
-    await page.waitForTimeout(1500);
-    expect(await phone.locator('.msg-typing, .msg-silenced, .msg-error').count() === 0, 'something is still coming');
+    // She may start on an answer and think better of it.
+    await settled();
+    const more = await phone.locator('.msg-typing, .msg-silenced, .msg-error').evaluateAll((all) => all.map((el) => el.className));
+    expect(!more.length, `there is more: ${more.join(', ')}`);
+    expect(await phone.locator('.msg-line').last().evaluate((el) => /fine\. night/.test(el.textContent)), 'she wrote something after all');
     await page.keyboard.press('Escape');
   });
   await step('days later somebody writes first', async () => {
