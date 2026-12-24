@@ -2,8 +2,9 @@
  * The pictures Play is built from: a wide place, the same place at night, what stands closest to
  * us, and each person with nothing behind them, standing, walking, and looking us in the face.
  *
- * Everyone here is in ordinary clothes, whoever they are and whatever the world allows, because
- * anyone can share a scene with anyone. Adult moments go through the chapter pictures instead.
+ * An adult wears what they wear in their own photo. Anyone under 18 is always in ordinary clothes,
+ * and nobody is undressed, because anyone can share a scene with anyone. Adult moments go through
+ * the chapter pictures instead.
  */
 import {
   backingFor, chroma, feetOf, figureBox, footSpread, groundedOnly, headMarks, isSeeThrough, middleIsClear, type Box, type Feet, type Pixels
@@ -15,11 +16,11 @@ import { areaPlan, whereabouts, type AreaPlan } from '../play/areaPlan';
 import { isIndoors, type Rgb } from '../play/sky';
 import type { Character, Location, World } from '../types';
 import { useSettings } from '../store/settings';
-import { faceRefFor } from '../worldOps';
+import { characterPortraits, faceRefFor } from '../worldOps';
 import { AIError } from './client';
 import {
-  imageModelAcceptsRefs, quotePicture, removeBackground, requestScenePicture, type ImageSizeKind, type PictureExtras,
-  type SceneImageRef, type ScenePicture
+  imageModelAcceptsRefs, isPictureDeclined, madeHere, pictureFailure, quotePicture, removeBackground, requestScenePicture,
+  type ImageSizeKind, type PictureExtras, type SceneImageRef, type ScenePicture
 } from './image';
 import { configuredImageModel } from './models';
 import {
@@ -174,6 +175,12 @@ export function everydayLook(c: Pick<Character, 'appearance' | 'looks'>): string
   }, { adult: false });
 }
 
+/** The photo someone is drawn from: their main one, unless this app made it in the other style. */
+export function photoFor(c: Pick<Character, 'portrait' | 'portraits' | 'portraitStyles'>, style: PortraitStyle): string | undefined {
+  const [main] = characterPortraits(c);
+  return main && madeHere(c, main) ? faceRefFor(c, style) : main;
+}
+
 export type PersonView = 'standing' | 'face' | 'side';
 
 const POSE: Record<PersonView, string> = {
@@ -187,7 +194,7 @@ const POSE: Record<PersonView, string> = {
 
 export function personPrompt(opts: {
   character: Character; style: PortraitStyle; view: PersonView; eyes: number; contentNotes?: string;
-  /** What the pictures sent along are of: their face, and for the side view how they are dressed. */
+  /** What the pictures sent along are of: their photo, then their finished standing picture. */
   refs: Array<'face' | 'standing'>;
 }): { ok: true; prompt: string } | { ok: false; error: string } {
   const c = opts.character;
@@ -202,9 +209,15 @@ export function personPrompt(opts: {
   }
   const who = clip(c.name, 60) || 'one person';
   const close = opts.view === 'face';
+  /** The picture an adult's clothes are taken from: their photo, then what was drawn from it. */
+  const dressed = minor ? 0 : opts.refs.length;
   const refLines = opts.refs.map((kind, i) => (kind === 'face'
-    ? refIdentityLine(opts.style, i + 1, who, 'face')
+    ? refIdentityLine(opts.style, i + 1, who, i + 1 === dressed ? 'dressed' : 'face')
     : `Image ${i + 1} is ${who} standing: the same person, the same clothes${close ? ', the same hair' : ' and shoes'}, the same build`));
+  const wears = !dressed
+    ? `${minor ? 'Fully dressed' : 'Dressed as described, or else'} in the ordinary clothes and shoes they would wear on any day`
+    : `They wear the outfit in image ${dressed}, whatever the description says: the same garments, cut, fabric, colours and coverage, with nothing added or covered up`
+      + (opts.refs[dressed - 1] === 'face' ? `. Only what image ${dressed} does not show is filled in, to go with it` : '');
   return {
     ok: true,
     prompt: join([
@@ -212,20 +225,20 @@ export function personPrompt(opts: {
         : `Photorealistic ${close ? 'waist-up portrait' : 'full-length photograph'}, natural skin and fabric, real camera`,
       close
         ? `One person, ${who}, from the waist up: the whole head with a little empty space above it, both shoulders and both upper arms inside the picture, and the waist running out of its lower edge`
-        : `One person, ${who}, whole: from the top of the head to the soles of the shoes, with a little empty space all round, nothing cut off`,
+        : `One person, ${who}, whole: ${minor ? 'from the top of the head to the soles of the shoes' : 'from head to toe'}, with a little empty space all round, nothing cut off`,
       POSE[opts.view],
       ...refLines,
       c.age.trim() && `Age: ${clip(c.age, 60)}`,
       role && `Role: ${role}`,
       look,
-      'Fully dressed in the ordinary clothes and shoes they would wear on any day',
+      wears,
       close
         ? 'The camera is level with their eyes, with no distortion'
         : `The camera is level at ${opts.eyes.toFixed(2)} metres, several steps back, with no distortion`,
       'Soft, even, neutral light from all sides, no hard shadows, no coloured light',
       'Cut out cleanly on a fully transparent background: no ground, no shadow, no backdrop, nothing beside them',
       clip(opts.contentNotes, 200) && `Boundaries: ${clip(opts.contentNotes, 200)}`,
-      minor && 'Fully clothed, non-sexual, no suggestive pose',
+      minor ? 'Fully clothed, non-sexual, no suggestive pose' : 'No nudity',
       'No text, no watermark, nobody else'
     ])
   };
@@ -233,7 +246,7 @@ export function personPrompt(opts: {
 
 /** Why nobody could draw this person, or null when they can be drawn. */
 export function undrawable(character: Character, style: PortraitStyle): string | null {
-  const built = personPrompt({ character, style, view: 'standing', eyes: 1.6, refs: faceRefFor(character, style) ? ['face'] : [] });
+  const built = personPrompt({ character, style, view: 'standing', eyes: 1.6, refs: photoFor(character, style) ? ['face'] : [] });
   return built.ok ? null : built.error;
 }
 
@@ -242,8 +255,8 @@ export function walkPrompt(backing: string): string {
   return [
     'The person walks on the spot at an easy, steady pace, like on a treadmill, seen exactly from the side and facing right the whole time.',
     'Each leg swings forward and back in turn, the feet stay on the same level, the arms swing naturally, the head stays steady.',
-    'They stay in the middle of the frame at the same size, the whole body in view from head to shoes.',
-    'Their face, hair, clothes and shoes do not change.',
+    'They stay in the middle of the frame at the same size, the whole body in view from head to toe.',
+    'Their face, hair and everything they wear do not change.',
     `The camera does not move. Behind and under them is only plain, flat, even ${backing}: no floor, no shadow, no texture.`,
     'One continuous shot that ends in the same step it starts in, so it loops.'
   ].join(' ');
@@ -299,6 +312,12 @@ async function cutOut(made: ScenePicture, maxHeight: number, signal?: AbortSigna
   return { ...second, cost: made.cost + clean.cost };
 }
 
+/** Whether the picture model can be shown pictures. One that can't goes by the words alone. */
+function takesPictures(world: World): boolean {
+  const main = configuredImageModel(world);
+  return !!main && imageModelAcceptsRefs(main.provider, main.model);
+}
+
 export async function makePlaceArt(opts: MakeOptions & { place: Location; eyes: number }): Promise<MadeArt> {
   const refs: SceneImageRef[] = opts.place.portrait
     ? [{ name: opts.place.name || 'this place', dataUrl: opts.place.portrait, kind: 'place' }]
@@ -350,8 +369,7 @@ function drawPlan(plan: AreaPlan): string {
 export async function makeMapArt(opts: MakeOptions & { places: readonly Location[] }): Promise<MadeArt> {
   const plan = areaPlan(opts.places);
   if (plan.marks.length === 0) throw new AIError('There are no places with a name yet, so there is nothing to draw.');
-  const main = configuredImageModel(opts.world);
-  const sent = !!main && imageModelAcceptsRefs(main.provider, main.model);
+  const sent = takesPictures(opts.world);
   const made = await requestScenePicture({
     world: opts.world, prompt: mapPrompt({ ...opts, plan, sent }), refs: sent ? [{ name: 'the plan', dataUrl: drawPlan(plan), kind: 'place' }] : [],
     ...askFor('map'), adults: true, signal: opts.signal, onNote: opts.onNote
@@ -394,8 +412,9 @@ export async function makePersonArt(opts: MakeOptions & {
   /** Their finished standing picture, for every other view. */
   standing?: string | null;
 }): Promise<MadeArt> {
-  const face = faceRefFor(opts.character, opts.style);
-  const dressed = opts.view === 'standing' ? null : opts.standing;
+  const sent = takesPictures(opts.world);
+  const face = sent && photoFor(opts.character, opts.style);
+  const dressed = sent && opts.view !== 'standing' && opts.standing;
   const name = opts.character.name.trim() || 'them';
   const refs: SceneImageRef[] = [
     ...(face ? [{ name, dataUrl: face, kind: 'face' as const }] : []),
@@ -561,7 +580,8 @@ export async function makeWalkArt(opts: {
   const pick = opts.pick ?? walkClipModel();
   if (!pick) throw new AIError('Walking clips need an OpenRouter or Venice key. Add one in Settings.');
   const { frame, backing } = await walkFrame(opts.side);
-  const made = await makeClip({ pick, prompt: walkPrompt(backing.name), frame, want: WALK_CLIP, signal: opts.signal, onStatus: opts.onStatus });
+  const made = await makeClip({ pick, prompt: walkPrompt(backing.name), frame, want: WALK_CLIP, signal: opts.signal, onStatus: opts.onStatus })
+    .catch((e: unknown) => { throw e instanceof AIError && isPictureDeclined(e) ? pictureFailure(e, pick.model, 'video') : e; });
   return { blob: made.blob, model: made.model, cost: made.cost ?? 0, ...await readWalk(made.blob, backing.colour) };
 }
 

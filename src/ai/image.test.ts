@@ -15,6 +15,7 @@ import {
   imageModelUsesChatFallback,
   imageSizeCandidates,
   isPictureDeclined,
+  pictureFailure,
   UPLOADED_PHOTO_NOTE,
   generateChapterPicture,
   planAdultFaceEdit,
@@ -22,6 +23,7 @@ import {
   sceneImagePrompt,
   veniceFaceEditRequest
 } from './image';
+import { AIError } from './client';
 import type { Character, Location, ProviderConfig, World } from '../types';
 import { DEFAULT_AI, portraitKey } from '../worldOps';
 import { formatUserError } from '../errors';
@@ -545,6 +547,12 @@ describe('generateCharacterPortrait request', () => {
     expect(isPictureDeclined(err)).toBe(true);
     expect(formatUserError(err)).toMatch(/declined this picture/);
     expect(calls).toHaveLength(1);
+  });
+
+  it('says the same of a clip, with the setting that is about clips', () => {
+    const said = new AIError('The video violates our usage guidelines.');
+    expect(formatUserError(pictureFailure(said, 'google/veo-3.1-lite', 'video')))
+      .toMatch(/veo-3\.1-lite declined this clip \(The video violates our usage guidelines\)\. Another video model may accept it: pick one in Settings/);
   });
 
   const seedream = 'bytedance-seed/seedream-5-5';

@@ -222,8 +222,8 @@ const VEO = {
 /** Answers for openrouter.ai, and a list of what was asked. Nothing leaves this computer. */
 async function standInService(context, art, clip) {
   const asked = [];
-  /** `hold` is a promise a close-up waits for. */
-  const service = { asked, refuse: null, hold: null };
+  /** `hold` is a promise a close-up waits for. `sent` has the words of each request, and how many pictures came with them. */
+  const service = { asked, sent: [], refuse: null, hold: null };
   await context.route('https://openrouter.ai/**', async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname.replace('/api/v1', '');
@@ -235,7 +235,8 @@ async function standInService(context, art, clip) {
     if (path.endsWith('/endpoints')) return json({ endpoints: [{ pricing: RATES }] });
     if (path === '/videos/models') return json({ data: [VEO] });
     if (path === '/images') {
-      const { prompt } = JSON.parse(request.postData() || '{}');
+      const { prompt, input_references: pictures = [] } = JSON.parse(request.postData() || '{}');
+      service.sent.push({ prompt, pictures: pictures.length });
       const what = /same picture at night/.test(prompt) ? 'night' : /foreground layer/.test(prompt) ? 'front'
         : /very wide picture/.test(prompt) ? 'place' : /whole area from high/.test(prompt) ? 'map' : /by a stove/.test(prompt) ? 'close'
           : /from the waist up/.test(prompt) ? 'face' : 'person';
@@ -247,6 +248,7 @@ async function standInService(context, art, clip) {
     }
     if (path === '/videos') {
       asked.push('clip');
+      if (service.refuse) return json({ error: { message: service.refuse.message } }, service.refuse.status);
       return json({ id: 'job' });
     }
     if (path === '/videos/job') return json({ status: 'completed', unsigned_urls: ['https://openrouter.ai/api/v1/videos/job/content'], usage: { cost: 0.12 } });
@@ -303,7 +305,7 @@ async function open(browser, base, label, device, art, clip, world, init) {
   const close = async () => {
     await step('no page errors', async () => {
       // The refusals are the stand-in's own, and so is the browser that can't draw: both get logged.
-      const serious = errors.filter((e) => !/favicon|manifest|service worker|sw\.js|workbox|status of 402|Error creating WebGL context/i.test(e));
+      const serious = errors.filter((e) => !/favicon|manifest|service worker|sw\.js|workbox|status of 40[02]|Error creating WebGL context/i.test(e));
       if (serious.length) throw new Error(serious.slice(0, 3).join(' | '));
     });
     await context.close();
@@ -478,10 +480,44 @@ const GROUPS = {
       const asked = (what) => service.asked.filter((a) => a === what).length;
       expect(asked('person') === 3 && asked('face') === 2, `asked for ${service.asked}`);
     });
+    await step('an adult is drawn in what they wear in their photo, and anyone under 18 in ordinary clothes', async () => {
+      await read(async ({ ada, cole }) => {
+        const { db } = await import('/src/db.ts');
+        const portrait = (await import('/src/eval/playStandIns.ts')).standInFace({ coat: '#b03a5b', legs: '#30333b', hair: '#1d1b1e', skin: '#e2b79a' });
+        await db.characters.update(ada, { portrait });
+        await db.characters.update(cole, { portrait, age: '15' });
+      }, seeded.ids);
+      /** Their standing picture and the face made from it, once more: the pictures and the clothes each was asked for with. */
+      const again = async (who) => {
+        service.sent.length = 0;
+        await page.getByRole('button', { name: `Pictures of ${who}` }).click();
+        await page.getByRole('menuitem', { name: 'Make standing again' }).click();
+        for (let i = 0; i < 100 && service.sent.length < 2; i++) await page.waitForTimeout(100);
+        await page.waitForFunction(() => !/Being made/.test(document.querySelector('.sheet-panel')?.textContent ?? ''), null, { timeout: 20_000 });
+        return service.sent.map(({ prompt, pictures }) => `${pictures}: ${prompt.match(/the outfit in image \d|ordinary clothes/g)}`).join('; ');
+      };
+      const [adult, child] = [await again('Ada'), await again('Cole')];
+      expect(adult === '1: the outfit in image 1; 2: the outfit in image 2', `for Ada it sent ${adult}`);
+      expect(child === '1: ordinary clothes; 2: ordinary clothes', `for Cole it sent ${child}`);
+    });
     await step('a walking clip is made for one person from their menu', async () => {
       await page.getByRole('switch', { name: 'Walking clips' }).click();
-      await page.getByRole('button', { name: 'Pictures of Ada' }).click();
-      await page.getByRole('menuitem', { name: 'Make the rest' }).click();
+      const makeRest = async () => {
+        await page.getByRole('button', { name: 'Pictures of Ada' }).click();
+        await page.getByRole('menuitem', { name: 'Make the rest' }).click();
+      };
+      // One that is declined says so, and what to do about it. The side view it is made from is kept.
+      service.refuse = { status: 400, message: 'This image violates our usage guidelines.' };
+      await read(async ({ worldId, ada }) => {
+        const { db } = await import('/src/db.ts');
+        const { artId } = await import('/src/play/artRows.ts');
+        const { blob } = await db.sceneArt.get(artId('standing', ada));
+        await db.sceneArt.put({ id: artId('side', ada), worldId, ownerId: ada, kind: 'side', blob, model: 'drawn', createdAt: Date.now() });
+      }, { worldId: seeded.worldId, ada: seeded.ids.ada });
+      await makeRest();
+      await page.getByText(/google\/veo-3\.1-lite declined this clip .*Another video model may accept it: pick one in Settings\./).waitFor({ timeout: 10_000 });
+      service.refuse = null;
+      await makeRest();
       // The service is asked every five seconds, and the clip is read frame by frame after that.
       await page.getByText('Has standing, face, walking').waitFor({ timeout: 60_000 });
       const row = await read(async (id) => {

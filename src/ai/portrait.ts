@@ -157,16 +157,16 @@ export function portraitStyleLine(style: PortraitStyle): string {
 /**
  * The line for one reference image. Image models copy a reference's art style as readily as
  * its face, so a drawn portrait made every later picture drawn, and a photo made them all
- * photos, whatever style was picked. Each reference is named as identity only, in both
- * directions, with the chosen style restated.
+ * photos, whatever style was picked. Each reference is named as identity only ('dressed': and
+ * what they have on), in both directions, with the chosen style restated.
  */
-export function refIdentityLine(style: PortraitStyle, index: number, name: string, kind: 'face' | 'place'): string {
+export function refIdentityLine(style: PortraitStyle, index: number, name: string, kind: 'face' | 'dressed' | 'place'): string {
   const render = style === 'comic'
     ? 'draw it as a comic illustration even if the image is a photograph'
     : 'show it as a real photograph even if the image is drawn or painted';
   return kind === 'place'
     ? `Image ${index} is ${name}, the setting: keep its layout, materials, and light, but not its art style; ${render}`
-    : `Image ${index} is ${name}: use it only for who they are (face shape, hair, coloring), not for its art style; ${render}`;
+    : `Image ${index} is ${name}: use it only for who they are (face shape, hair, coloring)${kind === 'dressed' ? ' and what they wear' : ''}, not for its art style; ${render}`;
 }
 
 /**

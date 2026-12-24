@@ -3,9 +3,9 @@ import type { Pixels } from '../play/cutout';
 import { areaPlan } from '../play/areaPlan';
 import { lightMapOf, mixShade, shadeAt } from '../play/light';
 import type { Character, Location, World } from '../types';
-import { emptyCharacter, emptyLocation } from '../worldOps';
+import { emptyCharacter, emptyLocation, portraitKey } from '../worldOps';
 import { openRouterImageBody, pictureExtrasFor, pictureRate, type ImageModelOptions } from './image';
-import { everydayLook, frontPrompt, mapPrompt, nightPrompt, personPrompt, placePrompt, walkClipModel, walkPrompt, type PersonView } from './sceneArt';
+import { everydayLook, frontPrompt, mapPrompt, nightPrompt, personPrompt, photoFor, placePrompt, walkClipModel, walkPrompt, type PersonView } from './sceneArt';
 import { clipRate, ordinaryClipModel, pickVideoShape, VENICE_ADULT_VIDEO_MODEL } from './video';
 
 const world = { id: 'w', title: 'Saltmere', line: 'A harbour town, the present day.', ai: { contentNotes: '' } } as unknown as World;
@@ -73,13 +73,56 @@ describe('asking for a person', () => {
   const ask = (c: Character, view: PersonView = 'standing', refs: Array<'face' | 'standing'> = []) =>
     personPrompt({ character: c, style: 'realistic', view, eyes: 1.6, refs });
 
-  it('asks for the whole figure in everyday clothes with nothing behind it', () => {
+  it('asks for the whole figure with nothing behind it, dressed as the card says when there is no photo', () => {
     const p = ask(person({ looks: { clothing: 'long grey coat, brown boots' } }));
     if (!p.ok) throw new Error(p.error);
-    expect(p.prompt).toMatch(/top of the head to the soles/);
+    expect(p.prompt).toMatch(/whole: from head to toe/);
     expect(p.prompt).toMatch(/long grey coat, brown boots/);
-    expect(p.prompt).toMatch(/Fully dressed/);
+    expect(p.prompt).toMatch(/Dressed as described, or else in the ordinary clothes/);
     expect(p.prompt).toMatch(/transparent background/);
+    expect(p.prompt).not.toMatch(/Image 1|image 1/);
+  });
+
+  it('draws an adult in what they wear in their photo, whatever that is, and every later picture like the first', () => {
+    const c = person({ looks: { clothing: 'blue scrubs' } });
+    const first = ask(c, 'standing', ['face']);
+    if (!first.ok) throw new Error(first.error);
+    expect(first.prompt).toMatch(/Image 1 is Mara: use it only for who they are \(face shape, hair, coloring\) and what they wear/);
+    expect(first.prompt).toMatch(/wear the outfit in image 1, whatever the description says: [^.]*coverage, with nothing added or covered up\. Only what image 1 does not show is filled in/);
+    for (const view of ['face', 'side'] as const) {
+      const p = ask(c, view, ['face', 'standing']);
+      if (!p.ok) throw new Error(p.error);
+      expect(p.prompt).toMatch(/Image 1 is Mara: use it only for who they are \(face shape, hair, coloring\), not/);
+      expect(p.prompt).toMatch(/wear the outfit in image 2, whatever the description says/);
+      expect(p.prompt).not.toMatch(/filled in/);
+    }
+    for (const p of [first, ask(c)]) {
+      expect(p.ok && p.prompt).toMatch(/No nudity/);
+      expect(p.ok && p.prompt).not.toMatch(/Fully dressed/);
+    }
+  });
+
+  it('draws anyone under 18 in ordinary clothes, whatever their photo shows', () => {
+    for (const c of [person({ age: '15', appearance: 'Freckles.' }), person({ age: '', appearance: 'A teen with freckles.' }), person({ age: '19', appearance: 'Looks 12.' })]) {
+      for (const [view, refs] of [['standing', ['face']], ['face', ['face', 'standing']], ['side', ['face', 'standing']]] as const) {
+        const p = ask(c, view, [...refs]);
+        if (!p.ok) throw new Error(p.error);
+        expect(p.prompt).toMatch(/Fully dressed in the ordinary clothes and shoes they would wear on any day/);
+        expect(p.prompt).toMatch(/Fully clothed, non-sexual, no suggestive pose/);
+        expect(p.prompt).not.toMatch(/outfit|what they wear/);
+      }
+    }
+  });
+
+  it('goes by their main photo, one uploaded too, unless this app made it in the other style', () => {
+    const [uploaded, real, comic] = ['data:image/jpeg;base64,up', 'data:image/jpeg;base64,real', 'data:image/jpeg;base64,comic'];
+    const portraitStyles = { [portraitKey(real)]: 'realistic' as const, [portraitKey(comic)]: 'comic' as const };
+    const of = (...portraits: string[]) => ({ portrait: portraits[0] ?? null, portraits, portraitStyles });
+    expect(photoFor(of(uploaded, real), 'realistic')).toBe(uploaded);
+    expect(photoFor(of(real, uploaded), 'realistic')).toBe(real);
+    expect(photoFor(of(comic, uploaded, real), 'realistic')).toBe(real);
+    expect(photoFor(of(comic), 'realistic')).toBe(comic);
+    expect(photoFor(of(), 'realistic')).toBeUndefined();
   });
 
   it('leaves the adult parts of a card out, and anything unfit written elsewhere on it', () => {
@@ -134,7 +177,7 @@ describe('asking for someone who looks at you', () => {
     expect(young.ok && young.prompt).toMatch(/Fully clothed, non-sexual/);
     expect(ask(person({ age: '15', appearance: 'Topless.' }))).toMatchObject({ ok: false });
     const p = ask(person({ looks: { clothing: 'silk robe, lingerie', bust: 'full breasts' } }));
-    expect(p.ok && p.prompt).toMatch(/Fully dressed/);
+    expect(p.ok && p.prompt).toMatch(/No nudity/);
     expect(p.ok && p.prompt).not.toMatch(/lingerie|breasts/i);
   });
 });

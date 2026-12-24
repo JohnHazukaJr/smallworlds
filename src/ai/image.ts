@@ -1124,15 +1124,16 @@ export function isPictureDeclined(e: unknown): boolean {
 }
 
 /** The failure in words the player can act on, naming the model and what it answered. */
-function pictureFailure(e: AIError, model: string): AIError {
+export function pictureFailure(e: AIError, model: string, what: 'image' | 'video' = 'image'): AIError {
   if (e.userFacing || endsPictureAttempt(e)) return e;
   const said = e.message.trim().replace(/[.\s]+$/, '');
+  const it = what === 'image' ? 'picture' : 'clip';
   const out = new AIError(
     isPictureDeclined(e)
-      ? `${model} declined this picture (${said}). Another image model may accept it: pick one in Settings.`
+      ? `${model} declined this ${it} (${said}). Another ${what} model may accept it: pick one in Settings.`
       : e.status === 404
-        ? `${model} is not available to this key (${said}). Check the privacy settings on your OpenRouter account, or pick another image model in Settings.`
-        : `${model} could not make this picture${e.status ? ` (${e.status})` : ''}: ${said}.`,
+        ? `${model} is not available to this key (${said}). Check the privacy settings on your OpenRouter account, or pick another ${what} model in Settings.`
+        : `${model} could not make this ${it}${e.status ? ` (${e.status})` : ''}: ${said}.`,
     e.status
   );
   out.providerLabel = e.providerLabel;

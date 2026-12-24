@@ -280,8 +280,8 @@ export function PictureSheet({ open, onClose, narrow, world, place, people, plac
       <div className="flex flex-col gap-1">
         <h2 className="m-0 text-lg font-semibold text-fg">Pictures for Play</h2>
         <p className="m-0 text-sm text-fg-muted">
-          Made once from the photo and the words on each card, then kept on this device. Everyone wears everyday clothes.
-          They cost what your image model charges.
+          Made once from the main photo and the words on each card, then kept on this device. Adults wear what they wear in
+          that photo, and anyone under 18 wears everyday clothes. They cost what your image model charges.
         </p>
       </div>
       {blocked && <p role="alert" className="m-0 text-sm text-fg">{blocked}</p>}
