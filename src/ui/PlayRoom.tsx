@@ -330,6 +330,9 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
   // ---------- what lies over the scene ----------
 
   const speaker = current && byId.get(saidBy(current) ?? '');
+  /** On the phone, they are not there to see. Their photo comes with their words. */
+  const caller = current?.speaker && current.speakerId && current.portrait && !current.yours && !speaker
+    ? { id: current.speakerId, name: current.speaker, hue: 0, photo: current.portrait } : undefined;
   /** A line that is too long for a bubble, or whose bubble would hide a face. It goes along the bottom. */
   const [noRoomFor, setNoRoomFor] = useState<string | null>(null);
   const sayer = current?.kind === 'speak' && bubbles && !between && !covered && noRoomFor !== lineKey ? saidBy(current) : undefined;
@@ -552,7 +555,7 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
         <div role="log" aria-live="polite" className={cx('play-line', bubbling && 'sr-only')} data-more={reading.hasNext || undefined} onClick={reading.next}>
           {!current && !stage.streaming && <p className="m-0 text-sm text-fg-muted">Nothing here yet. Write the first turn.</p>}
           {/* A bubble already shows whoever says it, so here it is only kept for screen readers. Up close they are there to see. */}
-          {current && !between && <Words line={current} speaker={bubbling || faced ? undefined : speaker} />}
+          {current && !between && <Words line={current} speaker={bubbling || faced ? undefined : speaker ?? caller} />}
         </div>
         <div className="flex items-center gap-1">
           {!between && lines.length > 1 && <span className="text-xs text-fg-muted">{at + 1}/{lines.length}</span>}

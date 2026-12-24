@@ -147,7 +147,8 @@ async function answers() {
  * Stands in for the writing model, in the page so the words can come in slowly. `window.writer.reply`
  * is what it writes next, a piece every `gap` milliseconds. Once it has written `hold` it waits for
  * that to be cleared. `window.writer.asked` is what it was sent. The other model, which files what
- * happened, only has ideas for the next move, and `window.writer.drawn` for what a picture shows.
+ * happened, only has ideas for the next move, `window.writer.people` for who is where, and
+ * `window.writer.drawn` for what a picture shows.
  */
 function standInWriter() {
   const real = window.fetch;
@@ -156,7 +157,7 @@ function standInWriter() {
     if (!String(input?.url ?? input).endsWith('/chat/completions')) return real(input, init);
     const body = JSON.parse(init.body);
     const writing = /kimi/.test(body.model);
-    const filed = /description of a single still picture/.test(JSON.stringify(body.messages)) ? { prompt: window.writer.drawn } : { cast: [], facts: [], threads: [], memories: [], suggestions: ['Ask Ada about the ledger', '"I can explain."', 'Look out over the water'] };
+    const filed = /description of a single still picture/.test(JSON.stringify(body.messages)) ? { prompt: window.writer.drawn } : { people: window.writer.people, cast: [], facts: [], threads: [], memories: [], suggestions: ['Ask Ada about the ledger', '"I can explain."', 'Look out over the water'] };
     const { asked } = window.writer;
     const { reply, gap } = writing ? window.writer : { reply: JSON.stringify(filed), gap: 0 };
     if (writing) asked.push(body.messages.map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content))).join('\n'));
@@ -533,6 +534,7 @@ const GROUPS = {
   ...atEverySize('playing', playing),
   ...atEverySize('facing', facing),
   ...atEverySize('going', going),
+  ...atEverySize('calling', calling),
   ...atEverySize('close', closeUps),
 
   /** Nothing is drawn that is on the screen already: for someone who asked for less motion, or in a hidden tab. */
@@ -1094,6 +1096,50 @@ async function going(size, ...with_) {
     await map.waitFor({ state: 'detached', timeout: 3000 });
     await line.getByText(/^The tower hums/).waitFor({ timeout: 15_000 });
     expect((await chapter()).place === light, 'you are somewhere else');
+  });
+  await close();
+}
+
+/** Someone who isn't there: a voice on the phone, and then on the quay. */
+async function calling(size, ...with_) {
+  const { page, step, shot, read, settled, seeded, close, person, line, next } = await onTheQuay('calling', size, ...with_);
+  const { wren } = seeded.ids;
+  const goesOn = async (now, reply, first) => {
+    await page.evaluate((w) => { Object.assign(window.writer, w); }, { reply, people: [{ name: 'Wren', now }] });
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await line.getByText(first).waitFor();
+    await settled();
+    await next.click();
+  };
+  const isCast = () => read(async ({ id, who }) => (await (await import('/src/db.ts')).db.episodes.get(id)).castIds.includes(who), { id: seeded.episodeId, who: wren });
+
+  await step('a voice on the phone comes with their photo, and they are not there', async () => {
+    await read(async (id) => {
+      const { standInFace } = await import('/src/eval/playStandIns.ts');
+      await (await import('/src/db.ts')).db.characters.update(id, { portrait: standInFace({ coat: '#c79a2c', legs: '#4a4f58', hair: '#e8e6e1', skin: '#e4b493' }) });
+    }, wren);
+    await goesOn('phone', '@narration\nThe phone in the call box rings.\n@Wren\n"Fog by six. Are you still down there?"\n', /^The phone in/);
+    await line.getByText(/Fog by six/).waitFor();
+    expect(await line.locator('.play-plate img').isVisible(), 'their photo is not by their words');
+    expect(await line.locator('.play-speaker').textContent() === 'Wren', 'it does not say who is talking');
+    expect(await person(wren).count() === 0 && !await isCast(), 'they walked in');
+    await page.waitForTimeout(500);
+    await fits(page);
+    const over = await page.evaluate(() => {
+      const photo = document.querySelector('.play-line .play-plate').getBoundingClientRect();
+      return [...document.querySelectorAll('.play-exit span')].map((el) => el.getBoundingClientRect()).some((r) => r.left < photo.right && r.right > photo.left && r.top < photo.bottom && r.bottom > photo.top);
+    });
+    expect(!over, 'their photo lies over a way out');
+    await shot('phone');
+  });
+  await step('when they come by they are there', async () => {
+    await goesOn('here', '@narration\nBoots come along the wet stone.\n@Wren\n"You never picked up, so I came down."\n', /^Boots come/);
+    await line.getByText(/so I came down/).waitFor();
+    await person(wren).waitFor({ state: 'attached', timeout: 8000 });
+    expect(await isCast(), 'they are not in the scene');
+    await page.waitForTimeout(1500);
+    await fits(page);
+    await shot('there');
   });
   await close();
 }
