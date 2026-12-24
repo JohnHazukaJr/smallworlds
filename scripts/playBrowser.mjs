@@ -18,7 +18,7 @@ export async function withPlayBrowser({ port, at = () => {}, onStop = () => {} }
   const base = `http://localhost:${port}/`;
   const taken = await fetch(base).then(() => true, () => false);
   if (taken) throw new Error(`Something is already serving ${base}. Stop it first: it would be tested instead of this code.`);
-  const server = spawn(`npx vite --port ${port} --strictPort`, { shell: true, stdio: 'ignore', env: { ...process.env, EVAL_FROZEN: '1' } });
+  const server = spawn(`npx vite --port ${port} --strictPort`, { shell: true, stdio: 'ignore', env: { ...process.env, EVAL_FROZEN: String(port) } });
   const stop = () => {
     try {
       if (process.platform === 'win32') execSync(`taskkill /pid ${server.pid} /T /F`, { stdio: 'ignore' });

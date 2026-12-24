@@ -393,10 +393,9 @@ try {
   process.exit(1);
 } catch { /* free */ }
 
-// EVAL_FROZEN, as Play's check has it: they share one cache of bundled packages, and two servers with
-// different settings rebuild it under each other. It also keeps a file saved mid-run out of the run.
+// EVAL_FROZEN keeps a file saved mid-run out of the run.
 const server = spawn(`npx vite --port ${PORT} --strictPort`, {
-  shell: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, EVAL_FROZEN: '1' }
+  shell: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, EVAL_FROZEN: String(PORT) }
 });
 let serverLog = '';
 server.stdout.on('data', (d) => { serverLog += d; });

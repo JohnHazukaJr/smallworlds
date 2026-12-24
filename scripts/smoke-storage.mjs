@@ -18,8 +18,7 @@ try {
   process.exit(1);
 } catch { /* free */ }
 
-// EVAL_FROZEN, as in the other checks: they share one cache of bundled packages.
-const server = spawn(`npx vite --port ${PORT} --strictPort`, { shell: true, cwd: ROOT, stdio: 'ignore', env: { ...process.env, EVAL_FROZEN: '1' } });
+const server = spawn(`npx vite --port ${PORT} --strictPort`, { shell: true, cwd: ROOT, stdio: 'ignore', env: { ...process.env, EVAL_FROZEN: String(PORT) } });
 let browser;
 let lines = [];
 const pageErrors = [];

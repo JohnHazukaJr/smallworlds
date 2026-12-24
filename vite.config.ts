@@ -41,12 +41,18 @@ function injectCsp(): Plugin {
 
 // The eval's dev server serves the code it started with. Without this, saving a file mid-run
 // reloads every open eval page and the running scenario dies ("Execution context was destroyed").
+// EVAL_FROZEN is the server's port, and each has its own cache of bundled packages: two servers on one
+// cache rebuild it under each other, and a page ends up with two copies of React.
 // Read through globalThis: this config is type-checked without Node's types.
-const frozen = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.EVAL_FROZEN === '1';
+const frozen = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.EVAL_FROZEN;
 
 export default defineConfig({
   // The eval modules load only by dynamic import, so their dependencies are scanned up front too.
-  ...(frozen ? { server: { watch: null, hmr: false }, optimizeDeps: { entries: ['index.html', 'src/eval/*.ts'] } } : {}),
+  ...(frozen ? {
+    cacheDir: `node_modules/.vite-checks/${frozen}`,
+    server: { watch: null, hmr: false },
+    optimizeDeps: { entries: ['index.html', 'src/eval/*.ts'] }
+  } : {}),
   plugins: [
     injectCsp(),
     tailwindcss(),

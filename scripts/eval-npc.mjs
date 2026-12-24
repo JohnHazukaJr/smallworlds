@@ -364,7 +364,7 @@ function git(cmd) {
 
 // Frozen: no file watching or hot reload, so editing code during a run cannot kill the run.
 const server = spawn(`npx vite --port ${PORT} --strictPort`, {
-  shell: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, EVAL_FROZEN: '1' }
+  shell: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, EVAL_FROZEN: String(PORT) }
 });
 let serverLog = '';
 server.stdout.on('data', (d) => { serverLog += d; });
