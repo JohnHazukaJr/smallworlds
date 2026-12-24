@@ -402,21 +402,24 @@ function tombKeys(table: SyncTableName, rows: Array<{ id: string }>): string[] {
   return rows.map((row) => `${table}:${row.id}`);
 }
 
-/** Every row of one world on this device, table by table. */
+/**
+ * Every row of one world on this device, one table after another. Read all at once inside a
+ * transaction, Dexie loses track of it: the next world of a backup was then written outside, and
+ * the restore reported "committed too early" before it had put the backup's own lock in place.
+ */
 async function worldRowsById(worldId: string): Promise<WorldRows> {
-  const [world, seasons, episodes, turns, characters, locations, continuity, threads, wraps, calendarEvents] = await Promise.all([
-    db.worlds.get(worldId),
-    db.seasons.where('worldId').equals(worldId).toArray(),
-    db.episodes.where('worldId').equals(worldId).toArray(),
-    db.turns.where('worldId').equals(worldId).toArray(),
-    db.characters.where('worldId').equals(worldId).toArray(),
-    db.locations.where('worldId').equals(worldId).toArray(),
-    db.continuity.where('worldId').equals(worldId).toArray(),
-    db.threads.where('worldId').equals(worldId).toArray(),
-    db.wraps.where('worldId').equals(worldId).toArray(),
-    db.calendarEvents.where('worldId').equals(worldId).toArray()
-  ]);
-  return { world, seasons, episodes, turns, characters, locations, continuity, threads, wraps, calendarEvents };
+  return {
+    world: await db.worlds.get(worldId),
+    seasons: await db.seasons.where('worldId').equals(worldId).toArray(),
+    episodes: await db.episodes.where('worldId').equals(worldId).toArray(),
+    turns: await db.turns.where('worldId').equals(worldId).toArray(),
+    characters: await db.characters.where('worldId').equals(worldId).toArray(),
+    locations: await db.locations.where('worldId').equals(worldId).toArray(),
+    continuity: await db.continuity.where('worldId').equals(worldId).toArray(),
+    threads: await db.threads.where('worldId').equals(worldId).toArray(),
+    wraps: await db.wraps.where('worldId').equals(worldId).toArray(),
+    calendarEvents: await db.calendarEvents.where('worldId').equals(worldId).toArray()
+  };
 }
 
 /**

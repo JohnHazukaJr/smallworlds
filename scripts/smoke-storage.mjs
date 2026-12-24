@@ -70,6 +70,7 @@ try {
     try {
       // Replace import.
       const w = await createWorld({ title: 'Probe', line: 'x', bible: 'b', premise: 'p' });
+      const elsewhere = await createWorld({ title: 'Elsewhere', line: 'x', bible: 'b', premise: 'p' });
       const ep = await db.episodes.where('worldId').equals(w.id).first();
       const turn = (id, text, worldId = w.id, episodeId = ep.id) => ({ id, worldId, episodeId, role: 'user', text, createdAt: Date.now() });
       await db.turns.put(turn('keep', 'kept line'));
@@ -122,6 +123,8 @@ try {
       ok(await useVault.getState().unlock('pass-two'), 'it unlocks with the backup\'s passphrase');
       ok((await db.turns.get('other-world'))?.text === 'local world line', 'this device\'s other world still reads');
       ok((await db.turns.get('keep'))?.text === 'kept line', 'the restored world reads');
+      const titles = (await db.worlds.toArray()).map((x) => String(x.title)).sort().join();
+      ok(titles === 'Elsewhere,Local,Probe', `and so does every other world, also when the backup has several (${titles})`);
       ok((await sealedTurns()) === (await db.turns.count()), 'every turn is sealed again after unlocking');
 
       await useVault.getState().lock();
