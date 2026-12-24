@@ -602,7 +602,8 @@ input[type="range"] { accent-color: var(--accent); }
 .hover-bright:hover { border-color: var(--color-line-strong) !important; background: var(--color-surface-2) !important; }
 .hover-border:hover { border-color: var(--color-line-strong) !important; }
 
-.fade-in { animation: wr-fade 0.45s ease both; }
+/* Not "both": held at its end, the animation stays the frame for every sheet and dialog inside. */
+.fade-in { animation: wr-fade 0.45s ease backwards; }
 
 .horizon-wash {
   background: var(--horizon);
@@ -629,7 +630,8 @@ input[type="range"] { accent-color: var(--accent); }
 .tabbar button {
   flex: 1;
   min-width: 0;
-  min-height: 52px;
+  /* With the line above it, exactly the height every screen keeps free for it. */
+  min-height: calc(var(--tabbar-h) - 1px);
   border: 0;
   background: transparent;
   color: var(--color-fg-muted);
@@ -666,7 +668,7 @@ input[type="range"] { accent-color: var(--accent); }
    After the tab bar rules above, so it wins. */
 @media (max-height: 499px) {
   :root { --tabbar-h: 44px; }
-  .tabbar button { min-height: 43px; flex-direction: row; gap: 6px; padding: 4px 2px; }
+  .tabbar button { flex-direction: row; gap: 6px; padding: 4px 2px; }
   .story-head-sub { display: none; }
 }
 

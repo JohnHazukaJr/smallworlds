@@ -54,7 +54,7 @@ export function PassphraseDialog(p: PassphraseDialogProps) {
     <>
       <div onClick={p.onCancel} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'var(--color-overlay)' }} />
       <div className="craft-row fade-in" style={{
-        position: 'fixed', zIndex: 51, top: '50%', left: '50%', transform: 'translate(-50%, -50%)',
+        position: 'fixed', zIndex: 51, inset: 0, margin: 'auto', height: 'fit-content',
         width: 'min(420px, calc(100% - 32px))', maxWidth: 'calc(100% - 32px)', padding: '24px 24px 20px',
         display: 'flex', flexDirection: 'column', gap: 14
       }}>

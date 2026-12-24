@@ -40,6 +40,8 @@ function useAutosave(draft: Location | null, onError: (msg: string) => void) {
     }, (msg) => onErrorRef.current(msg));
   };
   const flush = (d: Parameters<typeof flushAwait>[0]) => { void flushAwait(d); };
+  // Before the effect that saves: the other way round, the first change to a place was taken for opening it.
+  useEffect(() => { first.current = true; }, [draft?.id]);
   useEffect(() => {
     if (!draft || removed.current.has(draft.id)) return;
     if (first.current) { first.current = false; return; }
@@ -57,7 +59,6 @@ function useAutosave(draft: Location | null, onError: (msg: string) => void) {
       if (d) flush(d);
     };
   }, [draft]);
-  useEffect(() => { first.current = true; }, [draft?.id]);
   return {
     /** Save typing still waiting on its pause, now: a redraft must start from it. */
     async flushNow() {
@@ -533,7 +534,7 @@ export function Locations() {
               {error && !creating && <ErrorNote error={error} onDismiss={() => setError('')} />}
             </div>
 
-            <div style={{ flex: 1, minWidth: narrow ? 0 : 320, display: 'flex', flexDirection: 'column', gap: 18 }}>
+            <div style={{ flex: 1, minWidth: narrow ? 0 : 'min(100%, 320px)', display: 'flex', flexDirection: 'column', gap: 18 }}>
               <div>
                 <input
                   value={d.name}
