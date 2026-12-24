@@ -4237,7 +4237,9 @@ export const THIN_SEED_CHARS = 400;
  * Two or three sharp questions about a thin seed, each with a suggested answer, so the bible
  * is built on the author's choices instead of the model's guesses. Skipping them still works.
  */
-export async function askWorldQuestions(world: World, call: CreateCall = {}): Promise<WorldQuestion[]> {
+export async function askWorldQuestions(
+  world: World, call: CreateCall = {}, /** Who is in it already. */ people: ReadonlyArray<Pick<Character, 'name' | 'role'>> = []
+): Promise<WorldQuestion[]> {
   const result = await createJson<{ questions?: unknown }>(
     world,
     'You help an author start a story. Ask the 2-3 things you most need to know to write the one they have in mind: ' +
@@ -4245,7 +4247,8 @@ export async function askWorldQuestions(world: World, call: CreateCall = {}): Pr
     'Never ask what the notes already answer. Each question is short and friendly, with a suggested answer that fits the notes. ' +
     'Call return_json with this shape: {"questions":[{"question":"<one line>","suggestion":"<one line, a real choice, not \'it depends\'>"}]}',
     `Title: ${world.title.trim() || '(unset)'}\n` +
-    `Notes:\n${world.bible.trim() || '(none yet)'}`,
+    `Notes:\n${world.bible.trim() || '(none yet)'}` +
+    (people.length ? `\nAlready in it: ${people.map((c) => [c.name.trim(), c.role.trim()].filter(Boolean).join(', ')).join('; ')}` : ''),
     600,
     call,
     'assist'
@@ -4413,6 +4416,8 @@ export interface PlannedPerson {
   asked?: string[];
   /** The author wants this one: a new set of people leaves them in. */
   kept?: boolean;
+  /** Copied from another world: their sheet is there already, and this card only says who they are. */
+  here?: true;
 }
 
 /** The protagonist's card. */
@@ -4431,6 +4436,8 @@ export interface PlannedPlace {
   inside: string;
   /** Planned or existing cast who live or work here. */
   people: string[];
+  /** Copied from another world, so it is there already. */
+  here?: true;
 }
 
 export interface PlannedLink {
@@ -4569,8 +4576,9 @@ export async function planWorld(
   premise: string,
   counts: PlanCounts,
   existing: {
-    characters: Array<Pick<Character, 'name' | 'role' | 'summary' | 'isPlayer'>>;
-    locations: Array<Pick<Location, 'name'>>;
+    /** `toYou`: how they know the protagonist already. */
+    characters: Array<Pick<Character, 'name' | 'role' | 'summary' | 'isPlayer'> & { age?: string; toYou?: string }>;
+    locations: Array<Pick<Location, 'name'> & { summary?: string }>;
     /** Names not to use: people the author passed on. */
     avoid?: string[];
   },
@@ -4588,8 +4596,15 @@ export async function planWorld(
   const player = existing.characters.find((c) => c.isPlayer);
   const cast = existing.characters
     .filter((c) => c.name.trim())
-    .map((c) => `- ${c.name}${c.isPlayer ? ' (the protagonist, played by the person)' : ''}${c.role ? `, ${c.role}` : ''}: ${planClip(c.summary, 160)}`)
+    .map((c) => `- ${c.name}${c.isPlayer ? ' (the protagonist, played by the person)' : ''}${fit && c.age ? `, ${c.age}` : ''}${c.role ? `, ${c.role}` : ''}: ` +
+      `${planClip(c.summary, fit ? 320 : 160)}${c.toYou ? ` To the protagonist: ${c.toYou}` : ''}`)
     .join('\n');
+  /** A new world some people come along to from another: only who is still missing is planned. */
+  const along = fit ? existing.characters.filter((c) => !c.isPlayer && c.name.trim()).length : 0;
+  const missing = Math.max(0, 3 - along);
+  const howMany = along > 0
+    ? `As many new people as this idea still needs and no more, most often ${along < 5 ? `${missing} to ${5 - along}` : 'none'}, never over ${nChars}`
+    : `As many people as this idea needs and no more, most often 3 to 5, never over ${nChars}`;
   const minLinks = Math.min(2, nChars - 1 + (existing.characters.length > 0 ? 1 : 0));
   const pull = async (note = '') => {
     const raw = await createJson<unknown>(
@@ -4608,9 +4623,12 @@ export async function planWorld(
     `"links":[${LINK_SHAPE}],` +
     '"openingLocationIndex":<0-based index into locations where the story opens>}\n' +
     (fit
-      ? `As many people as this idea needs and no more, most often 3 to 5, never over ${nChars}; and 1 to ${nPlaces} places. The protagonist is not one of the characters; in links they are "you".\n`
+      ? `${howMany}; and ${known.places.length > 0 ? 0 : 1} to ${nPlaces}${known.places.length > 0 ? ' new' : ''} places. The protagonist is not one of the characters; in links they are "you".\n`
       : `Exactly ${nChars} new character(s) and ${nPlaces} new place(s); empty arrays when 0. No player or protagonist among them.\n`) +
     'Rules:\n' +
+    (along > 0
+      ? '- The people already in the world are in this story from the start, as they are. Never plan them again; link each of them to "you" and to the new people they know.\n'
+      : '') +
     '- Each person in fromNotes who is not already in the world is one of the new characters, as the notes describe them. Invent only the rest.\n' +
     '- The people differ in temper, humour, and what they care about. Read their lines together: with the names covered, each should be easy to tell apart.\n' +
     `- Every new character knows ${fit ? 'someone else here' : `at least ${Math.max(1, minLinks)} other(s) (new or existing)`}, and at least one is close to the protagonist.\n` +
@@ -4620,7 +4638,11 @@ export async function planWorld(
     `World: ${world.title} — ${world.line}\nBible:\n${bibleFor(world.bible, 'plan', 4200)}\n\n` +
     `Opening premise: ${premise.trim() || '(not written yet)'}\n\n` +
     `Already in the world:\n${cast || '(nobody yet)'}\n` +
-    (known.places.length ? `Places already in the world: ${known.places.join(', ')}\n` : '') +
+    (known.places.length
+      ? `Places already in the world: ${fit
+        ? existing.locations.filter((l) => l.name.trim()).map((l) => `\n- ${l.name.trim()}${l.summary?.trim() ? `: ${planClip(l.summary, 160)}` : ''}`).join('')
+        : known.places.join(', ')}\n`
+      : '') +
     (player?.name.trim() ? `The protagonist is ${player.name.trim()}.\n` : '') +
     `Names already taken: ${[...known.people, ...known.avoid].join(', ') || '(none)'}\n\nPlan the opening.` + note,
     2600,
@@ -4630,6 +4652,8 @@ export async function planWorld(
     if (!fit) return { plan: normalizeWorldPlan(raw, { characters: nChars, locations: nPlaces }, known), fromNotes };
     const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
     const you = plannedYou(r.you);
+    if (player?.name.trim()) you.name ||= player.name.trim();
+    if (player?.age?.trim()) you.age ||= player.age.trim();
     const plan = normalizeWorldPlan(
       { ...r, links: plannedLinks(r.links, you.name) },
       { characters: nChars, locations: nPlaces },
@@ -4640,8 +4664,10 @@ export async function planWorld(
   };
 
   let { plan, fromNotes } = await pull();
-  if (isEmptyRosterProposal(plan, { characters: nChars, locations: nPlaces })) ({ plan, fromNotes } = await pull());
-  if (isEmptyRosterProposal(plan, { characters: nChars, locations: nPlaces })) throw new AIError(EMPTY_WORLD_DRAFT);
+  // With people there already, nobody new can be the answer.
+  const empty = () => isEmptyRosterProposal(plan, { characters: nChars, locations: nPlaces }) && !(along > 0 && plan.you?.description);
+  if (empty()) ({ plan, fromNotes } = await pull());
+  if (empty()) throw new AIError(EMPTY_WORLD_DRAFT);
   // The people the author described come first, and nobody gets a name every AI story uses: a plan
   // that misses either is asked for once more.
   const authorText = [bibleNotes(world.bible), premise, call.note ?? '', ...known.people].join('\n');
@@ -5265,8 +5291,13 @@ export async function fleshOutWorldEverything(
       c.aiDraft = marked.aiDraft;
     }
   }
-  // The player too: the cast's ties to them are not theirs to the cast.
-  const unlinked = allChars.filter((c) => c.relationships.length === 0);
+  // The player too: the cast's ties to them are not theirs to the cast. And someone who came along
+  // from another world, when nobody new knows them or is known to them.
+  const made = allChars.filter((c) => createdCharacterIds.includes(c.id));
+  const strangers = (c: Character) => made.length > 0 && !made.some((n) =>
+    c.relationships.some((r) => r.targetId === n.id) || n.relationships.some((r) => r.targetId === c.id));
+  const along = new Set(approved?.characters.filter((p) => p.here).map((p) => p.name.trim().toLowerCase()));
+  const unlinked = allChars.filter((c) => c.relationships.length === 0 || (along.has(c.name.trim().toLowerCase()) && strangers(c)));
   linksTotal = unlinked.length;
   if (unlinked.length > 0) filled = true;
   const linksJob = Promise.all(unlinked.map((npc) => soft(`${npc.isPlayer ? 'your' : npc.name.trim() || 'a character'}: relationships`, async () => {
@@ -5278,8 +5309,9 @@ export async function fleshOutWorldEverything(
   const rest = () => settle(placesJob, linksJob, openingJobs);
 
   if (createdCharacterIds.length > 0) {
-    // The plan lists people by how much the opening needs them.
-    const openingCast = createdByPlan.filter(Boolean).slice(0, 2);
+    // The plan lists people by how much the opening needs them. Two begin it, whoever came along first.
+    const there = npcs.filter((c) => liveEpisode.castIds.includes(c.id)).length;
+    const openingCast = createdByPlan.filter(Boolean).slice(0, Math.max(0, 2 - there));
     const castIds = [...new Set([...liveEpisode.castIds, ...openingCast])];
     await db.episodes.update(liveEpisode.id, { castIds, updatedAt: Date.now() });
     liveEpisode = { ...liveEpisode, castIds };

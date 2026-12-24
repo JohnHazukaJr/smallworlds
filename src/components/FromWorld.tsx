@@ -3,11 +3,11 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { copyInto, inOrder, personHere, photosFor, placeChoices, placeHere, undoCopy, yourCard, type Copied, type Peopled } from '../copyOver';
 import { db } from '../db';
 import { formatUserError } from '../errors';
-import { ensurePlacesMigrated } from '../places';
+import { ensurePlacesMigrated, removePlace } from '../places';
 import type { Character, World } from '../types';
 import { editorsStacked, ErrorNote, Sheet, useViewport } from '../ui/bits';
-import { Button, cx, FormField, LoadingView, Select, toast } from '../ui/kit';
-import { characterPortraits } from '../worldOps';
+import { Button, CloseIcon, cx, FormField, IconButton, LoadingView, Select, toast } from '../ui/kit';
+import { characterPortraits, deleteCharacter, emptyCharacter, protagonistRoleForPov } from '../worldOps';
 
 const NOBODY: ReadonlySet<string> = new Set();
 /** The note about the last copy would lie over the buttons of a sheet. */
@@ -244,6 +244,53 @@ export function FromWorldButton({ label = 'From another world', disabled, small,
       <Button size={small ? 'sm' : 'md'} variant={quiet ? 'quiet' : 'secondary'} disabled={disabled} onClick={() => setOpen(true)}>{label}</Button>
       {open && <CopySheet {...props} worlds={worlds} onClose={() => setOpen(false)} />}
     </>
+  );
+}
+
+/** A new world before it is planned: who and what comes along, and the way to add more. */
+export function ComesAlong({ into, begin, onDone, disabled }: FromWorldProps & { disabled: boolean }) {
+  const there = useLiveQuery(async () => (into ? peopled(into) : null), [into]);
+  const you = there?.people.find((c) => c.isPlayer && c.name !== 'you');
+  const others = inOrder(there?.people ?? []).filter((c) => !c.isPlayer);
+
+  const leaveOut = async (job: () => Promise<unknown>) => {
+    await job();
+    await onDone?.(null);
+  };
+  /** Your card as a new world has it. Whoever comes along still means to you what they did. */
+  const asNew = async (c: Character) => {
+    const world = await db.worlds.get(c.worldId);
+    await db.characters.put(emptyCharacter(c.worldId, {
+      id: c.id, name: 'you', role: protagonistRoleForPov(world?.ai.pov ?? 'second'), hue: 60, isPlayer: true, relationships: c.relationships
+    }));
+    await db.sceneArt.where('ownerId').equals(c.id).delete();
+    await db.avatarClips.where('characterId').equals(c.id).delete();
+  };
+  const chip = (id: string, name: string, url: string | null | undefined, place: boolean, out: () => Promise<unknown>) => (
+    <li key={id} className="flex items-center gap-2 rounded-lg border border-line bg-surface py-1 pr-1 pl-2">
+      <Face url={url} name={name} place={place} />
+      <span className="text-sm text-fg">{name}</span>
+      <IconButton size="sm" label={`Leave ${name} out`} disabled={disabled} onClick={() => void leaveOut(out)}><CloseIcon size={14} /></IconButton>
+    </li>
+  );
+
+  const chips = [
+    ...(you ? [chip(you.id, `${you.name} (you)`, characterPortraits(you)[0], false, () => asNew(you))] : []),
+    ...others.map((c) => chip(c.id, c.name, characterPortraits(c)[0], false, () => deleteCharacter(c.worldId, c.id))),
+    ...placeChoices(there?.places ?? []).map(({ place, rooms }) => chip(place.id, place.name, place.portrait, true, async () => {
+      for (const gone of [place, ...rooms].reverse()) await removePlace(gone);
+    }))
+  ];
+  return (
+    <div className="flex flex-col items-start gap-2">
+      {chips.length > 0 && (
+        <>
+          <span className="text-sm font-medium text-fg">Coming along</span>
+          <ul className="m-0 flex list-none flex-wrap gap-2 p-0">{chips}</ul>
+        </>
+      )}
+      <FromWorldButton small into={into} begin={begin} onDone={onDone} disabled={disabled} label={chips.length ? 'Bring more along' : 'Bring people or places from another world'} />
+    </div>
   );
 }
 

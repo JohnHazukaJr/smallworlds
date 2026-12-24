@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { WorldAISettings } from '../../types';
 import { Button, Card, FormField, TextArea, TextInput } from '../../ui/kit';
 import { AdultSwitch, PovChoice, StoryStyle } from './StoryStyle';
@@ -9,7 +9,7 @@ export interface IdeaQuestion {
 }
 
 /** The first screen: one box for the idea, and the two choices that change everything written from it. */
-export function IdeaStep({ idea, onIdea, title, onTitle, ai, onAi, questions, onQuestions, onSkipQuestions, busy, hasAI }: {
+export function IdeaStep({ idea, onIdea, title, onTitle, ai, onAi, questions, onQuestions, onSkipQuestions, busy, hasAI, along }: {
   idea: string;
   onIdea: (v: string) => void;
   title: string;
@@ -21,6 +21,8 @@ export function IdeaStep({ idea, onIdea, title, onTitle, ai, onAi, questions, on
   onSkipQuestions: () => void;
   busy: boolean;
   hasAI: boolean;
+  /** Who and what comes along from another world. */
+  along?: ReactNode;
 }) {
   const [more, setMore] = useState(false);
   // They appear above the button that asked for them, which on a phone is off the screen.
@@ -37,6 +39,8 @@ export function IdeaStep({ idea, onIdea, title, onTitle, ai, onAi, questions, on
         onChange={(e) => onIdea(e.target.value)}
         placeholder={'Say it however you like. For example:\n\nI’m 28 and just moved back to my hometown to run my dad’s hardware store. My best friend from school never left, and it turns out neither did my ex. I want it funny and a bit romantic.'}
       />
+
+      {along}
 
       {questions && questions.length > 0 && (
         <div ref={asked}><Card className="flex flex-col gap-4 p-4">

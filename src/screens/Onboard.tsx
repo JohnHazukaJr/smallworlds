@@ -12,6 +12,7 @@ import { isAutoLogline, isSectionedBible, loglineFrom } from '../ai/worldBible';
 import { AppearanceFields } from '../components/AppearanceFields';
 import { PlayerGoalsEditor } from '../components/BondScores';
 import { CharacterPortraitTools } from '../components/CharacterPortraitTools';
+import { ComesAlong, FromWorldButton } from '../components/FromWorld';
 import { IdeaStep, type IdeaQuestion } from '../components/create/IdeaStep';
 import { MeetCast } from '../components/create/MeetCast';
 import { ReviewPart } from '../components/create/ReviewPart';
@@ -36,7 +37,7 @@ import { Button, confirmDialog, Spin } from '../ui/kit';
 import { RedraftButton } from '../ui/kit/RedraftButton';
 import { avatarStyle, ACCENT } from '../ui/theme';
 import { Cover, deriveLook, lookOf, PAIRINGS } from '../ui/worldLook';
-import { buildFromCast, saveCreation, startCast, withoutAutoLine } from '../worldCreation';
+import { buildFromCast, refreshCards, saveCreation, startCast, withoutAutoLine } from '../worldCreation';
 import {
   characterPortraits, createWorld, DEFAULT_AI, emptyCharacter, emptyLocation,
   evaluateWorldWriteReady, storyStanceOf, worldWriteReady, deleteCharacter
@@ -721,7 +722,7 @@ export function Onboard() {
       const world = await saveIdea(false);
       if (answered === null && idea.trim().length < THIN_SEED_CHARS) {
         // Questions are a help, not a gate: if they fail, the cards are planned without them.
-        const asked = await askWorldQuestions(world, { signal: ctrl.signal }).catch(() => []);
+        const asked = await askWorldQuestions(world, { signal: ctrl.signal }, npcCast).catch(() => []);
         if (ctrl.signal.aborted) return;
         setQuestions(asked.map((q) => ({ question: q.question, answer: q.suggestion })));
         if (asked.length > 0) return;
@@ -972,6 +973,7 @@ export function Onboard() {
                 Draft it for me
               </button>
             )}
+            <FromWorldButton small quiet into={worldId} disabled={!!busy} />
           </div>
           {npcCast.length > 0 && (
             <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }} onClick={() => openFullEditor('cast')}>
@@ -1056,6 +1058,7 @@ export function Onboard() {
                 Draft it for me
               </button>
             )}
+            <FromWorldButton small quiet into={worldId} disabled={!!busy} />
           </div>
           {places.length > 0 && (
             <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }} onClick={() => openFullEditor('locations')}>
@@ -1258,6 +1261,12 @@ export function Onboard() {
             idea={idea} onIdea={setIdea} title={title} onTitle={setTitle} ai={ai} onAi={patchAI}
             questions={questions} onQuestions={setQuestions} busy={working} hasAI={hasAI}
             onSkipQuestions={() => { setQuestions([]); void meetTheCast([]); }}
+            along={(
+              <ComesAlong
+                into={worldId} disabled={working} begin={async () => (await saveIdea(false)).id}
+                onDone={async () => { const id = useApp.getState().creatingWorldId; if (id) await refreshCards(id); }}
+              />
+            )}
           />
         )}
         {step === 'cast' && worldRow && creation && plan && (

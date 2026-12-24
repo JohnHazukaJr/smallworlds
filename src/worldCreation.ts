@@ -1,9 +1,9 @@
 import { fleshOutWorldEverything, notesWithAnswers, planWorld, type FleshOutEverythingResult, type WorldPlan } from './ai/engine';
 import { isAutoLogline, isSectionedBible } from './ai/worldBible';
-import { planToBuild, YOU, type WorldCreation } from './castDraft';
+import { planToBuild, withBrought, YOU, type WorldCreation } from './castDraft';
 import { db } from './db';
 import { withCharacterMarks } from './provenance';
-import type { World } from './types';
+import type { Character, Location, World } from './types';
 import { withoutShapeTag } from './worldOps';
 
 /** Save where the making of a world stands. */
@@ -20,9 +20,32 @@ export async function startCast(world: World, answers = '', signal?: AbortSignal
   // A line the app cut from the idea is not the author's: a real one is written with the world.
   const line = isAutoLogline(world.line, world.bible) ? '' : world.line;
   if (bible !== world.bible) await db.worlds.update(world.id, { bible, line, updatedAt: Date.now() });
-  const plan = await planWorld({ ...world, bible, line }, '', 'fit', { characters: [], locations: [] }, { signal });
+  // Whoever and whatever came along from another world is there already: the rest is planned around them.
+  const { people, places } = await whatIsThere(world.id);
+  const you = people.find((c) => c.isPlayer);
+  const characters = people.filter((c) => !c.isPlayer || c.name !== YOU).map((c) => {
+    const tie = c.relationships.find((r) => r.targetId === you?.id);
+    return { ...c, ...(tie ? { toYou: [tie.kind, tie.note].filter(Boolean).join(', ') } : {}) };
+  });
+  const planned = await planWorld({ ...world, bible, line }, '', 'fit', { characters, locations: places }, { signal });
+  const plan = withBrought(planned, people, places);
   await saveCreation(world.id, { step: 'cast', plan });
   return { plan };
+}
+
+async function whatIsThere(worldId: string): Promise<{ people: Character[]; places: Location[] }> {
+  const [people, places] = await Promise.all([
+    db.characters.where('worldId').equals(worldId).toArray(),
+    db.locations.where('worldId').equals(worldId).toArray()
+  ]);
+  return { people, places };
+}
+
+/** Someone came along from another world, or was taken out again, while the cards are looked over. */
+export async function refreshCards(worldId: string): Promise<void> {
+  const [world, { people, places }] = await Promise.all([db.worlds.get(worldId), whatIsThere(worldId)]);
+  const creation = world?.creation;
+  if (creation?.step === 'cast' && creation.plan) await saveCreation(worldId, { ...creation, plan: withBrought(creation.plan, people, places) });
 }
 
 /**
@@ -43,7 +66,7 @@ export async function buildFromCast(
   if (player && plan.you && !player.summary.trim()) {
     const { name, age, role, description } = plan.you;
     await db.characters.update(player.id, {
-      ...withCharacterMarks(player, { name: name.trim() || YOU, age, role: role || player.role, summary: description }), updatedAt: now
+      ...withCharacterMarks(player, { name: name.trim() || player.name.trim() || YOU, age: age || player.age, role: role || player.role, summary: description }), updatedAt: now
     });
   }
   const [fresh, season, episode] = await Promise.all([

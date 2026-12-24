@@ -1,5 +1,6 @@
-import type { PlannedLink, PlannedPerson, WorldPlan } from './ai/engine';
-import type { StoryStance } from './types';
+import type { PlannedLink, PlannedPerson, PlannedPlace, WorldPlan } from './ai/engine';
+import { roomOf } from './samePlace';
+import type { Character, Location, StoryStance } from './types';
 
 /**
  * A world still being made: the short cards for you and the cast, before any full sheet is
@@ -71,6 +72,41 @@ export function withNewPeople(plan: WorldPlan, fresh: Pick<WorldPlan, 'character
   const names = [YOU, ...next.characters.map((c) => c.name)];
   const known = (n: string) => names.some((x) => same(x, n));
   return { ...next, links: [...next.links, ...fresh.links.filter((l) => known(l.from) && known(l.to))] };
+}
+
+const short = (text: string, max: number) => (text.trim().length <= max ? text.trim() : `${text.trim().slice(0, max - 1).trimEnd()}…`);
+
+/**
+ * The plan with those who came along from another world: a card for each, first in the cast, with
+ * how they know each other and you, and the places that came too. Their sheets are written, so the
+ * build leaves them as they are. Someone who was taken out again loses their card.
+ */
+export function withBrought(plan: WorldPlan, people: readonly Character[], places: readonly Location[]): WorldPlan {
+  const nameOf = new Map(people.map((c) => [c.id, c.isPlayer ? YOU : c.name.trim()]));
+  const cards: PlannedPerson[] = [...people].sort((a, b) => a.createdAt - b.createdAt).filter((c) => !c.isPlayer && c.name.trim()).map((c) => ({
+    name: c.name.trim(), age: c.age.trim(), role: c.role.trim(), description: short(c.summary || c.backstory, 320),
+    line: c.exampleLines.find((l) => l.trim())?.trim() ?? '', want: short(c.desires, 160), fromAuthor: '',
+    place: places.find((p) => p.residentIds?.includes(c.id))?.name.trim() ?? '', kept: true, here: true
+  }));
+  const spots: PlannedPlace[] = places.filter((p) => p.name.trim() && !roomOf(p, places)).map((p) => ({
+    name: p.name.trim(), description: short(p.summary, 200), inside: places.find((q) => q.id === p.parentId)?.name.trim() ?? '',
+    people: (p.residentIds ?? []).flatMap((id) => nameOf.get(id) ?? []), here: true
+  }));
+  const characters = [...cards, ...plan.characters.filter((c) => !c.here && !cards.some((x) => same(x.name, c.name)))];
+  const known = (n: string) => [YOU, ...characters.map((c) => c.name)].some((x) => same(x, n));
+  const ties = people.flatMap((c) => c.relationships.map((r) => ({
+    from: nameOf.get(c.id) ?? '', to: nameOf.get(r.targetId) ?? '', kind: r.kind, note: r.note
+  }))).filter((l) => known(l.from) && known(l.to));
+  return {
+    ...plan,
+    characters,
+    // After the planned ones, which the opening is counted in.
+    locations: [
+      ...plan.locations.filter((l) => !l.here && !spots.some((s) => same(s.name, l.name))).map((l) => ({ ...l, people: l.people.filter(known) })),
+      ...spots
+    ],
+    links: [...ties, ...plan.links.filter((l) => known(l.from) && known(l.to) && !ties.some((t) => same(t.from, l.from) && same(t.to, l.to)))]
+  };
 }
 
 /** How a person and the protagonist stand, for their card. */

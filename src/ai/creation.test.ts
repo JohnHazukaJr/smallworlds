@@ -17,7 +17,7 @@ vi.mock('./models', async (original) => ({
 import { emptyCharacter, emptyLocation, DEFAULT_AI } from '../worldOps';
 import { draftCharacter, draftLocation, fleshOutCharacter, fleshOutLocation, fleshOutNarratorRules, fleshOutPremise, fleshOutRelationships, fleshOutWorldLore, missingDepth, notYetSeen, planWorld, repitch, repitchCast, sceneVoiceFromCharacter } from './engine';
 import type { PlannedPerson, WorldPlan } from './engine';
-import { planLeft, planToBuild, tieToYou, withoutPerson, type WorldCreation } from '../castDraft';
+import { planLeft, planToBuild, tieToYou, withBrought, withoutPerson, type WorldCreation } from '../castDraft';
 import { characterIntimacyLine } from './prompts';
 import { authorWords, stockNamed } from './names';
 
@@ -228,6 +228,64 @@ describe('meeting the cast', () => {
     const left = planLeft(plan, { people: ['Cole'], places: ['Bar'] });
     expect(left.characters.map((c) => c.name)).toEqual(['Dana']);
     expect(left.locations).toEqual([]);
+  });
+});
+
+describe('people who come along from another world', () => {
+  const you = emptyCharacter('w', { id: 'you', name: 'you', isPlayer: true });
+  const mara = person({
+    id: 'mara', name: 'Mara Voss', role: 'innkeeper', summary: 'Keeps the Hook open whatever the tide does.', desires: 'to buy the building',
+    exampleLines: ['Shut the door, you’re letting the fog in.'], relationships: [{ targetId: 'you', kind: 'sister', note: 'She raised you.' }]
+  });
+  const hook = emptyLocation('w', { id: 'hook', name: 'The Hook', summary: 'A low bar on the quay.', residentIds: ['mara'] });
+
+  it('are planned around, never planned again', async () => {
+    reply({ feel: 'story', you: { name: '', description: 'You are home again.' }, characters: [{ name: 'Mara Voss', description: 'Another.' }, { name: 'Cole Pike', description: 'New.' }], links: [{ from: 'Cole Pike', to: 'Mara Voss', kind: 'regular', note: 'Runs a tab.' }] });
+    const plan = await planWorld(world(false), '', 'fit', { characters: [{ ...mara, toYou: 'sister, She raised you.' }], locations: [hook] });
+    const [req] = streamChat.mock.calls[0];
+    const asked = JSON.stringify(req.messages);
+    expect(asked).toContain('Mara Voss, 34, innkeeper: Keeps the Hook open whatever the tide does. To the protagonist: sister, She raised you.');
+    expect(asked).toContain('The Hook: A low bar on the quay.');
+    expect(req.system).toContain('most often 2 to 4');
+    expect(req.system).toContain('Never plan them again');
+    expect(plan.characters.map((c) => c.name)).toEqual(['Cole Pike']);
+    expect(plan.links).toEqual([{ from: 'Cole Pike', to: 'Mara Voss', kind: 'regular', note: 'Runs a tab.' }]);
+  });
+
+  it('can be everyone there is, and a plan for nobody is as it was', async () => {
+    reply({ feel: 'person', you: { description: 'You are home again.' }, characters: [], locations: [] });
+    expect((await planWorld(world(false), '', 'fit', { characters: [mara], locations: [] })).characters).toEqual([]);
+    expect(streamChat).toHaveBeenCalledTimes(1);
+    streamChat.mockReset();
+    reply({ you: { description: 'd' }, characters: [{ name: 'Cole Pike', description: 'New.' }] });
+    await planWorld(world(false), '', 'fit', { characters: [], locations: [] });
+    expect(systems()[0]).toContain('most often 3 to 5');
+    expect(systems()[0]).not.toContain('Never plan them again');
+  });
+
+  it('keep your name and age when you came along too', async () => {
+    reply({ you: { name: '', age: '', description: 'You are home again.' }, characters: [{ name: 'Cole Pike', description: 'New.' }], links: [{ from: 'Cole Pike', to: 'Rowan Hale', kind: 'friend', note: '' }] });
+    const plan = await planWorld(world(false), '', 'fit', { characters: [{ ...you, name: 'Rowan Hale', age: '29' }], locations: [] });
+    expect(plan.you).toMatchObject({ name: 'Rowan Hale', age: '29' });
+    expect(plan.links).toEqual([{ from: 'Cole Pike', to: 'you', kind: 'friend', note: '' }]);
+  });
+
+  it('get a card that is written already, first in the cast, with how they know you', () => {
+    const { plan } = creationOf(card('Cole'));
+    const all = withBrought({ ...plan, links: [...plan.links, { from: 'Mara Voss', to: 'you', kind: 'boss', note: 'made up' }] }, [you, mara], [hook]);
+    expect(all.characters.map((c) => [c.name, !!c.here, !!c.kept, c.place])).toEqual([['Mara Voss', true, true, 'The Hook'], ['Cole', false, false, 'Bar']]);
+    expect(tieToYou(all, all.characters[0])).toBe('She raised you.');
+    expect(all.links).toHaveLength(2);
+    expect(all.locations.map((l) => [l.name, !!l.here, l.people])).toEqual([['Bar', false, ['Cole']], ['The Hook', true, ['Mara Voss']]]);
+    // The build writes only the rest, and a second look changes nothing.
+    expect(planLeft(all, { people: ['Mara Voss'], places: ['The Hook'] }).characters.map((c) => c.name)).toEqual(['Cole']);
+    expect(withBrought(all, [you, mara], [hook])).toEqual(all);
+  });
+
+  it('lose their card when they are taken out again', () => {
+    const all = withBrought(creationOf(card('Cole')).plan, [you, mara], [hook]);
+    const gone = withBrought({ ...all, links: [...all.links, { from: 'Cole', to: 'Mara Voss', kind: 'regular', note: '' }] }, [you], []);
+    expect(gone).toEqual(creationOf(card('Cole')).plan);
   });
 });
 

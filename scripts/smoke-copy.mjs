@@ -1,6 +1,7 @@
 /**
- * People, places and photos copied from one world into another, in the running app. Nothing here costs
- * money.
+ * People, places and photos copied from one world into another, in the running app: into a world there
+ * is, and into a new one that is planned around them. With stand-ins for the models, so nothing here
+ * costs money.
  *
  *   npm run smoke:copy        (SMOKE_ONLY, SMOKE_SHOTS and SMOKE_VERBOSE as in smokeKit.mjs)
  */
@@ -212,4 +213,113 @@ async function into(browser, base, label, device) {
   await at.close();
 }
 
-await runGroups({ ...Object.fromEntries([...each('into', into)]) }, { port: 5192 });
+/** What every call that builds a world is answered with. */
+const WRITTEN = {
+  feel: 'story', you: { name: '', age: '', role: 'bookkeeper', description: 'You are starting over.' },
+  characters: [{ name: 'Cole Pike', age: '37', role: 'landlord', description: 'Rents you the rooms.', line: 'First of the month.', want: 'quiet', place: 'The Arcade' }, { name: 'Mara Voss', description: 'Another Mara.' }],
+  locations: [{ name: 'The Arcade', description: 'Shuttered shops under glass.', people: ['Cole Pike'] }],
+  links: [{ from: 'Cole Pike', to: 'Mara Voss', kind: 'landlord', note: 'She is two weeks behind.' }], openingLocationIndex: 0,
+  setting: 'A city in the rain.', tone: 'Wry.', conflicts: 'Rent.', premise: 'You unlock the shop for the first time.', rules: ['Keep it dry.'],
+  role: 'landlord', summary: 'Written by the stand-in.', speechStyle: 'Slow.', exampleLines: ['First of the month.'], anchors: ['Counts twice.'], atmosphere: 'Damp glass.',
+  relationships: [], facts: [], threads: [], changes: []
+};
+
+/** Into a new world, before anything of it is written. */
+async function fresh(browser, base, label, device) {
+  const at = await open(browser, base, label, device, seed);
+  const { page, seeded, step, shot } = at;
+  const sheet = page.locator('.sheet-panel');
+  const tick = (name) => sheet.getByRole('checkbox', { name });
+  const made = () => page.evaluate(async () => (await import('/src/store/app.ts')).useApp.getState().creatingWorldId);
+
+  await step('people and places can come along into a new world', async () => {
+    await goTo(page, 'onboard');
+    const box = await page.getByRole('textbox', { name: 'What\'s the story?' }).boundingBox();
+    expect(box.width > device.viewport.width * 0.45, `the idea has ${Math.round(box.width)} of ${device.viewport.width} pixels`);
+    const bring = page.getByRole('button', { name: 'Bring people or places from another world' });
+    await shows(page, bring);
+    await shot('idea');
+    await bring.click();
+    await sheet.getByLabel('Which world').selectOption({ label: 'Saltmere' });
+    await tick(/You, Rowan Hale/).check();
+    await tick(/Mara Voss/).check();
+    await tick(/Pip/).check();
+    await tick(/The Hook Tavern/).check();
+    await shows(page, sheet.getByRole('button', { name: 'Copy you, 2 people, and 1 place' }));
+    await shot('sheet');
+    await sheet.getByRole('button', { name: /^Copy/ }).click();
+    await sheet.waitFor({ state: 'detached' });
+    await page.getByText('Coming along').waitFor();
+    for (const name of ['Rowan Hale (you)', 'Mara Voss', 'Pip', 'The Hook Tavern']) await page.getByRole('button', { name: `Leave ${name} out` }).waitFor();
+    await fits(page);
+    await shot('along');
+    expect(await names(page, await made(), 'people') === 'Mara Voss, Pip, Rowan Hale', 'not everyone is there');
+  });
+  await step('and be left out again', async () => {
+    await page.getByRole('button', { name: 'Leave Pip out' }).click();
+    await comesTo(async () => names(page, await made(), 'people'), 'Mara Voss, Rowan Hale');
+    await page.getByRole('button', { name: 'Leave Rowan Hale (you) out' }).click();
+    await comesTo(async () => names(page, await made(), 'people'), 'Mara Voss, you');
+    const { people } = await rowsOf(page, await made());
+    const me = people.find((c) => c.isPlayer);
+    expect(!me.age && !me.appearance && !me.portraits && !me.art.length, `something of you is left: ${JSON.stringify(me)}`);
+    expect(me.ties.join() === 'sister of Mara Voss' && people.find((c) => c.name === 'Mara Voss').ties.join() === 'sister of you', 'you no longer know each other');
+    await page.getByRole('button', { name: 'Bring more along' }).click();
+    await sheet.getByLabel('Which world').selectOption({ label: 'Saltmere' });
+    await tick(/You, Rowan Hale/).check();
+    await sheet.getByRole('button', { name: /^Copy/ }).click();
+    await page.getByRole('button', { name: 'Leave Rowan Hale (you) out' }).waitFor();
+  });
+  await step('the rest is planned around them', async () => {
+    await page.evaluate((w) => { window.models.kept = w; }, WRITTEN);
+    await page.getByRole('textbox', { name: 'What\'s the story?' }).fill('I left the harbour and opened a small repair shop in the city, under an old glass arcade. My sister came with me and hates it here. The landlord is a pain, the roof leaks, and somebody keeps leaving broken clocks at the door with no name on them. I want it dry and warm, with a slow mystery.');
+    await page.getByRole('button', { name: 'Build it with me' }).click();
+    const card = page.getByLabel('Mara Voss', { exact: true });
+    await card.getByText('Comes along as they are').waitFor();
+    await card.getByText('You and them: Rowan raised me.').waitFor();
+    expect(await card.getByRole('button').count() === 1, 'someone who is written already can be swapped or rewritten');
+    await page.getByLabel('Cole Pike', { exact: true }).getByRole('button', { name: 'Swap' }).waitFor();
+    await page.getByLabel('You', { exact: true }).getByText('Rowan Hale').waitFor();
+    await page.getByText('Where it happens: The Arcade, The Hook Tavern.').waitFor();
+    const asked = await page.evaluate(() => window.models.filed.find((t) => t.includes('Already in the world')) ?? '');
+    expect(asked.includes('Mara Voss, 34, innkeeper: Keeps the Hook open whatever the tide does. To the protagonist: sister, Rowan raised me.'), 'the plan was not told who is there');
+    await fits(page);
+    await shot('cards');
+  });
+  await step('more can come while the cards are looked over', async () => {
+    await page.getByRole('button', { name: 'From another world', exact: true }).click();
+    await sheet.getByLabel('Which world').selectOption({ label: 'Saltmere' });
+    await tick(/Dan Okafor/).check();
+    await sheet.getByRole('button', { name: 'Copy 1 person' }).click();
+    await page.getByLabel('Dan Okafor', { exact: true }).getByText('Comes along as they are').waitFor();
+    await page.getByLabel('Dan Okafor', { exact: true }).getByRole('button', { name: 'Leave out' }).click();
+    await page.getByLabel('Dan Okafor', { exact: true }).waitFor({ state: 'detached' });
+    await comesTo(async () => names(page, await made(), 'people'), 'Mara Voss, Rowan Hale');
+  });
+  await step('the world is written around them, and they stay as they are', async () => {
+    const id = await made();
+    await page.getByRole('button', { name: 'Write this world' }).click();
+    await comesTo(async () => page.evaluate(async (w) => (await (await import('/src/db.ts')).db.worlds.get(w))?.creation?.step, id), 'review', 25_000);
+    await comesTo(() => names(page, id, 'people'), 'Cole Pike, Mara Voss, Rowan Hale');
+    const { people, places } = await rowsOf(page, id);
+    const mara = people.find((c) => c.name === 'Mara Voss');
+    expect(mara.summary === 'Keeps the Hook open whatever the tide does.' && mara.portraits === 2 && mara.clip && mara.art.join() === 'face,standing', `changed: ${JSON.stringify(mara)}`);
+    const me = people.find((c) => c.isPlayer);
+    expect(me.age === '29' && me.appearance === 'Tall and tired' && me.summary === 'You are starting over.' && me.portraits === 1, `you came as ${JSON.stringify(me)}`);
+    expect(people.find((c) => c.name === 'Cole Pike').ties.includes('landlord of Mara Voss'), 'the new ones do not know her');
+    expect(places.map((p) => p.name).sort().join() === 'Cellar,The Arcade,The Hook Tavern', places.map((p) => p.name).join());
+    const chapter = await page.evaluate(async (w) => {
+      const { db } = await import('/src/db.ts');
+      const e = await db.episodes.where('worldId').equals(w).first();
+      return { at: (await db.locations.get(e.locationId))?.name, cast: (await db.characters.bulkGet(e.castIds)).map((c) => c.name).sort().join() };
+    }, id);
+    expect(chapter.at === 'The Arcade' && chapter.cast === 'Cole Pike,Mara Voss,Rowan Hale', `opens as ${JSON.stringify(chapter)}`);
+  });
+  await step('the world they came from is as it was', async () => {
+    const old = await rowsOf(page, seeded.old);
+    expect(old.pictures === 6 && old.clips === 1 && old.people.length === 4 && old.places.length === 5, 'the other world changed');
+  });
+  await at.close();
+}
+
+await runGroups({ ...Object.fromEntries([...each('into', into), ...each('fresh', fresh)]) }, { port: 5192 });

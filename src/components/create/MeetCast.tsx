@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { repitch, repitchCast, type WorldPlan } from '../../ai/engine';
 import { tieToYou, withoutPerson, type WorldCreation } from '../../castDraft';
 import { formatUserError } from '../../errors';
+import { db } from '../../db';
 import type { World } from '../../types';
 import { ErrorNote } from '../../ui/bits';
-import { Button, Card, Spin, TextInput } from '../../ui/kit';
-import { saveCreation } from '../../worldCreation';
+import { Badge, Button, Card, Spin, TextInput } from '../../ui/kit';
+import { refreshCards, saveCreation } from '../../worldCreation';
+import { deleteCharacter } from '../../worldOps';
+import { FromWorldButton } from '../FromWorld';
 
 type Target = number | 'you' | 'new' | 'all';
 
@@ -101,6 +104,17 @@ export function MeetCast({ world, creation, disabled, onBusy }: {
   }));
 
   const edit = (next: WorldPlan) => void save({ ...creation, plan: next }).catch((e) => setError(formatUserError(e)));
+  /** The cards follow who is in the world already. An undo from before that would bring back a card without its person. */
+  const cameOrWent = async () => {
+    setBefore(null);
+    await refreshCards(world.id);
+  };
+  const leaveOut = async (name: string) => {
+    const people = await db.characters.where('worldId').equals(world.id).toArray();
+    const person = people.find((c) => !c.isPlayer && c.name.trim() === name);
+    if (person) await deleteCharacter(world.id, person.id);
+    await cameOrWent();
+  };
   const keep = (index: number) => edit({ ...plan, characters: plan.characters.map((c, i) => (i === index ? { ...c, kept: !c.kept } : c)) });
 
   const you = plan.you;
@@ -129,18 +143,25 @@ export function MeetCast({ world, creation, disabled, onBusy }: {
             <div className="flex flex-wrap items-baseline gap-2">
               <span className="text-lg font-semibold text-fg">{c.name}</span>
               <span className="text-sm text-fg-muted">{[c.age, c.role].filter(Boolean).join(' · ')}</span>
+              {c.here && <Badge>Comes along as they are</Badge>}
             </div>
             <p className="m-0 text-base text-fg">{c.description}</p>
             {c.line && <p className="m-0 font-read text-base italic text-fg">“{c.line}”</p>}
             {tie && <p className="m-0 text-sm text-fg-muted">You and them: {tie}</p>}
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" aria-pressed={!!c.kept} variant={c.kept ? 'primary' : 'secondary'} disabled={busy} onClick={() => keep(i)}>
-                {c.kept ? 'Kept' : 'Keep'}
-              </Button>
-              <Button size="sm" disabled={busy} onClick={() => swap(i)}>Swap</Button>
-              <Button size="sm" disabled={busy} aria-expanded={asking === i} onClick={() => setAsking(asking === i ? null : i)}>Change something</Button>
-              <Button size="sm" variant="quiet" disabled={busy} onClick={() => edit(withoutPerson(plan, i))}>Remove</Button>
-            </div>
+            {c.here ? (
+              <div>
+                <Button size="sm" variant="quiet" disabled={busy} onClick={() => void leaveOut(c.name).catch((e) => setError(formatUserError(e)))}>Leave out</Button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" aria-pressed={!!c.kept} variant={c.kept ? 'primary' : 'secondary'} disabled={busy} onClick={() => keep(i)}>
+                  {c.kept ? 'Kept' : 'Keep'}
+                </Button>
+                <Button size="sm" disabled={busy} onClick={() => swap(i)}>Swap</Button>
+                <Button size="sm" disabled={busy} aria-expanded={asking === i} onClick={() => setAsking(asking === i ? null : i)}>Change something</Button>
+                <Button size="sm" variant="quiet" disabled={busy} onClick={() => edit(withoutPerson(plan, i))}>Remove</Button>
+              </div>
+            )}
             {asking === i && (
               <AskLine label={`What to change about ${c.name}`} placeholder="Make her funnier. She’s my ex." cta="Change" busy={busy} onAsk={(t) => change(i, t)} />
             )}
@@ -152,6 +173,7 @@ export function MeetCast({ world, creation, disabled, onBusy }: {
       <Card className="flex flex-col gap-3 p-4">
         <span className="text-sm font-medium text-fg">Add someone</span>
         <AskLine key={plan.characters.length} label="Who to add" placeholder="My little brother, 15, always broke" cta="Add" busy={busy} onAsk={add} />
+        <div className="empty:hidden"><FromWorldButton small quiet into={world.id} disabled={busy} onDone={cameOrWent} /></div>
         {working === 'new' && <Working />}
       </Card>
 
