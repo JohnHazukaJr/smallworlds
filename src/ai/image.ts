@@ -1123,17 +1123,20 @@ export function isPictureDeclined(e: unknown): boolean {
   return DECLINED.test(`${e.message} ${e.code ?? ''}`);
 }
 
+/** What each kind of model makes, and where the player picks one. */
+const MAKES = { image: ['make this picture', 'this picture', 'in Settings'], video: ['make this clip', 'this clip', 'in Settings'], voice: ['say this line', 'this line', 'under Voices'] } as const;
+
 /** The failure in words the player can act on, naming the model and what it answered. */
-export function pictureFailure(e: AIError, model: string, what: 'image' | 'video' = 'image'): AIError {
+export function pictureFailure(e: AIError, model: string, what: keyof typeof MAKES = 'image'): AIError {
   if (e.userFacing || endsPictureAttempt(e)) return e;
   const said = e.message.trim().replace(/[.\s]+$/, '');
-  const it = what === 'image' ? 'picture' : 'clip';
+  const [make, it, where] = MAKES[what];
   const out = new AIError(
     isPictureDeclined(e)
-      ? `${model} declined this ${it} (${said}). Another ${what} model may accept it: pick one in Settings.`
+      ? `${model} declined ${it} (${said}). Another ${what} model may accept it: pick one ${where}.`
       : e.status === 404
-        ? `${model} is not available to this key (${said}). Check the privacy settings on your OpenRouter account, or pick another ${what} model in Settings.`
-        : `${model} could not make this ${it}${e.status ? ` (${e.status})` : ''}: ${said}.`,
+        ? `${model} is not available to this key (${said}). Check the privacy settings on your OpenRouter account, or pick another ${what} model ${where}.`
+        : `${model} could not ${make}${e.status ? ` (${e.status})` : ''}: ${said}.`,
     e.status
   );
   out.providerLabel = e.providerLabel;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PictureBar, PictureSheet, useKeptArt, useMissingArt } from '../components/PlayPictures';
+import { VoiceSheet } from '../components/PlayVoices';
 import { logAppError } from '../errors';
 import { artId } from '../play/artRows';
 import type { LostWhy } from '../play/scene';
@@ -31,6 +32,7 @@ export default function PlayView({ stage, story, world, place, places, here }: {
 }) {
   const kept = useKeptArt(world.id);
   const [picturesOpen, setPicturesOpen] = useState(false);
+  const [voicesOpen, setVoicesOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const closeMap = useCallback(() => setMapOpen(false), []);
   /** Nothing can be drawn: for a moment, until it starts over, or until the player says so. */
@@ -86,7 +88,7 @@ export default function PlayView({ stage, story, world, place, places, here }: {
           ? (
             <PlayRoom
               stage={stage} story={story} world={world} place={place} kept={kept} missing={missing} shell={shell} travel={travel} hasPicture={hasPicture}
-              onPictures={() => setPicturesOpen(true)} onMap={places.length > 1 ? () => setMapOpen(true) : undefined} onLost={onLost}
+              onPictures={() => setPicturesOpen(true)} onVoices={() => setVoicesOpen(true)} onMap={places.length > 1 ? () => setMapOpen(true) : undefined} onLost={onLost}
             />
           )
           // Until it is known what there is to draw, nothing: the Stage would only flash by.
@@ -97,6 +99,10 @@ export default function PlayView({ stage, story, world, place, places, here }: {
           open={picturesOpen} onClose={() => setPicturesOpen(false)} narrow={stage.narrow}
           world={world} place={place} people={people} places={places} cast={stage.cast} kept={kept}
         />,
+        shell
+      )}
+      {shell && createPortal(
+        <VoiceSheet open={voicesOpen} onClose={() => setVoicesOpen(false)} narrow={stage.narrow} people={people} cast={stage.cast} guests={story.episode.guests} />,
         shell
       )}
       {kept && place && mapOpen && shell && createPortal(

@@ -634,6 +634,8 @@ export interface Character {
   // voice
   speechStyle: string;
   exampleLines: string[];
+  /** Play: the voices the player picked for their lines, by speech model. Without one they get a voice that fits. */
+  voices?: Record<string, string>;
   // psychology
   traits: string;
   desires: string;
@@ -1160,6 +1162,10 @@ export interface PlayOptions {
   auto?: boolean;
   /** Turn to the next line by itself, at the pace of reading or talking. Unset means no. */
   reads?: boolean;
+  /** People say their lines aloud. Unset means no: it costs money. */
+  voices?: boolean;
+  /** The speech model they say them with. Unset means the first of `VOICE_MODELS`. */
+  voiceModel?: string;
   /** Show an intimate moment as a picture of its own, in worlds that allow it. Unset means yes. */
   closeUps?: boolean;
 }

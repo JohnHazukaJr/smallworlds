@@ -256,7 +256,7 @@ export interface LivingAvatarResult {
   cost?: number;
 }
 
-function headersFor(provider: ProviderConfig): Record<string, string> {
+export function headersFor(provider: ProviderConfig): Record<string, string> {
   const h: Record<string, string> = { 'Content-Type': 'application/json' };
   if (provider.apiKey) h.Authorization = `Bearer ${provider.apiKey}`;
   if (isOpenRouterHost(provider.baseUrl)) {
@@ -266,7 +266,7 @@ function headersFor(provider: ProviderConfig): Record<string, string> {
   return h;
 }
 
-function baseOf(provider: ProviderConfig): string {
+export function baseOf(provider: ProviderConfig): string {
   return provider.baseUrl.replace(/\/+$/, '');
 }
 
@@ -275,18 +275,20 @@ function sameHost(url: string, provider: ProviderConfig): boolean {
   return !!hostOf(url) && hostOf(url) === hostOf(provider.baseUrl);
 }
 
-async function httpError(res: Response, what: string): Promise<AIError> {
-  let detail = '';
+/** What the service said was wrong, or nothing. */
+export async function whyRefused(res: Response): Promise<string> {
+  const text = await res.text().catch(() => '');
   try {
-    const text = await res.text();
-    try {
-      const j = JSON.parse(text) as { error?: unknown; message?: string };
-      const e = j.error;
-      detail = typeof e === 'string' ? e : (e as { message?: string } | undefined)?.message ?? j.message ?? '';
-    } catch {
-      detail = text.slice(0, 200);
-    }
-  } catch { /* body unreadable */ }
+    const j = JSON.parse(text) as { error?: unknown; message?: string };
+    const e = j.error;
+    return typeof e === 'string' ? e : (e as { message?: string } | undefined)?.message ?? j.message ?? '';
+  } catch {
+    return text.slice(0, 200);
+  }
+}
+
+async function httpError(res: Response, what: string): Promise<AIError> {
+  const detail = await whyRefused(res);
   return new AIError(`${what} (${res.status})${detail ? `: ${detail}` : ''}`, res.status);
 }
 

@@ -336,7 +336,8 @@ const each = (kinds: SceneArtKind[], prices: ArtPrices | null): string => (
   prices && kinds.every((kind) => prices[kind] !== null) ? `, ${priceText(kinds.map((kind) => ({ kind })), prices)} a person` : ''
 );
 
-function Choice({ on, onChange, label, note }: { on: boolean; onChange: (on: boolean) => void; label: string; note: string }) {
+/** A switch with what it does. */
+export function Choice({ on, onChange, label, note }: { on: boolean; onChange: (on: boolean) => void; label: string; note: string }) {
   return (
     <div className="flex items-start gap-3">
       <Toggle on={on} onClick={() => onChange(!on)} label={label} />

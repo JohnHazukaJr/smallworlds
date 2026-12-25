@@ -230,11 +230,39 @@ const MISCHIEF = {
   pricing_skus: { cents_per_video_output_second_768p: '2' }
 };
 
+/** A voice, as far as anyone can tell: a tone, a pause, and a tone again, each this many seconds. */
+const VOICE_PART = 1.4;
+function standInVoice(rate = 24_000) {
+  const samples = Array.from({ length: Math.round(rate * VOICE_PART * 3) }, (_, i) => (Math.floor(i / rate / VOICE_PART) === 1 ? 0 : Math.round(9000 * Math.sin(i / 14))));
+  const wav = Buffer.alloc(44 + samples.length * 2);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(36 + samples.length * 2, 4);
+  wav.write('WAVEfmt ', 8);
+  [[16, 4], [1, 2], [1, 2], [rate, 4], [rate * 2, 4], [2, 2], [16, 2]].reduce((at, [n, size]) => wav.writeUIntLE(n, at, size), 16);
+  wav.write('data', 36);
+  wav.writeUInt32LE(samples.length * 2, 40);
+  samples.forEach((s, i) => wav.writeInt16LE(s, 44 + i * 2));
+  return wav;
+}
+
+/** Notes each sound as it starts, in `window.heard`. */
+function listenIn() {
+  window.heard = [];
+  const real = AudioBufferSourceNode.prototype.start;
+  AudioBufferSourceNode.prototype.start = function start(...rest) {
+    window.heard.push({ at: performance.now(), seconds: this.buffer.duration });
+    return real.apply(this, rest);
+  };
+}
+
 /** Answers for openrouter.ai, and a list of what was asked. Nothing leaves this computer. */
 async function standInService(context, art, clip) {
   const asked = [];
-  /** `hold` is a promise a close-up waits for. `sent` has the words of each request, and how many pictures came with them. */
-  const service = { asked, sent: [], refuse: null, hold: null };
+  /**
+   * `hold` is a promise a close-up waits for. `sent` has the words of each request, and how many pictures
+   * came with them. `said` has every line that was to be said aloud.
+   */
+  const service = { asked, sent: [], said: [], refuse: null, hold: null };
   const clips = { walk: clip };
   await context.route('https://openrouter.ai/**', async (route) => {
     const request = route.request();
@@ -257,6 +285,11 @@ async function standInService(context, art, clip) {
       if (service.refuse) return json({ error: { message: service.refuse.message } }, service.refuse.status);
       const [head, data] = art[what].split(',');
       return json({ data: [{ b64_json: data, media_type: head.slice(5, head.indexOf(';')) }], usage: { cost: 0.03 } });
+    }
+    if (path === '/audio/speech') {
+      service.said.push(JSON.parse(request.postData() || '{}'));
+      if (service.refuse) return json({ error: { message: service.refuse.message } }, service.refuse.status);
+      return route.fulfill({ contentType: 'audio/wav', headers: { 'Access-Control-Allow-Origin': '*' }, body: standInVoice() });
     }
     if (path === '/videos') {
       const { prompt, frame_images: frames = [] } = JSON.parse(request.postData() || '{}');
@@ -322,7 +355,7 @@ async function open(browser, base, label, device, art, clip, world, init) {
   const close = async () => {
     await step('no page errors', async () => {
       // The refusals are the stand-in's own, and so is the browser that can't draw: both get logged.
-      const serious = errors.filter((e) => !/favicon|manifest|service worker|sw\.js|workbox|status of 40[02]|Error creating WebGL context/i.test(e));
+      const serious = errors.filter((e) => !/favicon|manifest|service worker|sw\.js|workbox|status of 40[023]|Error creating WebGL context/i.test(e));
       if (serious.length) throw new Error(serious.slice(0, 3).join(' | '));
     });
     await context.close();
@@ -380,9 +413,10 @@ const fits = async (page) => {
     const wide = document.documentElement.scrollWidth - innerWidth;
     const out = [...document.querySelectorAll('.play-moves button, .play-text button, .play-corner button, .play-exit, .play-go, .play-go button, .map-head button, .map-note, .map-note button, .map-card button, .compose-air button, .compose-air textarea')]
       .filter((el) => { const r = el.getBoundingClientRect(); return r.width && !el.closest('.play-ideas') && (r.right > innerWidth + 1 || r.left < -1); });
-    return { wide, out: out.map((el) => el.textContent || el.getAttribute('aria-label')) };
+    const sideways = [...document.querySelectorAll('.sheet-panel, .sheet-panel > div')].some((el) => el.scrollWidth > el.clientWidth + 1);
+    return { wide, sideways, out: out.map((el) => el.textContent || el.getAttribute('aria-label')) };
   });
-  expect(over.wide <= 0 && over.out.length === 0, `runs off the screen: ${JSON.stringify(over)}`);
+  expect(over.wide <= 0 && !over.sideways && over.out.length === 0, `runs off the screen: ${JSON.stringify(over)}`);
 };
 
 /** Whether something is really there to see: on the screen, with nothing lying over it. */
@@ -611,6 +645,8 @@ const GROUPS = {
 
   ...atEverySize('playing', playing),
   ...atEverySize('facing', facing),
+  'speaking:desktop': (...with_) => speaking('desktop', ...with_),
+  'speaking:fold8-cover': (...with_) => speaking('fold8-cover', ...with_),
   ...atEverySize('going', going),
   ...atEverySize('calling', calling),
   ...atEverySize('close', closeUps),
@@ -693,8 +729,9 @@ const GROUPS = {
 /** A page on the quay, where everyone has their pictures, with what the groups about the scene look at and do. */
 async function onTheQuay(group, size, browser, base, art, clip) {
   const at = await open(browser, base, `${group}:${size}`, DEVICES[size], art, clip, {
-    playBeta: true, layout: 'play', pictures: true, clip: clip.toString('base64'), faces: group === 'facing' ? art.faces : undefined, idle: group === 'playing' ? art.atEase : undefined
-  });
+    playBeta: true, layout: 'play', pictures: true, clip: clip.toString('base64'), idle: group === 'playing' ? art.atEase : undefined,
+    faces: group === 'facing' || `${group}:${size}` === 'speaking:desktop' ? art.faces : undefined
+  }, group === 'speaking' ? listenIn : undefined);
   const { page, read, redrawn } = at;
   const touch = !!DEVICES[size].hasTouch;
   const scene = page.locator('.play-scene');
@@ -1036,6 +1073,102 @@ async function facing(size, ...with_) {
     await page.getByText('The tide is out and the stones are drying.').waitFor({ timeout: 3000 });
     await redrawn(300);
     expect(await scene.getAttribute('data-faced') === null, 'someone is looked in the face while nobody speaks');
+  });
+  await close();
+}
+
+/** People saying their lines aloud. */
+async function speaking(size, ...with_) {
+  const { page, step, shot, read, service, seeded, close, line, next, lookedAt } = await onTheQuay('speaking', size, ...with_);
+  const { ada } = seeded.ids;
+  const heard = () => page.evaluate(() => window.heard);
+  /** Until something has been said this many times. */
+  const saidTimes = async (n) => {
+    await page.waitForFunction((many) => window.heard.length >= many, n, { timeout: 6000 });
+    expect((await heard()).length === n, `${(await heard()).length} lines were said, not ${n}`);
+  };
+  const openVoices = async () => {
+    await page.getByRole('button', { name: 'Scene', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Voices…' }).click();
+    await page.getByRole('heading', { name: 'Voices', exact: true }).waitFor({ timeout: 3000 });
+  };
+  await step('nobody says anything until voices are turned on', async () => {
+    await next.click();
+    await line.getByText(/You came back/).waitFor({ timeout: 3000 });
+    await page.waitForTimeout(700);
+    expect(service.said.length === 0, 'a line was sent off to be said');
+  });
+  await step('everyone has a voice that fits, and it can be tried and changed', async () => {
+    await openVoices();
+    await fits(page);
+    const hers = page.getByRole('combobox', { name: 'Ada’s voice' });
+    const own = await hers.evaluate((el) => el.selectedOptions[0].textContent);
+    expect(/^[A-Z][a-z]+, [a-z]/.test(own), `her voice is "${own}"`);
+    await page.getByRole('button', { name: 'Listen to Cole' }).click();
+    await saidTimes(1);
+    expect(service.said[0].model === 'google/gemini-3.8-flash-tts' && service.said[0].input.length > 10, `asked for ${JSON.stringify(service.said[0])}`);
+    await hers.selectOption('Kore');
+    await page.waitForTimeout(300);
+    const kept = await read(async (id) => (await (await import('/src/db.ts')).db.characters.get(id)).voices, ada);
+    expect(kept?.['google/gemini-3.8-flash-tts'] === 'Kore', `kept ${JSON.stringify(kept)}`);
+    await shot('voices');
+  });
+  await step('turned on, she says the line that is up, and the next one is made ready meanwhile', async () => {
+    await page.getByRole('switch', { name: 'Say their lines aloud' }).click();
+    await saidTimes(2);
+    await page.getByRole('button', { name: 'Done' }).click();
+    const [, hers, his] = await (async () => {
+      for (let i = 0; i < 40 && service.said.length < 3; i++) await page.waitForTimeout(100);
+      return service.said;
+    })();
+    expect(/^You came back\./.test(hers.input) && hers.voice === 'Kore' && /a 34-year-old/.test(hers.instructions), `she was asked for as ${JSON.stringify(hers)}`);
+    expect(his?.input === 'Told you. Pay up.' && his.voice !== 'Kore', `next came ${JSON.stringify(his)}`);
+  });
+  if (size === 'desktop') await step('her mouth moves while she is heard, rests while she pauses, and stays shut after', async () => {
+    const { mouth } = await lookedAt(ada, false);
+    await page.getByRole('button', { name: 'Previous line' }).click();
+    await next.click();
+    const from = Date.now();
+    const open = [];
+    while (Date.now() - from < 6500) open.push([(Date.now() - from) / 1000, await whiteIn(page, mouth)]);
+    // From open to shut for good and back, as the recording goes. Between two words of a clip it is shut for a moment too.
+    const runs = [];
+    for (const [at, white] of open) {
+      if (white > 0.02) {
+        if (runs.length && at - runs.at(-1)[1] < 0.8) runs.at(-1)[1] = at;
+        else runs.push([at, at]);
+      }
+    }
+    expect(runs.length === 2, `her mouth moved ${JSON.stringify(runs)} in ${open.map(([at, w]) => `${at.toFixed(1)}:${w.toFixed(3)}`).join(' ')}`);
+    await shot('voice-over');
+    expect(service.said.length === 3, 'going back to a line cost money again');
+  });
+  else await step('reading on by itself, the page waits until a line has been said', async () => {
+    await page.getByRole('button', { name: 'Previous line' }).click();
+    const before = (await heard()).length;
+    await page.getByRole('button', { name: 'Read on by itself' }).click();
+    await line.getByText('Told you. Pay up.').waitFor({ timeout: 14_000 });
+    await saidTimes(before + 2);
+    const [hers, his] = (await heard()).slice(-2);
+    const between = (his.at - hers.at) / 1000;
+    expect(between > hers.seconds && between < hers.seconds + 2.5, `the next line came ${between.toFixed(1)} s after one of ${hers.seconds.toFixed(1)} s`);
+    expect(service.said.length === 3, 'going back to a line cost money again');
+    await page.getByRole('button', { name: 'Read on by itself' }).click();
+  });
+  await step('a line the model won’t say is told once, and read in silence', async () => {
+    await openVoices();
+    await page.getByRole('radio', { name: 'ElevenLabs' }).click();
+    await page.getByRole('button', { name: 'Done' }).click();
+    service.refuse = { status: 403, message: 'Your input was flagged' };
+    const before = (await heard()).length;
+    await page.getByRole('button', { name: 'Previous line' }).click();
+    await next.click();
+    await page.getByText(/ElevenLabs declined this line/).waitFor({ timeout: 4000 });
+    expect(service.said.at(-1).model === 'elevenlabs/eleven-v4-turbo' && !service.said.at(-1).instructions, `asked for ${JSON.stringify(service.said.at(-1))}`);
+    await fits(page);
+    expect((await heard()).length === before, 'something was heard all the same');
+    const on = await read(async () => (await import('/src/store/settings.ts')).useSettings.getState().playOptions.voices);
+    expect(on === true, 'one line that is declined switched the voices off');
   });
   await close();
 }

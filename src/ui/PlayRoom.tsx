@@ -21,6 +21,7 @@ import { CloseUp, CloseUpMaking, useCloseUp } from './PlayCloseUp';
 import { keysTaken, useFeet } from './playFeet';
 import { useAwake, useBox, useInView, useReading, useReadsOn, useSaying, useScene, type PlayStream } from './playHooks';
 import { AdjustView, TalkingTo, Words } from './PlayParts';
+import { useVoice } from './playVoice';
 import { ExitPanel, Exits, type Travel } from './PlayTravel';
 import { speakerAt } from './presence';
 import { HistorySheet, ProfileSheet, type StageLine, type StageProps } from './StageView';
@@ -78,6 +79,8 @@ const HEADROOM_MOST = 0.42;
 const hasBubbles = ({ w, h }: { w: number; h: number }) => !stacks({ w, h }) && w >= 640 && h * HEADROOM_MOST >= CHIP_PX + BUBBLE_PX;
 /** A bubble taller than this share of the scene would hide it, so those words go along the bottom. */
 const BUBBLE_MOST = 0.5;
+/** How far to the side somebody at the edge of the scene is heard: 2 would be from that side only. */
+const SIDEWAYS = 1.2;
 /** The chip in the corner reaches the middle of a scene narrower than this, where the face is. */
 const CHIP_REACHES = 760;
 /**
@@ -92,7 +95,7 @@ const wordsOver = (words: number, scene: number) => (
  * The place you are in, drawn, with the people who are there. What they say is read a line at a
  * time from the first.
  */
-export function PlayRoom({ stage, story, world, place, kept, missing, shell, travel, hasPicture, onPictures, onMap, onLost }: {
+export function PlayRoom({ stage, story, world, place, kept, missing, shell, travel, hasPicture, onPictures, onVoices, onMap, onLost }: {
   stage: StageProps;
   story: PlayStory;
   world: World;
@@ -105,6 +108,7 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
   /** Where sheets go, clear of the header and the text box. */
   shell: Element | null;
   onPictures: () => void;
+  onVoices: () => void;
   /** Open the map. Missing when there is only one place. */
   onMap?: () => void;
   onLost: (why: LostWhy, error?: unknown) => void;
@@ -269,12 +273,16 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
     else scene.watch(focus.ids, focus.close, above);
   }, [scene, ready, focusKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const sayer = current?.kind === 'speak' && !between ? saidBy(current) : undefined;
-  const saying = useSaying(lineName, current && sayer ? spokenIn(current.text) : '', reading.growing);
+  /** From the side of the scene they stand on, or over the phone. */
+  const heardFrom = (id: string) => ({ side: ((scene?.screenOf(id)?.x ?? box.w / 2) / Math.max(1, box.w) - 0.5) * SIDEWAYS, phone: !byId.has(id) });
+  const voice = useVoice({ stage, guests: story.episode.guests, reading, saidBy, quiet: between, from: heardFrom });
+  const unheard = useSaying(lineName, current && sayer ? spokenIn(current.text) : '', reading.growing);
+  const saying = voice.mouth ?? unheard;
   useEffect(() => { scene?.setTalking(saying ? sayer ?? null : null); }, [scene, saying, sayer]);
   const setOptions = useSettings((s) => s.setPlayOptions);
   const reads = useSettings((s) => s.playOptions?.reads === true);
   const readsNow = useInView() && reads;
-  useReadsOn(readsNow && ready && !between, reading, saying);
+  useReadsOn(readsNow && ready && !between, reading, voice.waits || saying);
   useAwake(readsNow && (reading.hasNext || stage.streaming));
   /** Away from their face until the next line, and from the talk. */
   const stepBack = () => {
@@ -539,6 +547,7 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
               items={[
                 ...(onMap && !mapButton ? [{ label: 'Map…', onSelect: onMap }] : []),
                 { label: missing > 0 ? `Pictures (${missing} missing)…` : 'Pictures…', onSelect: onPictures },
+                { label: 'Voices…', onSelect: onVoices },
                 ...(covered ? [] : [{ label: 'Adjust the view…', onSelect: () => setAdjusting(true) }]),
                 ...close.items
               ]}

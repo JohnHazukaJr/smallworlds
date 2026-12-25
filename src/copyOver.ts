@@ -17,7 +17,7 @@ import { characterPortraits, deleteCharacter, emptyCharacter, emptyLocation, por
 const PERSON: Record<keyof Character, boolean> = {
   name: true, aliases: true, role: true, importance: true, hue: true, age: true, pronouns: true,
   appearance: true, looks: true, mannerisms: true, backstory: true, summary: true,
-  speechStyle: true, exampleLines: true, textVoice: true, textVoiceKept: true,
+  speechStyle: true, exampleLines: true, voices: true, textVoice: true, textVoiceKept: true,
   traits: true, desires: true, lifeNow: true, intimacy: true, fears: true, flaws: true,
   secrets: true, mustNotKnow: true, anchors: true, customInstructions: true,
   portrait: true, portraits: true, portraitStyles: true, figures: true, expressions: true,
