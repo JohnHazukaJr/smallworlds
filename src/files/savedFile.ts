@@ -72,6 +72,9 @@ export interface OpenedFile {
 
 const NOT_OURS = 'This isn’t a file from Small Worlds, or part of it is missing.';
 const WRONG_PASSPHRASE = 'That passphrase doesn’t open this file.';
+const DAMAGED = 'Part of this file is damaged. Copy or download it again.';
+/** What decrypting throws when the key is another one, or the part was damaged on its way here. */
+const wontDecrypt = (e: unknown) => (e as Error | null)?.name === 'OperationError';
 /** The longest text a browser can hold. Files saved now have every world and picture apart. */
 const MOST_TEXT = 500 * 1024 * 1024;
 
@@ -118,18 +121,18 @@ async function fromZip(zip: ZipReader): Promise<OpenedFile> {
       // Taken out of the file here, so nothing is half written when a file can't be read to its end.
       return data && (key ? decryptBlob(key, data, name, type) : new Blob([await data.arrayBuffer()], { type }));
     };
-    /** A JSON part, with its pictures back in place. One that is missing is left out of the world later. */
+    /** A JSON part, with its pictures back in place. One that is missing or damaged is left out of the world later. */
     const whole = async <T,>(name: string): Promise<T> => {
-      const data = await part(name);
+      // The main part is the first thing it opens, so also where a wrong passphrase shows.
+      const data = await part(name).catch((e) => { throw wontDecrypt(e) ? problem(name === MAIN ? WRONG_PASSPHRASE : DAMAGED, e) : e; });
       if (!data) throw problem(NOT_OURS);
       const value = JSON.parse(await data.text());
       for (const row of [value.sceneArt, value.avatarClips].flatMap((rows) => (Array.isArray(rows) ? rows : []))) {
-        if (isInPart(row?.data)) row.data = await part(row.data.part, row.data.type);
+        if (isInPart(row?.data)) row.data = await part(row.data.part, row.data.type).catch((e) => { if (wontDecrypt(e)) return null; throw e; });
       }
       return value;
     };
-    // The first thing it opens, so also where a wrong passphrase shows.
-    const data = ours(await whole<Saved>(MAIN).catch((e) => { throw e?.name === 'OperationError' ? problem(WRONG_PASSPHRASE, e) : e; }));
+    const data = ours(await whole<Saved>(MAIN));
     if (!('worlds' in data)) return data;
     const worlds: WorldExport[] = [];
     for (const name of data.worlds as unknown as string[]) worlds.push(await whole<WorldExport>(name));

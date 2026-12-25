@@ -84,6 +84,22 @@ describe('a saved file', () => {
     expect((await arrives(await (await openFile(less)).read())).art.map(([id]) => id)).toEqual(['standing:mara']);
   });
 
+  it('doesn’t blame the passphrase when it is the file that is damaged', async () => {
+    const damaged = async (data: Saved, part: string) => {
+      const zip = await readZip(await packFile(data, PASSPHRASE));
+      return openFile(await writeZip((async function* all() {
+        for (const name of zip.names) {
+          const bytes = await whole((await zip.read(name))!);
+          if (name === part) bytes[40] ^= 1;
+          yield { name, data: new Blob([new Uint8Array(bytes)]) };
+        }
+      })()));
+    };
+    const rest = await arrives(await (await damaged(world('a'), 'pictures/2')).read(PASSPHRASE));
+    expect([rest.title, rest.clips.length, rest.art.map(([id]) => id)]).toEqual(['Småland “Quay”', 1, ['standing:mara']]);
+    await expect((await damaged(device(), 'worlds/2.json')).read(PASSPHRASE)).rejects.toThrow('Part of this file is damaged.');
+  });
+
   it('opens from somewhere that only hands it out from start to end', async () => {
     const file = await packFile(world('a'));
     const slice = file.slice.bind(file);
