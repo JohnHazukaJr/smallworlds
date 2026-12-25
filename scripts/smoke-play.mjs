@@ -843,6 +843,40 @@ async function playing(size, ...with_) {
     await page.getByRole('button', { name: 'Previous line' }).click();
     await line.getByText('You came back.').waitFor({ timeout: 3000 });
   });
+  if (size === 'desktop' || size === 'fold8-cover') await step('a photo of the scene is kept in the chapter, and can be deleted there', async () => {
+    const kept = () => read(async (id) => (await (await import('/src/db.ts')).db.episodes.get(id)).illustrations ?? [], seeded.episodeId);
+    const take = async () => {
+      await page.getByRole('button', { name: 'Scene', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Take a photo' }).click();
+      await page.getByText('Photo kept in the chapter.').last().waitFor({ timeout: 4000 });
+    };
+    await take();
+    const [photo] = await kept();
+    const box = await scene.boundingBox();
+    expect(/^Ada at The Quay$|^Ada and Cole at The Quay$|^Cole and Ada at The Quay$/.test(photo.prompt), `it is called "${photo.prompt}"`);
+    expect(Math.abs(photo.photo.w / photo.photo.h - box.width / box.height) < 0.02 && photo.afterTurnId, `it is ${JSON.stringify({ ...photo, dataUrl: '' })} of ${JSON.stringify(box)}`);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.waitForTimeout(200);
+    expect((await kept()).length === 0, 'it is still there after Undo');
+    await take();
+    await read(async () => (await import('/src/store/app.ts')).useApp.setState({ layout: 'write' }));
+    const figure = page.locator('[data-chapter-picture]');
+    await figure.waitFor({ timeout: 6000 });
+    // As it was seen: the same shape, and something on it.
+    const shown = await figure.locator('img').boundingBox();
+    expect(Math.abs(shown.width / shown.height - box.width / box.height) < 0.03, `on the page it is ${JSON.stringify(shown)}`);
+    await figure.scrollIntoViewIfNeeded();
+    await shot('photo-in-chapter');
+    expect(await detailIn(page, await figure.locator('img').boundingBox()) > 12, 'the photo is blank');
+    await figure.getByRole('button', { name: 'Picture' }).click();
+    await page.getByRole('menuitem', { name: 'Delete…' }).click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    await figure.waitFor({ state: 'detached', timeout: 4000 });
+    await read(async () => (await import('/src/store/app.ts')).useApp.setState({ layout: 'play' }));
+    await page.locator('.play-scene[data-ready]').waitFor({ timeout: 10_000 });
+    await next.click();
+    await line.getByText('You came back.').waitFor({ timeout: 3000 });
+  });
   if (size === 'desktop' || size === 'fold8-cover') await step('it reads on by itself when told to, and waits while something else is open', async () => {
     const reads = page.getByRole('button', { name: 'Read on by itself' });
     await page.getByRole('button', { name: 'Previous line' }).click();

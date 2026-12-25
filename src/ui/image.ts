@@ -45,6 +45,11 @@ export function fitWithin(width: number, height: number, maxDim: number): { w: n
 
 /** A picture (data or object URL) as a smaller JPEG data URL. */
 export async function downscaleImage(src: string, maxDim = EXPRESSION_MAX_PX, quality = 0.82): Promise<string> {
+  return (await shrinkImage(src, maxDim, quality)).dataUrl;
+}
+
+/** The same, and how large it came out. */
+export async function shrinkImage(src: string, maxDim: number, quality = 0.82): Promise<{ dataUrl: string; w: number; h: number }> {
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const i = new Image();
     i.onload = () => resolve(i);
@@ -58,5 +63,5 @@ export async function downscaleImage(src: string, maxDim = EXPRESSION_MAX_PX, qu
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Image processing is not available in this browser.');
   ctx.drawImage(img, 0, 0, w, h);
-  return canvas.toDataURL('image/jpeg', quality);
+  return { dataUrl: canvas.toDataURL('image/jpeg', quality), w, h };
 }

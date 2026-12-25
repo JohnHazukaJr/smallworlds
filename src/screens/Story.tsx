@@ -73,6 +73,7 @@ import {
   bookStageOpen, composerBeside, phoneChrome, sheetsFromBottom, shortStoryChrome, tuckSceneHudOnScroll, useViewport
 } from '../ui/bits';
 import { BookStage, type BookPiece } from '../ui/BookStage';
+import { ChapterFigure } from '../ui/ChapterFigure';
 import { placeChapterPictures } from '../ui/chapterPictures';
 import { writingLineText } from '../ui/bookPage';
 import { Face } from '../ui/Face';
@@ -945,25 +946,6 @@ function StoryDateButton({
     >
       {date}
     </button>
-  );
-}
-
-function ChapterFigure({ picture }: { picture: ChapterIllustration }) {
-  return (
-    <figure style={{ margin: '1.2em 0 1.4em' }} data-chapter-picture={picture.id}>
-      <div style={{ width: '100%', aspectRatio: '4 / 3', overflow: 'hidden', background: 'var(--rule)' }}>
-        <img
-          src={picture.dataUrl}
-          alt={picture.prompt}
-          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-        />
-      </div>
-      <figcaption className="serif" style={{
-        fontSize: 'var(--text-sm)', fontStyle: 'italic', color: 'var(--ink-muted)', marginTop: 8
-      }}>
-        {picture.prompt}
-      </figcaption>
-    </figure>
   );
 }
 
@@ -2241,6 +2223,9 @@ export function Story() {
     ),
     windowSize: turnWindow
   });
+  const figure = (picture: ChapterIllustration) => (
+    <ChapterFigure key={picture.id} picture={picture} chapterId={bookChapters.find((c) => c.illustrations?.some((p) => p.id === picture.id))?.id ?? episode.id} />
+  );
   /** The per-passage menu's actions for one turn, the same in every layout. */
   const toolHandlers = (turn: Turn) => {
     const rewritable = turn.role === 'narrator' || turn.role === 'character';
@@ -2277,8 +2262,8 @@ export function Story() {
       latestReplyStart(chapterEntries.map((entry) => entry.turn.role)),
       chapterEntries.findIndex((entry) => entry.turn.id === episode.walkedFrom?.afterTurnId) + 1
     );
-    // A close-up belongs to its moment, not behind everything that comes after.
-    const latestPicture = (episode.illustrations ?? []).filter((p) => !p.closeUp).reduce<ChapterIllustration | undefined>(
+    // A close-up or a photo belongs to its moment, not behind everything that comes after.
+    const latestPicture = (episode.illustrations ?? []).filter((p) => !p.closeUp && !p.photo).reduce<ChapterIllustration | undefined>(
       (best, p) => (!best || p.createdAt > best.createdAt ? p : best), undefined);
     const backdrop = resolveScrollBackdrop({
       mode: display.scrollBackdrop,
@@ -2523,7 +2508,7 @@ export function Story() {
     for (const picture of picturePlacement.leading) {
       bookPieces.push({
         key: `picture-${picture.id}`,
-        node: <ChapterFigure picture={picture} />
+        node: figure(picture)
       });
     }
     let prevEpisodeId = '';
@@ -2547,7 +2532,7 @@ export function Story() {
       for (const picture of picturePlacement.before.get(turn.id) ?? []) {
         bookPieces.push({
           key: `picture-${picture.id}`,
-          node: <ChapterFigure picture={picture} />
+          node: figure(picture)
         });
       }
       const continued = attributionRun(blocks, ti > 0 ? lastSpokenBy(visible[ti - 1].blocks) : null);
@@ -2595,7 +2580,7 @@ export function Story() {
       for (const picture of picturePlacement.after.get(turn.id) ?? []) {
         bookPieces.push({
           key: `picture-${picture.id}`,
-          node: <ChapterFigure picture={picture} />
+          node: figure(picture)
         });
       }
     });
@@ -2977,9 +2962,7 @@ export function Story() {
               </div>
             )}
 
-            {picturePlacement.leading.map((picture) => (
-              <ChapterFigure key={picture.id} picture={picture} />
-            ))}
+            {picturePlacement.leading.map(figure)}
 
             {(() => {
               const visible = manuscript.slice(-turnWindow);
@@ -2994,9 +2977,7 @@ export function Story() {
                     {showBreak && (
                       <ChapterHeading season={seasonPrefix(chapter)} number={chapter.number} title={chapterTitle} ornament={look.ornament} />
                     )}
-                    {(picturePlacement.before.get(turn.id) ?? []).map((picture) => (
-                      <ChapterFigure key={picture.id} picture={picture} />
-                    ))}
+                    {(picturePlacement.before.get(turn.id) ?? []).map(figure)}
                     <TurnRow
                       turn={turn}
                       blocks={bs}
@@ -3011,9 +2992,7 @@ export function Story() {
                       {...(activeChapterIds.has(turn.episodeId) ? toolHandlers(turn) : {})}
                       editing={editing?.id === turn.id}
                     />
-                    {(picturePlacement.after.get(turn.id) ?? []).map((picture) => (
-                      <ChapterFigure key={picture.id} picture={picture} />
-                    ))}
+                    {(picturePlacement.after.get(turn.id) ?? []).map(figure)}
                   </div>
                 );
               });

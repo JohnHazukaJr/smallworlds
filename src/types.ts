@@ -308,6 +308,8 @@ export interface ChapterIllustration {
   auto?: true;
   /** Made for a close-up in Play, where it fills the scene. */
   closeUp?: true;
+  /** A photo of the scene the player took in Play, this large. */
+  photo?: { w: number; h: number };
 }
 
 export interface Episode {

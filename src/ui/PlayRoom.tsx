@@ -22,6 +22,7 @@ import { CloseUp, CloseUpMaking, useCloseUp } from './PlayCloseUp';
 import { keysTaken, useFeet } from './playFeet';
 import { useAwake, useBox, useInView, usePlaceSound, useReading, useReadsOn, useSaying, useScene, type PlayStream } from './playHooks';
 import { AdjustView, TalkingTo, Words } from './PlayParts';
+import { usePhotos } from './PlayPhoto';
 import { useVoice } from './playVoice';
 import { ExitPanel, Exits, type Travel } from './PlayTravel';
 import { speakerAt } from './presence';
@@ -300,6 +301,13 @@ export function PlayRoom({ stage, story, world, place, around, kept, missing, sh
     return true;
   };
 
+  const photos = usePhotos(scene, story.episode.id);
+  const takePhoto = () => {
+    const seen = faced ? [faced] : drawn.filter((id) => { const on = scene?.screenOf(id); return id !== youId && !!on?.shown && on.x > 0 && on.x < box.w; });
+    const names = new Intl.ListFormat('en').format(seen.flatMap((id) => byId.get(id)?.name ?? []));
+    void photos.take([names, place.name.trim()].filter(Boolean).join(' at '), current?.turnId ?? story.turns.at(-1)?.id);
+  };
+
   // ---------- your own feet ----------
 
   /** The way out on the side they have come to with the arrow keys, ready for Enter. */
@@ -528,6 +536,7 @@ export function PlayRoom({ stage, story, world, place, around, kept, missing, sh
             <Words line={current} speaker={speaker} />
           </div>
         )}
+        {photos.flash}
         {close.picture && <CloseUp key={close.picture.id} picture={close.picture} onNext={reading.next} />}
         <div className="play-left play-dark" data-over>
           {partner && <TalkingTo person={partner} onAbout={() => setProfileId(partner.id)} onBack={stepBack} />}
@@ -550,6 +559,7 @@ export function PlayRoom({ stage, story, world, place, around, kept, missing, sh
               label="Scene"
               items={[
                 ...(onMap && !mapButton ? [{ label: 'Map…', onSelect: onMap }] : []),
+                ...(ready && !covered ? [{ label: 'Take a photo', onSelect: takePhoto }] : []),
                 { label: missing > 0 ? `Pictures (${missing} missing)…` : 'Pictures…', onSelect: onPictures },
                 { label: 'Voices and sound…', onSelect: onSound },
                 ...(covered ? [] : [{ label: 'Adjust the view…', onSelect: () => setAdjusting(true) }]),

@@ -2,13 +2,14 @@ import { create } from 'zustand';
 import { draftPassagePicture, generateChapterPicture, madeHere } from '../ai/image';
 import { configuredImageModel } from '../ai/models';
 import { rememberedPortraitStyle } from '../ai/portrait';
-import { db, guardStorage } from '../db';
+import { db } from '../db';
 import { AppError } from '../errors';
 import { momentPassage } from '../momentPictures';
 import { resolveScenePlace } from '../places';
 import { closeSceneOf, closeTold, closeUpDue, whyNoCloseUp } from '../play/closeUp';
 import type { Character, ChapterIllustration } from '../types';
 import { characterPortraits } from '../worldOps';
+import { changePictures } from './chapterPictures';
 import { useSettings } from './settings';
 
 /**
@@ -82,17 +83,4 @@ export async function makeCloseUp(worldId: string, episodeId: string, onNote?: (
     running = null;
     useCloseUps.setState({ making: null });
   }
-}
-
-/** Delete one picture from a chapter. */
-export async function deleteCloseUp(episodeId: string, pictureId: string): Promise<void> {
-  await changePictures(episodeId, (list) => list.filter((p) => p.id !== pictureId));
-}
-
-/** Read again first: the chapter may have changed in the meantime. */
-async function changePictures(episodeId: string, change: (list: ChapterIllustration[]) => ChapterIllustration[]): Promise<void> {
-  await guardStorage(() => db.transaction('rw', db.episodes, async () => {
-    const episode = await db.episodes.get(episodeId);
-    if (episode) await db.episodes.update(episodeId, { illustrations: change(episode.illustrations ?? []), updatedAt: Date.now() });
-  }));
 }

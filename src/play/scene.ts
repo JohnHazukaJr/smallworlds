@@ -815,6 +815,13 @@ export class PlayScene {
     this.draw();
   }
 
+  /** What there is to see at this moment, as a picture to keep. */
+  photo(): Promise<Blob | null> {
+    this.draw();
+    // Right away: the browser wipes a drawing once it has been shown.
+    return new Promise((done) => { this.canvas.toBlob(done, 'image/jpeg', 0.92); });
+  }
+
   /** True once every picture and clip asked for is in, or has failed. */
   get loaded(): boolean {
     return [...this.people.values()].every((p) => (

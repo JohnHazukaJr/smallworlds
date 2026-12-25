@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { closeSceneOf, closeSince, closeUpsNow, closeWith, closeTold, turnsIntimate, whyNoCloseUp } from '../play/closeUp';
-import { deleteCloseUp, stopCloseUp, useCloseUps } from '../store/closeUps';
+import { stopCloseUp, useCloseUps } from '../store/closeUps';
 import { useSettings } from '../store/settings';
 import type { Character, ChapterIllustration, Episode, Turn, World } from '../types';
-import { Button, confirmDialog, Spin, type MenuItem } from './kit';
+import { askToDeletePicture } from './ChapterFigure';
+import { Button, Spin, type MenuItem } from './kit';
 import type { StageLine, StagePerson } from './StageView';
 
 export interface CloseUpState {
@@ -63,16 +64,10 @@ export function useCloseUp({ world, episode, turns, cast, people, lines, at, onM
   const [hidden, setHidden] = useState<string | null>(null);
   const isHidden = !!picture && picture.id === hidden;
 
-  const remove = async (id: string) => {
-    const ok = await confirmDialog({
-      title: 'Delete this picture?', body: 'It also goes from the chapter in Write and Read.', confirmLabel: 'Delete', tone: 'danger'
-    });
-    if (ok) await deleteCloseUp(episode.id, id);
-  };
   const items: MenuItem[] = !moment ? [] : [
     { label: picture ? 'Picture this moment again' : 'Picture this moment', onSelect: onMake, disabled: making, separated: true },
     ...(isHidden ? [{ label: 'Show the picture', onSelect: () => setHidden(null) }] : []),
-    ...(picture ? [{ label: 'Delete the picture…', onSelect: () => void remove(picture.id), danger: true }] : [])
+    ...(picture ? [{ label: 'Delete the picture…', onSelect: () => void askToDeletePicture(episode.id, picture.id), danger: true }] : [])
   ];
   return {
     on: begun ? moment.with : null, picture: isHidden ? null : picture, hide: () => setHidden(picture?.id ?? null), making, items
