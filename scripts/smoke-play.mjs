@@ -788,6 +788,27 @@ async function playing(size, ...with_) {
     await page.getByRole('button', { name: 'Previous line' }).click();
     await line.getByText('You came back.').waitFor({ timeout: 3000 });
   });
+  if (size === 'desktop' || size === 'fold8-cover') await step('it reads on by itself when told to, and waits while something else is open', async () => {
+    const reads = page.getByRole('button', { name: 'Read on by itself' });
+    await page.getByRole('button', { name: 'Previous line' }).click();
+    await reads.click();
+    await fits(page);
+    await page.getByRole('button', { name: 'History' }).click();
+    await page.locator('.sheet-panel').waitFor();
+    // Longer than the first line stays up.
+    await page.waitForTimeout(4200);
+    expect(/The tide is out/.test(await line.textContent()), `behind the sheet it went on to: ${await line.textContent()}`);
+    // A tap beside the sheet closes it.
+    await page.mouse.click(5, 5);
+    await line.getByText('You came back.').waitFor({ timeout: 7000 });
+    await line.getByText('Told you. Pay up.').waitFor({ timeout: 6000 });
+    await shot('reads-on');
+    expect(await reads.getAttribute('aria-pressed') === 'true', 'it switched itself off at the end');
+    await reads.click();
+    await page.getByRole('button', { name: 'Previous line' }).click();
+    await page.waitForTimeout(3000);
+    expect(/You came back/.test(await line.textContent()), 'it reads on although it was stopped');
+  });
   await step('the text box is folded away, and a line sent from it is answered as it is written', async () => {
     expect(await page.locator('.compose-air').count() === 0, 'the text box is open');
     await page.evaluate(() => {
@@ -912,7 +933,7 @@ async function playing(size, ...with_) {
       const scene = document.querySelector('.play-scene');
       const box = scene.getBoundingClientRect();
       const right = from < box.x + box.width / 2;
-      const taken = [...scene.querySelectorAll('button, [data-over]')].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
+      const taken = [...document.querySelectorAll('.play-scene button, .play-scene [data-over], .play-text button')].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
       const clear = (at) => taken.every((r) => at.x < r.left - 24 || at.x > r.right + 24 || at.y < r.top - 24 || at.y > r.bottom + 24);
       for (let y = 0.94; y > 0.6; y -= 0.03) {
         for (const share of [0.06, 0.1, 0.14, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]) {

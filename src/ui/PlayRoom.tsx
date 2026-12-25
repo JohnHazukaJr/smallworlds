@@ -16,10 +16,10 @@ import { storyNow } from '../storyClock';
 import type { Episode, Location, Turn, World } from '../types';
 import { characterPortraits, worldCalendar } from '../worldOps';
 import { Face } from './Face';
-import { Button, CloseIcon, cx, IconButton, MapIcon, Menu, Spin } from './kit';
+import { Button, CloseIcon, cx, IconButton, MapIcon, Menu, PauseIcon, PlayIcon, Spin } from './kit';
 import { CloseUp, CloseUpMaking, useCloseUp } from './PlayCloseUp';
 import { keysTaken, useFeet } from './playFeet';
-import { useBox, useReading, useSaying, useScene, type PlayStream } from './playHooks';
+import { useAwake, useBox, useInView, useReading, useReadsOn, useSaying, useScene, type PlayStream } from './playHooks';
 import { AdjustView, TalkingTo, Words } from './PlayParts';
 import { ExitPanel, Exits, type Travel } from './PlayTravel';
 import { speakerAt } from './presence';
@@ -271,6 +271,11 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
   const sayer = current?.kind === 'speak' && !between ? saidBy(current) : undefined;
   const saying = useSaying(lineName, current && sayer ? spokenIn(current.text) : '', reading.growing);
   useEffect(() => { scene?.setTalking(saying ? sayer ?? null : null); }, [scene, saying, sayer]);
+  const setOptions = useSettings((s) => s.setPlayOptions);
+  const reads = useSettings((s) => s.playOptions?.reads === true);
+  const readsNow = useInView() && reads;
+  useReadsOn(readsNow && ready && !between, reading, saying);
+  useAwake(readsNow && (reading.hasNext || stage.streaming));
   /** Away from their face until the next line, and from the talk. */
   const stepBack = () => {
     setStoodBack(lineName);
@@ -567,6 +572,11 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
           {!between && at > 0 && <Button variant="quiet" size="sm" onClick={reading.back} aria-label="Previous line">◂ Back</Button>}
           <Button variant="quiet" size="sm" onClick={() => setHistoryOpen(true)}>History</Button>
           {!between && !stage.streaming && current?.turnId && stage.toolsFor?.(current, { onPicked: closeHistory, above: true })}
+          {!between && lines.length > 1 && (
+            <IconButton size="sm" label="Read on by itself" aria-pressed={reads} onClick={() => setOptions({ reads: !reads })}>
+              {reads ? <PauseIcon /> : <PlayIcon />}
+            </IconButton>
+          )}
           {!between && reading.hasNext && <Button variant="secondary" size="sm" onClick={reading.next} aria-label="Next line">Next ▸</Button>}
         </div>
       </section>

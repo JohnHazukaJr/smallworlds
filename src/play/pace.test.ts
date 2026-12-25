@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sayingSeconds, spokenIn } from './pace';
+import { readingSeconds, sayingSeconds, spokenIn } from './pace';
 
 describe('what is said aloud', () => {
   it('is what stands in quotes, without what they do', () => {
@@ -21,5 +21,9 @@ describe('what is said aloud', () => {
     const words = 'The boats went out before five this morning and nobody has heard from the last of them, so if you know where he was heading, now would be the time to say it.';
     expect(sayingSeconds(words)).toBeGreaterThan(9);
     expect(sayingSeconds(words)).toBeLessThan(13);
+    // And about as long to read, taking your time: a line that turns too soon is worse than one that waits.
+    expect(readingSeconds(words)).toBeGreaterThan(9);
+    expect(readingSeconds(words)).toBeLessThan(12);
+    expect(readingSeconds('')).toBe(0);
   });
 });

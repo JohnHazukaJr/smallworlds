@@ -1156,6 +1156,8 @@ export interface PlayOptions {
   walks?: boolean;
   /** Make missing pictures by itself on arriving somewhere. Unset means no: each one costs money. */
   auto?: boolean;
+  /** Turn to the next line by itself, at the pace of reading or talking. Unset means no. */
+  reads?: boolean;
   /** Show an intimate moment as a picture of its own, in worlds that allow it. Unset means yes. */
   closeUps?: boolean;
 }

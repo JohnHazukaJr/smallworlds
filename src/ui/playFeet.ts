@@ -10,12 +10,22 @@ const HOP_MS = 350;
 
 const apart = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, (a.depth - b.depth) * 0.35);
 
+/** A sheet, the map or a question lies over the page. */
+const SHEETS = '.sheet-panel, [aria-modal="true"], dialog[open]';
+const isField = (el: HTMLElement) => el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
+
 /** Someone is typing, or a menu, sheet or map is open, so keys are not for the scene. */
 export function keysTaken(e: KeyboardEvent): boolean {
   if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return true;
-  if (document.querySelector('.sheet-panel, [aria-modal="true"], dialog[open]')) return true;
+  if (document.querySelector(SHEETS)) return true;
   const t = e.target instanceof HTMLElement ? e.target : null;
-  return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !!t.closest('[role=menu], [role=dialog]'));
+  return !!t && (isField(t) || !!t.closest('[role=menu], [role=dialog]'));
+}
+
+/** The player is at something other than the line that is up: a sheet, a menu, a panel, or what they are writing. */
+export function busyElsewhere(): boolean {
+  const at = document.activeElement;
+  return !!document.querySelector(`${SHEETS}, [role=menu], .play-panel`) || (at instanceof HTMLElement && isField(at));
 }
 
 /**

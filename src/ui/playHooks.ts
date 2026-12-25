@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { StreamMeta } from '../ai/engine';
-import { sayingSeconds } from '../play/pace';
+import { readingSeconds, sayingSeconds } from '../play/pace';
 import { NOTHING_READ, readOn, type Reading } from '../play/reading';
 import { PlayScene, type LostWhy } from '../play/scene';
 import { useReducedMotion } from './LivingClip';
+import { busyElsewhere } from './playFeet';
 import type { StageLine } from './StageView';
 
 /** The reply as it is written, straight from the story screen. */
@@ -123,6 +124,62 @@ export function useSaying(name: string, said: string, growing: boolean): boolean
     return () => window.clearTimeout(done);
   }, [name, said, growing, over]);
   return !!said && !over;
+}
+
+/** A moment to take in that a line is over before the next one comes. */
+const BREATH_SECONDS = 0.5;
+/** While the player is at something else, how often to look whether they are back. */
+const LOOK_SECONDS = 0.5;
+
+/**
+ * Reads on by itself while `on`. Each line stays for as long as it takes to read, and until it is
+ * said. The last one stays.
+ */
+export function useReadsOn(on: boolean, reading: ReturnType<typeof useReading>, saying: boolean) {
+  const { name, hasNext, growing, current } = reading;
+  const text = current?.text ?? '';
+  const began = useRef(0);
+  const next = useRef(reading.next);
+  useEffect(() => { next.current = reading.next; });
+  useEffect(() => { began.current = performance.now(); }, [name, on]);
+  useEffect(() => {
+    if (!on || !hasNext || growing || saying) return;
+    let timer = 0;
+    const after = (seconds: number, then: () => void) => { timer = window.setTimeout(then, seconds * 1000); };
+    const turn = () => (busyElsewhere() ? after(LOOK_SECONDS, back) : next.current());
+    // Whoever comes back to the line gets the time to read it again.
+    const back = () => (busyElsewhere() ? after(LOOK_SECONDS, back) : after(readingSeconds(text), turn));
+    after(Math.max(BREATH_SECONDS, readingSeconds(text) - (performance.now() - began.current) / 1000), turn);
+    return () => window.clearTimeout(timer);
+  }, [on, name, hasNext, growing, saying, text]);
+}
+
+/** Whether the page is in view: not behind another tab or app. */
+export function useInView(): boolean {
+  const [seen, setSeen] = useState(() => !document.hidden);
+  useEffect(() => {
+    const look = () => setSeen(!document.hidden);
+    document.addEventListener('visibilitychange', look);
+    return () => document.removeEventListener('visibilitychange', look);
+  }, []);
+  return seen;
+}
+
+/** Keeps the screen from going dark while `on`, where the browser can. */
+export function useAwake(on: boolean) {
+  useEffect(() => {
+    if (!on || !('wakeLock' in navigator)) return;
+    let over = false;
+    let lock: WakeLockSentinel | null = null;
+    void navigator.wakeLock.request('screen').then((got) => {
+      if (over) void got.release();
+      else lock = got;
+    }).catch(() => undefined); // On a low battery it says no.
+    return () => {
+      over = true;
+      void lock?.release();
+    };
+  }, [on]);
 }
 
 /** A size that follows an element. */
