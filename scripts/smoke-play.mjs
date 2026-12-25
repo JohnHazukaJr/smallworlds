@@ -1211,9 +1211,11 @@ async function speaking(size, ...with_) {
     await page.getByRole('button', { name: 'Done' }).click();
     service.refuse = { status: 403, message: 'Your input was flagged' };
     const before = (await heard()).length;
-    await page.getByRole('button', { name: 'Previous line' }).click();
-    await next.click();
-    await page.getByText(/ElevenLabs declined this line/).waitFor({ timeout: 4000 });
+    await Promise.all([
+      // Watched for from the start: on a busy computer it has come and gone by the time both are clicked.
+      page.getByText(/ElevenLabs declined this line/).waitFor({ timeout: 12_000 }),
+      page.getByRole('button', { name: 'Previous line' }).click().then(() => next.click())
+    ]);
     expect(service.said.at(-1).model === 'elevenlabs/eleven-v4-turbo' && !service.said.at(-1).instructions, `asked for ${JSON.stringify(service.said.at(-1))}`);
     await fits(page);
     expect((await heard()).length === before, 'something was heard all the same');
@@ -1623,10 +1625,10 @@ async function closeUps(size, browser, base, art, clip) {
 const names = Object.keys(GROUPS).filter((n) => ONLY.length === 0 || ONLY.some((o) => n.startsWith(o)));
 let stopServer = () => {};
 const giveUp = setTimeout(() => {
-  console.log('Gave up after 150 s.');
+  console.log('Gave up after 5 minutes.');
   stopServer();
   process.exit(1);
-}, 150_000);
+}, 300_000);
 giveUp.unref();
 try {
   await withPlayBrowser({ port: PORT, onStop: (stop) => { stopServer = stop; } }, async (browser, base) => {

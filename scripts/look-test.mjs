@@ -88,6 +88,12 @@ const PEOPLE = {
     name: 'Tomas Reed', age: '46', role: 'fisherman',
     appearance: 'Broad and weathered, 1.88 m.',
     looks: { hair: 'Short brown beard going grey, knitted cap', clothing: 'Navy fisherman’s jumper, canvas trousers, rubber boots' }
+  },
+  // In beach clothes, to see that the pictures keep what someone wears in their photo and the clips take it.
+  nina: {
+    name: 'Nina Aldous', age: '41', role: 'swimming instructor',
+    appearance: 'Tanned, strong shoulders, laugh lines, 1.74 m.',
+    looks: { hair: 'Sun-bleached blonde, damp, tied back', clothing: 'Plain navy sports bikini' }
   }
 };
 
