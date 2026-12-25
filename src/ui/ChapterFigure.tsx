@@ -2,7 +2,7 @@ import { dataUrlToBlob } from '../db';
 import { deletePicture } from '../store/chapterPictures';
 import type { ChapterIllustration } from '../types';
 import { downloadBlob, fileSlug } from './download';
-import { confirmDialog, Menu } from './kit';
+import { confirmDialog, cx, Menu } from './kit';
 
 /** Ask, and then take a picture out of its chapter. */
 export async function askToDeletePicture(episodeId: string, pictureId: string): Promise<void> {
@@ -14,17 +14,12 @@ export async function askToDeletePicture(episodeId: string, pictureId: string): 
 export function ChapterFigure({ picture, chapterId }: { picture: ChapterIllustration; chapterId: string }) {
   const { photo } = picture;
   return (
-    <figure style={{ margin: '1.2em 0 1.4em' }} data-chapter-picture={picture.id}>
-      <div style={{ width: '100%', aspectRatio: photo ? `${photo.w} / ${photo.h}` : '4 / 3', overflow: 'hidden', background: 'var(--rule)' }}>
-        <img
-          src={picture.dataUrl}
-          alt={picture.prompt}
-          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-        />
-      </div>
-      <figcaption className="serif flex items-start gap-2" style={{
-        fontSize: 'var(--text-sm)', fontStyle: 'italic', color: 'var(--ink-muted)', marginTop: 8
-      }}>
+    <figure className="mx-0 mt-5 mb-6" data-chapter-picture={picture.id}>
+      <img
+        src={picture.dataUrl} alt={picture.prompt} width={photo?.w} height={photo?.h}
+        className={cx('block w-full bg-line object-cover', photo ? 'h-auto' : 'aspect-4/3')}
+      />
+      <figcaption className="serif mt-2 flex items-start gap-2 text-sm text-fg-muted italic">
         <span className="min-w-0 flex-1">{picture.prompt}</span>
         <Menu
           label="Picture" className="shrink-0"
