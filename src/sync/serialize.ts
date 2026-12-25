@@ -1,6 +1,6 @@
 /**
- * Canonical device bundle: every world graph + app settings + optional vault ciphertext.
- * Used for encrypted file backup and as the shape mirrored into cloud sync.
+ * Everything on the device in one object: every world with its pictures, the settings, and the vault's
+ * ciphertext when there is one. `src/files/savedFile.ts` makes a file of it.
  */
 
 import {
@@ -8,11 +8,8 @@ import {
   exportWorld,
   importWorlds,
   unsealStoryTables,
-  type BackupExport,
-  type EncryptedExport,
   type WorldExport
 } from '../db';
-import { decryptString, deriveKey, encryptString, randomSalt } from '../security/crypto';
 import { getStoryKey, setStorySealSuspended } from '../security/storyKey';
 import { SEALED_IMPORT_MESSAGE, isSealedRecord } from '../security/storySeal';
 import type { VaultData } from '../security/vault';
@@ -50,7 +47,7 @@ export async function exportDevice(): Promise<DeviceExport> {
     await vault.persistKeys();
   }
   const worlds = await db.worlds.toArray();
-  const graphs = await Promise.all(worlds.map((w) => exportWorld(w.id)));
+  const graphs = await Promise.all(worlds.map((w) => exportWorld(w.id, { withPictures: true })));
   const settings = settingsSnapshot();
   const vaultBlob = vault.exportVaultBlob();
   // When vault is on, never embed plaintext keys in the clear portion.
@@ -120,23 +117,4 @@ export async function importDevice(data: DeviceExport): Promise<string[]> {
     await useVault.getState().disable();
   }
   return ids;
-}
-
-export async function encryptDeviceExport(data: DeviceExport, passphrase: string): Promise<EncryptedExport> {
-  const salt = randomSalt();
-  const key = await deriveKey(passphrase, salt);
-  const { iv, ct } = await encryptString(key, JSON.stringify(data));
-  return { format: 'small-worlds-encrypted', version: 1, salt, iv, ct };
-}
-
-export async function decryptDeviceExport(
-  payload: EncryptedExport,
-  passphrase: string
-): Promise<DeviceExport | WorldExport | BackupExport> {
-  const key = await deriveKey(passphrase, payload.salt);
-  try {
-    return JSON.parse(await decryptString(key, { iv: payload.iv, ct: payload.ct }));
-  } catch {
-    throw new Error('Wrong passphrase (or the file is corrupted).');
-  }
 }

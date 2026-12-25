@@ -76,8 +76,13 @@ Set three defaults in Settings (each can be overridden per world):
 
 - Stories, cast, continuity: **IndexedDB** on this device.
 - Keys and preferences: **localStorage** on this device (keys go into the vault when enabled).
-- **Device backup** (Profile → Back up this device): worlds + settings + encrypted key vault.
-  Restore on another browser the same way. World-only export/import still lives on the Worlds screen.
+- **Device backup** (Profile → Back up this device): every world with its pictures and clips, the
+  settings, and the encrypted key vault. Restore on another browser the same way.
+- **World files** (⋯ on a world's cover → Export): one world with everything in it, or only Play's
+  pictures and the living avatars. Sync leaves those two behind, so this brings them to a device that
+  has the world already, without touching its story.
+- Both are zip files, written and read part by part (`src/files/`), so any size opens again. With a
+  passphrase every part is encrypted. The JSON files from before December 2026 still open.
 - **Optional cloud sync** (Profile): set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (see
   `.env.example`), run every file in `supabase/migrations/` in order (001 through 005), then sign
   in with phone, email, or Google. Sync is revisioned pull/push with RLS; API keys sync only as E2E
@@ -116,7 +121,9 @@ Local-first by default. Optional Supabase auth is for sync — not required to p
   memory. While the lock is on, story text in IndexedDB is encrypted too (AES-256-GCM with a story
   key wrapped by your passphrase). Forget the passphrase and the keys *and* the encrypted worlds on
   this device can't be read — keep an encrypted device backup.
-- **Encrypted device backups.** Required when API keys are present. Import detects encrypted files.
+- **Encrypted files.** A device backup needs a passphrase when API keys are in it; any other file can
+  have one. Import asks for it. While the app lock is on, a world file without a passphrase keeps its
+  story sealed, and opens only under the same lock.
 - **Optional TOTP MFA** on the account (Supabase free-tier basic MFA). Once enrolled, every sign-in
   asks for the authenticator code, and the database refuses synced rows until it is entered
   (migration 005). Phone SMS OTP needs Twilio.

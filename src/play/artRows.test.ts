@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { dataUrlToBlob, prepareImport, type WorldExport } from '../db';
-import { artFromFile, artId, madeFrom, readNotes, type SceneArtExport } from './artRows';
+import { artFromFile, artId, madeFrom, mergeArt, readNotes, type SceneArt, type SceneArtExport, type SceneArtKind } from './artRows';
 
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
 const MP4 = 'data:video/mp4;base64,AAAAIGZ0eXA=';
@@ -61,6 +61,37 @@ describe('importing a world with pictures', () => {
     expect(await ids([art, { ...art, kind: 'nonsense' }])).toEqual(['place:quay']);
     expect(await ids()).toEqual([]);
     expect(await ids('nope')).toEqual([]);
+  });
+});
+
+describe('pictures from a file, where there are some already', () => {
+  const mara = (kind: SceneArtKind, createdAt: number) => ({ id: artId(kind, 'mara'), kind, ownerId: 'mara', createdAt }) as SceneArt;
+  const kinds = (rows: SceneArt[]) => rows.map((r) => r.kind);
+
+  it('fill in what is missing, for the same standing picture', () => {
+    const here = [mara('standing', 5), mara('face', 6)];
+    const file = [mara('talk', 9), mara('listen', 8), mara('face', 6), mara('standing', 5)];
+    const { put, drop, stayed } = mergeArt(file, here, true);
+    expect([kinds(put), drop, stayed]).toEqual([['listen', 'talk'], [], 0]);
+  });
+
+  it('leave a newer picture here alone, and with it what was made from it', () => {
+    const file = [mara('standing', 5), mara('face', 6), mara('walk', 7)];
+    const { put, drop, stayed } = mergeArt(file, [mara('standing', 20), mara('side', 21)], true);
+    expect([put, drop, stayed]).toEqual([[], [], 3]);
+  });
+
+  it('take the place of an older one, and what was made from that goes', () => {
+    const here = [mara('standing', 1), mara('face', 2), mara('listen', 30), { ...mara('place', 4), id: 'place:quay' }];
+    const { put, drop, stayed } = mergeArt([mara('standing', 5), mara('face', 6)], here, true);
+    expect([kinds(put), drop, stayed]).toEqual([['standing', 'face'], ['face:mara', 'listen:mara'], 0]);
+  });
+
+  it('all come in with a whole world, newer ones here or not', () => {
+    const { put, drop } = mergeArt([mara('standing', 5), mara('face', 6)], [mara('standing', 20), mara('side', 21)]);
+    expect([kinds(put), drop]).toEqual([['standing', 'face'], ['side:mara']]);
+    expect(kinds(mergeArt([mara('standing', 5)], [mara('standing', 5), mara('face', 6)]).put)).toEqual(['standing']);
+    expect(mergeArt([mara('standing', 5)], [mara('standing', 5), mara('face', 6)]).drop).toEqual([]);
   });
 });
 

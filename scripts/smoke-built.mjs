@@ -4,6 +4,7 @@
  *
  *   npm run build && npm run smoke:built
  *   SMOKE_BROWSER="C:/…/brave.exe" npm run smoke:built   # in a browser people really use
+ *   SMOKE_SHOTS=dir npm run smoke:built                  # also save screenshots of files and backups to dir
  *
  * The site stands behind a sign-in. When that runs out, every request is sent on to a sign-in page
  * on another site, while the offline copy goes on opening. And when a new version comes out, the
@@ -151,6 +152,10 @@ async function check(name, browser, options, run) {
 const openWorld = (page) => page.getByRole('button', { name: 'Open Smoke Quay' }).click();
 const runs = (page) => page.evaluate(() => document.querySelector('script[type="module"][src]').getAttribute('src'));
 
+const shot = async (page, name) => {
+  if (process.env.SMOKE_SHOTS) await page.screenshot({ path: join(process.env.SMOKE_SHOTS, `${name}.png`) });
+};
+
 const drawn = async (page) => {
   await page.locator('.play-canvas').waitFor();
   await page.locator('[data-person="ada"]').waitFor();
@@ -185,6 +190,46 @@ try {
       await page.getByRole('switch', { name: 'Sound of the place' }).click();
       // The sea and the wind.
       await page.waitForFunction(() => window.around.length >= 2);
+    }),
+    check('a world saved from the shelf opens again, pictures and all, with a passphrase', browser, {}, async (page, _site, play) => {
+      const passphrase = 'fog over the quay';
+      const more = async (item) => {
+        await page.getByRole('button', { name: 'More for Smoke Quay' }).click();
+        await page.getByRole('menuitem', { name: item }).click();
+      };
+      await page.getByRole('button', { name: 'Worlds', exact: true }).click();
+      await page.setViewportSize({ width: 416, height: 657 });
+      await more('Export');
+      await page.getByRole('radio', { name: 'Only pictures and clips' }).click();
+      await page.getByText('The story there stays as it is.').waitFor();
+      await shot(page, 'export-pictures');
+      await page.getByRole('radio', { name: 'The whole world' }).click();
+      await page.getByPlaceholder('passphrase', { exact: true }).fill(passphrase);
+      await page.getByPlaceholder('repeat the passphrase').fill(passphrase);
+      await shot(page, 'export-world');
+      const saving = page.waitForEvent('download');
+      await page.getByRole('button', { name: 'Export', exact: true }).click();
+      const saved = await saving;
+      if (saved.suggestedFilename() !== 'smoke-quay.smallworlds.enc.zip') throw new Error(`it was called ${saved.suggestedFilename()}`);
+      const path = await saved.path();
+      await more('Delete');
+      await page.getByRole('dialog').or(page.getByRole('alertdialog')).getByRole('textbox').fill('Smoke Quay');
+      await page.getByRole('button', { name: 'Delete world' }).click();
+      await page.getByText('Your shelf is empty').waitFor();
+
+      await page.locator('input[type=file]').first().setInputFiles(path);
+      const open = async (words) => {
+        await page.getByPlaceholder('passphrase', { exact: true }).fill(words);
+        await page.getByRole('button', { name: 'Open', exact: true }).click();
+      };
+      await open('mist over the quay');
+      await page.getByText('That passphrase doesn’t open this file.').waitFor();
+      await shot(page, 'open-wrong');
+      await open(passphrase);
+      await page.locator('[data-stage]').waitFor();
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await play();
+      await drawn(page);
     }),
     check('Play opens for the first time after the site’s sign-in has run out', browser, {}, async (page, site, play) => {
       site.state.signedIn = false;

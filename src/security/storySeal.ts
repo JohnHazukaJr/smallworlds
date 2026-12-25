@@ -20,7 +20,7 @@ import { getStoryKey, storySealSuspended } from './storyKey';
 
 export const SEAL_FIELD = '_seal';
 
-export const SEALED_IMPORT_MESSAGE = 'This file is encrypted. Unlock the app lock, then import it.';
+export const SEALED_IMPORT_MESSAGE = 'The story in this file is sealed with the app lock of the device it was saved on. Save it there again with a passphrase, or restore that device’s backup here.';
 
 /** Columns that stay readable so indexes and last-write-wins still work. */
 const INDEX_KEYS = new Set([

@@ -1,14 +1,8 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useRef, useState } from 'react';
-import { PassphraseDialog } from '../components/PassphraseDialog';
-import {
-  db, deleteWorld, encryptExport, exportWorld, importAnyFile, importConflictTitles, isEncryptedExport,
-  type EncryptedExport
-} from '../db';
-import { replaceImportMessage } from '../importFile';
+import { useState } from 'react';
+import { addedMessage, ExportWorldDialog, useOpenFile } from '../components/SavedFiles';
+import { db, deleteWorld } from '../db';
 import { formatUserError } from '../errors';
-import { IMPORT_TOO_LARGE, importTooLarge } from '../security/importLimit';
-import { decryptDeviceExport } from '../sync/serialize';
 import { seedStarterWorld } from '../data/seed';
 import { useApp } from '../store/app';
 import type { World } from '../types';
@@ -17,7 +11,6 @@ import { ErrorNote } from '../ui/bits';
 import { Button, confirmDialog, EmptyState, Menu, PageHeader, PlusIcon, toast } from '../ui/kit';
 import { SiteNotice } from '../ui/SiteNotice';
 import { Cover, deriveLook, lookOf } from '../ui/worldLook';
-import { downloadJson as download, fileSlug as slug } from '../ui/download';
 
 /** A cover for the empty shelf: what a world will look like. */
 const SAMPLE_LOOK = deriveLook({
@@ -35,7 +28,6 @@ export function Library() {
   const go = useApp((s) => s.go);
   const [error, setError] = useState('');
   const [seeding, setSeeding] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
 
   const worlds = useLiveQuery(() => db.worlds.orderBy('updatedAt').reverse().toArray(), []);
   const stats = useLiveQuery(async () => {
@@ -66,42 +58,15 @@ export function Library() {
     }
   };
 
-  // Passphrase dialogs.
-  const [pendingExport, setPendingExport] = useState<{ worldId: string; title: string } | null>(null);
-  const [pendingImport, setPendingImport] = useState<EncryptedExport | null>(null);
-  const [dialogBusy, setDialogBusy] = useState(false);
-  const [dialogError, setDialogError] = useState('');
-
-  const finishImport = async (data: unknown) => {
-    const message = replaceImportMessage(await importConflictTitles(data));
-    if (message && !(await confirmDialog({ title: 'Replace the world you have?', body: message, confirmLabel: 'Replace it', tone: 'danger' }))) return;
-    const ids = await importAnyFile(data);
-    if (ids.length === 1) openWorld(ids[0]);
-    else toast(`Imported ${plural(ids.length, 'world')}.`);
-  };
-
-  const onImportFile = async (file: File) => {
-    try {
-      if (importTooLarge(file)) {
-        setError(IMPORT_TOO_LARGE);
-        return;
-      }
-      const data = JSON.parse(await file.text());
-      if (isEncryptedExport(data)) {
-        setPendingImport(data); // ask for the passphrase first
-        return;
-      }
-      await finishImport(data);
-    } catch (e) {
-      setError(`That file could not be imported. ${formatUserError(e)}`);
+  const [exporting, setExporting] = useState<World | null>(null);
+  const file = useOpenFile({
+    onError: setError,
+    onDone: ({ worlds: ids, pictures }) => {
+      if (pictures) toast(addedMessage(pictures));
+      else if (ids.length === 1) openWorld(ids[0]);
+      else toast(`Imported ${plural(ids.length, 'world')}.`);
     }
-  };
-
-  const runExport = async (worldId: string, title: string, passphrase: string) => {
-    const data = await exportWorld(worldId, { withClips: true });
-    if (passphrase) download(await encryptExport(data, passphrase), `${slug(title)}.smallworlds.enc.json`);
-    else download(data, `${slug(title)}.smallworlds.json`);
-  };
+  });
 
   const runDelete = async (w: World) => {
     const ok = await confirmDialog({
@@ -129,15 +94,12 @@ export function Library() {
         description={empty ? undefined : 'Every world you make, as its own book.'}
         actions={
           <>
-            <Button onClick={() => fileRef.current?.click()}>Import</Button>
+            <Button loading={file.busy} onClick={file.pick}>Import</Button>
             <Button variant="primary" icon={<PlusIcon size={16} />} onClick={() => go('onboard')}>Begin a world</Button>
           </>
         }
       />
-      <input
-        ref={fileRef} type="file" accept=".json,application/json" hidden
-        onChange={(e) => { const f = e.target.files?.[0]; if (f) void onImportFile(f); e.target.value = ''; }}
-      />
+      {file.parts}
 
       <div className="mb-6 empty:hidden"><SiteNotice /></div>
       {error && <div className="mb-6"><ErrorNote error={error} onDismiss={() => setError('')} /></div>}
@@ -184,7 +146,7 @@ export function Library() {
                     label={`More for ${w.title}`}
                     items={[
                       { label: 'Open', onSelect: () => void open(w) },
-                      { label: 'Export', onSelect: () => setPendingExport({ worldId: w.id, title: w.title }) },
+                      { label: 'Export', onSelect: () => setExporting(w) },
                       { label: 'Delete', danger: true, separated: true, onSelect: () => void runDelete(w) }
                     ]}
                   />
@@ -195,46 +157,7 @@ export function Library() {
         </ul>
       )}
 
-      <PassphraseDialog
-        open={pendingExport !== null}
-        title={`Export ${pendingExport?.title ?? ''}`}
-        description="Add a passphrase to encrypt the file, or leave it blank for a file anyone can read. While the app lock is on, story text in the file stays sealed either way."
-        mode="set"
-        allowEmpty
-        emptyLabel="Leave blank for a readable file"
-        submitLabel="Export"
-        busy={dialogBusy}
-        onCancel={() => setPendingExport(null)}
-        onSubmit={(pass) => {
-          if (!pendingExport) return;
-          setDialogBusy(true);
-          void runExport(pendingExport.worldId, pendingExport.title, pass)
-            .catch((e) => setError(formatUserError(e)))
-            .finally(() => { setDialogBusy(false); setPendingExport(null); });
-        }}
-      />
-      <PassphraseDialog
-        open={pendingImport !== null}
-        title="This file is encrypted"
-        description="Enter the passphrase it was exported with."
-        mode="enter"
-        submitLabel="Import"
-        busy={dialogBusy}
-        error={dialogError}
-        onCancel={() => { setPendingImport(null); setDialogError(''); }}
-        onSubmit={(pass) => {
-          if (!pendingImport) return;
-          setDialogBusy(true);
-          void decryptDeviceExport(pendingImport, pass)
-            .then(async (data) => {
-              await finishImport(data);
-              setPendingImport(null);
-              setDialogError('');
-            })
-            .catch((e) => setDialogError(formatUserError(e)))
-            .finally(() => setDialogBusy(false));
-        }}
-      />
+      <ExportWorldDialog world={exporting} onClose={() => setExporting(null)} onError={setError} />
     </div>
   );
 }

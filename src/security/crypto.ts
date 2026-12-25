@@ -12,9 +12,10 @@ export interface CipherPayload {
 
 const PBKDF2_ITERATIONS = 600_000;
 
+/** In pieces: letter by letter, a big file took seconds and most of the memory. */
 function toB64(bytes: Uint8Array): string {
   let s = '';
-  for (const b of bytes) s += String.fromCharCode(b);
+  for (let at = 0; at < bytes.length; at += 0x8000) s += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
   return btoa(s);
 }
 
@@ -71,4 +72,18 @@ export async function decryptString(key: CryptoKey, payload: CipherPayload): Pro
     fromB64(payload.ct) as BufferSource
   );
   return decoder.decode(plain);
+}
+
+/** Part of a file, encrypted: its IV, then the ciphertext. The part's name is tied in, so parts can't trade places. */
+export async function encryptBlob(key: CryptoKey, plain: Blob, name: string): Promise<Blob> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const how = { name: 'AES-GCM', iv, additionalData: encoder.encode(name) };
+  return new Blob([iv, await crypto.subtle.encrypt(how, key, await plain.arrayBuffer())]);
+}
+
+/** Throws if the key or the name is wrong, or the part was tampered with. */
+export async function decryptBlob(key: CryptoKey, sealed: Blob, name: string, type = ''): Promise<Blob> {
+  const bytes = await sealed.arrayBuffer();
+  const how = { name: 'AES-GCM', iv: new Uint8Array(bytes, 0, 12), additionalData: encoder.encode(name) };
+  return new Blob([await crypto.subtle.decrypt(how, key, new Uint8Array(bytes, 12))], { type });
 }

@@ -1,5 +1,6 @@
 // Storage checks against real IndexedDB and WebCrypto in a browser: sealed reads inside
-// transactions, "Replace" imports, and device backups restored with and without the vault.
+// transactions, "Replace" imports, saved files of every kind and of a big size, and device backups
+// restored with and without the vault.
 // Usage: npm run smoke:storage   (starts its own dev server on port 5197)
 import { createRequire } from 'node:module';
 import { spawn, execSync } from 'node:child_process';
@@ -41,6 +42,7 @@ try {
       await import('/src/security/vault.ts'); await import('/src/worldOps.ts');
       await import('/src/ai/engine.ts'); await import('/src/checkpoints.ts');
       await import('/src/places.ts'); await import('/src/ai/redraft.ts'); await import('/src/store/artDesk.ts');
+      await import('/src/files/savedFile.ts');
     });
   } catch { /* reloaded */ }
   await page.waitForTimeout(3000);
@@ -55,6 +57,7 @@ try {
     ]);
     const dbm = await import('/src/db.ts');
     const ser = await import('/src/sync/serialize.ts');
+    const files = await import('/src/files/savedFile.ts');
     const { useVault } = await import('/src/security/vault.ts');
     const { createWorld } = await import('/src/worldOps.ts');
     const { db } = dbm;
@@ -76,7 +79,7 @@ try {
       await db.turns.put(turn('keep', 'kept line'));
       const file = await dbm.exportWorld(w.id);
       await db.turns.put(turn('extra', 'added after the backup'));
-      await dbm.importAnyFile(file);
+      await files.bringIn(file);
       ok(!(await db.turns.get('extra')), 'replace import removes a turn the file does not have');
       ok(!!(await db.turns.get('keep')), 'replace import keeps the file\'s turn');
       ok(!!(await db.tombstones.get('turns:extra')), 'the removed turn gets a sync tombstone');
@@ -227,6 +230,77 @@ try {
       ok((await db.characters.get(ada.id)).summary === ada.summary, 'undoing a redraft puts a changed sheet back');
       ok(!!(await db.locations.get(keepPlace.id)) && !(await db.tombstones.get(`locations:${keepPlace.id}`)), 'and brings back a place it removed');
       ok(!(await db.locations.get(fresh.id)), 'and removes a place it made');
+
+      // Saved files. The app lock is still on here.
+      const { createWorld: make, emptyCharacter: person } = await import('/src/worldOps.ts');
+      const { deleteWorld } = dbm;
+      const pictureOf = (size, fill) => new Blob([new Uint8Array(size).fill(fill)], { type: 'image/webp' });
+      const quay = await make({ title: 'Quay', line: 'x', bible: 'b', premise: 'p' });
+      const eve = person(quay.id, { id: 'eve', name: 'Eve', summary: 'Keeps the ledger.' });
+      const feet = { x: 0.5, w: 0.3, soles: [{ x: 0.4, w: 0.1, up: 0 }] };
+      const art = (kind, createdAt, blob, more = {}) => ({ id: `${kind}:eve`, worldId: quay.id, ownerId: 'eve', kind, blob, model: 'm', createdAt, ...more });
+      await db.characters.add({ ...eve, avatarClipId: 'eves-clip' });
+      await db.avatarClips.add({ id: 'eves-clip', worldId: quay.id, characterId: 'eve', blob: new Blob(['clip'], { type: 'video/mp4' }), model: 'v', createdAt: 1 });
+      await db.sceneArt.bulkAdd([art('standing', 10, pictureOf(5000, 1), { feet }), art('face', 11, pictureOf(4000, 2))]);
+      await db.messages.add({ id: 'eves-text', worldId: quay.id, characterId: 'eve', from: 'npc', text: 'Look.', createdAt: 1 });
+      await db.messagePhotos.add({ id: 'eves-text', worldId: quay.id, dataUrl: 'data:image/png;base64,iVBORw0KGgo=', createdAt: 1 });
+      const openWith = async (blob, passphrase) => files.bringIn(await (await files.openFile(blob)).read(passphrase));
+      const refusal = (promise) => promise.then(() => 'it was let in', (e) => e.message);
+      const everything = async () => {
+        const clip = await db.avatarClips.get('eves-clip');
+        const kept = await db.sceneArt.where('worldId').equals(quay.id).toArray();
+        return [
+          (await db.characters.get('eve'))?.summary, clip && await clip.blob.text(), kept.map((a) => `${a.kind} ${a.blob.size}`).sort().join(),
+          (await db.messagePhotos.get('eves-text'))?.dataUrl.slice(0, 15)
+        ].join(' | ');
+      };
+      const had = await everything();
+
+      const pass = 'a long enough one';
+      const withPass = await files.packFile(await dbm.exportWorld(quay.id, { withPictures: true, readable: true }), pass);
+      const without = await files.packFile(await dbm.exportWorld(quay.id, { withPictures: true }));
+      const deviceFile = await files.packFile(await ser.exportDevice(), pass);
+      ok(!(await without.text()).includes('Keeps the ledger.'), 'with the app lock on, a file without a passphrase keeps its story sealed');
+      await within(useVault.getState().disable(), 15000, 'turning the lock off');
+      await deleteWorld(quay.id);
+      ok((await db.sceneArt.where('worldId').equals(quay.id).count()) === 0, 'deleting a world deletes its pictures');
+      ok(/app lock of the device it was saved on/.test(await refusal(openWith(without))), 'on a device without that lock, it says what to do instead');
+      await within(openWith(withPass, pass), 15000, 'opening a file with a passphrase');
+      ok(await everything() === had, `one saved with a passphrase opens there, with its pictures, its clip and its chat photo (${await everything()})`);
+
+      // Only the pictures.
+      const onlyPictures = await files.packFile(await dbm.exportPictures(quay.id));
+      await db.characters.update('eve', { summary: 'Changed since.', avatarClipId: null });
+      await db.avatarClips.delete('eves-clip');
+      await db.sceneArt.bulkDelete(['standing:eve', 'face:eve']);
+      const added = await openWith(onlyPictures);
+      const after = await db.characters.get('eve');
+      ok(added.pictures?.added === 3 && after.summary === 'Changed since.' && after.avatarClipId === 'eves-clip' && await db.sceneArt.count() >= 2,
+        `a file with only pictures brings those and leaves the story alone (${JSON.stringify(added.pictures)})`);
+      await db.sceneArt.put(art('standing', 99, pictureOf(777, 3), { feet }));
+      const again = await openWith(onlyPictures);
+      ok(again.pictures?.added === 0 && again.pictures.stayed >= 1 && (await db.sceneArt.get('standing:eve')).blob.size === 777, 'and never takes the place of a newer picture');
+      await deleteWorld(quay.id);
+      ok(/isn’t on this device yet/.test(await refusal(openWith(onlyPictures))), 'without its world, it says what is missing');
+
+      // The whole device, with its lock.
+      await within(openWith(deviceFile, pass), 20000, 'restoring a device file');
+      ok(useVault.getState().locked && await useVault.getState().unlock('pass-two') && await everything() === had, `a device file brings the pictures, clips and photos back too (${await everything()})`);
+      await within(useVault.getState().disable(), 15000, 'turning the lock off');
+
+      // Far over the size that could not be opened before.
+      const big = 160;
+      await db.sceneArt.bulkPut(Array.from({ length: big }, (_, i) => ({ ...art('place', 5, pictureOf(1024 * 1024, i)), id: `place:big-${i}`, ownerId: `big-${i}` })));
+      await db.locations.bulkAdd(Array.from({ length: big }, (_, i) => emptyLocation(quay.id, { id: `big-${i}`, name: `Quay ${i}` })));
+      const began = performance.now();
+      const bigFile = await files.packFile(await dbm.exportWorld(quay.id, { withPictures: true }), pass);
+      const packed = performance.now();
+      await deleteWorld(quay.id);
+      await within(openWith(bigFile, pass), 40000, 'opening a big file');
+      const last = await db.sceneArt.get(`place:big-${big - 1}`);
+      ok((await db.sceneArt.where('worldId').equals(quay.id).count()) === big + 2 && new Uint8Array(await last.blob.arrayBuffer())[1024 * 1024 - 1] === big - 1,
+        `a file of ${Math.round(bigFile.size / 1024 / 1024)} MB with a passphrase opens again (saved in ${Math.round(packed - began)} ms, opened in ${Math.round(performance.now() - packed)} ms)`);
+      await deleteWorld(quay.id);
     } catch (e) {
       log.push(`FAIL  stopped early: ${e.message}`);
     }

@@ -90,7 +90,7 @@ const PRIVACY: Array<{ title: string; body: string[] }> = [
   {
     title: 'Export, erase, and delete',
     body: [
-      'Profile → Back up this device exports worlds, settings, and the encrypted key vault, including the wrapped story key. While the lock is on, exported worlds are sealed. Worlds can also be exported on their own. A sealed file imported while the lock is off is refused until you unlock.',
+      'Profile → Back up this device exports worlds with their pictures and clips, settings, and the encrypted key vault, including the wrapped story key. Worlds can also be exported on their own, whole or only their pictures and clips. With a passphrase the whole file is encrypted. While the lock is on, the story in a file without a passphrase stays sealed, and opens only under the same lock.',
       'Settings → Erase all data deletes stories, settings, and keys on this device only. It does not delete a cloud account.',
       'Settings or Profile → Delete cloud account deletes the signed-in user, synced stories, encrypted secrets, and billing rows, then erases this device. Export a backup first if you want to keep the stories.'
     ]

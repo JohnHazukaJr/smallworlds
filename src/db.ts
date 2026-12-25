@@ -1,8 +1,7 @@
 import Dexie, { type EntityTable } from 'dexie';
-import { formatUserError, logAppError } from './errors';
+import { AppError, formatUserError, logAppError } from './errors';
 import { worldIdsInImport } from './importFile';
 import { useApp } from './store/app';
-import { deriveKey, encryptString, randomSalt } from './security/crypto';
 import { getStoryKey, setStoryKey, storySealSuspended } from './security/storyKey';
 import {
   SEALED_IMPORT_MESSAGE, STORY_TABLES, installStorySeal, isSealedRecord, openRecord, sealRecord
@@ -14,7 +13,7 @@ import type {
   CalendarEvent, MessagePhoto, TextMessage, WorldEdit
 } from './types';
 import type { TurnCheckpoint } from './checkpoints';
-import { artFromFile, type SceneArt, type SceneArtExport } from './play/artRows';
+import { artFromFile, mergeArt, type SceneArt, type SceneArtExport } from './play/artRows';
 
 /**
  * A living avatar: a short looping clip of one character, made from their portrait.
@@ -62,7 +61,7 @@ export const db = new Dexie('small-worlds') as Dexie & {
   worldEdits: EntityTable<WorldEdit, 'id'>;
   /** Local rewind checkpoints (see checkpoints.ts). Not synced. */
   checkpoints: EntityTable<TurnCheckpoint, 'id'>;
-  /** Living avatar clips (see avatarClips.ts). Not synced, not sealed. */
+  /** Living avatar clips. Not synced, not sealed. */
   avatarClips: EntityTable<AvatarClip, 'id'>;
   /** The pictures Play is drawn from (see src/play/artRows.ts). Not synced, not sealed. */
   sceneArt: EntityTable<SceneArt, 'id'>;
@@ -240,7 +239,7 @@ export async function clearTombstones(keys: string[]): Promise<void> {
   await db.tombstones.bulkDelete(keys);
 }
 
-// ---------- Export / import (whole-world JSON for moving between devices) ----------
+// ---------- What goes into a file, and comes out of one (the files themselves: src/files/savedFile.ts) ----------
 
 export interface WorldExport {
   format: 'small-worlds-world';
@@ -256,7 +255,7 @@ export interface WorldExport {
   threads: OpenThread[];
   wraps: SeasonWrap[];
   calendarEvents?: CalendarEvent[];
-  /** Living avatar clips, as data URLs. Only in files the author downloads. */
+  /** Living avatar clips. Only in files the author downloads. */
   avatarClips?: AvatarClipExport[];
   /** Beta messages with characters. Only present when there are some. */
   messages?: TextMessage[];
@@ -271,7 +270,21 @@ export interface AvatarClipExport {
   characterId: string;
   model: string;
   createdAt: number;
-  data: string;
+  /** The clip. In older files a data URL. */
+  data: Blob | string;
+}
+
+/** Only what sync leaves behind: Play's pictures and the living avatars, for a device that has the world already. */
+export interface PicturesExport {
+  format: 'small-worlds-pictures';
+  version: 1;
+  exportedAt: number;
+  worldId: string;
+  title: string;
+  /** Which clip plays for whom. */
+  living: Record<string, string>;
+  avatarClips: AvatarClipExport[];
+  sceneArt: SceneArtExport[];
 }
 
 /** Decoded by hand: the page's security policy does not let fetch() read data: URLs. */
@@ -296,32 +309,37 @@ export function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-async function clipsForExport(worldId: string): Promise<AvatarClipExport[]> {
+async function picturesForExport(worldId: string): Promise<Pick<PicturesExport, 'avatarClips' | 'sceneArt'>> {
   const clips = await db.avatarClips.where('worldId').equals(worldId).toArray();
-  return Promise.all(clips.map(async (c) => ({
-    id: c.id, characterId: c.characterId, model: c.model, createdAt: c.createdAt, data: await blobToDataUrl(c.blob)
-  })));
+  const art = await db.sceneArt.where('worldId').equals(worldId).toArray();
+  return {
+    avatarClips: clips.map(({ blob, worldId: _world, ...rest }) => ({ ...rest, data: blob })),
+    sceneArt: art.map(({ blob, id: _id, worldId: _world, ...rest }) => ({ ...rest, data: blob }))
+  };
 }
 
-async function clipsFromImport(worldId: string, clips: AvatarClipExport[] | undefined): Promise<AvatarClip[]> {
+function clipsFromImport(worldId: string, clips: unknown): AvatarClip[] {
   const out: AvatarClip[] = [];
-  for (const c of clips ?? []) {
-    if (!c || typeof c.data !== 'string' || !/^data:video\//.test(c.data)) continue;
+  for (const c of (Array.isArray(clips) ? clips : []) as Array<AvatarClipExport | null>) {
     try {
-      const blob = dataUrlToBlob(c.data);
+      const blob = typeof c?.data === 'string' ? dataUrlToBlob(c.data) : c?.data;
+      if (!c || !blob?.type.startsWith('video/')) continue;
       out.push({ id: c.id, worldId, characterId: c.characterId, model: c.model, createdAt: c.createdAt, blob });
     } catch { /* a broken clip is skipped; the portrait shows */ }
   }
   return out;
 }
 
-async function sceneArtForExport(worldId: string): Promise<SceneArtExport[]> {
-  const rows = await db.sceneArt.where('worldId').equals(worldId).toArray();
-  return Promise.all(rows.map(async ({ blob, id: _id, worldId: _world, ...rest }) => ({ ...rest, data: await blobToDataUrl(blob) })));
-}
+const artFromImport = (worldId: string, art: unknown): SceneArt[] => (
+  (Array.isArray(art) ? art : []).map((a) => artFromFile(worldId, a, dataUrlToBlob)).filter((a): a is SceneArt => a !== null)
+);
 
-/** `withClips` adds living avatar clips, chat photos and Play's pictures: for files the author downloads, never for sync. */
-export async function exportWorld(worldId: string, opts: { withClips?: boolean } = {}): Promise<WorldExport> {
+/**
+ * `withPictures` adds living avatar clips, chat photos and Play's pictures: for files the author downloads,
+ * never for sync. While the app lock is on the story stays sealed in it, unless it is `readable`: a file
+ * with a passphrase is encrypted as a whole, and has to open where that lock isn't.
+ */
+export async function exportWorld(worldId: string, opts: { withPictures?: boolean; readable?: boolean } = {}): Promise<WorldExport> {
   const world = await db.worlds.get(worldId);
   if (!world) throw new Error('World not found');
   const [seasons, episodes, turns, characters, locations, continuity, threads, wraps, calendarEvents] = await Promise.all([
@@ -336,9 +354,8 @@ export async function exportWorld(worldId: string, opts: { withClips?: boolean }
     db.calendarEvents.where('worldId').equals(worldId).toArray()
   ]);
   const messages = await db.messages.where('worldId').equals(worldId).toArray();
-  const photos = opts.withClips ? await db.messagePhotos.where('worldId').equals(worldId).toArray() : [];
-  const art = opts.withClips ? await sceneArtForExport(worldId) : [];
-  const key = getStoryKey();
+  const photos = opts.withPictures ? await db.messagePhotos.where('worldId').equals(worldId).toArray() : [];
+  const key = opts.readable ? null : getStoryKey();
   const seal = async <T>(row: T): Promise<T> => (
     key ? await sealRecord(row as Record<string, unknown>, key) as T : row
   );
@@ -354,11 +371,53 @@ export async function exportWorld(worldId: string, opts: { withClips?: boolean }
     threads: await Promise.all(threads.map(seal)),
     wraps: await Promise.all(wraps.map(seal)),
     calendarEvents: await Promise.all(calendarEvents.map(seal)),
-    ...(opts.withClips ? { avatarClips: await clipsForExport(worldId) } : {}),
     ...(messages.length ? { messages: await Promise.all(messages.map(seal)) } : {}),
     ...(photos.length ? { messagePhotos: await Promise.all(photos.map(seal)) } : {}),
-    ...(art.length ? { sceneArt: art } : {})
+    ...(opts.withPictures ? await picturesForExport(worldId) : {})
   };
+}
+
+export async function exportPictures(worldId: string): Promise<PicturesExport> {
+  const world = await db.worlds.get(worldId);
+  if (!world) throw new Error('World not found');
+  const people = await db.characters.where('worldId').equals(worldId).toArray();
+  return {
+    format: 'small-worlds-pictures', version: 1, exportedAt: Date.now(), worldId, title: world.title,
+    living: Object.fromEntries(people.flatMap((c) => (c.avatarClipId ? [[c.id, c.avatarClipId]] : []))),
+    ...await picturesForExport(worldId)
+  };
+}
+
+/** Adds a file's pictures to the world here. Its story is left alone, and so are pictures newer than the file's. */
+export async function importPictures(data: PicturesExport): Promise<{ title: string; added: number; stayed: number }> {
+  const clips = clipsFromImport(data.worldId, data.avatarClips);
+  const art = artFromImport(data.worldId, data.sceneArt);
+  return guardStorage(() => db.transaction('rw', [db.worlds, db.characters, db.locations, db.avatarClips, db.sceneArt], async () => {
+    const world = await db.worlds.get(data.worldId);
+    if (!world) {
+      throw new AppError({
+        code: 'unknown',
+        userMessage: `This file has only the pictures of ${data.title || 'a world'}, which isn’t on this device yet. Bring the world here first, by sync or with its own file, then open this one again.`
+      });
+    }
+    const people = await db.characters.where('worldId').equals(world.id).toArray();
+    const places = await db.locations.where('worldId').equals(world.id).toArray();
+    const owners = new Set([world.id, ...people.map((c) => c.id), ...places.map((l) => l.id)]);
+    const had = new Set(await db.avatarClips.where('worldId').equals(world.id).primaryKeys());
+    const fresh = clips.filter((c) => owners.has(c.characterId) && !had.has(c.id));
+    await db.avatarClips.bulkPut(fresh);
+    for (const person of people) {
+      const plays = data.living?.[person.id];
+      if (plays && !person.avatarClipId && fresh.some((c) => c.id === plays)) {
+        await db.characters.update(person.id, { avatarClipId: plays, updatedAt: Date.now() });
+      }
+    }
+    const here = await db.sceneArt.where('worldId').equals(world.id).toArray();
+    const { put, drop, stayed } = mergeArt(art.filter((a) => owners.has(a.ownerId)), here, true);
+    await db.sceneArt.bulkDelete(drop);
+    await db.sceneArt.bulkPut(put);
+    return { title: world.title, added: put.length + fresh.length, stayed };
+  }));
 }
 
 async function materializeRow<T>(row: T): Promise<T> {
@@ -463,16 +522,14 @@ export async function prepareImport(data: WorldExport): Promise<PreparedImport> 
     threads: await Promise.all(data.threads.map(materializeRow)),
     wraps: await Promise.all(data.wraps.map(materializeRow)),
     calendarEvents: await Promise.all((data.calendarEvents ?? []).map(materializeRow)),
-    avatarClips: await clipsFromImport(world.id, data.avatarClips),
+    avatarClips: clipsFromImport(world.id, data.avatarClips),
     messages: (await Promise.all((Array.isArray(data.messages) ? data.messages : []).map(materializeRow)))
       .filter((m) => m && typeof m.id === 'string' && (isSealedRecord(m) || typeof m.text === 'string'))
       .map((m) => ({ ...m, worldId: world.id })),
     messagePhotos: (await Promise.all((Array.isArray(data.messagePhotos) ? data.messagePhotos : []).map(materializeRow)))
       .filter((p) => p && typeof p.id === 'string' && isImageDataUrlOrSealed(p))
       .map((p) => ({ ...p, worldId: world.id })),
-    sceneArt: (Array.isArray(data.sceneArt) ? data.sceneArt : [])
-      .map((a) => artFromFile(world.id, a, dataUrlToBlob))
-      .filter((a): a is SceneArt => a !== null)
+    sceneArt: artFromImport(world.id, data.sceneArt)
   };
 }
 
@@ -492,16 +549,17 @@ async function commitImport(rows: PreparedImport): Promise<string> {
   await db.wraps.bulkPut(wraps);
   if (calendarEvents.length) await db.calendarEvents.bulkPut(calendarEvents);
   if (rows.avatarClips.length) await db.avatarClips.bulkPut(rows.avatarClips);
-  // Play's pictures made here stay while their place or person does: a backup leaves them out.
+  // Play's pictures made here stay while their place or person does: older backups leave them out.
   const owners = new Set([world.id, ...characters.map((c) => c.id), ...locations.map((l) => l.id)]);
-  await db.sceneArt.where('worldId').equals(world.id).filter((a) => !owners.has(a.ownerId)).delete();
-  const art = rows.sceneArt.filter((a) => owners.has(a.ownerId));
-  if (art.length) await db.sceneArt.bulkPut(art);
+  const here = await db.sceneArt.where('worldId').equals(world.id).toArray();
+  const { put, drop } = mergeArt(rows.sceneArt.filter((a) => owners.has(a.ownerId)), here.filter((a) => owners.has(a.ownerId)));
+  await db.sceneArt.bulkDelete([...drop, ...here.filter((a) => !owners.has(a.ownerId)).map((a) => a.id)]);
+  if (put.length) await db.sceneArt.bulkPut(put);
   if (rows.messages.length) {
     // The file's chats replace this device's for the world, like the rest of it.
     await db.messages.where('worldId').equals(world.id).delete();
     await db.messages.bulkPut(rows.messages);
-    // Photos already opened here stay while their message does: a backup leaves them out.
+    // Photos already opened here stay while their message does: older backups leave them out.
     const kept = new Set(rows.messages.map((m) => m.id));
     await db.messagePhotos.where('worldId').equals(world.id).filter((p) => !kept.has(p.id)).delete();
     if (rows.messagePhotos.length) await db.messagePhotos.bulkPut(rows.messagePhotos);
@@ -540,54 +598,6 @@ export async function importConflictTitles(data: unknown): Promise<string[]> {
     if (row) titles.push(row.title?.trim() || 'Untitled world');
   }
   return titles;
-}
-
-export interface BackupExport {
-  format: 'small-worlds-backup';
-  version: 1;
-  worlds: WorldExport[];
-}
-
-export interface EncryptedExport {
-  format: 'small-worlds-encrypted';
-  version: 1;
-  salt: string;
-  iv: string;
-  ct: string;
-}
-
-export async function encryptExport(data: WorldExport | BackupExport, passphrase: string): Promise<EncryptedExport> {
-  const salt = randomSalt();
-  const key = await deriveKey(passphrase, salt);
-  const { iv, ct } = await encryptString(key, JSON.stringify(data));
-  return { format: 'small-worlds-encrypted', version: 1, salt, iv, ct };
-}
-
-export function isEncryptedExport(data: unknown): data is EncryptedExport {
-  return !!data && typeof data === 'object' && (data as EncryptedExport).format === 'small-worlds-encrypted';
-}
-
-/** Import a single-world export or a full worlds-only backup. Returns the imported world ids. */
-export async function importAny(data: WorldExport | BackupExport): Promise<string[]> {
-  if (data.format === 'small-worlds-world') return importWorlds([data]);
-  if (data.format === 'small-worlds-backup') return importWorlds(data.worlds);
-  throw new Error('Not a Small Worlds file.');
-}
-
-/**
- * Import world, backup, or full device bundle (settings + vault).
- * Device format is handled in sync/serialize to avoid circular imports.
- */
-export async function importAnyFile(data: unknown): Promise<string[]> {
-  const { isDeviceExport, importDevice } = await import('./sync/serialize');
-  if (isDeviceExport(data)) return importDevice(data);
-  if (data && typeof data === 'object' && 'format' in data) {
-    const fmt = (data as { format: string }).format;
-    if (fmt === 'small-worlds-world' || fmt === 'small-worlds-backup') {
-      return importAny(data as WorldExport | BackupExport);
-    }
-  }
-  throw new Error('Not a Small Worlds file.');
 }
 
 /** Deletes everything: stories, characters, settings, keys, vault. Irreversible. */

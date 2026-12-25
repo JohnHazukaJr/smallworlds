@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { newPassphraseError } from '../security/passphrase';
 import { ErrorNote, Mono } from '../ui/bits';
 
@@ -14,6 +14,8 @@ export interface PassphraseDialogProps {
   submitLabel: string;
   busy?: boolean;
   error?: string;
+  /** Something to choose before the passphrase. */
+  children?: ReactNode;
   onSubmit: (passphrase: string) => void;
   onCancel: () => void;
 }
@@ -52,7 +54,7 @@ export function PassphraseDialog(p: PassphraseDialogProps) {
 
   return (
     <>
-      <div onClick={p.onCancel} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'var(--color-overlay)' }} />
+      <div onClick={p.busy ? undefined : p.onCancel} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'var(--color-overlay)' }} />
       <div className="craft-row fade-in" style={{
         position: 'fixed', zIndex: 51, inset: 0, margin: 'auto', height: 'fit-content',
         width: 'min(420px, calc(100% - 32px))', maxWidth: 'calc(100% - 32px)', padding: '24px 24px 20px',
@@ -62,8 +64,9 @@ export function PassphraseDialog(p: PassphraseDialogProps) {
           <div className="serif" style={{ fontWeight: 300, fontSize: 'var(--text-xl)', color: 'var(--ink-heading)' }}>{p.title}</div>
           <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.6, color: 'var(--ink-muted)' }}>{p.description}</div>
         </div>
+        {p.children}
         <input
-          type="password" autoFocus value={pass}
+          type="password" autoFocus={!p.children} value={pass}
           onChange={(e) => setPass(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && p.mode === 'enter') submit(); }}
           placeholder="passphrase"

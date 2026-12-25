@@ -63,8 +63,8 @@ export interface SceneArt extends ArtNotes {
   createdAt: number;
 }
 
-/** The same in a world file, with the picture as a data URL. */
-export type SceneArtExport = Omit<SceneArt, 'blob' | 'worldId' | 'id'> & { data: string };
+/** The same in a world file. In older files the picture is a data URL. */
+export type SceneArtExport = Omit<SceneArt, 'blob' | 'worldId' | 'id'> & { data: Blob | string };
 
 export const artId = (kind: SceneArtKind, ownerId: string) => `${kind}:${ownerId}`;
 
@@ -113,21 +113,22 @@ export function readNotes(raw: unknown): ArtNotes {
 }
 
 /** The type a kept file must have. */
-const DATA = { clip: /^data:video\/(?:mp4|webm|quicktime)[;,]/, picture: /^data:image\/(?:png|jpeg|webp)[;,]/ };
+const TYPE = { clip: /^video\/(?:mp4|webm|quicktime)(?:[;,]|$)/, picture: /^image\/(?:png|jpeg|webp)(?:[;,]|$)/ };
 
 /** A picture from a world file, checked. Null when it isn't one Play could draw. */
 export function artFromFile(worldId: string, raw: unknown, toBlob: (dataUrl: string) => Blob): SceneArt | null {
   if (!isRecord(raw)) return null;
   const kind = ART_KINDS.find((k) => k === raw.kind);
   const { ownerId, data } = raw;
-  if (!kind || typeof ownerId !== 'string' || !ownerId || typeof data !== 'string') return null;
-  if (!(isClip(kind) ? DATA.clip : DATA.picture).test(data)) return null;
+  if (!kind || typeof ownerId !== 'string' || !ownerId || !(typeof data === 'string' || data instanceof Blob)) return null;
+  const type = data instanceof Blob ? data.type : /^data:(.*)/.exec(data.slice(0, 100))?.[1] ?? '';
+  if (!(isClip(kind) ? TYPE.clip : TYPE.picture).test(type)) return null;
   const notes = readNotes(raw);
   if (kind === 'standing' && !notes.feet) return null;
   if (isClip(kind) && !(notes.backing && (kind === 'walk' ? notes.body : notes.laid))) return null;
   try {
     return {
-      id: artId(kind, ownerId), worldId, ownerId, kind, blob: toBlob(data),
+      id: artId(kind, ownerId), worldId, ownerId, kind, blob: data instanceof Blob ? data : toBlob(data),
       model: typeof raw.model === 'string' ? raw.model : '',
       ...(isNumber(raw.cost) && raw.cost >= 0 ? { cost: raw.cost } : {}),
       createdAt: isNumber(raw.createdAt) ? raw.createdAt : 0,
@@ -136,4 +137,34 @@ export function artFromFile(worldId: string, raw: unknown, toBlob: (dataUrl: str
   } catch {
     return null; // a broken picture is skipped, and can be made again
   }
+}
+
+/**
+ * What changes here when a file's pictures come in. The file's take the place of the ones here, or with
+ * `newerStays` only of older ones. Either way nobody is left with a picture made from one that is gone.
+ */
+export function mergeArt(file: readonly SceneArt[], here: ReadonlyArray<Pick<SceneArt, 'id' | 'createdAt'>>, newerStays = false) {
+  const mine = new Map(here.map((a) => [a.id, a.createdAt]));
+  /** The ones whose picture is the file's by the end. */
+  const theirs = new Set<string>();
+  const put: SceneArt[] = [];
+  const drop: string[] = [];
+  let stayed = 0;
+  // What others are made from comes first in the list of kinds.
+  for (const art of [...file].sort((a, b) => ART_KINDS.indexOf(a.kind) - ART_KINDS.indexOf(b.kind))) {
+    const from = sourceOf(art.kind);
+    const source = from && artId(from, art.ownerId);
+    const at = mine.get(art.id);
+    if ((source && mine.has(source) && !theirs.has(source)) || (newerStays && at !== undefined && at > art.createdAt)) {
+      stayed++;
+      continue;
+    }
+    theirs.add(art.id);
+    // The same picture: what was made from it here still fits.
+    if (at !== art.createdAt) {
+      for (const id of madeFrom(art.kind).map((k) => artId(k, art.ownerId))) if (mine.delete(id)) drop.push(id);
+    } else if (newerStays) continue;
+    put.push(art);
+  }
+  return { put, drop, stayed };
 }

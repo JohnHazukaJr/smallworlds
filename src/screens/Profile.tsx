@@ -1,29 +1,25 @@
-import { confirmDialog } from '../ui/kit';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BillingPanel } from '../components/BillingPanel';
 import { PassphraseDialog } from '../components/PassphraseDialog';
+import { addedMessage, ExportWorldDialog, useOpenFile } from '../components/SavedFiles';
 import { useAuth } from '../cloud/authStore';
 import { isCloudConfigured } from '../cloud/supabase';
-import { db, exportWorld, importAnyFile, importConflictTitles, isEncryptedExport, type EncryptedExport } from '../db';
-import { replaceImportMessage } from '../importFile';
+import { db } from '../db';
+import { packFile } from '../files/savedFile';
 import { useVault } from '../security/vault';
 import { useSettings } from '../store/settings';
 import {
   clearStoragePressure, estimateStorage, hasStoragePressure, requestPersistentStorage, type StorageReport
 } from '../storage/quota';
-import {
-  decryptDeviceExport, deviceHasSecrets, encryptDeviceExport, exportDevice
-} from '../sync/serialize';
+import { deviceHasSecrets, exportDevice } from '../sync/serialize';
 import { pullEncryptedSecrets, pushEncryptedSecrets, syncNow, useSyncMeta } from '../sync/engine';
 import { formatUserError } from '../errors';
-import { IMPORT_TOO_LARGE, importTooLarge } from '../security/importLimit';
 import { ErrorNote, Field, Mono, phoneChrome, useViewport } from '../ui/bits';
 import { avatarStyle, plateStyle, VIS } from '../ui/theme';
 import { LegalLinks } from './Legal';
-import type { Visibility } from '../types';
-
-import { downloadJson as download, fileSlug } from '../ui/download';
+import type { Visibility, World } from '../types';
+import { downloadBlob } from '../ui/download';
 
 export function Profile() {
   const { band } = useViewport();
@@ -31,15 +27,15 @@ export function Profile() {
   const compact = band === 'compact';
   const s = useSettings();
   const vaultEnabled = useVault((v) => v.enabled);
+  /** The keys go into a backup, so one with any needs a passphrase. */
+  const hasKeys = vaultEnabled || s.providers.some((p) => !!p.apiKey?.trim());
   const [exporting, setExporting] = useState(false);
+  const [exportingWorld, setExportingWorld] = useState<World | null>(null);
   const [backupDialog, setBackupDialog] = useState(false);
-  const [restoreBusy, setRestoreBusy] = useState(false);
-  const [pendingRestore, setPendingRestore] = useState<EncryptedExport | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [storage, setStorage] = useState<StorageReport | null>(null);
   const [persisted, setPersisted] = useState<boolean | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
 
   const worlds = useLiveQuery(() => db.worlds.toArray(), []) ?? [];
   const stats = useLiveQuery(async () => {
@@ -66,11 +62,7 @@ export function Profile() {
       if (deviceHasSecrets(device) && !passphrase) {
         throw new Error('This backup includes API keys — enter a passphrase to encrypt it.');
       }
-      if (passphrase) {
-        download(await encryptDeviceExport(device, passphrase), `small-worlds-device-${date}.enc.json`);
-      } else {
-        download(device, `small-worlds-device-${date}.json`);
-      }
+      downloadBlob(await packFile(device, passphrase), `small-worlds-device-${date}${passphrase ? '.enc' : ''}.zip`);
       clearStoragePressure();
     } catch (e) {
       setError(formatUserError(e));
@@ -79,35 +71,13 @@ export function Profile() {
     }
   };
 
-  const finishRestore = async (data: unknown) => {
-    const message = replaceImportMessage(await importConflictTitles(data));
-    if (message && !(await confirmDialog({ title: 'Replace what is here?', body: message, confirmLabel: 'Replace it', tone: 'danger' }))) return;
-    const ids = await importAnyFile(data);
-    clearStoragePressure();
-    setNotice(`Restored ${ids.length} world${ids.length === 1 ? '' : 's'}. Unlock if the vault was restored.`);
-  };
-
-  const onRestoreFile = async (file: File) => {
-    setRestoreBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      if (importTooLarge(file)) {
-        setError(IMPORT_TOO_LARGE);
-        return;
-      }
-      const data = JSON.parse(await file.text());
-      if (isEncryptedExport(data)) {
-        setPendingRestore(data);
-        return;
-      }
-      await finishRestore(data);
-    } catch (e) {
-      setError(`Restore failed: ${formatUserError(e)}`);
-    } finally {
-      setRestoreBusy(false);
+  const restore = useOpenFile({
+    onError: (message) => { setError(message); setNotice(''); },
+    onDone: ({ worlds: ids, pictures }) => {
+      clearStoragePressure();
+      setNotice(pictures ? addedMessage(pictures) : `Restored ${ids.length} world${ids.length === 1 ? '' : 's'}. Unlock if the vault was restored.`);
     }
-  };
+  });
 
   const storageWarn = storage?.warn || hasStoragePressure();
 
@@ -124,7 +94,7 @@ export function Profile() {
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 9 }}>
           <div className="serif" style={{ fontWeight: 300, fontSize: compact ? 'var(--text-2xl)' : phone ? 'var(--text-2xl)' : 'var(--text-display)', lineHeight: 1.1, color: 'var(--ink-heading)' }}>Profile</div>
           <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.65, color: 'var(--ink-muted)', maxWidth: '58ch' }}>
-            Worlds live in this browser first. Back up the whole device (stories + settings + encrypted keys), or sign in
+            Worlds live in this browser first. Back up the whole device (stories, pictures, settings and encrypted keys), or sign in
             to sync across machines. AI keys never leave your device unencrypted.
           </div>
         </div>
@@ -187,13 +157,7 @@ export function Profile() {
             <div style={{ display: 'flex', gap: 6 }}>
               <button
                 className="btn-ghost" style={{ fontSize: 'var(--text-xs)', padding: '6px 12px' }}
-                onClick={async () => {
-                  try {
-                    download(await exportWorld(w.id, { withClips: true }), `${fileSlug(w.title)}.smallworlds.json`);
-                  } catch (e) {
-                    setError(formatUserError(e));
-                  }
-                }}
+                onClick={() => setExportingWorld(w)}
               >Export</button>
             </div>
           </div>
@@ -239,16 +203,12 @@ export function Profile() {
             <button className="btn-primary" disabled={exporting} onClick={() => setBackupDialog(true)}>
               {exporting ? 'Exporting…' : 'Back up this device'}
             </button>
-            <button className="btn-ghost" disabled={restoreBusy} onClick={() => fileRef.current?.click()}>
-              {restoreBusy ? 'Restoring…' : 'Restore device'}
+            <button className="btn-ghost" disabled={restore.busy} onClick={restore.pick}>
+              {restore.busy ? 'Restoring…' : 'Restore device'}
             </button>
-            <input
-              ref={fileRef} type="file" accept=".json,application/json" style={{ display: 'none' }}
-              onChange={(e) => { const f = e.target.files?.[0]; if (f) void onRestoreFile(f); e.target.value = ''; }}
-            />
           </div>
           <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.5, color: 'var(--ink-muted)' }}>
-            Device backup includes worlds, settings, and the encrypted key vault. Prefer a passphrase whenever keys are present.
+            A device backup has all your worlds with their pictures and clips, your settings, and your API keys. With keys in it, it needs a passphrase.
           </div>
           <LegalLinks />
         </div>
@@ -257,10 +217,12 @@ export function Profile() {
       <PassphraseDialog
         open={backupDialog}
         title="Back up this device"
-        description="Encrypt the backup with a passphrase to include your keys. Leave it blank for a readable file of your worlds and settings, without keys."
+        description={`All your worlds with their pictures and clips, and your settings. ${hasKeys
+          ? 'Your API keys are in it too, so it needs a passphrase.'
+          : 'Add a passphrase to encrypt the file, or leave it blank for a file anyone can read.'}`}
         mode="set"
-        allowEmpty
-        emptyLabel="blank = plain JSON (only if no keys)"
+        allowEmpty={!hasKeys}
+        emptyLabel="Leave blank for a readable file"
         submitLabel="Download backup"
         busy={exporting}
         onCancel={() => setBackupDialog(false)}
@@ -269,26 +231,8 @@ export function Profile() {
         }}
       />
 
-      <PassphraseDialog
-        open={!!pendingRestore}
-        title="Unlock backup"
-        description="Enter the passphrase used when this device backup was encrypted."
-        mode="enter"
-        submitLabel="Restore"
-        busy={restoreBusy}
-        onCancel={() => setPendingRestore(null)}
-        onSubmit={(pass) => {
-          if (!pendingRestore) return;
-          setRestoreBusy(true);
-          void decryptDeviceExport(pendingRestore, pass)
-            .then((data) => finishRestore(data))
-            .catch((e) => setError(formatUserError(e)))
-            .finally(() => {
-              setRestoreBusy(false);
-              setPendingRestore(null);
-            });
-        }}
-      />
+      <ExportWorldDialog world={exportingWorld} onClose={() => setExportingWorld(null)} onError={setError} />
+      {restore.parts}
     </div>
   );
 }

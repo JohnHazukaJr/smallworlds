@@ -620,13 +620,14 @@ const GROUPS = {
     });
     await step('a world file carries the pictures, and a copy of it brings them back', async () => {
       const out = await read(async (worldId) => {
-        const { db, exportWorld, importWorlds, deleteWorld } = await import('/src/db.ts');
+        const { db, exportWorld, deleteWorld } = await import('/src/db.ts');
+        const { bringIn, openFile, packFile } = await import('/src/files/savedFile.ts');
         const plain = await exportWorld(worldId);
-        const file = JSON.parse(JSON.stringify(await exportWorld(worldId, { withClips: true })));
+        const file = await packFile(await exportWorld(worldId, { withPictures: true }));
         const before = (await db.sceneArt.toArray()).length;
         await deleteWorld(worldId);
         const gone = (await db.sceneArt.toArray()).length;
-        await importWorlds([file]);
+        await bringIn(await (await openFile(file)).read());
         const back = await db.sceneArt.where('worldId').equals(worldId).toArray();
         const laid = back.filter((r) => ['listen', 'talk', 'idle'].includes(r.kind));
         return {
