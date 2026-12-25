@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   isNearDuplicate,
   knowledgeFactLine,
-  knowledgeStillNovel,
   LIVE_CANON_EPISODE_FACT_BUDGET,
   LIVE_CANON_FACT_CAP,
   liveCanonHasWork,
@@ -167,16 +166,5 @@ describe('selectStaleFactTexts', () => {
 
   it('drops proposals that are not on file', () => {
     expect(selectStaleFactTexts(['A dragon ate the quay'], ['Ada has the key still'])).toEqual([]);
-  });
-});
-
-describe('knowledgeStillNovel', () => {
-  it('is false when wrap already filed the know-line', () => {
-    expect(knowledgeStillNovel(
-      'Ada',
-      'the ledger is forged',
-      ['Ada now knows: the ledger is forged']
-    )).toBe(false);
-    expect(knowledgeStillNovel('Ada', 'the quay lock is forced', ['Ada now knows: the ledger is forged'])).toBe(true);
   });
 });

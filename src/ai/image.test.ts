@@ -6,7 +6,6 @@ import {
   chapterPictureFaces,
   chapterPictureSubjects,
   clearAdultAge,
-  collectSceneImageRefs,
   generateCharacterPortrait,
   IMAGE_TIMEOUT_MESSAGE,
   imageGenerationsBodies,
@@ -65,22 +64,6 @@ describe('scene image refs', () => {
     expect(imageModelAcceptsRefs(zai, 'glm-image')).toBe(false);
     expect(imageModelAcceptsRefs(or, 'z-ai/glm-image')).toBe(false);
     expect(imageModelAcceptsRefs(or, 'black-forest-labs/flux-1.1-pro')).toBe(true);
-  });
-
-  it('picks player first, caps faces at 3, adds a place ref', () => {
-    const refs = collectSceneImageRefs({
-      characters: [
-        char('p', 'You', true, 'data:image/jpeg;base64,aaa'),
-        char('a', 'Ada', false, 'data:image/jpeg;base64,bbb'),
-        char('b', 'Ben', false, 'data:image/jpeg;base64,ccc'),
-        char('c', 'Cora', false, 'data:image/jpeg;base64,ddd'),
-        char('d', 'Dax', false)
-      ],
-      castIds: ['p', 'a', 'b', 'c', 'd'],
-      location: loc('data:image/jpeg;base64,place')
-    });
-    expect(refs.filter((r) => r.kind === 'face').map((r) => r.name)).toEqual(['You', 'Ada', 'Ben']);
-    expect(refs.some((r) => r.kind === 'place' && r.name === 'Office')).toBe(true);
   });
 
   it('names a character in the prompt and sends that photo', () => {

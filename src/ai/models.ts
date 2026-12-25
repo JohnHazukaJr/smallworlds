@@ -84,9 +84,3 @@ export function configuredExtraImageModel(): { provider: ProviderConfig; model: 
     : openrouter ? { provider: openrouter, model: EXTRA_IMAGE_MODEL } : null;
   return extra && extra.provider.kind === 'openai' ? extra : null;
 }
-
-/** True when a writing or utility model can actually be resolved (provider + id). */
-export function hasConfiguredModel(world?: World | null): boolean {
-  const s = useSettings.getState();
-  return !!resolveModel(world?.utilityModel ?? s.utilityModel ?? world?.proseModel ?? s.proseModel);
-}

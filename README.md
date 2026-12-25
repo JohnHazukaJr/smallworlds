@@ -27,10 +27,10 @@ npm run preview    # serve the production build locally
 The app runs on your own API keys. Open **Settings → Your AI providers → add a provider**.
 
 - **OpenRouter** (recommended): one pay-as-you-go key at [openrouter.ai/keys](https://openrouter.ai/keys)
-  gives you hundreds of models — Claude, GLM, Kimi K2, DeepSeek, GPT, Grok, Llama — so you can compare
-  which writes your stories best. GLM 5.x slugs are `z-ai/glm-5.2` and `z-ai/glm-5.3`.
+  gives you hundreds of models — Claude, GLM, Kimi, DeepSeek, GPT, Grok — so you can compare which
+  writes your stories best. Pictures, clips and voices can come from the same key.
 - **Z.ai**: direct GLM (`glm-5.2`, `glm-5.3`, `glm-5.3-flash`, `glm-image`). The browser may hit CORS —
-  use OpenRouter’s `z-ai/glm-5.2`, or sign in so the optional cloud relay can reach `api.z.ai`.
+  use OpenRouter’s `z-ai/glm-5.3`, or sign in so the optional cloud relay can reach `api.z.ai`.
   The relay requires a signed-in user. China BigModel is Custom: `https://open.bigmodel.cn/api/paas/v4`.
 - **Small Worlds hosted** (optional): Settings → Small Worlds hosted, after you sign in. No API key.
   Credits are metered on the server. Bring-your-own-key stays free.
@@ -41,20 +41,29 @@ The app runs on your own API keys. Open **Settings → Your AI providers → add
 There is no hardcoded model list: the picker fetches the provider's live catalog where supported and
 always accepts a free-typed model ID, so new models work the day they launch.
 
-Set three defaults in Settings (each can be overridden per world):
+Set the defaults under Settings → Models (each world can choose its own):
 
-- **Prose model** — writes the story. Recommended pairing: `glm-5.2` (or Flash if you want speed).
-- **Utility model** — director, wrap, live canon, drafts. Recommended: `glm-5.2`.
-- **Image model** — scene backdrops. Recommended: `glm-image`. Official Z.ai image generation is
-  text-only; matching uploaded cast photos needs an OpenRouter-style multimodal image model.
+- **Writing model** — writes the story. Recommended on OpenRouter: `moonshotai/kimi-k3.1-pro`, or
+  `z-ai/glm-5.3` to save money.
+- **Helper model** — memory, chapter outlines, checks and drafts. Recommended:
+  `anthropic/claude-haiku-5.5`, or `deepseek/deepseek-v4.1-flash` to save money.
+- **Picture model** — portraits, places, moments and Play. Recommended: `openai/gpt-image-2.5-sunburst`.
+  It takes reference photos, so faces carry over; Z.ai's own image model works from words only.
 
 ## How it works
 
 - **Story** — the writing loop. Type what you say or do: a question or words aimed at someone are
   spoken, "I draw my sword" is an action, quotes and \*gestures\* are taken exactly as written.
-  *Direct* turns your line into an author instruction; *Continue* lets the scene move on. Three
-  lengths: Beat / Scene / Episode. NPC lines appear under their own name and portrait. Prose
-  streams in live; rewrite or delete the last turn any time. Two layouts: *Write* and *Read*.
+  *Direct* turns your line into an author instruction; *Continue* lets the scene move on. Replies
+  come short, normal or long. NPC lines appear under their own name and portrait. Prose streams in
+  live; rewrite or delete the last turn any time. The layouts are *Write*, *Read*, *Stage* (the
+  people present, large, in front of the place) and *Play*.
+- **Play** (beta, Settings → Beta) — you stand in the place with the people who are there. Walk to
+  another place, look someone in the face, open the map. It is drawn from pictures and clips your
+  models make once, with the price shown first. People can say their lines aloud, a place can be
+  heard, and it can read on by itself.
+- **Messages** (beta, Settings → Beta) — write to the people your character knows, on a phone, by
+  letter, or whatever fits the world. What is said there counts in the story.
 - **Places** — places can sit inside each other (a town, a street, a room). Each has what it is,
   its feel, its condition right now, who's usually there, optional rules, and hidden history the
   writer reveals only when earned. The scene follows you: walk somewhere and the chapter moves
@@ -63,14 +72,15 @@ Set three defaults in Settings (each can be overridden per world):
   *must-not-know-yet* plot walls), typed relationships, hard behaviour anchors, free-form AI
   directives, and a current-state snapshot that evolves with the story. Only in-scene characters get
   their full sheet in the prompt. Describe a character in one sentence to get an AI-drafted sheet.
-- **Wrap up** — ending an episode files what happened into continuity automatically. Ending a
+- **Chapters** — a chapter closes by itself where its story comes to rest, or when you end it. What
+  happened is filed into continuity, and people go on with their lives while you are away. Ending a
   season opens the review.
 - **Next season** — the sequel engine. The season is read back into beats; you mark each
   Drop / Soften / Keep / Raise, choose the time gap, decide who returns, review what changed
   off-screen, and set the premise. A season bible (weighted recap + carried beats + evolved
   character states) seeds season N+1 without dragging thousands of old turns into context.
-- **Settings (world section)** — POV, tense, prose density, pacing, narrator hard rules, content
-  boundaries, verbatim world instructions, and per-world model overrides.
+- **Settings (world section)** — point of view, tense, mature content, narrator hard rules, content
+  boundaries, the shape of the story, instructions followed word for word, and this world's own models.
 
 ## Your data
 
@@ -155,9 +165,12 @@ Keys entered on the phone stay on the phone.
 
 - `src/ai/` — universal streaming LLM client (OpenAI-compatible, Anthropic, Gemini), prompt
   builder, and the story engine (writing loop + utility tasks).
-- `src/screens/` — Worlds, Story, Cast, Locations, Next season, Profile, Settings, New world.
-- `src/db.ts` — Dexie/IndexedDB schema and world export/import.
-- `src/sync/` — device serialization + Supabase pull/push sync.
+- `src/play/` — Play: the drawn scene, who stands where, its pictures, voices and sounds.
+- `src/screens/` — Worlds, Story, Cast, Locations, Profile, Settings, New world.
+- `src/ui/`, `src/components/` — the kit, the layouts, and the sheets that open over them.
+- `src/db.ts` — Dexie/IndexedDB schema, and what goes into and comes out of a file.
+- `src/files/` — the files themselves: written, read and encrypted part by part.
+- `src/sync/` — the whole device as one object, and Supabase pull/push sync.
 - `src/cloud/` — Supabase client and auth store.
 - `supabase/migrations/` — Postgres schema + RLS for cloud sync.
 - `prototype/` — the original dc-runtime design prototype this UI was ported from (reference only).

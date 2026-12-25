@@ -18,7 +18,6 @@ export interface PlacePatch {
 
 const STATE_MAX = 240;
 const ATMOS_MAX = 180;
-const MEANWHILE_MAX = 720;
 
 function clipField(text: string | undefined, max: number): string {
   const t = (text ?? '').trim().replace(/\s+/g, ' ');
@@ -35,10 +34,6 @@ export function clipPlaceAtmosphere(text: string | undefined): string {
   return clipField(text, ATMOS_MAX);
 }
 
-export function clipMeanwhile(text: string | undefined): string {
-  return clipField(text, MEANWHILE_MAX);
-}
-
 export function normalizePlacePatch(
   raw: { name?: string; currentState?: string; atmosphere?: string } | null | undefined
 ): PlacePatch | null {
@@ -50,43 +45,10 @@ export function normalizePlacePatch(
   return { name, currentState, atmosphere };
 }
 
-export function normalizePlacePatches(raw: unknown, cap = 4): PlacePatch[] {
-  if (!Array.isArray(raw)) return [];
-  const out: PlacePatch[] = [];
-  const seen = new Set<string>();
-  for (const item of raw) {
-    const p = normalizePlacePatch(item as { name?: string; currentState?: string; atmosphere?: string });
-    if (!p) continue;
-    const key = p.name.toLowerCase();
-    if (key) {
-      if (seen.has(key)) continue;
-      seen.add(key);
-    }
-    out.push(p);
-    if (out.length >= cap) break;
-  }
-  return out;
-}
-
 export function gapDays(storyDayEnd: number, nextStoryDay: number): number {
   const end = Number.isFinite(storyDayEnd) ? Math.floor(storyDayEnd) : 0;
   const next = Number.isFinite(nextStoryDay) ? Math.floor(nextStoryDay) : end;
   return Math.max(0, next - end);
-}
-
-/**
- * Continuity line for time that passed off-screen.
- * Same-day continuation returns null — nothing happened "meanwhile".
- */
-export function meanwhileFact(opts: {
-  episodeNumber: number;
-  gap: number;
-  text: string;
-}): string | null {
-  const text = clipMeanwhile(opts.text);
-  if (!text || opts.gap <= 0) return null;
-  const span = opts.gap === 1 ? '1 day' : `${opts.gap} days`;
-  return `Meanwhile (${span} after episode ${opts.episodeNumber}): ${text}`;
 }
 
 export function matchLocationForPatch(
@@ -123,20 +85,4 @@ export function mergeLocationPatch(loc: Location, patch: PlacePatch): { currentS
   return {
     currentState: patch.currentState?.trim() || loc.currentState
   };
-}
-
-/**
- * Weather from last night should not still be falling a week later.
- * Same-day continuation keeps the scene's atmosphere unless wrap overrides it.
- */
-export function nextAtmosphereNote(opts: {
-  carried?: string;
-  override?: string | null;
-  gap: number;
-}): string | undefined {
-  const override = (opts.override ?? '').trim();
-  if (override) return override;
-  if (opts.gap > 0) return undefined;
-  const carried = (opts.carried ?? '').trim();
-  return carried || undefined;
 }

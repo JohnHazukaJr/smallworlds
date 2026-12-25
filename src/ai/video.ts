@@ -485,8 +485,3 @@ export async function makeLivingAvatar(opts: {
   const shape = await clipShape(pick, PORTRAIT_CLIP, opts.signal);
   return makeClip({ pick, prompt, frame, shape, signal: opts.signal, onStatus });
 }
-
-/** Whether any key that can make clips is set. */
-export function canMakeLivingAvatars(): boolean {
-  return useSettings.getState().providers.some((p) => !!videoRouteFor(p) && !!p.apiKey);
-}

@@ -6,8 +6,6 @@ export const KIND_PRESETS = [
   'ally', 'rival', 'lover', 'family', 'debt', 'mentor', 'friend', 'enemy'
 ] as const;
 
-export type KindPreset = (typeof KIND_PRESETS)[number];
-
 export interface InboundLink {
   from: Character;
   rel: Relationship;
@@ -56,15 +54,6 @@ export function trimRelationships(rels: Relationship[]): Relationship[] {
     ...r,
     kind: (r.kind ?? '').trim() || 'linked',
     note: (r.note ?? '').trim()
-  }));
-}
-
-/** Strip dead targetIds from every character after a cast member is removed. */
-export function pruneRelationshipsToCast(characters: Character[]): Character[] {
-  const ids = new Set(characters.map((c) => c.id));
-  return characters.map((c) => ({
-    ...c,
-    relationships: normalizeRelationships(c.relationships, ids, c.id)
   }));
 }
 

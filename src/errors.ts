@@ -467,18 +467,3 @@ export function logAppError(e: unknown, context?: string): void {
     ...(typeof raw === 'string' ? [`\n  model sent: ${JSON.stringify(raw)}`] : [])
   );
 }
-
-/** Run a task; on failure call setError with classified copy and return undefined. */
-export async function withUserError<T>(
-  task: () => Promise<T>,
-  setError: (msg: string) => void
-): Promise<T | undefined> {
-  try {
-    return await task();
-  } catch (e) {
-    const err = classifyError(e);
-    logAppError(err);
-    setError(err.userMessage);
-    return undefined;
-  }
-}

@@ -6,7 +6,6 @@ import {
 } from './contextBudget';
 import {
   modelProfile,
-  alwaysReasons,
   paddedMaxTokens,
   proseCompletionTokens,
   REASONING_COMPLETION_PAD,
@@ -79,9 +78,6 @@ describe('modelProfile', () => {
   });
 
   it('pads completion tokens for models that hide reasoning in the output budget', () => {
-    expect(alwaysReasons('deepseek-reasoner')).toBe(true);
-    expect(alwaysReasons('o1')).toBe(true);
-    expect(alwaysReasons('glm-5.2')).toBe(false);
     expect(paddedMaxTokens('gpt-4o', 450)).toBe(450);
     expect(paddedMaxTokens('glm-5.2', 450)).toBe(450 + REASONING_COMPLETION_PAD);
     expect(paddedMaxTokens('gpt-5', 450)).toBe(450 + REASONING_COMPLETION_PAD);

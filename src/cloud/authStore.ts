@@ -3,8 +3,6 @@ import { create } from 'zustand';
 import { formatUserError } from '../errors';
 import { getSupabase, isCloudConfigured } from './supabase';
 
-export type AuthMethod = 'phone' | 'email' | 'google';
-
 interface AuthState {
   configured: boolean;
   ready: boolean;

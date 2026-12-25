@@ -71,36 +71,6 @@ export function sceneImagePrompt(
   return bits.join('. ').slice(0, 1600);
 }
 
-/** Primary portraits of in-scene cast (player first), max 3, plus optional location place-ref. */
-export function collectSceneImageRefs(opts: {
-  characters: Character[];
-  castIds: string[];
-  location?: Location | null;
-  style?: PortraitStyle;
-}): SceneImageRef[] {
-  const { characters, castIds, location } = opts;
-  const inScene = characters.filter((c) => castIds.includes(c.id) || c.isPlayer);
-  const player = inScene.filter((c) => c.isPlayer);
-  const others = inScene.filter((c) => !c.isPlayer);
-  const ordered = [...player, ...others];
-  const faces: SceneImageRef[] = [];
-  for (const c of ordered) {
-    const face = faceRefFor(c, opts.style);
-    if (!face) continue;
-    faces.push({ name: c.name || 'someone', dataUrl: face, kind: 'face' });
-    if (faces.length >= FACE_REF_CAP) break;
-  }
-  const refs = [...faces];
-  if (location?.portrait) {
-    refs.push({ name: location.name || 'this place', dataUrl: location.portrait, kind: 'place' });
-  }
-  return refs;
-}
-
-export function sceneHasPortraitRefs(characters: Character[], castIds: string[]): boolean {
-  return collectSceneImageRefs({ characters, castIds }).some((r) => r.kind === 'face');
-}
-
 function nameInPrompt(name: string, prompt: string): boolean {
   const n = name.trim().toLowerCase();
   if (n.length < 2) return false;

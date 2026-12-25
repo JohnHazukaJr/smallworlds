@@ -14,19 +14,11 @@ a:hover { color: var(--color-accent); }
 ::-webkit-scrollbar-track { background: transparent; }
 
 @keyframes wr-fade { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-@keyframes wr-drift { 0% { transform: translate3d(0,0,0) scale(1); } 50% { transform: translate3d(1.5%, -1.5%, 0) scale(1.04); } 100% { transform: translate3d(0,0,0) scale(1); } }
 @keyframes wr-slide-up { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes wr-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
 @keyframes wr-scene-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes wr-horizon { 0%, 100% { opacity: 0.85; } 50% { opacity: 1; } }
 @keyframes wr-climate { 0%, 100% { opacity: 0.72; } 50% { opacity: 1; } }
-
-.scene-crossfade {
-  animation: wr-scene-in 0.45s ease both;
-}
-.scene-backdrop-drift {
-  animation: wr-drift 56s ease-in-out infinite;
-}
 
 body { font-family: var(--font-ui); -webkit-font-smoothing: antialiased; }
 
@@ -54,7 +46,6 @@ input:not([type='range']):not([type='checkbox']):not([type='radio']):hover, text
 }
 input:focus, textarea:focus, select:focus { border-color: var(--color-accent); }
 button:focus-visible,
-.nav-btn:focus-visible,
 .tabbar button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
@@ -103,11 +94,6 @@ input[type="range"] { accent-color: var(--accent); }
   -webkit-backdrop-filter: none;
   box-shadow: none;
 }
-.glass-hot {
-  border: 1px solid var(--rule);
-  border-radius: 8px;
-  background: var(--page);
-}
 
 /* Story column — glass air in the room, not a floating card */
 .page-plane {
@@ -116,42 +102,10 @@ input[type="range"] { accent-color: var(--accent); }
   border-radius: 0;
   box-shadow: none;
 }
-.page-plane.glass-scroll {
-  position: relative;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  box-shadow: none;
-  isolation: isolate;
-}
-.page-plane.glass-scroll.read-scrim::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: 0;
-  background: transparent;
-}
-.page-plane.glass-scroll.read-scrim > * {
-  position: relative;
-  z-index: 1;
-}
 .page-plane .serif {
   text-shadow: none;
 }
 
-/* A thin stain at the edge of the page, not a dark room. */
-.scene-room-vignette {
-  background: transparent;
-}
-
-.climate-layer {
-  pointer-events: none;
-  animation: wr-climate 18s ease-in-out infinite;
-}
 .climate-ember {
   background: radial-gradient(ellipse 90% 40% at 50% 100%, rgba(160, 90, 40, 0.08), transparent 70%);
 }
@@ -231,15 +185,6 @@ input[type="range"] { accent-color: var(--accent); }
   .page-stain,
   .page-stain.climate-storm { animation: none; }
   .place-card { animation-name: wr-place-card-still; }
-}
-
-.climate-breath {
-  font-style: italic;
-  letter-spacing: 0.02em;
-  text-align: center;
-  color: var(--ink-muted);
-  text-shadow: none;
-  pointer-events: none;
 }
 
 .scene-hud {
@@ -349,9 +294,6 @@ input[type="range"] { accent-color: var(--accent); }
   margin: 1.25em 1.5em;
   text-align: center;
   hyphens: none;
-}
-.prose-drop {
-  color: inherit;
 }
 
 .prose-caret {
@@ -577,30 +519,7 @@ input[type="range"] { accent-color: var(--accent); }
 }
 .btn-quiet:hover { color: var(--color-fg); }
 
-.nav-btn {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  text-align: left;
-  border: 0;
-  border-radius: 0;
-  padding: 9px 11px;
-  font-size: 14px;
-  cursor: pointer;
-  background: transparent;
-  color: var(--ink-muted);
-}
-.nav-btn:hover { background: transparent; color: var(--ink-heading); }
-.nav-btn.active {
-  border-color: transparent;
-  background: transparent;
-  color: var(--ink-heading);
-  font-weight: 600;
-  box-shadow: inset 2px 0 0 var(--accent);
-}
-
 .hover-bright:hover { border-color: var(--color-line-strong) !important; background: var(--color-surface-2) !important; }
-.hover-border:hover { border-color: var(--color-line-strong) !important; }
 
 /* Not "both": held at its end, the animation stays the frame for every sheet and dialog inside. */
 .fade-in { animation: wr-fade 0.45s ease backwards; }
@@ -674,15 +593,12 @@ input[type="range"] { accent-color: var(--accent); }
 
 @media (prefers-reduced-motion: reduce) {
   .horizon-wash,
-  .climate-layer,
   .climate-storm,
-  .scene-backdrop-drift,
   .prose-caret {
     animation: none !important;
   }
   .scene-hud { transition: none; }
-  .fade-in,
-  .scene-crossfade {
+  .fade-in {
     animation: none !important;
   }
   .book-leaf { transition: none !important; }

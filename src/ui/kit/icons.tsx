@@ -28,15 +28,12 @@ export const MoreIcon = (p: IconProps) => (
 export const ChevronDownIcon = (p: IconProps) => <Icon {...p}><path d="M6 9l6 6 6-6" /></Icon>;
 export const ChevronRightIcon = (p: IconProps) => <Icon {...p}><path d="M9 6l6 6-6 6" /></Icon>;
 export const ChevronLeftIcon = (p: IconProps) => <Icon {...p}><path d="M15 6l-6 6 6 6" /></Icon>;
-export const ArrowLeftIcon = (p: IconProps) => <Icon {...p}><path d="M19 12H5M11 6l-6 6 6 6" /></Icon>;
-export const SendIcon = (p: IconProps) => <Icon {...p}><path d="M5 12h13M13 6l6 6-6 6" /></Icon>;
 export const PlayIcon = (p: IconProps) => <Icon {...p}><path d="M8 5.5v13L18.5 12z" /></Icon>;
 export const PauseIcon = (p: IconProps) => <Icon {...p}><path d="M9 6v12M15 6v12" /></Icon>;
 export const UndoIcon = (p: IconProps) => <Icon {...p}><path d="M9 14L4 9l5-5" /><path d="M4 9h10a6 6 0 010 12h-3" /></Icon>;
 export const TrashIcon = (p: IconProps) => (
   <Icon {...p}><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></Icon>
 );
-export const PencilIcon = (p: IconProps) => <Icon {...p}><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M13.5 6.5l4 4" /></Icon>;
 /** For actions the AI takes. A soft star, not a sparkle cliché. */
 export const DraftIcon = (p: IconProps) => <Icon {...p}><path d="M12 4l1.8 5.2L19 11l-5.2 1.8L12 18l-1.8-5.2L5 11l5.2-1.8z" /></Icon>;
 export const BookIcon = (p: IconProps) => (
@@ -63,8 +60,5 @@ export const SettingsIcon = (p: IconProps) => (
 export const PersonIcon = (p: IconProps) => <Icon {...p}><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0114 0" /></Icon>;
 export const ShelfIcon = (p: IconProps) => (
   <Icon {...p}><path d="M5 4v15M9 4v15M14 5l3.5 14M3 20h18" /></Icon>
-);
-export const ImageIcon = (p: IconProps) => (
-  <Icon {...p}><rect x="3.5" y="5" width="17" height="14" rx="2" /><circle cx="9" cy="10" r="1.6" /><path d="M20.5 16l-5-5-8 8" /></Icon>
 );
 export const AlertIcon = (p: IconProps) => <Icon {...p}><path d="M12 4l9 16H3z" /><path d="M12 10v4M12 17v.5" /></Icon>;

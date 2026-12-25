@@ -1509,7 +1509,7 @@ export function Story() {
       setTailHasText(false);
       if (e instanceof WriteAbortedError || (e as Error).name === 'AbortError') {
         const n = e instanceof WriteAbortedError ? e.beatsCompleted : 0;
-        setNotice(abortWriteNotice(n, 0));
+        setNotice(abortWriteNotice(n));
         return { status: 'aborted', beatsCompleted: n, remaining: 0 };
       }
       setError(classifyError(e));
@@ -3707,7 +3707,6 @@ function TurnRow({
   );
 }
 
-/** The place's mood laid over the sheet: a flat wash plus that climate's edge stain. */
 /** The top of a chapter: the world's ornament, the chapter, its title in the world's face. */
 function ChapterOpener({
   season, number, title, ornament, date, large
@@ -3733,6 +3732,7 @@ function ChapterHeading({ season, number, title, ornament }: { season: string; n
   );
 }
 
+/** The place's mood laid over the sheet: a flat wash plus that climate's edge stain. */
 function PageStain({ mood }: { mood: MoodId }) {
   return (
     <div

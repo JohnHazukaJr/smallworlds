@@ -28,7 +28,6 @@ export const STYLE_NOTES: Record<MessagingStyle, string> = {
   terminal: 'A message over a comm or terminal: clipped and practical, the way they talk on a channel.'
 };
 
-/** People the player can write to: they share a tie, either way, and are still in the story. */
 /** People the player knows: a tie either way, still in the story. */
 export function knownPeople(characters: Character[]): Character[] {
   const player = characters.find((c) => c.isPlayer);

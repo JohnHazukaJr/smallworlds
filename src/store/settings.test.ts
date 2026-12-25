@@ -1,7 +1,7 @@
 import '../test/storagePolyfill';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSettings } from '../types';
-import { hasConfiguredModel, hasWritingModel } from '../ai/models';
+import { hasWritingModel } from '../ai/models';
 import { settingsSnapshot, useSettings } from './settings';
 
 const empty: AppSettings = {
@@ -165,7 +165,6 @@ describe('hasWritingModel', () => {
       utilityModel: { providerId: 'p1', model: 'util' }
     });
     expect(hasWritingModel()).toBe(false);
-    expect(hasConfiguredModel()).toBe(true);
   });
 
   it('is true when a writing model is set', () => {

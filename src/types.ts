@@ -192,12 +192,6 @@ export type PlotTargetStatus = 'pending' | 'hit' | 'dropped';
 /** What kind of pressure an AI-drafted current is. */
 export type CurrentKind = 'agenda' | 'season' | 'consequence' | 'thread' | 'texture';
 
-/**
- * A beat the director should work toward (not an open thread).
- * `source: 'outline'` marks a current: something already in motion in the world that the
- * AI drafted from the story so far. Currents are pressures, never a script; the author's
- * own targets (every other source) always outrank them.
- */
 /** An author's direction that lasts: "From now on Brannoc avoids Rowan." */
 export interface StoryDirection {
   id: string;
@@ -205,6 +199,12 @@ export interface StoryDirection {
   createdAt: number;
 }
 
+/**
+ * A beat the director should work toward (not an open thread).
+ * `source: 'outline'` marks a current: something already in motion in the world that the
+ * AI drafted from the story so far. Currents are pressures, never a script; the author's
+ * own targets (every other source) always outrank them.
+ */
 export interface PlotTarget {
   id: string;
   text: string;
@@ -252,12 +252,13 @@ export interface EpisodeGuest {
   placeId?: string | null;
 }
 
-/** Play: the player has walked on since the chapter's latest line, and the writer doesn't know yet. */
 /** A moment in the story: its day (day 1 is the start), and minutes after midnight when the hour is known. */
 export interface StoryTime {
   day: number;
   clock?: number;
 }
+
+/** Play: the player has walked on since the chapter's latest line, and the writer doesn't know yet. */
 export interface WalkNote {
   /** That line. Once there is a newer one, the walk is old news. */
   afterTurnId: string;
@@ -400,41 +401,12 @@ export function isPlayerAgencyMode(mode: ComposeMode): boolean {
   return mode === 'speak' || mode === 'act' || mode === 'play';
 }
 
-/** Speak / Play must land quoted NPC speech. Act may be a look, a nod, silence. */
-export function requiresSpokenReply(mode: ComposeMode): boolean {
-  return mode === 'speak' || mode === 'play';
-}
-
-/** Resolve Continue/Steer base + Speak/Act toggles into a single compose mode. */
-export function resolveComposeMode(
-  base: 'continue' | 'steer',
-  speakOn: boolean,
-  actOn: boolean
-): ComposeMode {
-  if (speakOn && actOn) return 'play';
-  if (speakOn) return 'speak';
-  if (actOn) return 'act';
-  return base;
-}
 /**
  * Reply-size preset for a Write-on (not story structure).
  * Story units are chapters. Stored length ids stay beat / scene / episode.
  * UI labels: Short / Medium / Long.
  */
 export type TurnLength = 'beat' | 'scene' | 'episode';
-
-export const TURN_LENGTH_LABELS: Record<TurnLength, string> = {
-  beat: 'Short',
-  scene: 'Medium',
-  episode: 'Long'
-};
-
-/** How long the book writes back. Stored values stay beat / scene / episode. */
-export const PAGE_LENGTH_LABELS: Record<TurnLength, string> = {
-  beat: 'A shorter page',
-  scene: 'A page',
-  episode: 'A longer page'
-};
 
 export interface Turn {
   id: string;

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   mergeStateField, mergeLiveRelationshipPatch, capSceneLedger, capSoftWrapExtract,
-  dedupeSoftWrapExtract, softWrapAlreadyFiled, SCENE_LEDGER_CAP,
+  dedupeSoftWrapExtract, SCENE_LEDGER_CAP,
   endStoryWrite, isEmptyRosterProposal, tryBeginStoryWrite,
-  rememberedExtract, chapterMemoryClearPatch,
+  rememberedExtract,
   chapterCloseDigest
 } from './engine';
 import {
@@ -12,8 +12,6 @@ import {
   HISTORY_CHAR_BUDGET,
   HISTORY_TAIL_CHAR_BUDGET,
   HISTORY_TAIL_MAX_TURNS,
-  SPEAK_HISTORY_TAIL_CHAR_BUDGET,
-  SPEAK_HISTORY_TAIL_MAX_TURNS,
   chooseHistoryTail,
   omittedTurnsForNarratorTail,
   packTurnsDetailed,
@@ -180,14 +178,14 @@ describe('packTurnsDetailed / pressure', () => {
     expect(omittedTurnsForNarratorTail(turns, 'some-local-chat', 200_000).length).toBe(large.length);
   });
 
-  it('caps speak history tighter than narrator', () => {
+  it('keeps the newest turns, within both limits', () => {
     const turns = mk(20, 600);
     const { kept } = packTurnsDetailed(turns, 0, 110_000, {
-      charBudget: SPEAK_HISTORY_TAIL_CHAR_BUDGET,
-      maxTurns: SPEAK_HISTORY_TAIL_MAX_TURNS
+      charBudget: HISTORY_TAIL_CHAR_BUDGET,
+      maxTurns: HISTORY_TAIL_MAX_TURNS
     });
-    expect(kept.length).toBeLessThanOrEqual(SPEAK_HISTORY_TAIL_MAX_TURNS);
-    expect(episodeHistoryChars(kept)).toBeLessThanOrEqual(SPEAK_HISTORY_TAIL_CHAR_BUDGET + 600);
+    expect(kept.length).toBeLessThanOrEqual(HISTORY_TAIL_MAX_TURNS);
+    expect(episodeHistoryChars(kept)).toBeLessThanOrEqual(HISTORY_TAIL_CHAR_BUDGET + 600);
     expect(kept.at(-1)?.id).toBe(turns.at(-1)?.id);
   });
 
@@ -314,16 +312,6 @@ describe('LIVE_MEMORY_TOOL', () => {
   });
 });
 
-describe('softWrapAlreadyFiled', () => {
-  it('is true only when a recap is already on the episode', () => {
-    expect(softWrapAlreadyFiled({ wrap: null })).toBe(false);
-    expect(softWrapAlreadyFiled({ wrap: { recap: '', beats: [], guestEffects: [] } })).toBe(false);
-    expect(softWrapAlreadyFiled({
-      wrap: { recap: 'Previously on.', beats: [], guestEffects: [] }
-    })).toBe(true);
-  });
-});
-
 describe('chapterCloseDigest', () => {
   it('keeps the last turns after a long chapter', () => {
     const turns: Turn[] = Array.from({ length: 8 }, (_, i) => ({
@@ -351,18 +339,6 @@ describe('isEmptyRosterProposal', () => {
       { characters: 4, locations: 3 }
     )).toBe(false);
     expect(isEmptyRosterProposal({ characters: [], locations: [] }, { characters: 0, locations: 0 })).toBe(false);
-  });
-});
-
-describe('chapterMemoryClearPatch', () => {
-  it('always clears summary watermarks and scene ledger', () => {
-    expect(chapterMemoryClearPatch()).toEqual({
-      runningSummary: null,
-      runningSummaryAtChars: 0,
-      liveStateAtChars: 0,
-      liveCanonAtChars: 0,
-      sceneLedger: []
-    });
   });
 });
 

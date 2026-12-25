@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { textMatchScore } from './engine';
 import {
   compressOmittedTurns,
   turnsSinceCharMark,
@@ -10,21 +9,6 @@ import {
 import { inferContextWindowTokens, promptCharBudget } from './contextBudget';
 import { AIError, isContextOverflowError, isEmptyModelResponse, isPromptPackRetryError } from './client';
 import type { ContinuityFact, Turn } from '../types';
-
-describe('textMatchScore', () => {
-  it('scores paraphrases with shared content words', () => {
-    expect(
-      textMatchScore(
-        'recover stolen harbour ledger',
-        'Recover the stolen harbour ledger before dawn'
-      )
-    ).toBeGreaterThan(0.6);
-  });
-
-  it('rejects weak single-token overlap', () => {
-    expect(textMatchScore('the fog', 'Recover the stolen harbour ledger before dawn')).toBe(0);
-  });
-});
 
 describe('lorebook recall', () => {
   it('pulls a related fact that does not share words with this beat', () => {

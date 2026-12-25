@@ -11,9 +11,6 @@ export const LIVE_CANON_FACT_CAP = 5;
 export const LIVE_CANON_THREAD_CAP = 2;
 /** Max auto facts we will add from live extract for one episode. */
 export const LIVE_CANON_EPISODE_FACT_BUDGET = 18;
-/** Wrap review: only genuinely new facts after live filing. */
-export const WRAP_NEW_FACT_CAP = 8;
-export const WRAP_NEW_THREAD_CAP = 6;
 const KNOWLEDGE_CAP = 3;
 const LINE_MAX = 220;
 const OVERLAP_MIN = 0.62;
@@ -115,20 +112,6 @@ export function selectStaleFactTexts(proposed: string[], existing: string[], cap
     if (out.length >= cap) break;
   }
   return out;
-}
-
-/** False when this knowledge line is already filed as a continuity fact. */
-export function knowledgeStillNovel(
-  name: string,
-  nowKnows: string | undefined,
-  existingFacts: string[]
-): boolean {
-  if (!nowKnows?.trim()) return true;
-  const payload = nowKnows.trim();
-  const samePersonKnows = existingFacts
-    .filter((f) => f.toLowerCase().startsWith(`${name.trim().toLowerCase()} now knows:`))
-    .map((f) => f.replace(/^.*?now knows:\s*/i, '').trim());
-  return !isNearDuplicate(payload, samePersonKnows);
 }
 
 export function normalizeLiveCanonExtract(

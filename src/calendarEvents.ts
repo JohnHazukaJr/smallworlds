@@ -2,9 +2,7 @@ import { db, guardStorage, uid } from './db';
 import type {
   CalendarEvent,
   CalendarEventKind,
-  CalendarEventScale,
   CalendarEventStatus,
-  CalendarEventVisibility,
   World
 } from './types';
 import {
@@ -48,17 +46,6 @@ export function windowIntersectsInclusive(
 export function dayInEventWindow(day: number, ev: Pick<CalendarEvent, 'storyDay' | 'endDay'>): boolean {
   const { start, end } = eventWindow(ev);
   return day >= start && day <= end;
-}
-
-export function eventOverlapsRange(
-  ev: Pick<CalendarEvent, 'storyDay' | 'endDay'>,
-  rangeStart: number,
-  rangeEnd: number
-): boolean {
-  const { start, end } = eventWindow(ev);
-  const a = Math.min(rangeStart, rangeEnd);
-  const b = Math.max(rangeStart, rangeEnd);
-  return start <= b && end >= a;
 }
 
 export type EvaluateCalendarMode = 'advance' | 'wrap' | 'back';
@@ -178,10 +165,6 @@ export function emptyCalendarEvent(
   };
 }
 
-export function activeCalendarEvents(events: CalendarEvent[]): CalendarEvent[] {
-  return events.filter((e) => e.status === 'scheduled' || e.status === 'due');
-}
-
 /** How many days after its day something can still be caught up with. */
 const STILL_DUE_DAYS = 2;
 
@@ -216,23 +199,3 @@ export function selectCalendarEventsForPrompt(
   }
   return { due, upcoming };
 }
-
-/** Display title respecting visibility (UI only). */
-export function displayEventTitle(ev: CalendarEvent, revealedIds: Set<string>): string {
-  if (ev.visibility === 'hidden' && !revealedIds.has(ev.id)) return 'Hidden beat';
-  return ev.title.trim() || '(untitled)';
-}
-
-export function displayEventSummary(ev: CalendarEvent, revealedIds: Set<string>): string | null {
-  if (ev.visibility === 'spoiler' || revealedIds.has(ev.id)) return ev.summary;
-  if (ev.visibility === 'title') return null;
-  return null;
-}
-
-export const CALENDAR_EVENT_KINDS: CalendarEventKind[] = [
-  'holiday', 'festival', 'ceremony', 'gathering', 'sport', 'disaster', 'personal', 'mundane', 'custom'
-];
-
-export const CALENDAR_EVENT_SCALES: CalendarEventScale[] = ['small', 'medium', 'large'];
-
-export const CALENDAR_EVENT_VISIBILITIES: CalendarEventVisibility[] = ['spoiler', 'title', 'hidden'];

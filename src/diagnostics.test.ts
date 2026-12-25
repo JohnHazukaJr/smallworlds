@@ -1,6 +1,6 @@
 import './test/storagePolyfill';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { clearProblems, diagnosticsReport, problemCount, readProblems, recordProblem } from './diagnostics';
+import { clearProblems, diagnosticsReport, readProblems, recordProblem } from './diagnostics';
 import { logAppError } from './errors';
 import { AIError } from './ai/client';
 
@@ -14,7 +14,7 @@ describe('diagnostics log', () => {
     const log = readProblems();
     expect(log).toHaveLength(2);
     expect(log[0]).toMatchObject({ count: 2, at: 1000, lastAt: 5000 });
-    expect(problemCount()).toBe(3);
+    expect(log[1].count).toBe(1);
   });
 
   it('keeps the last 200 entries only', () => {

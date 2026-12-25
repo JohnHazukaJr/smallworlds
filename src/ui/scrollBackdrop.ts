@@ -6,14 +6,6 @@
 export const SCROLL_BACKDROPS = ['auto', 'scene', 'location', 'climate', 'off'] as const;
 export type ScrollBackdrop = (typeof SCROLL_BACKDROPS)[number];
 
-export const SCROLL_BACKDROP_LABEL: Record<ScrollBackdrop, string> = {
-  auto: 'Auto',
-  scene: 'Chapter picture',
-  location: 'Place',
-  climate: 'Stain',
-  off: 'Plain page'
-};
-
 export function normalizeScrollBackdrop(raw: unknown): ScrollBackdrop {
   return SCROLL_BACKDROPS.includes(raw as ScrollBackdrop) ? (raw as ScrollBackdrop) : 'auto';
 }

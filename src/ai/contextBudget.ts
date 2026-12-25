@@ -16,10 +16,6 @@ export function inferContextWindowTokens(model: string): number {
   return modelProfile(model).windowTokens;
 }
 
-export function isReasoningModel(model: string): boolean {
-  return modelProfile(model).reasoningCapable;
-}
-
 /**
  * Character budget for system + history. Never shrinks the caller's maxTokens.
  * Extra output reserve only when this call will think (wrap/season/compact).
@@ -41,8 +37,4 @@ export function promptCharBudget(
   // Do not lift a small window up to a fixed floor. That floor can be larger
   // than the room left after the reply.
   return Math.min(chars, cap);
-}
-
-export function isLargeContextWindow(model: string): boolean {
-  return inferContextWindowTokens(model) >= 128_000;
 }

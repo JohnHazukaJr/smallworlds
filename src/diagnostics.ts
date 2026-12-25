@@ -66,11 +66,6 @@ export function clearProblems(): void {
   } catch { /* nothing to clear */ }
 }
 
-/** Problems since `since`, counting repeats. */
-export function problemCount(since = 0): number {
-  return read().filter((e) => (e.lastAt ?? e.at) >= since).reduce((n, e) => n + e.count, 0);
-}
-
 interface ModelRefLike { providerId: string; model: string }
 interface ProviderLike { id: string; kind: string; label?: string; baseUrl: string }
 

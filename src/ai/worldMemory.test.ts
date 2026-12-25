@@ -1,13 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  clipMeanwhile,
   gapDays,
   matchLocationForPatch,
-  meanwhileFact,
   mergeLocationPatch,
-  nextAtmosphereNote,
-  normalizePlacePatch,
-  normalizePlacePatches
+  normalizePlacePatch
 } from './worldMemory';
 import type { Location } from '../types';
 
@@ -34,15 +30,6 @@ describe('normalizePlacePatch', () => {
       currentState: undefined,
       atmosphere: 'fog at dawn'
     });
-  });
-
-  it('de-duplicates elsewhere by name', () => {
-    const list = normalizePlacePatches([
-      { name: 'Quay', currentState: 'empty' },
-      { name: 'quay', currentState: 'should drop' },
-      { name: 'Office', currentState: 'lamp out' }
-    ]);
-    expect(list.map((p) => p.name)).toEqual(['Quay', 'Office']);
   });
 });
 
@@ -71,30 +58,10 @@ describe('matchLocationForPatch / merge', () => {
   });
 });
 
-describe('meanwhile / gap weather', () => {
+describe('time between chapters', () => {
   it('counts whole days between close and next open', () => {
     expect(gapDays(12, 12)).toBe(0);
     expect(gapDays(12, 13)).toBe(1);
     expect(gapDays(12, 10)).toBe(0);
-  });
-
-  it('files a meanwhile fact only when time actually passed', () => {
-    expect(meanwhileFact({ episodeNumber: 2, gap: 0, text: 'Ada waited.' })).toBeNull();
-    expect(meanwhileFact({ episodeNumber: 2, gap: 2, text: '  Ada waited on the quay.  ' }))
-      .toBe('Meanwhile (2 days after episode 2): Ada waited on the quay.');
-    expect(meanwhileFact({ episodeNumber: 3, gap: 1, text: 'Rain.' }))
-      .toBe('Meanwhile (1 day after episode 3): Rain.');
-  });
-
-  it('clips a rambling meanwhile', () => {
-    expect(clipMeanwhile('x'.repeat(900)).length).toBeLessThanOrEqual(720);
-  });
-
-  it('drops inherited weather across a gap unless wrap supplies a fresh note', () => {
-    expect(nextAtmosphereNote({ carried: 'rain', gap: 2 })).toBeUndefined();
-    expect(nextAtmosphereNote({ carried: 'rain', gap: 0 })).toBe('rain');
-    expect(nextAtmosphereNote({ carried: 'rain', override: 'fog at dawn', gap: 7 }))
-      .toBe('fog at dawn');
-    expect(nextAtmosphereNote({ carried: 'rain', override: '  ', gap: 0 })).toBe('rain');
   });
 });

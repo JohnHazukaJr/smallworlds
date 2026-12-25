@@ -9,7 +9,7 @@ import { emptyCalendarEvent, evaluateCalendarEvents } from '../calendarEvents';
 import { logAppError } from '../errors';
 import { GAP_DAYS, GAP_LABELS } from '../ui/theme';
 import type {
-  CalendarEvent, CalendarEventKind, CalendarEventPromptPolicy, CalendarEventScale,
+  CalendarEventKind, CalendarEventPromptPolicy, CalendarEventScale,
   Character, CharacterState, ComposeMode,   Episode, EpisodeGuest, EpisodeWrap, Location,
   CarriedBeat, OpenThread, PlayerGoal, Relationship, ScoreMark, Season,
   NpcMemory, OffscreenBeat, StoryStance, Turn, TurnBeat, TurnLength, TurnRole, World
@@ -1544,29 +1544,6 @@ async function maybeRefreshRunningSummary(
 }
 
 /**
- * Token overlap for wrap matching — prefers shared content words over raw substring
- * false-positives on short fragments.
- */
-export function textMatchScore(a: string, b: string): number {
-  const tokenize = (s: string) =>
-    new Set(
-      s
-        .toLowerCase()
-        .replace(/[^a-z0-9\s']/g, ' ')
-        .split(/\s+/)
-        .filter((w) => w.length > 2)
-    );
-  const A = tokenize(a);
-  const B = tokenize(b);
-  if (A.size === 0 || B.size === 0) return 0;
-  let inter = 0;
-  for (const t of A) if (B.has(t)) inter++;
-  // Need at least two shared content words — single-token hits are too noisy for wrap matching.
-  if (inter < 2) return 0;
-  return inter / Math.min(A.size, B.size);
-}
-
-/**
  * A pass that is not due to file canon still updates the room. It does not file durable canon.
  * Atmosphere can stay; facts, threads, knowledge, and a lasting place change do not.
  */
@@ -2094,11 +2071,6 @@ async function maybeRefreshLiveMemory(
 /** Live-memory passes that failed in a row, per world. Cleared by one that lands. */
 const liveMemoryFailStreak = new Map<string, number>();
 
-/** For tests. */
-export function resetLiveMemoryFailStreak(): void {
-  liveMemoryFailStreak.clear();
-}
-
 /**
  * One miss is noise. Several in a row mean the utility model cannot do this job, and the
  * story is losing track of itself without anyone knowing. Said at 3, then every 5 after.
@@ -2532,11 +2504,6 @@ export async function fileSoftWrapContinuity(
   }
 }
 
-/** True when a recap is already saved. Continuity may still be retried. */
-export function softWrapAlreadyFiled(episode: Pick<Episode, 'wrap'>): boolean {
-  return !!(episode.wrap?.recap?.trim());
-}
-
 /**
  * The chapter the model should read at End chapter.
  * Earlier turns may be compressed. The last turns are always included whole.
@@ -2739,12 +2706,6 @@ async function fileOffscreenLife(
 /** Chapters with a draft in flight, so two quick replies do not draft twice. */
 const draftingCurrents = new Set<string>();
 
-/**
- * Draft this chapter's currents from the story so far: people's goals, the date
- * and what is coming up, the last chapter and what happened off-screen, and what
- * has happened here. Runs once per chapter after a reply; `force` redrafts now
- * (the Journal's Redraft). Returns how many were drafted. Never throws unless forced.
- */
 /** Replies in a chapter before it may close on its own (a long chapter may close sooner). */
 const CHAPTER_MIN_REPLIES = 14;
 
@@ -2812,6 +2773,12 @@ async function outlineBeforeWriting(world: World, season: Season, episodeId: str
 
 const OUTLINE_WAIT_MS = 30_000;
 
+/**
+ * Draft this chapter's currents from the story so far: people's goals, the date
+ * and what is coming up, the last chapter and what happened off-screen, and what
+ * has happened here. Runs once per chapter after a reply; `force` redrafts now
+ * (the Journal's Redraft). Returns how many were drafted. Never throws unless forced.
+ */
 export async function draftChapterCurrents(
   world: World,
   season: Season,
@@ -2945,23 +2912,6 @@ export async function finalizeChapterMemory(episodeId: string): Promise<void> {
   });
 }
 
-/** Episode patch shape used by tests and callers that update locally. */
-export function chapterMemoryClearPatch(): {
-  runningSummary: null;
-  runningSummaryAtChars: 0;
-  liveStateAtChars: 0;
-  liveCanonAtChars: 0;
-  sceneLedger: [];
-} {
-  return {
-    runningSummary: null,
-    runningSummaryAtChars: 0,
-    liveStateAtChars: 0,
-    liveCanonAtChars: 0,
-    sceneLedger: []
-  };
-}
-
 /** Delete one turn only, in whichever chapter it is. Returns it, for Undo. */
 export async function deleteTurn(turnId: string): Promise<Turn | null> {
   const hit = await db.turns.get(turnId);
@@ -3058,15 +3008,6 @@ export async function undoRewind(undo: RewindUndo): Promise<void> {
   }
 }
 
-/** Delete everything after a turn, keeping the turn itself. */
-export async function deleteTurnsAfter(turnId: string, episodeId: string): Promise<void> {
-  const turns = await snapshotTurnsAfter(turnId, episodeId);
-  if (turns.length === 0) return;
-  await tombstoneAndDeleteTurns(turns);
-  await forgetMemoriesSince(turns, episodeId);
-  await backToLastLine(episodeId);
-}
-
 /**
  * A rewind un-happens events, so nobody should still remember them.
  * Drops memories filed in this chapter at or after the earliest removed turn.
@@ -3150,7 +3091,6 @@ export interface EpisodeWrapCharacterUpdate {
   condition?: string;
 }
 
-/** Match wrap "resolved" lines to open threads (exact, contains, then token overlap). */
 /**
  * Close the listed threads the filing pass called settled, and remove the ones it called
  * repeats (the earliest copy stays). Read from the stored rows: the player may have pinned,
@@ -3172,56 +3112,6 @@ async function applyThreadPass(listed: OpenThread[], done?: number[], repeated?:
   }
   const now = Date.now();
   for (const id of close) await db.threads.update(id, { status: 'resolved', updatedAt: now });
-}
-
-/** Match wrap hits to calendar events by id first, then title. */
-export function matchCalendarEventsByTitle(
-  events: CalendarEvent[],
-  hitLines: Array<{ id?: string; title?: string } | string>
-): CalendarEvent[] {
-  const matched: CalendarEvent[] = [];
-  const used = new Set<string>();
-  for (const raw of hitLines) {
-    const id = typeof raw === 'string' ? '' : (raw.id ?? '').trim();
-    const title = typeof raw === 'string' ? raw.trim() : (raw.title ?? '').trim();
-    if (id) {
-      const byId = events.find((e) => !used.has(e.id) && e.id === id);
-      if (byId) {
-        used.add(byId.id);
-        matched.push(byId);
-        continue;
-      }
-    }
-    const key = title.toLowerCase();
-    if (!key) continue;
-    let hit = events.find((e) => !used.has(e.id) && e.title.trim().toLowerCase() === key);
-    if (!hit) {
-      hit = events.find((e) => {
-        if (used.has(e.id)) return false;
-        const tKey = e.title.trim().toLowerCase();
-        if (key.length < 8 && tKey.length > key.length * 2) return false;
-        return tKey.includes(key) || key.includes(tKey);
-      });
-    }
-    if (!hit) {
-      let best: CalendarEvent | undefined;
-      let bestScore = 0.62;
-      for (const e of events) {
-        if (used.has(e.id)) continue;
-        const score = textMatchScore(key, e.title);
-        if (score > bestScore) {
-          bestScore = score;
-          best = e;
-        }
-      }
-      hit = best;
-    }
-    if (hit) {
-      used.add(hit.id);
-      matched.push(hit);
-    }
-  }
-  return matched;
 }
 
 /** Resolve season-open place from the prior season's last episode (pure — easy to test). */
@@ -4462,9 +4352,6 @@ export interface WorldPlan {
 /** How many to plan. 'fit': as many as the idea needs, and the protagonist's card with them. */
 export type PlanCounts = { characters: number; locations: number } | 'fit';
 const FIT_MAX = { characters: 6, locations: 4 };
-
-/** Kept for callers of the old name. */
-export type WorldRosterProposal = WorldPlan;
 
 const planStr = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const planClip = (text: string, max: number) => (text.trim().length <= max ? text.trim() : `${text.trim().slice(0, max - 1).trimEnd()}…`);

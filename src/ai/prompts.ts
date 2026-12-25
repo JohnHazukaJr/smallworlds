@@ -475,7 +475,6 @@ export function selectFactsPinnedFirst(
   return [...pinned, ...rest];
 }
 
-/** Same fact selection the director prompt uses. Pinned facts fill the cap first. */
 /** How many facts and threads the scene writer reads on a normal turn. */
 export const SCENE_FACT_CAP = 12;
 export const SCENE_THREAD_CAP = 8;
@@ -925,9 +924,6 @@ export const HISTORY_CHAR_BUDGET = 56000;
 /** Verbatim tail shipped on each Write. Narrator and speaker share it. */
 export const HISTORY_TAIL_CHAR_BUDGET = 16_000;
 export const HISTORY_TAIL_MAX_TURNS = 16;
-/** Same recent prose as the narrator, so a spoken line cannot miss the beat just written. */
-export const SPEAK_HISTORY_TAIL_CHAR_BUDGET = HISTORY_TAIL_CHAR_BUDGET;
-export const SPEAK_HISTORY_TAIL_MAX_TURNS = HISTORY_TAIL_MAX_TURNS;
 
 export type HistoryTailAgent = 'narrator' | 'speak' | 'director';
 

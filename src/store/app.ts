@@ -4,7 +4,6 @@ import { normalizeScrollBackdrop, type ScrollBackdrop } from '../ui/scrollBackdr
 
 export type Screen = 'library' | 'story' | 'cast' | 'locations' | 'profile' | 'settings' | 'onboard';
 export type MoodId = 'ember' | 'ash' | 'frost' | 'rot' | 'dusk' | 'bloom' | 'storm' | 'brine';
-export type BackdropId = 'scene' | 'moment' | 'character' | 'none';
 /** How spoken turns sit on the page: running prose, or a staged cast list. */
 export type DialogueStyle = 'prose' | 'staged';
 export type { ScrollBackdrop };
@@ -17,8 +16,6 @@ export interface DisplayPrefs {
   avatarSize: number;
   /** prose font size in px */
   textSize: number;
-  /** 0–80 — darkness of the air behind the story text */
-  textScrim: number;
   /** 0–90 — dim wash laid over the scroll background photo */
   imageDim: number;
   /** 0–20 px blur on a scene image */
@@ -28,8 +25,6 @@ export interface DisplayPrefs {
    * Auto: scene photo you or the AI set, else place photo, else climate.
    */
   scrollBackdrop: ScrollBackdrop;
-  /** When true, generating a scene photo switches the scroll to Auto so it shows. */
-  aiSetsScrollBg: boolean;
   /** Light, dark, or follow the device (the default). */
   appearance: Appearance;
 }
@@ -59,12 +54,9 @@ export const DEFAULT_DISPLAY: DisplayPrefs = {
   dialogueStyle: 'prose',
   avatarSize: DEFAULT_AVATAR_PX,
   textSize: 20,
-  // Enough air for type to read, light enough that the place still shows through glass.
-  textScrim: 22,
   imageDim: 22,
   imageBlur: 0,
   scrollBackdrop: 'auto',
-  aiSetsScrollBg: true,
   appearance: 'system'
 };
 
@@ -111,7 +103,6 @@ interface AppStore {
   currentWorldId: string | null;
   layout: StoryLayout;
   mood: MoodId;
-  backdrop: BackdropId;
   display: DisplayPrefs;
   /** The unfinished world open on the creation screen (not persisted: it reopens from the shelf). */
   creatingWorldId: string | null;
@@ -135,7 +126,6 @@ interface AppStore {
   closeWorldIf: (worldId: string) => void;
   setLayout: (l: StoryLayout) => void;
   setMood: (m: MoodId) => void;
-  setBackdrop: (b: BackdropId) => void;
   setDisplay: (p: Partial<DisplayPrefs>) => void;
 }
 
@@ -146,7 +136,6 @@ export const useApp = create<AppStore>()(
       currentWorldId: null,
       layout: 'read',
       mood: 'ember',
-      backdrop: 'scene',
       display: DEFAULT_DISPLAY,
       creatingWorldId: null,
       pendingCharacterId: null,
@@ -172,7 +161,6 @@ export const useApp = create<AppStore>()(
       )),
       setLayout: (layout) => set({ layout: normalizeStoryLayout(layout) }),
       setMood: (mood) => set({ mood }),
-      setBackdrop: (backdrop) => set({ backdrop }),
       setDisplay: (p) => set((s) => ({
         display: {
           ...s.display,
@@ -186,7 +174,7 @@ export const useApp = create<AppStore>()(
     {
       name: 'small-worlds-app',
       partialize: (s) => ({
-        currentWorldId: s.currentWorldId, layout: s.layout, mood: s.mood, backdrop: s.backdrop, display: s.display
+        currentWorldId: s.currentWorldId, layout: s.layout, mood: s.mood, display: s.display
       }) as Partial<AppStore>,
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<AppStore>;

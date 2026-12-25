@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import type { MoodId, BackdropId } from '../store/app';
+import type { MoodId } from '../store/app';
 
 /** Binding color — oxblood, used for the primary mark, not for washes. */
 export const ACCENT = '#5b6b7f';
@@ -36,16 +36,6 @@ export const MOODS: Record<MoodId, { label: string; tint: string; text: string; 
   brine: { label: 'Brine', tint: 'rgba(40,110,100,0.06)', text: 'var(--color-fg)', accent: 'var(--color-accent)', prose: 'var(--color-fg)' }
 };
 
-export const STRIPE = (a: string, b: string) =>
-  `repeating-linear-gradient(135deg, ${a} 0 7px, ${b} 7px 14px)`;
-
-export const BACKDROPS: Record<BackdropId, { tag: string; a: string; b: string }> = {
-  scene: { tag: 'scene', a: '#ffffff', b: '#f4f4f5' },
-  moment: { tag: 'moment', a: '#ffffff', b: '#f4f4f5' },
-  character: { tag: 'character', a: '#ffffff', b: '#f4f4f5' },
-  none: { tag: 'none', a: '#ffffff', b: '#ffffff' }
-};
-
 export const VIS: Record<'private' | 'invited' | 'public', { label: string; line: string }> = {
   private: { label: 'Private', line: 'Only you. Stored on this device, never sent anywhere but your own AI endpoint.' },
   invited: { label: 'Invited', line: 'Reserved for a future sharing feature. Behaves as private for now.' },
@@ -63,7 +53,6 @@ export const GAP_EFFECTS = [
   'Your protagonist may be a story others tell. Consider starting as someone new.'
 ];
 
-/** A speaker's name in the ink of their hue, dark enough to read on paper. */
 /**
  * A speaker's name color: deep on a light page, pale on a dark one. light-dark() follows the
  * page's color scheme, which a world scope sets, so a night world reads right in either theme.

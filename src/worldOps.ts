@@ -447,21 +447,6 @@ export function pruneCharacterFromEpisodePatches(
     .map((e) => ({ id: e.id, castIds: e.castIds.filter((id) => id !== characterId) }));
 }
 
-/** Remove a deleted character from every episode scene list in the world. */
-export async function pruneDeletedCharacterFromEpisodes(
-  worldId: string,
-  characterId: string
-): Promise<number> {
-  const episodes = await db.episodes.where('worldId').equals(worldId).toArray();
-  const patches = pruneCharacterFromEpisodePatches(episodes, characterId);
-  if (patches.length === 0) return 0;
-  const now = Date.now();
-  await Promise.all(patches.map((p) => db.episodes.update(p.id, {
-    castIds: p.castIds, updatedAt: now
-  })));
-  return patches.length;
-}
-
 /** Hears about each row a removal or a merge changes, so an undo log can record it. */
 export type RowLog = (
   table: 'characters' | 'locations' | 'episodes',
@@ -959,11 +944,6 @@ export function openingScenePresentation(
   return carried;
 }
 
-/**
- * End the current episode and open the next one, carrying the scene cast forward.
- * If the season already has another active episode, ends `current` (when still active)
- * and returns that existing row instead of creating a second active episode.
- */
 /** Drop every live outfit in a world, so people are back in their usual clothes. */
 export async function clearWearingForWorld(worldId: string): Promise<number> {
   const people = await db.characters.where('worldId').equals(worldId).toArray();
@@ -979,6 +959,11 @@ export async function clearWearingForWorld(worldId: string): Promise<number> {
   return cleared;
 }
 
+/**
+ * End the current episode and open the next one, carrying the scene cast forward.
+ * If the season already has another active episode, ends `current` (when still active)
+ * and returns that existing row instead of creating a second active episode.
+ */
 export async function nextEpisode(current: Episode, opts: NextEpisodeOpts = {}): Promise<Episode> {
   const world = await db.worlds.get(current.worldId);
   const cal = worldCalendar(world);

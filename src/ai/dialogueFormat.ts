@@ -28,10 +28,6 @@ export function normalizeQuotes(text: string): string {
 }
 
 /**
- * Clean model output into canonical speak storage.
- * Strips name prefixes; repairs common mistakes; preserves *action* and "speech".
- */
-/**
  * A free line (Do or say) may be speech, action, or both, read in context: keep it as the
  * player wrote it. Only quotes and spacing are tidied; nothing is wrapped as speech.
  */
@@ -39,6 +35,10 @@ export function normalizePlayText(raw: string): string {
   return normalizeQuotes(raw.trim()).replace(/[^\S\n]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+/**
+ * Clean model output into canonical speak storage.
+ * Strips name prefixes; repairs common mistakes; preserves *action* and "speech".
+ */
 export function normalizeSpeakText(raw: string): string {
   let text = normalizeQuotes(raw.trim());
   if (!text) return '';

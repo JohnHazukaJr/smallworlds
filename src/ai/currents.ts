@@ -17,7 +17,7 @@
  */
 
 import { bibleFor } from './worldBible';
-import type { CalendarEvent, Character, CurrentKind, Episode, PlotTarget, StoryStance, World } from '../types';
+import type { CalendarEvent, Character, CurrentKind, PlotTarget, StoryStance, World } from '../types';
 import { characterImportance } from './characterWeight';
 
 /** Most currents a chapter holds at once. */
@@ -271,11 +271,6 @@ export function outlineSection(targets: PlotTarget[] | undefined): string | null
     ...pending.slice(1).map((t) => `- Later: ${clip(t.text, 200)}${who(t)}`),
     'Beats are what the world and its people do, never the player\'s choices. When the player steers elsewhere, follow them: the beat waits, or reaches them where they are.'
   ].join('\n');
-}
-
-/** Earlier-chapter currents still worth carrying: pending ones only. */
-export function carriedCurrents(episode: Pick<Episode, 'plotTargets'> | null | undefined): PlotTarget[] {
-  return liveCurrents(episode?.plotTargets);
 }
 
 /** "March is month 3 of 12." plus the world's calendar note. */

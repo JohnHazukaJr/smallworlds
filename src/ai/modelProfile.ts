@@ -171,15 +171,6 @@ export function shouldReserveReasoningTokens(model: string, thinkingOn: boolean)
 }
 
 /**
- * Models that spend completion tokens on hidden reasoning even when we send
- * thinking: disabled (o-series, R1, “reasoner” slugs — no toggle).
- */
-export function alwaysReasons(model: string): boolean {
-  const p = modelProfile(model);
-  return p.reasoningCapable && !p.supportsThinkingToggle;
-}
-
-/**
  * Headroom so hidden reasoning cannot eat the whole visible-line budget.
  * max_tokens is a ceiling — models still stop at EOS, so this does not force long replies.
  */

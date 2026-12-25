@@ -69,8 +69,3 @@ export function textList(v: unknown): string[] {
     return [];
   });
 }
-
-/** An object, or undefined. */
-export function objectOr(v: unknown): Row | undefined {
-  return isPlainObject(v) ? cleanRow(v) : undefined;
-}

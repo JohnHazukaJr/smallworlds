@@ -40,10 +40,6 @@ function supabaseFnUrl(): string | null {
   return `${base}/functions/v1/ai-proxy`;
 }
 
-/**
- * fetch() that optionally relays allowlisted hosts through the Supabase Edge Function.
- * Falls back to a direct browser call if cloud is off or the function is missing.
- */
 /** A provider that has not even answered with headers by now is not going to. */
 const RESPONSE_HEADERS_TIMEOUT_MS = 150_000;
 
@@ -85,6 +81,10 @@ export async function providerFetch(url: string, init: RequestInit): Promise<Res
   }
 }
 
+/**
+ * fetch() that optionally relays allowlisted hosts through the Supabase Edge Function.
+ * Falls back to a direct browser call if cloud is off or the function is missing.
+ */
 async function providerFetchInner(url: string, init: RequestInit): Promise<Response> {
   if (isHostedFunctionUrl(url)) return hostedFetch(url, init);
   if (!isCloudConfigured() || !hostAllowlisted(url)) {
