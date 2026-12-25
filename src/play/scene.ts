@@ -59,6 +59,8 @@ export interface PlayFigure {
   /** Which way they look: 1 is right, as pictured. */
   facing: 1 | -1;
   standing?: StandingPicture | null;
+  /** Them standing there at ease, over that picture. */
+  idle?: LaidClip;
   /** Them from the waist up, looking straight at us, and the clips of them doing that. */
   face?: { url: string; listen?: LaidClip; talk?: LaidClip } | null;
   /** All there is to go by without a standing picture: their head and shoulders. */
@@ -111,6 +113,9 @@ interface Overlay extends Film {
   open: boolean;
 }
 
+/** What a clip can be laid over a picture as: what they do all the time, or while they talk. */
+type Lay = 'uRest' | 'uTalk';
+
 interface Person {
   figure: PlayFigure;
   at: Spot;
@@ -128,6 +133,8 @@ interface Person {
   askew: number;
   /** Them walking. */
   clip: (Film & { mesh: Mesh<BufferGeometry, ShaderMaterial> }) | null;
+  /** Them standing at ease. Only loaded once they are in view. */
+  idle: Overlay | null;
   /** Their face, listening and talking. Only loaded for whoever we look at. */
   alive: { listen: Overlay | null; talk: Overlay | null } | null;
   shadow: Mesh<BufferGeometry, ShaderMaterial>;
@@ -163,9 +170,11 @@ const OUT = 0.3;
 /**
  * Nothing but breathing is going on: about this many milliseconds between pictures. A clip up close
  * brings its own pace: each of its pictures is drawn as it comes in, and there is no need for more.
+ * Several clips at once each have their own, so they are never drawn more often than this.
  */
 const IDLE_GAP = 38;
 const CLIP_GAP = 90;
+const FILM_GAP = 28;
 /** Shoes sit this far into their shadow, as a share of their height. */
 const SINK = 0.006;
 /** How long someone takes to look at us, or away again, and to get out of the way or back. */
@@ -189,6 +198,8 @@ const SPEAK_SECONDS = 0.18;
 const OVER_SECONDS = 0.22;
 /** Whoever we looked at last may be next again, so this many people's faces stay ready to move. */
 const ALIVE_AT_ONCE = 2;
+/** This many people in view stand at ease at once. Any more are a picture that sways a little. */
+const IDLE_AT_ONCE = 4;
 /** Whether this browser says when a video has its next picture. */
 const SAYS_WHEN = typeof HTMLVideoElement !== 'undefined' && 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
 /** Where a head and its eyes are in a portrait that stands in for someone. */
@@ -533,7 +544,10 @@ export class PlayScene {
         || before.walking?.url !== figure.walking?.url || before.face?.url !== figure.face?.url
       ) void this.dress(figure.id);
       // The next look at them loads the new ones. The picture underneath stays up meanwhile.
-      else if (before.face?.listen?.url !== figure.face?.listen?.url || before.face?.talk?.url !== figure.face?.talk?.url) this.calm(had);
+      else {
+        if (before.face?.listen?.url !== figure.face?.listen?.url || before.face?.talk?.url !== figure.face?.talk?.url) this.calm(had);
+        if (before.idle?.url !== figure.idle?.url) this.dropIdle(had);
+      }
     }
     if (figures.length > 0) this.peopled = true;
     this.invalidate();
@@ -804,7 +818,7 @@ export class PlayScene {
   /** True once every picture and clip asked for is in, or has failed. */
   get loaded(): boolean {
     return [...this.people.values()].every((p) => (
-      p.loading === null && ![p.clip, p.alive?.listen, p.alive?.talk].some((film) => film?.state === 'loading')
+      p.loading === null && ![p.clip, p.idle, p.alive?.listen, p.alive?.talk].some((film) => film?.state === 'loading')
     ));
   }
 
@@ -834,7 +848,7 @@ export class PlayScene {
     let seed = 0;
     for (const ch of figure.id) seed = (seed * 31 + ch.charCodeAt(0)) % 997;
     return {
-      figure, at: { ...figure.spot }, still: null, marks: null, face: null, near: 0, there: 1, askew: 0, clip: null, alive: null, shadow, aspect: 0.4, pixels: 1000,
+      figure, at: { ...figure.spot }, still: null, marks: null, face: null, near: 0, there: 1, askew: 0, clip: null, idle: null, alive: null, shadow, aspect: 0.4, pixels: 1000,
       bust: false, facing: figure.facing, turn: null, fade: 0, fadeTo: 1, stride: 0, phase: (seed / 997) * Math.PI * 2, shade: null, path: null,
       leaving: false, entering: false, loading: null
     };
@@ -851,6 +865,7 @@ export class PlayScene {
     const img = full ?? (portrait ? await loadPicture(portrait).catch(() => null) : null);
     const late = () => this.closed || person.loading !== token || this.people.get(id) !== person;
     if (late()) return;
+    this.dropIdle(person);
     this.dropMesh(person.still);
     this.dropFace(person);
     person.still = null;
@@ -893,7 +908,7 @@ export class PlayScene {
   }
 
   /** Room for a clip to be laid over a picture. */
-  private overlay(name: 'uRest' | 'uTalk'): Uniforms {
+  private overlay(name: Lay): Uniforms {
     return {
       [name]: { value: this.blank }, [`${name}Laid`]: { value: new Vector4(0, 0, 1, 1) }, [`${name}Backing`]: { value: new Vector3() },
       [`${name}Tones`]: { value: new Matrix4() }, [`${name}Shown`]: { value: 0 }
@@ -970,25 +985,66 @@ export class PlayScene {
     person.face = null;
   }
 
-  // ---------- faces that move ----------
+  // ---------- pictures that move ----------
+
+  /** Load a clip to lay over someone's picture. */
+  private lay(mesh: Mesh<BufferGeometry, ShaderMaterial>, as: Lay, clip: LaidClip): Overlay {
+    const m = mesh.material.uniforms;
+    const film: Overlay = Object.assign(this.film(clip.url, () => undefined), { shown: 0, begun: false, open: !!clip.open });
+    m[as].value = film.map;
+    m[`${as}Laid`].value.set(clip.laid.x, clip.laid.y, clip.laid.w, clip.laid.h);
+    m[`${as}Backing`].value.set(...clip.backing);
+    m[`${as}Tones`].value = tonesFor(clip.tones);
+    this.eachPicture(film);
+    return film;
+  }
+
+  /** Back to the picture alone. */
+  private lift(mesh: Mesh<BufferGeometry, ShaderMaterial> | undefined | null, as: Lay, film: Overlay | null) {
+    if (mesh) {
+      mesh.material.uniforms[as].value = this.blank;
+      mesh.material.uniforms[`${as}Shown`].value = 0;
+    }
+    this.dropFilm(film);
+    this.invalidate();
+  }
+
+  private dropIdle(person: Person) {
+    if (person.idle) this.lift(person.still, 'uRest', person.idle);
+    person.idle = null;
+  }
+
+  /** Someone who only stands there, at ease or not. Returns whether they are. */
+  private idling(person: Person, mayBe: boolean, dt: number): boolean {
+    const { still, figure } = person;
+    const { x } = this.standing(person);
+    const { view } = this.shot;
+    const inView = Math.abs(x - view.x) < viewSize(view.zoom, this.aspect, this.width).w / 2 + 0.15;
+    const on = mayBe && !!still && !person.bust && !!figure.idle && inView && person.there > 0 && person.stride === 0 && !person.path && !person.leaving;
+    if (on && figure.idle) person.idle ??= this.lay(still, 'uRest', figure.idle);
+    const { idle } = person;
+    if (!idle) return false;
+    // It stays up while it is held, so nobody jumps back to how they stood.
+    if (idle.state === 'ready' && idle.begun) idle.shown = clamp(idle.shown + dt / STIR_SECONDS, 0, 1);
+    this.play(idle, on);
+    return on;
+  }
+
+  private play(film: Film | null, on: boolean) {
+    if (film?.state !== 'ready' || film.video.paused !== on) return;
+    if (!on) return film.video.pause();
+    // A browser that won't play it leaves the picture as it was.
+    film.video.play().catch((e: unknown) => {
+      if (e instanceof DOMException && e.name !== 'AbortError') film.state = 'broken';
+    });
+  }
 
   /** Load the clips of whoever we look at. The ones of whoever we looked at before the last go. */
   private stir(person: Person) {
-    const { face } = person;
+    const mesh = person.face?.mesh;
     const { id, face: has } = person.figure;
-    if (!face || !has || person.alive || this.still || !(has.listen || has.talk)) return;
-    const m = face.mesh.material.uniforms;
-    const lay = (clip: LaidClip | undefined, over: 'uRest' | 'uTalk'): Overlay | null => {
-      if (!clip) return null;
-      const film: Overlay = Object.assign(this.film(clip.url, () => undefined), { shown: 0, begun: false, open: !!clip.open });
-      m[over].value = film.map;
-      m[`${over}Laid`].value.set(clip.laid.x, clip.laid.y, clip.laid.w, clip.laid.h);
-      m[`${over}Backing`].value.set(...clip.backing);
-      m[`${over}Tones`].value = tonesFor(clip.tones);
-      this.eachPicture(film);
-      return film;
-    };
-    person.alive = { listen: lay(has.listen, 'uRest'), talk: lay(has.talk, 'uTalk') };
+    if (!mesh || !has || person.alive || this.still || !(has.listen || has.talk)) return;
+    person.alive = { listen: has.listen ? this.lay(mesh, 'uRest', has.listen) : null, talk: has.talk ? this.lay(mesh, 'uTalk', has.talk) : null };
     this.stirred = [id, ...this.stirred.filter((other) => other !== id)];
     for (const old of this.stirred.slice(ALIVE_AT_ONCE)) {
       const other = this.people.get(old);
@@ -997,20 +1053,12 @@ export class PlayScene {
     this.stirred.length = Math.min(this.stirred.length, ALIVE_AT_ONCE);
   }
 
-  /** Back to the picture alone. */
   private calm(person: Person) {
-    const { alive } = person;
+    const { alive, face } = person;
     if (!alive) return;
     person.alive = null;
-    for (const over of ['uRest', 'uTalk']) {
-      const m = person.face?.mesh.material.uniforms;
-      if (!m) break;
-      m[over].value = this.blank;
-      m[`${over}Shown`].value = 0;
-    }
-    this.dropFilm(alive.listen);
-    this.dropFilm(alive.talk);
-    this.invalidate();
+    this.lift(face?.mesh, 'uRest', alive.listen);
+    this.lift(face?.mesh, 'uTalk', alive.talk);
   }
 
   /** Draw each new picture of a clip as it comes in. A browser that can't say when gets our own pace. */
@@ -1041,16 +1089,8 @@ export class PlayScene {
     };
     to(talk, talks, SPEAK_SECONDS);
     to(listen, true, STIR_SECONDS);
-    const play = (film: Overlay | null, on: boolean) => {
-      if (film?.state !== 'ready' || film.video.paused !== on) return;
-      if (!on) return film.video.pause();
-      // A browser that won't play it leaves the picture as it was.
-      film.video.play().catch((e: unknown) => {
-        if (e instanceof DOMException && e.name !== 'AbortError') film.state = 'broken';
-      });
-    };
-    play(talk, talks || !!talk?.shown);
-    play(listen, seen && !(talks && talk?.shown === 1));
+    this.play(talk, talks || !!talk?.shown);
+    this.play(listen, seen && !(talks && talk?.shown === 1));
     return !!listen?.shown || !!talk?.shown;
   }
 
@@ -1062,14 +1102,15 @@ export class PlayScene {
     return smooth(film.shown * turn, 0, 1);
   }
 
-  /** Whether a clip of a face is on its way up or down. */
+  /** Whether a clip of someone is on its way up or down. */
   private stirs(person: Person): boolean {
-    return [person.alive?.listen, person.alive?.talk].some((film) => !!film && film.shown > 0 && film.shown < 1);
+    return [person.idle, person.alive?.listen, person.alive?.talk].some((film) => !!film && film.shown > 0 && film.shown < 1);
   }
 
   /** Nothing plays while nothing is drawn. */
   private rest() {
-    for (const { alive } of this.people.values()) {
+    for (const { idle, alive } of this.people.values()) {
+      idle?.video.pause();
       alive?.listen?.video.pause();
       alive?.talk?.video.pause();
     }
@@ -1079,6 +1120,7 @@ export class PlayScene {
     const person = this.people.get(id);
     if (!person) return;
     person.path?.done();
+    this.dropIdle(person);
     this.dropMesh(person.still);
     this.dropFace(person);
     this.dropClip(person);
@@ -1274,7 +1316,7 @@ export class PlayScene {
     if (!busy && this.still) return;
     this.raf = requestAnimationFrame(this.loop);
     const gap = now - this.last;
-    if (!busy && !this.fresh && gap < (this.filming ? CLIP_GAP : IDLE_GAP)) return;
+    if (!busy && gap < (this.fresh ? FILM_GAP : this.filming ? CLIP_GAP : IDLE_GAP)) return;
     this.last = now;
     this.keepUp(gap, busy);
     this.dirty = false;
@@ -1297,6 +1339,8 @@ export class PlayScene {
   private step(dt: number) {
     this.clock += this.still ? 0 : dt;
     this.filming = false;
+    // Up close nobody else is in focus, and a device that can't keep up has enough to do.
+    let atEase = this.still || this.faced || this.quality < 1 ? 0 : IDLE_AT_ONCE;
     for (const [id, person] of [...this.people]) {
       const path = person.path;
       if (path) {
@@ -1331,6 +1375,7 @@ export class PlayScene {
       person.near = this.still ? Number(met) : clamp(person.near + (met ? dt : -dt) / MEET_SECONDS, 0, 1);
       if (met) this.stir(person);
       if (this.stirring(person, dt)) this.filming = SAYS_WHEN;
+      if (this.idling(person, atEase > 0, dt)) atEase--;
       const there = !this.inTheWay(person, this.standing(person).away);
       person.there = this.still ? Number(there) : clamp(person.there + (there ? dt : -dt) / ASIDE_SECONDS, 0, 1);
       person.askew += (this.askewOf(person) - person.askew) * (this.still ? 1 : ease(dt, 8));
@@ -1468,7 +1513,12 @@ export class PlayScene {
         // It only goes once the one over it is all there, or they would be see-through in between.
         const stays = clamp((1 - Math.max(walking, looks)) / SWAP, 0, 1);
         light(person.still, [x - (flip ? 1 - feet.x : feet.x) * wide, row - tall * (1 - SINK), wide, tall], seen * stays, 1);
-        person.still.material.uniforms.uLod.value = this.detail(person.pixels / tall, onScreen);
+        const m = person.still.material.uniforms;
+        m.uLod.value = this.detail(person.pixels / tall, onScreen);
+        // A clip is always sharp, so out of focus there is only the picture. It sways by itself.
+        const eases = this.showing(person.idle) * (1 - clamp(blur * 2, 0, 1));
+        m.uRestShown.value = eases;
+        m.uSway.value.multiplyScalar(1 - eases);
       }
     }
     const { face } = person;

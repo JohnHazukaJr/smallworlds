@@ -1152,6 +1152,8 @@ export interface PlayOptions {
    * are offered, but only made along the way (`auto`) once the player has asked for some.
    */
   living?: boolean;
+  /** Clips of people standing at ease, so nobody in the scene is a still picture. Unset means as for `living`. */
+  idles?: boolean;
   /** Make a walking clip along with someone's picture. Unset means yes. */
   walks?: boolean;
   /** Make missing pictures by itself on arriving somewhere. Unset means no: each one costs money. */

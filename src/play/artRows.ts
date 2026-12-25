@@ -12,15 +12,15 @@ export type SceneArtKind =
   | 'place' | 'night' | 'front'
   /** A person: standing, looking at us from the waist up, and from the side. */
   | 'standing' | 'face' | 'side'
-  /** Clips of a person: walking on the spot, and up close, listening to us and talking to us. */
-  | 'walk' | 'listen' | 'talk'
+  /** Clips of a person: standing at ease, walking on the spot, and up close, listening to us and talking to us. */
+  | 'idle' | 'walk' | 'listen' | 'talk'
   /** The whole area from above. */
   | 'map';
 
-export const ART_KINDS: readonly SceneArtKind[] = ['place', 'night', 'front', 'standing', 'face', 'side', 'walk', 'listen', 'talk', 'map'];
+export const ART_KINDS: readonly SceneArtKind[] = ['place', 'night', 'front', 'standing', 'face', 'side', 'idle', 'walk', 'listen', 'talk', 'map'];
 
-export type ClipKind = Extract<SceneArtKind, 'walk' | 'listen' | 'talk'>;
-const CLIP_KINDS: readonly SceneArtKind[] = ['walk', 'listen', 'talk'] satisfies ClipKind[];
+export type ClipKind = Extract<SceneArtKind, 'idle' | 'walk' | 'listen' | 'talk'>;
+const CLIP_KINDS: readonly SceneArtKind[] = ['idle', 'walk', 'listen', 'talk'] satisfies ClipKind[];
 export const isClip = (kind: SceneArtKind): kind is ClipKind => CLIP_KINDS.includes(kind);
 
 /** What is read off a finished picture and kept beside it. */
@@ -70,7 +70,7 @@ export const artId = (kind: SceneArtKind, ownerId: string) => `${kind}:${ownerId
 
 /** What each one is made from: it shows the same clothes, or has to line up with it. */
 const MADE_FROM: Partial<Record<SceneArtKind, SceneArtKind>> = {
-  night: 'place', front: 'place', face: 'standing', side: 'standing', walk: 'side', listen: 'face', talk: 'face'
+  night: 'place', front: 'place', face: 'standing', side: 'standing', idle: 'standing', walk: 'side', listen: 'face', talk: 'face'
 };
 export const sourceOf = (kind: SceneArtKind): SceneArtKind | null => MADE_FROM[kind] ?? null;
 

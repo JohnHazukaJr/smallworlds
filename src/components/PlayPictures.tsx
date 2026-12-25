@@ -57,14 +57,18 @@ function usePrices(world: World, kept: KeptArt | undefined, wanted: boolean): Ar
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 /** Which pictures of people the player wants. */
 const partsOf = (options: PlayOptions | undefined): PersonParts => ({
-  walks: options?.walks !== false, faces: options?.faces !== false, living: options?.living !== false
+  walks: options?.walks !== false, faces: options?.faces !== false, living: options?.living !== false, idles: options?.idles !== false
 });
 /** Clips cost the most, so they are only made along the way once the player has asked for some. */
-const waitsToBeAsked = (kind: SceneArtKind, options: PlayOptions | undefined) => (kind === 'listen' || kind === 'talk') && options?.living !== true;
+const waitsToBeAsked = (kind: SceneArtKind, options: PlayOptions | undefined) => (
+  kind === 'idle' ? options?.idles !== true : (kind === 'listen' || kind === 'talk') && options?.living !== true
+);
 
 /** Make what the player asked for. */
 function make(worldId: string, jobs: readonly ArtJob[]) {
-  if (jobs.some((j) => j.kind === 'talk')) useSettings.getState().setPlayOptions({ living: true });
+  const { setPlayOptions } = useSettings.getState();
+  if (jobs.some((j) => j.kind === 'talk')) setPlayOptions({ living: true });
+  if (jobs.some((j) => j.kind === 'idle')) setPlayOptions({ idles: true });
   void makeArt(worldId, jobs);
 }
 
@@ -204,7 +208,7 @@ type Owner = Named & { kind: 'place' | 'person' | 'map'; isPlayer?: boolean; pic
 
 const PARTS: Record<Owner['kind'], ReadonlyArray<readonly [SceneArtKind, string]>> = {
   place: [['place', 'day'], ['night', 'night'], ['front', 'foreground']],
-  person: [['standing', 'standing'], ['face', 'face'], ['listen', 'listening'], ['talk', 'talking'], ['walk', 'walking']],
+  person: [['standing', 'standing'], ['idle', 'at ease'], ['face', 'face'], ['listen', 'listening'], ['talk', 'talking'], ['walk', 'walking']],
   map: [['map', 'its picture']]
 };
 const jobsOf = (o: Owner, parts: PersonParts): ArtJob[] => (
@@ -308,6 +312,10 @@ export function PictureSheet({ open, onClose, narrow, world, place, people, plac
             note={`Up close they breathe and blink, and their mouth moves while they talk. Two short clips of each person${each(['listen', 'talk'], prices)}.`}
           />
         )}
+        <Choice
+          on={parts.idles} onChange={(on) => setOptions({ idles: on })} label="Everyone moves"
+          note={`People in the scene breathe and shift their weight. A short clip of each person standing at ease${each(['idle'], prices)}. Without one, they are a picture.`}
+        />
         <Choice on={parts.walks} onChange={(on) => setOptions({ walks: on })} label="Walking clips" note={`A short clip of each person walking${each(['side', 'walk'], prices)}. Without one, they fade from spot to spot.`} />
         <Choice on={options?.auto === true} onChange={(on) => setOptions({ auto: on })} label="Make new ones as I go" note="Whenever you arrive somewhere or meet someone without pictures. Each one costs money." />
         {world.ai.mature && (

@@ -5,7 +5,7 @@ import { lightMapOf, mixShade, shadeAt } from '../play/light';
 import type { Character, Location, World } from '../types';
 import { emptyCharacter, emptyLocation, portraitKey } from '../worldOps';
 import { openRouterImageBody, pictureExtrasFor, pictureRate, type ImageModelOptions } from './image';
-import { everydayLook, frontPrompt, mapPrompt, nightPrompt, personPrompt, photoFor, placePrompt, clipModelFor, frameSize, layFace, listenPrompt, talkPrompt, walkPrompt, type PersonView } from './sceneArt';
+import { everydayLook, frontPrompt, mapPrompt, nightPrompt, personPrompt, photoFor, placePrompt, clipModelFor, frameSize, idlePrompt, layFace, listenPrompt, talkPrompt, walkPrompt, type PersonView } from './sceneArt';
 import { clipRate, ordinaryClipModel, pickVideoShape, VENICE_ADULT_VIDEO_MODEL } from './video';
 
 const world = { id: 'w', title: 'Saltmere', line: 'A harbour town, the present day.', ai: { contentNotes: '' } } as unknown as World;
@@ -299,7 +299,7 @@ describe('clips of a face', () => {
   it('say who speaks and who doesn’t, with a camera that stays where it is', () => {
     expect(listenPrompt('green')).toMatch(/lips stay closed the whole time/);
     expect(talkPrompt('green')).toMatch(/closed at the very start and at the very end/);
-    for (const prompt of [listenPrompt('blue'), talkPrompt('blue')]) {
+    for (const prompt of [idlePrompt('blue'), listenPrompt('blue'), talkPrompt('blue')]) {
       expect(prompt).toMatch(/^Locked-off camera/);
       expect(prompt).toMatch(/plain, flat, even blue/);
       expect(prompt).toMatch(/end in the very pose they start in/);

@@ -30,6 +30,7 @@ export function jobTitle(job: Pick<ArtJob, 'kind' | 'name'>): string {
     case 'front': return `the foreground of ${name}`;
     case 'face': return `${name} up close`;
     case 'side': return `${name} from the side`;
+    case 'idle': return `${name} standing at ease`;
     case 'walk': return `${name} walking`;
     case 'listen': return `${name} listening`;
     case 'talk': return `${name} talking`;
@@ -41,11 +42,12 @@ export function jobTitle(job: Pick<ArtJob, 'kind' | 'name'>): string {
 /** Everything a place can have, best first. */
 export const placeJobs = (place: Named): ArtJob[] => [artJob('place', place), artJob('night', place), artJob('front', place)];
 
-/** What the player has switched on: walking clips, looking people in the face, and faces that move. */
+/** What the player has switched on: walking clips, looking people in the face, faces that move, and people who stand at ease. */
 export interface PersonParts {
   walks: boolean;
   faces: boolean;
   living: boolean;
+  idles: boolean;
 }
 
 /**
@@ -57,6 +59,7 @@ export const personJobs = (who: Named & { isPlayer?: boolean }, has: PersonParts
   return [
     artJob('standing', who), ...(faces ? [artJob('face', who)] : []),
     ...(faces && has.living ? [artJob('listen', who), artJob('talk', who)] : []),
+    ...(has.idles ? [artJob('idle', who)] : []),
     ...(has.walks ? [artJob('side', who), artJob('walk', who)] : [])
   ];
 };
@@ -70,7 +73,7 @@ export function sceneJobs(opts: { place: Named | null; people: ReadonlyArray<Nam
   const place = opts.place ? placeJobs(opts.place) : [];
   const people = opts.people.flatMap((p) => personJobs(p, opts));
   const of = (...kinds: SceneArtKind[]) => people.filter((j) => kinds.includes(j.kind));
-  return [...place.slice(0, 1), ...of('standing'), ...of('face'), ...place.slice(1), ...of('listen', 'talk'), ...of('side', 'walk')];
+  return [...place.slice(0, 1), ...of('standing'), ...of('face'), ...place.slice(1), ...of('listen', 'talk'), ...of('idle'), ...of('side', 'walk')];
 }
 
 /** The jobs with whatever they are made from put in front of them, unless it is there already. */

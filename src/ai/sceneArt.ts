@@ -260,10 +260,10 @@ export function walkPrompt(backing: string): string {
 }
 
 /**
- * A clip of a face is laid over the picture it starts from, so above all nothing may shift: the
- * camera comes first and last.
+ * What is laid over the picture it starts from. Above all nothing may shift, so the camera comes
+ * first and last.
  */
-const upClose = (backing: string, does: string) => [
+const inPlace = (backing: string, does: string) => [
   'Locked-off camera on a tripod: the framing stays exactly as it is in the picture from the first moment to the last. No zoom, no push-in, no cut.',
   does,
   'Their face, hair and everything they wear stay exactly as they are in the picture, in the same light.',
@@ -271,15 +271,22 @@ const upClose = (backing: string, does: string) => [
   'They stay in the same spot, at the same distance, and end in the very pose they start in, so it loops.'
 ].join(' ');
 
+/** Waiting, for while they are only there. */
+export const idlePrompt = (backing: string): string => inPlace(backing, [
+  'The person stands at ease and waits, in view from head to shoes the whole time.',
+  'They breathe calmly, shift their weight a little from one leg to the other, look aside for a moment and back, and their hands and clothes stir slightly.',
+  'Both shoes stay flat on the same spot. They say nothing: the lips stay closed.'
+].join(' '));
+
 /** Hearing us out, for while someone else talks or nobody does. */
-export const listenPrompt = (backing: string): string => upClose(backing, [
+export const listenPrompt = (backing: string): string => inPlace(backing, [
   'The person stands still and looks into the lens in silence, while somebody else is talking.',
   'They breathe calmly, blink two or three times, and their eyes and brows stir a little. The head hardly moves.',
   'They say nothing: the lips stay closed the whole time.'
 ].join(' '));
 
 /** Saying something. It isn't what they really say, so it is the rhythm of ordinary talk. */
-export const talkPrompt = (backing: string): string => upClose(backing, [
+export const talkPrompt = (backing: string): string => inPlace(backing, [
   'The person stands still and talks, looking into the lens the whole time.',
   'They speak in an easy, everyday way: the lips and jaw form one word after another in a natural rhythm with a short pause here and there, the brows and cheeks move along, they blink now and then, and the head moves slightly with the words.',
   'The hands stay out of the picture. The lips are closed at the very start and at the very end.'
@@ -491,13 +498,13 @@ interface ClipPlan {
   read: (clip: Blob, sent: FirstFrame) => Promise<ArtNotes>;
 }
 
-/** Where someone walking is in the frame: room over the head, and under the feet. */
-const WALKS_IN = { top: 0.12, bottom: 0.92 };
+/** Where someone seen whole is in the frame: room over the head, and under the feet. */
+const WHOLE_IN = { top: 0.12, bottom: 0.92 };
 
-function layWalk(p: Pixels, frame: Size): Laid {
-  const high = Math.min(frame.h * (WALKS_IN.bottom - WALKS_IN.top), (frame.w * 0.86 * p.height) / p.width);
+function layWhole(p: Pixels, frame: Size): Laid {
+  const high = Math.min(frame.h * (WHOLE_IN.bottom - WHOLE_IN.top), (frame.w * 0.86 * p.height) / p.width);
   const wide = (high * p.width) / p.height;
-  return { x: 0.5 - wide / frame.w / 2, y: WALKS_IN.bottom - high / frame.h, w: wide / frame.w, h: high / frame.h };
+  return { x: 0.5 - wide / frame.w / 2, y: WHOLE_IN.bottom - high / frame.h, w: wide / frame.w, h: high / frame.h };
 }
 
 /** The frame of a face is this many times as wide as it is from the crown down to the shoulders. */
@@ -520,16 +527,17 @@ export function layFace(p: Pixels, frame: Size): Laid {
 }
 
 const FACE_CLIP: ClipWant = { ratios: ['3:4', '2:3', '9:16', '1:1'], resolutions: ['720p', '768p', '1080p', '480p'], seconds: 4 };
+const WHOLE_CLIP: Omit<ClipWant, 'seconds'> = { ratios: ['9:16', '2:3', '3:4', '1:1'], resolutions: ['720p', '768p', '480p'] };
 const CLIPS: Record<ClipKind, ClipPlan> = {
   // Veo keeps the plain colour behind them, and costs the least.
-  walk: {
-    want: { ratios: ['9:16', '2:3', '3:4', '1:1'], resolutions: ['720p', '768p', '480p'], seconds: 2 }, tried: 'google/veo-3.1-lite',
-    prompt: walkPrompt, lay: layWalk, read: readWalk
-  },
+  walk: { want: { ...WHOLE_CLIP, seconds: 2 }, tried: 'google/veo-3.1-lite', prompt: walkPrompt, lay: layWhole, read: readWalk },
   // Mischief talks like anyone would, and ends in the very picture it began with.
-  listen: { want: FACE_CLIP, tried: 'tbc/mischief-2', prompt: listenPrompt, lay: layFace, read: readFace },
-  talk: { want: FACE_CLIP, tried: 'tbc/mischief-2', prompt: talkPrompt, lay: layFace, read: readFace }
+  idle: { want: { ...WHOLE_CLIP, seconds: 4 }, tried: 'tbc/mischief-2', prompt: idlePrompt, lay: layWhole, read: readOver(feetStay) },
+  listen: { want: FACE_CLIP, tried: 'tbc/mischief-2', prompt: listenPrompt, lay: layFace, read: readOver(headStays) },
+  talk: { want: FACE_CLIP, tried: 'tbc/mischief-2', prompt: talkPrompt, lay: layFace, read: readOver(headStays) }
 };
+/** Read a finished clip of this kind. */
+export const readClip = (kind: ClipKind, clip: Blob, sent: FirstFrame): Promise<ArtNotes> => CLIPS[kind].read(clip, sent);
 
 /** Which model makes a clip: the player's own pick, or the one this kind was tried out with. */
 export function clipModelFor(kind: ClipKind, settings = useSettings.getState()): LivingAvatarModel | null {
@@ -641,7 +649,7 @@ const LOOKS = 36;
 const NOT_IT = 12;
 
 /** Read a finished walking clip: its colours, where they are in the frame, and their pace. */
-export async function readWalk(blob: Blob, from: FirstFrame): Promise<Pick<ArtNotes, 'backing' | 'tones' | 'body' | 'pace'>> {
+async function readWalk(blob: Blob, from: FirstFrame): Promise<ArtNotes> {
   const { backing, seconds, seen, first, sent } = await watchClip(blob, from, LOOKS);
   const found = seen.flatMap((pixels) => {
     const box = figureBox(pixels);
@@ -669,23 +677,41 @@ export async function readWalk(blob: Blob, from: FirstFrame): Promise<Pick<ArtNo
  * it may look. In a good clip it stays well inside this. A camera that moves in goes past it.
  */
 const STRAYS = { aside: 0.09, up: 0.05, size: 0.09 };
+
+function headStays(seen: readonly Pixels[]): boolean {
+  const heads = seen.map((pixels) => headMarks(pixels));
+  const start = heads[0];
+  return !!start && heads.every((m) => m && Math.abs(m.x - start.x) < STRAYS.aside && Math.abs(m.top - start.top) < STRAYS.up
+    && Math.abs((m.shoulders - m.top) / (start.shoulders - start.top) - 1) < STRAYS.size);
+}
+
+/** The same for someone seen whole: how far their soles and the crown of their head may go. */
+const SHIFTS = { feet: 0.02, head: 0.04 };
+
+function feetStay(seen: readonly Pixels[]): boolean {
+  const ends = seen.map((pixels) => {
+    const box = figureBox(pixels);
+    return box && { top: box.y / pixels.height, feet: (box.y + box.h) / pixels.height };
+  });
+  const start = ends[0];
+  return !!start && ends.every((m) => m && Math.abs(m.feet - start.feet) < SHIFTS.feet && Math.abs(m.top - start.top) < SHIFTS.head);
+}
+
 /** The last picture may differ this much more from the one sent than the first does, 0 to 255, and still run into it. */
 const RUNS_ON = 3;
 
-/** A clip of a face is only good when it starts from their picture and stays over it. */
-export async function readFace(blob: Blob, from: FirstFrame): Promise<Pick<ArtNotes, 'backing' | 'tones' | 'laid' | 'open'>> {
-  const { backing, seen, first, last, sent, over } = await watchClip(blob, from, 12);
-  const { tones, off } = tonesBetween(first, sent);
-  if (off > NOT_IT) throw new AIError('The finished clip doesn’t start from their picture, so it can’t be laid over it. Try again.');
-  const heads = seen.map((pixels) => headMarks(pixels));
-  const start = heads[0];
-  const stays = start && heads.every((m) => m && Math.abs(m.x - start.x) < STRAYS.aside && Math.abs(m.top - start.top) < STRAYS.up
-    && Math.abs((m.shoulders - m.top) / (start.shoulders - start.top) - 1) < STRAYS.size);
-  if (!stays) throw new AIError('In the finished clip they moved, or the camera did, so it can’t be laid over their picture. Try again.');
-  const { laid } = from;
-  return {
-    backing, tones, ...(offBy(last, sent, tones) > off + RUNS_ON ? { open: true as const } : {}),
-    laid: { x: 0.5 + (laid.x - 0.5) * over.w, y: 0.5 + (laid.y - 0.5) * over.h, w: laid.w * over.w, h: laid.h * over.h }
+/** A clip that is laid over a picture is only good when it starts from that picture and stays over it. */
+function readOver(stays: (seen: readonly Pixels[]) => boolean) {
+  return async (blob: Blob, from: FirstFrame): Promise<ArtNotes> => {
+    const { backing, seen, first, last, sent, over } = await watchClip(blob, from, 12);
+    const { tones, off } = tonesBetween(first, sent);
+    if (off > NOT_IT) throw new AIError('The finished clip doesn’t start from their picture, so it can’t be laid over it. Try again.');
+    if (!stays(seen)) throw new AIError('In the finished clip they moved, or the camera did, so it can’t be laid over their picture. Try again.');
+    const { laid } = from;
+    return {
+      backing, tones, ...(offBy(last, sent, tones) > off + RUNS_ON ? { open: true as const } : {}),
+      laid: { x: 0.5 + (laid.x - 0.5) * over.w, y: 0.5 + (laid.y - 0.5) * over.h, w: laid.w * over.w, h: laid.h * over.h }
+    };
   };
 }
 

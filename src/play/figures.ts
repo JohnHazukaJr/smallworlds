@@ -55,6 +55,7 @@ export function castOf(
     return {
       id: p.id, metres: p.metres, spot, facing, ...(comes(p) ? { enters: comes(p) } : {}),
       standing: standing?.feet ? { url: urlOf(standing), feet: standing.feet } : null,
+      idle: clip('idle'),
       face: standing?.feet && face ? { url: urlOf(face), listen: clip('listen'), talk: clip('talk') } : null,
       portrait: p.photo ?? null,
       walking: standing?.feet && walk?.backing && walk.body

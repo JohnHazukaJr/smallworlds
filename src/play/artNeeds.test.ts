@@ -6,8 +6,9 @@ const mara = { id: 'm', name: 'Mara' };
 const jo = { id: 'j', name: 'Jo' };
 const you = { id: 'you', name: 'Rowan', isPlayer: true };
 const ids = (jobs: Array<{ id: string }>) => jobs.map((j) => j.id);
-const all = { walks: true, faces: true, living: true };
-const some = { ...all, living: false };
+const all = { walks: true, faces: true, living: true, idles: true };
+const some = { ...all, living: false, idles: false };
+const none = { walks: false, faces: false, living: false, idles: false };
 
 describe('what a scene needs', () => {
   it('the place and the people come first, so the scene can open', () => {
@@ -15,14 +16,15 @@ describe('what a scene needs', () => {
       'place:q', 'standing:m', 'standing:j', 'face:m', 'face:j', 'night:q', 'front:q', 'side:m', 'walk:m', 'side:j', 'walk:j'
     ]);
     expect(ids(sceneJobs({ place: quay, people: [mara], ...all }))).toEqual([
-      'place:q', 'standing:m', 'face:m', 'night:q', 'front:q', 'listen:m', 'talk:m', 'side:m', 'walk:m'
+      'place:q', 'standing:m', 'face:m', 'night:q', 'front:q', 'listen:m', 'talk:m', 'idle:m', 'side:m', 'walk:m'
     ]);
-    expect(ids(sceneJobs({ place: null, people: [mara], walks: false, faces: false, living: true }))).toEqual(['standing:m']);
+    // Without their face there is nothing for its clips to be made from.
+    expect(ids(sceneJobs({ place: null, people: [mara], ...none, living: true }))).toEqual(['standing:m']);
   });
 
   it('never the player’s own face: the scene is seen through their eyes', () => {
-    expect(ids(sceneJobs({ place: null, people: [you, mara], walks: false, faces: true, living: true }))).toEqual([
-      'standing:you', 'standing:m', 'face:m', 'listen:m', 'talk:m'
+    expect(ids(sceneJobs({ place: null, people: [you, mara], ...all, walks: false }))).toEqual([
+      'standing:you', 'standing:m', 'face:m', 'listen:m', 'talk:m', 'idle:you', 'idle:m'
     ]);
   });
 
@@ -38,8 +40,8 @@ describe('what a scene needs', () => {
     expect((['place', 'night', 'front'] as const).map((kind) => jobTitle(artJob(kind, quay)))).toEqual([
       'The Quay', 'The Quay at night', 'the foreground of The Quay'
     ]);
-    expect((['standing', 'face', 'walk', 'listen', 'talk'] as const).map((kind) => jobTitle(artJob(kind, mara)))).toEqual([
-      'Mara', 'Mara up close', 'Mara walking', 'Mara listening', 'Mara talking'
+    expect((['standing', 'face', 'idle', 'walk', 'listen', 'talk'] as const).map((kind) => jobTitle(artJob(kind, mara)))).toEqual([
+      'Mara', 'Mara up close', 'Mara standing at ease', 'Mara walking', 'Mara listening', 'Mara talking'
     ]);
   });
 });
@@ -58,13 +60,13 @@ describe('what can start', () => {
   it('never starts one twice, and knows what falls away with a failure', () => {
     const making = waiting.map((j) => (j.id === 'place:q' ? { ...j, state: 'making' } : j));
     expect(ids(startable(making, 9))).toEqual(['standing:m']);
-    expect([...after({ kind: 'standing', ownerId: 'm' })]).toEqual(['face:m', 'side:m', 'walk:m', 'listen:m', 'talk:m']);
+    expect([...after({ kind: 'standing', ownerId: 'm' })]).toEqual(['face:m', 'side:m', 'idle:m', 'walk:m', 'listen:m', 'talk:m']);
     expect([...after({ kind: 'face', ownerId: 'm' })]).toEqual(['listen:m', 'talk:m']);
   });
 });
 
 describe('the price', () => {
-  const prices: ArtPrices = { place: 0.043, night: 0.043, front: 0.028, standing: 0.028, face: 0.036, side: 0.036, walk: 0.12, listen: 0.1, talk: 0.1, map: 0.035 };
+  const prices: ArtPrices = { place: 0.043, night: 0.043, front: 0.028, standing: 0.028, face: 0.036, side: 0.036, idle: 0.1, walk: 0.12, listen: 0.1, talk: 0.1, map: 0.035 };
   const jobs = sceneJobs({ place: quay, people: [mara], ...some });
 
   it('adds up, and is honest about what it does not know', () => {

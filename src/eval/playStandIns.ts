@@ -240,6 +240,29 @@ export function standInWalkFrames(look: StandInLook, count = 24): string[] {
   });
 }
 
+/** Someone who stands there in front of green, as JPEG frames. For half of the clip they hold up something white. */
+export function standInIdleFrames(look: StandInLook, count = 24): string[] {
+  const { canvas, g } = board(480, 640);
+  return Array.from({ length: count }, (_, i) => {
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.fillStyle = '#00b140';
+    g.fillRect(0, 0, 480, 640);
+    g.setTransform(0.56, 0, 0, 0.56, 122, 40);
+    person(g, look, null);
+    if (i >= count / 2) {
+      g.fillStyle = '#ffffff';
+      g.fillRect(150, 300, 120, 160);
+    }
+    return canvas.toDataURL('image/jpeg', 0.95);
+  });
+}
+
+/** Where the standing picture lies in those frames. */
+export const STAND_IN_IDLE = {
+  backing: [0, 0.694, 0.251] as const,
+  laid: { x: 122 / 480, y: 40 / 640, w: (0.56 * 420) / 480, h: (0.56 * 1000) / 640 }
+};
+
 /** Where the person is in those frames. */
 export const STAND_IN_WALK = {
   backing: [0, 0.694, 0.251] as const,

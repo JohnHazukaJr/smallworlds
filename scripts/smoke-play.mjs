@@ -35,7 +35,7 @@ const DEVICES = {
 // ---------- what runs in the page ----------
 
 /** A small world: a quay with an office on it and a lighthouse close by, and four people. */
-async function seed({ playBeta, layout, pictures, clip, faces, mature }) {
+async function seed({ playBeta, layout, pictures, clip, faces, idle, mature }) {
   const { db, uid } = await import('/src/db.ts');
   const { createWorld, emptyCharacter, emptyLocation } = await import('/src/worldOps.ts');
   const { useSettings } = await import('/src/store/settings.ts');
@@ -98,6 +98,7 @@ async function seed({ playBeta, layout, pictures, clip, faces, mature }) {
     }
     if (clip) keep('walk', player.id, await toBlob(`data:video/webm;base64,${clip}`), S.STAND_IN_WALK);
     for (const [kind, face] of Object.entries(faces ?? {})) keep(kind, ada.id, await toBlob(`data:video/webm;base64,${face}`), S.STAND_IN_FACE);
+    if (idle) keep('idle', cole.id, await toBlob(`data:video/webm;base64,${idle}`), S.STAND_IN_IDLE);
     await db.sceneArt.bulkAdd(rows);
   }
   useApp.setState({ layout });
@@ -142,7 +143,8 @@ async function answers() {
     place: S.standInPlace(false), night: S.standInPlace(true), front: S.standInFront(), map: S.standInPlace(false), close: close.toDataURL('image/jpeg', 0.9),
     person: canvas.toDataURL('image/webp', 0.92), face: face.toDataURL('image/webp', 0.92),
     frames: S.standInWalkFrames(look),
-    // Ada, whom the page on the quay has clips of.
+    // Cole and Ada, whom the page on the quay has clips of.
+    idle: S.standInIdleFrames({ coat: '#6b4a35', legs: '#3d3a33', hair: '#6d5a40', skin: '#c89474' }),
     listen: S.standInFaceFrames({ coat: '#8a8d92', legs: '#3a3a40', hair: '#1d1b1e', skin: '#e2b79a' }, false),
     talk: S.standInFaceFrames({ coat: '#8a8d92', legs: '#3a3a40', hair: '#1d1b1e', skin: '#e2b79a' }, true)
   };
@@ -258,14 +260,14 @@ async function standInService(context, art, clip) {
     }
     if (path === '/videos') {
       const { prompt, frame_images: frames = [] } = JSON.parse(request.postData() || '{}');
-      const job = /somebody else is talking/.test(prompt) ? 'listen' : /stands still and talks/.test(prompt) ? 'talk' : 'walk';
+      const job = /somebody else is talking/.test(prompt) ? 'listen' : /stands still and talks/.test(prompt) ? 'talk' : /stands at ease/.test(prompt) ? 'idle' : 'walk';
       asked.push(job);
       if (service.refuse) return json({ error: { message: service.refuse.message } }, service.refuse.status);
-      // One of a face has to begin as the picture that was sent.
+      // Whatever is laid over a picture has to begin as that picture.
       if (job !== 'walk') clips[job] = await clipFromFrames(Array.from({ length: 24 }, () => frames[0].image_url.url));
       return json({ id: job });
     }
-    const [, job, content] = path.match(/^\/videos\/(walk|listen|talk)(\/content)?$/) ?? [];
+    const [, job, content] = path.match(/^\/videos\/(walk|idle|listen|talk)(\/content)?$/) ?? [];
     if (content) return route.fulfill({ contentType: 'video/webm', headers: { 'Access-Control-Allow-Origin': '*' }, body: clips[job] });
     if (job) return json({ status: 'completed', unsigned_urls: [`https://openrouter.ai/api/v1/videos/${job}/content`], usage: { cost: job === 'walk' ? 0.12 : 0.1 } });
     asked.push(path);
@@ -455,14 +457,14 @@ const GROUPS = {
     await step('without pictures the Stage shows, with what is needed and the price', async () => {
       await page.locator('[data-stage]').waitFor({ timeout: 8000 });
       await page.getByText('Play needs pictures of The Quay and the 3 people here.').waitFor({ timeout: 8000 });
-      // The place 0.043, night 0.043, front 0.028, three people at 0.028 + 0.036 + 0.12, and two faces at 0.036 + 2 × 0.1.
-      await page.getByText('about $1.14').waitFor({ timeout: 8000 });
+      // The place 0.043, night 0.043, front 0.028, three people at 0.028 + 0.1 + 0.036 + 0.12, and two faces at 0.036 + 2 × 0.1.
+      await page.getByText('about $1.44').waitFor({ timeout: 8000 });
       expect(service.asked.length === 0, `something was made without asking: ${service.asked}`);
       await shot('bar');
     });
     await step('a refused picture says why and can be tried again', async () => {
       service.refuse = { status: 402, message: 'Insufficient credits' };
-      await page.getByRole('button', { name: 'Make 15 pictures' }).click();
+      await page.getByRole('button', { name: 'Make 18 pictures' }).click();
       await page.getByText(/^Couldn’t make /).waitFor({ timeout: 8000 });
       await page.waitForTimeout(400);
       expect(service.asked.length <= 3, `kept asking after an empty balance: ${service.asked}`);
@@ -477,6 +479,8 @@ const GROUPS = {
       await sheet.getByText('The Lighthouse').waitFor();
       await sheet.getByText('about $0.20 a person').waitFor();
       await page.getByRole('switch', { name: 'Walking clips' }).click();
+      await page.getByRole('button', { name: 'Make what’s missing here (15)' }).waitFor({ timeout: 4000 });
+      await page.getByRole('switch', { name: 'Everyone moves' }).click();
       await page.getByRole('button', { name: 'Make what’s missing here (12)' }).waitFor({ timeout: 4000 });
       await page.getByRole('switch', { name: 'Living faces' }).click();
       await page.getByRole('button', { name: 'Make what’s missing here (8)' }).waitFor({ timeout: 4000 });
@@ -545,19 +549,20 @@ const GROUPS = {
       }, seeded.ids.ada);
       expect(row.type === 'video/webm' && row.body.bottom > 0.85 && row.backing[1] > 0.5 && row.cost === 0.12, JSON.stringify(row));
     });
-    await step('and so are the two that bring a face to life, laid over the picture they were made from', async () => {
+    await step('and so are the ones laid over the picture they were made from: at ease, listening and talking', async () => {
+      await page.getByRole('switch', { name: 'Everyone moves' }).click();
       await page.getByRole('switch', { name: 'Living faces' }).click();
       await page.getByRole('button', { name: 'Pictures of Ada' }).click();
       await page.getByRole('menuitem', { name: 'Make the rest' }).click();
-      await page.getByText('Has standing, face, listening, talking, walking').waitFor({ timeout: 60_000 });
+      await page.getByText('Has standing, at ease, face, listening, talking, walking').waitFor({ timeout: 60_000 });
       const rows = await read(async (id) => {
         const { db } = await import('/src/db.ts');
-        return Promise.all(['listen', 'talk'].map(async (kind) => {
+        return Promise.all(['listen', 'talk', 'idle'].map(async (kind) => {
           const r = await db.sceneArt.get(`${kind}:${id}`);
           return { type: r.blob.type, laid: r.laid, tones: r.tones?.length, backing: r.backing, open: r.open, cost: r.cost, model: r.model };
         }));
       }, seeded.ids.ada);
-      const right = (r) => r.type === 'video/webm' && r.laid.w > 0.5 && r.laid.y > 0.05 && r.tones === 12 && r.backing[1] > 0.5 && !r.open && r.cost === 0.1 && r.model === 'tbc/mischief-2';
+      const right = (r) => r.type === 'video/webm' && r.laid.h > 0.7 && r.laid.y > 0.05 && r.tones === 12 && r.backing[1] > 0.5 && !r.open && r.cost === 0.1 && r.model === 'tbc/mischief-2';
       expect(rows.every(right), JSON.stringify(rows));
     });
     await step('the map can be painted from the map itself, with the price first', async () => {
@@ -584,13 +589,13 @@ const GROUPS = {
         const gone = (await db.sceneArt.toArray()).length;
         await importWorlds([file]);
         const back = await db.sceneArt.where('worldId').equals(worldId).toArray();
-        const faces = back.filter((r) => r.kind === 'listen' || r.kind === 'talk');
+        const laid = back.filter((r) => ['listen', 'talk', 'idle'].includes(r.kind));
         return {
           synced: 'sceneArt' in plain, before, gone, back: back.length, sizes: back.every((r) => r.blob.size > 500),
-          feet: back.filter((r) => r.kind === 'standing').every((r) => r.feet), faces: faces.filter((r) => r.backing && r.laid && r.tones).length
+          feet: back.filter((r) => r.kind === 'standing').every((r) => r.feet), laid: laid.filter((r) => r.backing && r.laid && r.tones).length
         };
       }, seeded.worldId);
-      expect(!out.synced && out.before === 13 && out.gone === 0 && out.back === 13 && out.sizes && out.feet && out.faces === 2, JSON.stringify(out));
+      expect(!out.synced && out.before === 14 && out.gone === 0 && out.back === 14 && out.sizes && out.feet && out.laid === 3, JSON.stringify(out));
     });
     await step('deleting someone deletes their pictures', async () => {
       const left = await read(async ({ worldId, ada }) => {
@@ -688,7 +693,7 @@ const GROUPS = {
 /** A page on the quay, where everyone has their pictures, with what the groups about the scene look at and do. */
 async function onTheQuay(group, size, browser, base, art, clip) {
   const at = await open(browser, base, `${group}:${size}`, DEVICES[size], art, clip, {
-    playBeta: true, layout: 'play', pictures: true, clip: clip.toString('base64'), faces: group === 'facing' ? art.faces : undefined
+    playBeta: true, layout: 'play', pictures: true, clip: clip.toString('base64'), faces: group === 'facing' ? art.faces : undefined, idle: group === 'playing' ? art.atEase : undefined
   });
   const { page, read, redrawn } = at;
   const touch = !!DEVICES[size].hasTouch;
@@ -775,6 +780,14 @@ async function playing(size, ...with_) {
     expect(await scene.getAttribute('data-light') === 'day', `it is ${await scene.getAttribute('data-light')}`);
     expect(await person(ada).count() === 1 && await person(cole).count() === 1, 'someone is missing');
     await fits(page);
+  });
+  if (size === 'desktop') await step('someone with a clip of it stands at ease instead of still', async () => {
+    const box = await person(cole).boundingBox();
+    const middle = { x: box.x + box.width * 0.3, y: box.y + box.height * 0.3, width: box.width * 0.4, height: box.height * 0.2 };
+    const seen = [];
+    while (seen.length < 60 && !(Math.max(...seen) > 0.1 && Math.min(...seen) < 0.01)) seen.push(await whiteIn(page, middle));
+    expect(seen.length < 60, `saw ${seen.map((w) => w.toFixed(3)).join(' ')}`);
+    await shot('at-ease');
   });
   await step('the reply reads from its first line, one at a time', async () => {
     await page.getByText('The tide is out and the stones are drying.').waitFor({ timeout: 4000 });
@@ -1418,9 +1431,10 @@ try {
     await page.goto(base);
     const art = await page.evaluate(answers);
     await page.close();
-    const [clip, listen, talk] = await Promise.all([art.frames, art.listen, art.talk].map((frames) => clipFromFrames(frames)));
+    const [clip, listen, talk, idle] = await Promise.all([art.frames, art.listen, art.talk, art.idle].map((frames) => clipFromFrames(frames)));
     if (!clip) throw new Error('No ffmpeg for the stand-in clip: run "npx playwright install ffmpeg".');
     art.faces = { listen: listen.toString('base64'), talk: talk.toString('base64') };
+    art.atEase = idle.toString('base64');
     const waiting = [...names];
     await Promise.all(Array.from({ length: AT_ONCE }, async () => {
       for (let name = waiting.shift(); name; name = waiting.shift()) {

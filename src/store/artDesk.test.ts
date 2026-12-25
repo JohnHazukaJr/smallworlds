@@ -70,7 +70,7 @@ const refuse = async (name: string, error: unknown) => {
 
 const quay = { id: 'q', name: 'The Quay' };
 const mara = { id: 'm', name: 'Mara' };
-const scene = sceneJobs({ place: quay, people: [mara], walks: true, faces: true, living: false });
+const scene = sceneJobs({ place: quay, people: [mara], walks: true, faces: true, living: false, idles: false });
 
 beforeEach(async () => {
   stopArt();

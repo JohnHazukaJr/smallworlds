@@ -10,7 +10,7 @@
  *   node scripts/look-test.mjs frame talk:mara listen:jo        # free: the first frame of a clip, as it would be sent
  *   node scripts/look-test.mjs strip talk:mara                  # free: a clip as a strip of its frames
  *
- * Pieces: place, night, front (of a place); portrait, standing, face, side, walk, listen, talk (of a person);
+ * Pieces: place, night, front (of a place); portrait, standing, face, side, idle, walk, listen, talk (of a person);
  * map (of an area). `standing:mara@gpt` makes the piece with another model (MODELS below) and keeps it apart.
  *
  * Paid calls use EVAL_API_KEY from .env.eval.local. Every finished file is kept in
@@ -41,7 +41,7 @@ const MODELS = {
   seedance: 'bytedance/seedance-2.6-flash'
 };
 /** Which picture each clip starts from. */
-const CLIPS = { walk: 'side', listen: 'face', talk: 'face' };
+const CLIPS = { idle: 'standing', walk: 'side', listen: 'face', talk: 'face' };
 
 const PLACES = {
   quay: {
@@ -232,16 +232,19 @@ async function make(pieces) {
       // Every paid answer is kept and counted, also when the app turns the picture down.
       let paid = 0;
       let raws = 0;
+      const raw = (type, bytes, n) => {
+        mkdirSync(join(OUT, 'raw'), { recursive: true });
+        writeFileSync(join(OUT, 'raw', `${piece.replace(/[:@]/g, '-')}-${n}.${type.split('/')[1]}`), bytes);
+      };
       page.on('response', async (r) => {
+        const type = r.headers()['content-type'] ?? '';
+        if (CLIPS[kind] && r.ok() && type.startsWith('video/')) return raw(type, await r.body(), ++raws);
         if (r.request().method() !== 'POST' || !r.url().endsWith('/images') || !r.ok()) return;
         const n = ++raws;
         const answer = await r.json().catch(() => null);
         paid += answer?.usage?.cost ?? 0;
         const b64 = answer?.data?.[0]?.b64_json;
-        if (b64) {
-          mkdirSync(join(OUT, 'raw'), { recursive: true });
-          writeFileSync(join(OUT, 'raw', `${piece.replace(/[:@]/g, '-')}-${n}.${(answer.data[0].media_type ?? 'image/png').split('/')[1]}`), Buffer.from(b64, 'base64'));
-        }
+        if (b64) raw(answer.data[0].media_type ?? 'image/png', Buffer.from(b64, 'base64'), n);
       });
       const started = Date.now();
       try {
@@ -383,7 +386,7 @@ async function stage({ place, people, clip }) {
     const shape = video.videoWidth / video.videoHeight;
     const [ratio] = [['9:16', 9 / 16], ['3:4', 3 / 4], ['1:1', 1]].sort((a, b) => Math.abs(a[1] - shape) - Math.abs(b[1] - shape))[0];
     const sent = await art.firstFrame(kind, await (await fetch(source)).blob(), art.frameSize({ aspect_ratio: ratio, resolution: `${video.videoWidth}p` }));
-    const read = await (kind === 'walk' ? art.readWalk : art.readFace)(blob, sent);
+    const read = await art.readClip(kind, blob, sent);
     console.info(`walks and talks: ${kind} ${JSON.stringify({ pace: read.pace, open: read.open, laid: read.laid })}`);
     return { url, ...read };
   };
@@ -408,6 +411,7 @@ async function stage({ place, people, clip }) {
     figures.push({
       id: p.id, metres: heightOf(p.card), spot: i === 0 ? floor.playerSpot(W) : floor.spotAt(i - 1, W), facing: i === 0 ? 1 : -1,
       standing: p.standing ? await standingIn(p.standing) : p.photo ? null : S.standInPerson(drawn[i % drawn.length]),
+      idle: p.idle ? await clipIn('idle', p.idle, p.standing) : undefined,
       face: p.face ? {
         url: await local(p.face),
         ...(p.listen ? { listen: await clipIn('listen', p.listen, p.face) } : {}), ...(p.talk ? { talk: await clipIn('talk', p.talk, p.face) } : {})
@@ -479,7 +483,7 @@ async function show(where, wanted, tag) {
       }
       people.push({
         id, card: PEOPLE[id], standing: url(standing), face: url(pick('face', id)), side: url(pick('side', id)),
-        walk: url(pick('walk', id)), listen: url(pick('listen', id)), talk: url(pick('talk', id))
+        idle: url(pick('idle', id)), walk: url(pick('walk', id)), listen: url(pick('listen', id)), talk: url(pick('talk', id))
       });
     }
   }
@@ -529,6 +533,17 @@ async function show(where, wanted, tag) {
             await page.waitForTimeout(i ? 420 : 900);
             await shoot(`alive-${people[who].id}-${i}`);
           }
+        }
+      }
+      if (names.includes('ease')) {
+        await page.evaluate(() => {
+          window.look('day', 'clear');
+          window.play.scene.setPaused(false);
+        });
+        for (let i = 0; i < 6; i++) {
+          at(`${size}: at ease`);
+          await page.waitForTimeout(700);
+          await shoot(`ease${i}`);
         }
       }
       if (names.includes('walk')) {
