@@ -1124,7 +1124,7 @@ export function isPictureDeclined(e: unknown): boolean {
 }
 
 /** What each kind of model makes, and where the player picks one. */
-const MAKES = { image: ['make this picture', 'this picture', 'in Settings'], video: ['make this clip', 'this clip', 'in Settings'], voice: ['say this line', 'this line', 'under Voices'] } as const;
+const MAKES = { image: ['make this picture', 'this picture', 'in Settings'], video: ['make this clip', 'this clip', 'in Settings'], voice: ['say this line', 'this line', 'under Voices and sound'] } as const;
 
 /** The failure in words the player can act on, naming the model and what it answered. */
 export function pictureFailure(e: AIError, model: string, what: keyof typeof MAKES = 'image'): AIError {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PictureBar, PictureSheet, useKeptArt, useMissingArt } from '../components/PlayPictures';
-import { VoiceSheet } from '../components/PlayVoices';
+import { SoundSheet } from '../components/PlaySound';
 import { logAppError } from '../errors';
 import { artId } from '../play/artRows';
 import type { LostWhy } from '../play/scene';
@@ -32,7 +32,7 @@ export default function PlayView({ stage, story, world, place, places, here }: {
 }) {
   const kept = useKeptArt(world.id);
   const [picturesOpen, setPicturesOpen] = useState(false);
-  const [voicesOpen, setVoicesOpen] = useState(false);
+  const [soundOpen, setSoundOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const closeMap = useCallback(() => setMapOpen(false), []);
   /** Nothing can be drawn: for a moment, until it starts over, or until the player says so. */
@@ -87,8 +87,8 @@ export default function PlayView({ stage, story, world, place, places, here }: {
         {drawn && kept && place
           ? (
             <PlayRoom
-              stage={stage} story={story} world={world} place={place} kept={kept} missing={missing} shell={shell} travel={travel} hasPicture={hasPicture}
-              onPictures={() => setPicturesOpen(true)} onVoices={() => setVoicesOpen(true)} onMap={places.length > 1 ? () => setMapOpen(true) : undefined} onLost={onLost}
+              stage={stage} story={story} world={world} place={place} around={places.find((p) => p.id === place.parentId)} kept={kept} missing={missing} shell={shell} travel={travel} hasPicture={hasPicture}
+              onPictures={() => setPicturesOpen(true)} onSound={() => setSoundOpen(true)} onMap={places.length > 1 ? () => setMapOpen(true) : undefined} onLost={onLost}
             />
           )
           // Until it is known what there is to draw, nothing: the Stage would only flash by.
@@ -102,7 +102,7 @@ export default function PlayView({ stage, story, world, place, places, here }: {
         shell
       )}
       {shell && createPortal(
-        <VoiceSheet open={voicesOpen} onClose={() => setVoicesOpen(false)} narrow={stage.narrow} people={people} cast={stage.cast} guests={story.episode.guests} />,
+        <SoundSheet open={soundOpen} onClose={() => setSoundOpen(false)} narrow={stage.narrow} people={people} cast={stage.cast} guests={story.episode.guests} />,
         shell
       )}
       {kept && place && mapOpen && shell && createPortal(

@@ -1166,6 +1166,8 @@ export interface PlayOptions {
   voices?: boolean;
   /** The speech model they say them with. Unset means the first of `VOICE_MODELS`. */
   voiceModel?: string;
+  /** How loud the place itself is, up to 1. Unset or 0 means not at all. */
+  placeSound?: number;
   /** Show an intimate moment as a picture of its own, in worlds that allow it. Unset means yes. */
   closeUps?: boolean;
 }

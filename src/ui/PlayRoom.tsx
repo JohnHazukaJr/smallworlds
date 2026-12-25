@@ -8,6 +8,7 @@ import { castOf, facedAt, focusOf, type Arrival, type Cast, type PersonHere } fr
 import { eyesOf, NEAR_CAPTION, safeFloor, type Floor, type Spot } from '../play/floor';
 import { spokenIn } from '../play/pace';
 import { isIndoors, readSky, skyLook, skySources } from '../play/sky';
+import { soundsOf } from '../play/soundscape';
 import { heightOf } from '../play/stature';
 import type { LostWhy } from '../play/scene';
 import { artUrl } from '../store/artDesk';
@@ -19,7 +20,7 @@ import { Face } from './Face';
 import { Button, CloseIcon, cx, IconButton, MapIcon, Menu, PauseIcon, PlayIcon, Spin } from './kit';
 import { CloseUp, CloseUpMaking, useCloseUp } from './PlayCloseUp';
 import { keysTaken, useFeet } from './playFeet';
-import { useAwake, useBox, useInView, useReading, useReadsOn, useSaying, useScene, type PlayStream } from './playHooks';
+import { useAwake, useBox, useInView, usePlaceSound, useReading, useReadsOn, useSaying, useScene, type PlayStream } from './playHooks';
 import { AdjustView, TalkingTo, Words } from './PlayParts';
 import { useVoice } from './playVoice';
 import { ExitPanel, Exits, type Travel } from './PlayTravel';
@@ -95,11 +96,13 @@ const wordsOver = (words: number, scene: number) => (
  * The place you are in, drawn, with the people who are there. What they say is read a line at a
  * time from the first.
  */
-export function PlayRoom({ stage, story, world, place, kept, missing, shell, travel, hasPicture, onPictures, onVoices, onMap, onLost }: {
+export function PlayRoom({ stage, story, world, place, around, kept, missing, shell, travel, hasPicture, onPictures, onSound, onMap, onLost }: {
   stage: StageProps;
   story: PlayStory;
   world: World;
   place: Location;
+  /** The place it lies in. */
+  around: Location | undefined;
   kept: KeptArt;
   travel: Travel;
   hasPicture: (placeId: string) => boolean;
@@ -108,7 +111,7 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
   /** Where sheets go, clear of the header and the text box. */
   shell: Element | null;
   onPictures: () => void;
-  onVoices: () => void;
+  onSound: () => void;
   /** Open the map. Missing when there is only one place. */
   onMap?: () => void;
   onLost: (why: LostWhy, error?: unknown) => void;
@@ -230,6 +233,7 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
   useEffect(() => {
     if (ready) scene.setSky(skyLook(sky, { indoors, hasNight: scene.hasNight }));
   }, [scene, ready, sky.light, sky.weather, indoors, urls[1]]); // eslint-disable-line react-hooks/exhaustive-deps
+  usePlaceSound(between ? null : soundsOf({ place, around, sky, indoors }), indoors);
 
   // ---------- who the view is on ----------
 
@@ -547,7 +551,7 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
               items={[
                 ...(onMap && !mapButton ? [{ label: 'Map…', onSelect: onMap }] : []),
                 { label: missing > 0 ? `Pictures (${missing} missing)…` : 'Pictures…', onSelect: onPictures },
-                { label: 'Voices…', onSelect: onVoices },
+                { label: 'Voices and sound…', onSelect: onSound },
                 ...(covered ? [] : [{ label: 'Adjust the view…', onSelect: () => setAdjusting(true) }]),
                 ...close.items
               ]}

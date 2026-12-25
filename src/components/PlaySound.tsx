@@ -1,4 +1,4 @@
-/** Play (beta): people saying their lines aloud. The sheet with the switch, the speech model, and everyone's voice. */
+/** Play (beta): what there is to hear. People saying their lines aloud, each in a voice of their own, and the place itself. */
 import { useState } from 'react';
 import { voiceProvider } from '../ai/speech';
 import { db } from '../db';
@@ -17,11 +17,13 @@ const GROUPS: ReadonlyArray<readonly [Voice['sounds'], string]> = [['woman', 'Wo
 /** Said by whoever has no example line on their card. */
 const HELLO = 'There you are. Sit down for a minute, and tell me how it went.';
 const SAMPLE_MOST = 160;
+/** How loud a place is at first: this much of the slider. */
+const PLACE_LOUD = 0.5;
 
 /** Something of their own to try a voice with. */
 const sampleOf = (c: Character): string => c.exampleLines.map(spokenIn).find((said) => said && said.length <= SAMPLE_MOST) ?? HELLO;
 
-export function VoiceSheet({ open, onClose, narrow, people, cast, guests }: {
+export function SoundSheet({ open, onClose, narrow, people, cast, guests }: {
   open: boolean;
   onClose: () => void;
   narrow: boolean;
@@ -33,6 +35,7 @@ export function VoiceSheet({ open, onClose, narrow, people, cast, guests }: {
   const options = useSettings((s) => s.playOptions);
   const setOptions = useSettings((s) => s.setPlayOptions);
   const hasKey = useSettings((s) => !!voiceProvider(s.providers));
+  const loud = options?.placeSound ?? 0;
   const { model, sayers, voices } = useCastVoices(cast, guests);
   const [trying, setTrying] = useState<string | null>(null);
   if (!open) return null;
@@ -94,17 +97,28 @@ export function VoiceSheet({ open, onClose, narrow, people, cast, guests }: {
   return (
     <Sheet open onClose={onClose} narrow={narrow} width={520} footer={<Button onClick={onClose}>Done</Button>}>
       <div className="flex flex-col gap-1">
-        <h2 className="m-0 text-lg font-semibold text-fg">Voices</h2>
+        <h2 className="m-0 text-lg font-semibold text-fg">Voices and sound</h2>
         <p className="m-0 text-sm text-fg-muted">
-          People say their own words aloud, each in a voice of their own. What you say, and what is told in between, stays silent.
+          People can say their own words aloud, each in a voice of their own. What you say, and what is told in between, stays silent.
         </p>
       </div>
-      {!hasKey ? <p role="alert" className="m-0 text-sm text-fg">Voices need an OpenRouter key. Add one in Settings.</p> : (
-        <>
-          <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2">
+        <Choice on={loud > 0} onChange={(on) => setOptions({ placeSound: on ? PLACE_LOUD : 0 })} label="Sound of the place" note="Rain, wind, the sea, a fire, crickets at night: whatever fits the place, the weather and the hour. Made on this device, so it is free." />
+        {loud > 0 && (
+          <label className="flex items-center gap-3 pl-14 text-xs text-fg-muted">
+            How loud
+            <input type="range" className="min-w-0 flex-1 accent-accent" min={0.1} max={1} step={0.05} value={loud} onChange={(e) => setOptions({ placeSound: Number(e.target.value) })} />
+          </label>
+        )}
+        {hasKey && (
+          <>
             <Choice on={options?.voices === true} onChange={(on) => setOptions({ voices: on })} label="Say their lines aloud" note="Charged to your OpenRouter key. A line you go back to costs nothing more until you close the page." />
             <Choice on={options?.reads === true} onChange={(on) => setOptions({ reads: on })} label="Read on by itself" note="The next line comes once this one has been said." />
-          </div>
+          </>
+        )}
+      </div>
+      {!hasKey ? <p role="alert" className="m-0 text-sm text-fg">For voices you need an OpenRouter key. Add one in Settings.</p> : (
+        <>
           <div className="flex flex-col gap-2">
             <ChoiceGroup
               size="sm" label="Speech model" value={model.id}

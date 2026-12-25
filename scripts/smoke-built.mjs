@@ -168,6 +168,24 @@ try {
       await play();
       await drawn(page);
     }),
+    check('the sounds of a place are made in the background, from the offline copy too', browser, {}, async (page, site, play) => {
+      await page.evaluate(() => {
+        window.around = [];
+        const real = AudioBufferSourceNode.prototype.start;
+        AudioBufferSourceNode.prototype.start = function start(...rest) {
+          window.around.push(Math.round(this.buffer.duration));
+          return real.apply(this, rest);
+        };
+      });
+      await play();
+      await drawn(page);
+      site.state.signedIn = false;
+      await page.getByRole('button', { name: 'Scene', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Voices and sound…' }).click();
+      await page.getByRole('switch', { name: 'Sound of the place' }).click();
+      // The sea and the wind.
+      await page.waitForFunction(() => window.around.length >= 2);
+    }),
     check('Play opens for the first time after the site’s sign-in has run out', browser, {}, async (page, site, play) => {
       site.state.signedIn = false;
       await play();

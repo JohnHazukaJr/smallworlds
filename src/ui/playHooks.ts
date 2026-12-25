@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { StreamMeta } from '../ai/engine';
+import { logAppError } from '../errors';
 import { readingSeconds, sayingSeconds } from '../play/pace';
 import { NOTHING_READ, readOn, type Reading } from '../play/reading';
 import { PlayScene, type LostWhy } from '../play/scene';
+import { onceHeard, setPlaceSound } from '../play/sound';
+import type { Mix } from '../play/soundscape';
+import { useSettings } from '../store/settings';
 import { useReducedMotion } from './LivingClip';
 import { busyElsewhere } from './playFeet';
 import type { StageLine } from './StageView';
@@ -180,6 +184,21 @@ export function useAwake(on: boolean) {
       void lock?.release();
     };
   }, [on]);
+}
+
+/**
+ * Lets the place be heard, when the player wants that. Without a mix it stays as it was: they are on
+ * their way. Half way up, the slider is how loud the sounds are meant to be next to a voice.
+ */
+export function usePlaceSound(mix: Mix | null, indoors: boolean) {
+  const loud = useSettings((s) => s.playOptions?.placeSound ?? 0);
+  const key = mix && JSON.stringify(mix);
+  useEffect(() => {
+    if (key === null) return;
+    const now: Mix = loud > 0 ? JSON.parse(key) : {};
+    return onceHeard(() => { setPlaceSound(now, { indoors, loud: loud * 2 }).catch((e: unknown) => logAppError(e, 'sound of the place')); });
+  }, [key, indoors, loud]);
+  useEffect(() => () => { void setPlaceSound({}); }, []);
 }
 
 /** A size that follows an element. */

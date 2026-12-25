@@ -245,13 +245,18 @@ function standInVoice(rate = 24_000) {
   return wav;
 }
 
-/** Notes each sound as it starts, in `window.heard`. */
+/** Notes each line as it is said, in `window.heard`, and what goes round and round, in `window.around`. */
 function listenIn() {
   window.heard = [];
-  const real = AudioBufferSourceNode.prototype.start;
-  AudioBufferSourceNode.prototype.start = function start(...rest) {
-    window.heard.push({ at: performance.now(), seconds: this.buffer.duration });
-    return real.apply(this, rest);
+  window.around = [];
+  const { start, stop } = AudioBufferSourceNode.prototype;
+  AudioBufferSourceNode.prototype.start = function starts(...rest) {
+    (this.loop ? window.around : window.heard).push({ at: performance.now(), seconds: this.buffer.duration, of: this });
+    return start.apply(this, rest);
+  };
+  AudioBufferSourceNode.prototype.stop = function stops(...rest) {
+    window.around = window.around.filter((sound) => sound.of !== this);
+    return stop.apply(this, rest);
   };
 }
 
@@ -1081,16 +1086,26 @@ async function facing(size, ...with_) {
 async function speaking(size, ...with_) {
   const { page, step, shot, read, service, seeded, close, line, next, lookedAt } = await onTheQuay('speaking', size, ...with_);
   const { ada } = seeded.ids;
-  const heard = () => page.evaluate(() => window.heard);
+  const heard = () => page.evaluate(() => window.heard.map(({ at, seconds }) => ({ at, seconds })));
   /** Until something has been said this many times. */
   const saidTimes = async (n) => {
     await page.waitForFunction((many) => window.heard.length >= many, n, { timeout: 6000 });
     expect((await heard()).length === n, `${(await heard()).length} lines were said, not ${n}`);
   };
-  const openVoices = async () => {
+  const openSound = async () => {
     await page.getByRole('button', { name: 'Scene', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Voices…' }).click();
-    await page.getByRole('heading', { name: 'Voices', exact: true }).waitFor({ timeout: 3000 });
+    await page.getByRole('menuitem', { name: 'Voices and sound…' }).click();
+    await page.getByRole('heading', { name: 'Voices and sound' }).waitFor({ timeout: 3000 });
+  };
+  /** What there is to hear of the place: each sound goes by how many seconds it takes to come round. */
+  const ROUND = { 27: 'sea', 24: 'wind', 12: 'rain', 21: 'fire', 16: 'night', 53: 'thunder' };
+  const placeSounds = async (wanted) => {
+    let now = '';
+    for (let i = 0; i < 40 && now !== wanted; i++) {
+      now = (await page.evaluate(() => window.around.map((sound) => Math.round(sound.seconds)))).map((s) => ROUND[s] ?? s).sort().join(' ');
+      if (now !== wanted) await page.waitForTimeout(100);
+    }
+    expect(now === wanted, `there is "${now}" to hear, not "${wanted}"`);
   };
   await step('nobody says anything until voices are turned on', async () => {
     await next.click();
@@ -1099,7 +1114,7 @@ async function speaking(size, ...with_) {
     expect(service.said.length === 0, 'a line was sent off to be said');
   });
   await step('everyone has a voice that fits, and it can be tried and changed', async () => {
-    await openVoices();
+    await openSound();
     await fits(page);
     const hers = page.getByRole('combobox', { name: 'Ada’s voice' });
     const own = await hers.evaluate((el) => el.selectedOptions[0].textContent);
@@ -1156,7 +1171,7 @@ async function speaking(size, ...with_) {
     await page.getByRole('button', { name: 'Read on by itself' }).click();
   });
   await step('a line the model won’t say is told once, and read in silence', async () => {
-    await openVoices();
+    await openSound();
     await page.getByRole('radio', { name: 'ElevenLabs' }).click();
     await page.getByRole('button', { name: 'Done' }).click();
     service.refuse = { status: 403, message: 'Your input was flagged' };
@@ -1169,6 +1184,26 @@ async function speaking(size, ...with_) {
     expect((await heard()).length === before, 'something was heard all the same');
     const on = await read(async () => (await import('/src/store/settings.ts')).useSettings.getState().playOptions.voices);
     expect(on === true, 'one line that is declined switched the voices off');
+  });
+  await step('the place can be heard when that is wanted, and goes by the weather and the hour', async () => {
+    await placeSounds('');
+    await openSound();
+    await page.getByRole('switch', { name: 'Sound of the place' }).click();
+    await fits(page);
+    await page.getByRole('slider', { name: 'How loud' }).waitFor();
+    await placeSounds('sea wind');
+    await shot('place-sound');
+    await page.getByRole('button', { name: 'Done' }).click();
+    const air = (note, hour) => page.evaluate(async ({ id, change }) => { await (await import('/src/db.ts')).db.episodes.update(id, change); }, {
+      id: seeded.episodeId, change: { atmosphereNote: note, clock: hour * 60, liveCanonAtChars: 1e6 }
+    });
+    await air('Heavy rain on the stones.', 14);
+    await placeSounds('rain sea wind');
+    await air('A clear night.', 23);
+    await placeSounds('night sea wind');
+    await openSound();
+    await page.getByRole('switch', { name: 'Sound of the place' }).click();
+    await placeSounds('');
   });
   await close();
 }

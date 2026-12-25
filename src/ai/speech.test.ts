@@ -40,8 +40,8 @@ describe('having a line said', () => {
   it('says plainly what went wrong', async () => {
     const refused = (status: number, message: string) => () => Response.json({ error: { message } }, { status });
     expect(await wrong(refused(403, 'Your input was flagged by moderation')))
-      .toBe('Gemini declined this line (Your input was flagged by moderation). Another voice model may accept it: pick one under Voices.');
-    expect(await wrong(refused(404, 'No endpoints found matching your data policy'))).toContain('pick another voice model under Voices');
+      .toBe('Gemini declined this line (Your input was flagged by moderation). Another voice model may accept it: pick one under Voices and sound.');
+    expect(await wrong(refused(404, 'No endpoints found matching your data policy'))).toContain('pick another voice model under Voices and sound');
     expect(await wrong(refused(402, 'Insufficient credits'))).toContain('OpenRouter asked for payment (402)');
     expect(await wrong(refused(500, 'Upstream broke'))).toBe('Gemini could not say this line (500): Upstream broke.');
     expect(await wrong(() => new Response(null))).toBe('Gemini could not say this line: nothing came back.');

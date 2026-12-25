@@ -1,3 +1,6 @@
+import { BEDS, type Bed, type BedSound } from './beds';
+import type { Mix } from './soundscape';
+
 /**
  * What Play lets you hear. All of it goes through one audio context: a browser allows none before the
  * player has touched the page, and it holds its breath while the page is out of view.
@@ -6,6 +9,23 @@
 /** Whether the browser would let anything be heard by now. */
 export function mayBeHeard(): boolean {
   return typeof AudioContext !== 'undefined' && navigator.userActivation?.hasBeenActive !== false;
+}
+
+/** As soon as it would. Gives back how to call it off. */
+export function onceHeard(then: () => void): () => void {
+  if (mayBeHeard()) {
+    then();
+    return () => {};
+  }
+  const touches = ['pointerup', 'keydown'] as const;
+  const off = () => touches.forEach((touch) => window.removeEventListener(touch, touched));
+  const touched = () => {
+    if (!mayBeHeard()) return;
+    off();
+    then();
+  };
+  touches.forEach((touch) => window.addEventListener(touch, touched));
+  return off;
 }
 
 let opened: AudioContext | null = null;
@@ -87,6 +107,7 @@ export async function sayAloud(file: ArrayBuffer, { side = 0, phone, onMouth, si
   ];
   chain.reduce((from, to) => from.connect(to));
   const talking = talkingIn(recording.getChannelData(0), recording.sampleRate);
+  stepBack(true);
   await new Promise<void>((done) => {
     let open = false;
     const mouth = (now: boolean) => {
@@ -104,7 +125,10 @@ export async function sayAloud(file: ArrayBuffer, { side = 0, phone, onMouth, si
       window.clearInterval(watch);
       window.clearTimeout(late);
       signal?.removeEventListener('abort', stop);
-      if (hush === stop) hush = () => {};
+      if (hush === stop) {
+        hush = () => {};
+        stepBack(false);
+      }
       mouth(false);
       done();
     };
@@ -119,4 +143,98 @@ export async function sayAloud(file: ArrayBuffer, { side = 0, phone, onMouth, si
     hush = stop;
     source.start();
   });
+}
+
+// ---------- the place ----------
+
+/** Behind walls, only what is lower than this comes through. */
+const MUFFLED_HZ = 900;
+const OPEN_HZ = 11_000;
+/** While somebody speaks, the place is this loud. */
+const STEPS_BACK = 0.55;
+/** About how long a sound takes to come up or die down. */
+const COMES_SECONDS = 0.7;
+
+interface Around {
+  /** What comes from outside, and from inside. */
+  outside: BiquadFilterNode;
+  inside: GainNode;
+  /** As loud as the player likes it, and less while somebody speaks. */
+  loud: GainNode;
+  back: GainNode;
+  going: Map<Bed, { source: AudioBufferSourceNode; level: GainNode }>;
+}
+let around: Around | null = null;
+let wanted: Mix = {};
+const made = new Map<Bed, Promise<BedSound>>();
+
+/** Each sound is made once, off to the side. */
+function bedSound(bed: Bed): Promise<BedSound> {
+  const had = made.get(bed);
+  if (had) return had;
+  const making = new Promise<BedSound>((done, failed) => {
+    const worker = new Worker(new URL('./beds.worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (e: MessageEvent<BedSound>) => {
+      worker.terminate();
+      done(e.data);
+    };
+    worker.onerror = (e) => {
+      worker.terminate();
+      made.delete(bed);
+      failed(new Error(`The sound of ${bed} could not be made: ${e.message}`));
+    };
+    worker.postMessage(bed);
+  });
+  made.set(bed, making);
+  return making;
+}
+
+const slide = (to: AudioParam, value: number, ctx: AudioContext, seconds = COMES_SECONDS) => {
+  to.cancelScheduledValues(ctx.currentTime);
+  to.setTargetAtTime(value, ctx.currentTime, seconds);
+};
+
+function stepBack(speaking: boolean) {
+  if (opened && around) slide(around.back.gain, speaking ? STEPS_BACK : 1, opened, speaking ? 0.12 : 0.5);
+}
+
+/** What is to be heard of the place from now on. Nothing at all with an empty mix. */
+export async function setPlaceSound(mix: Mix, { indoors, loud }: { indoors: boolean; loud: number } = { indoors: false, loud: 0 }): Promise<void> {
+  wanted = mix;
+  if (!around && !Object.keys(mix).length) return;
+  const ctx = openSound();
+  if (!ctx) return;
+  if (!around) {
+    const [outside, inside] = [new BiquadFilterNode(ctx, { type: 'lowpass', frequency: indoors ? MUFFLED_HZ : OPEN_HZ, Q: 0.4 }), new GainNode(ctx)];
+    const [loudness, back] = [new GainNode(ctx, { gain: loud }), new GainNode(ctx)];
+    outside.connect(inside).connect(loudness).connect(back).connect(ctx.destination);
+    around = { outside, inside, loud: loudness, back, going: new Map() };
+  }
+  const { outside, inside, loud: loudness, going } = around;
+  if (Object.keys(mix).length) {
+    slide(outside.frequency, indoors ? MUFFLED_HZ : OPEN_HZ, ctx);
+    slide(loudness.gain, loud, ctx, 0.15);
+  }
+  await Promise.all(BEDS.map(async (bed) => {
+    const [had, level] = [going.get(bed), mix[bed]];
+    if (had && level) return slide(had.level.gain, level, ctx);
+    if (had) {
+      going.delete(bed);
+      slide(had.level.gain, 0, ctx);
+      return had.source.stop(ctx.currentTime + COMES_SECONDS * 6);
+    }
+    if (!level) return;
+    const { rate, ears } = await bedSound(bed);
+    // The player may have walked on while it was being made.
+    const now = wanted[bed];
+    if (!now || going.has(bed)) return;
+    const buffer = new AudioBuffer({ length: ears[0].length, numberOfChannels: 2, sampleRate: rate });
+    ears.forEach((ear, i) => buffer.copyToChannel(ear, i));
+    const source = new AudioBufferSourceNode(ctx, { buffer, loop: true });
+    const gain = new GainNode(ctx, { gain: 0 });
+    source.connect(gain).connect(bed === 'fire' ? inside : outside);
+    slide(gain.gain, now, ctx);
+    source.start(0, Math.random() * buffer.duration);
+    going.set(bed, { source, level: gain });
+  }));
 }
