@@ -1,6 +1,7 @@
 import type { Feet } from './cutout';
 import type { Floor } from './floor';
 import type { Rgb } from './sky';
+import type { Tones } from './tones';
 
 /**
  * The pictures Play is drawn from, as they are kept. One of each kind for each place or person: a
@@ -9,23 +10,43 @@ import type { Rgb } from './sky';
 export type SceneArtKind =
   /** A place, wide and empty: by day, by night, and what stands closest to us. */
   | 'place' | 'night' | 'front'
-  /** A person: standing, looking at us from the waist up, from the side, and walking on the spot. */
-  | 'standing' | 'face' | 'side' | 'walk'
+  /** A person: standing, looking at us from the waist up, and from the side. */
+  | 'standing' | 'face' | 'side'
+  /** Clips of a person: walking on the spot, and up close, listening to us and talking to us. */
+  | 'walk' | 'listen' | 'talk'
   /** The whole area from above. */
   | 'map';
 
-export const ART_KINDS: readonly SceneArtKind[] = ['place', 'night', 'front', 'standing', 'face', 'side', 'walk', 'map'];
+export const ART_KINDS: readonly SceneArtKind[] = ['place', 'night', 'front', 'standing', 'face', 'side', 'walk', 'listen', 'talk', 'map'];
+
+export type ClipKind = Extract<SceneArtKind, 'walk' | 'listen' | 'talk'>;
+const CLIP_KINDS: readonly SceneArtKind[] = ['walk', 'listen', 'talk'] satisfies ClipKind[];
+export const isClip = (kind: SceneArtKind): kind is ClipKind => CLIP_KINDS.includes(kind);
 
 /** What is read off a finished picture and kept beside it. */
 export interface ArtNotes {
   /** Standing: where their shoes are. */
   feet?: Feet;
-  /** Walking: the flat colour behind them, where they are in the frame, and how fast they walk. */
+  /** A clip: the flat colour behind them, and what brings its colours back to those of the picture it was made from. */
   backing?: Rgb;
+  tones?: Tones;
+  /** Walking: where they are in the frame, and how fast they walk. */
   body?: { x: number; top: number; bottom: number };
   pace?: number;
+  /** Any other clip: where the picture it was made from lies in the frame, as shares of the frame. */
+  laid?: Laid;
+  /** It doesn't end as it begins, so it has to fade where it starts over. */
+  open?: true;
   /** A place: its horizon and where the ground begins, when someone adjusted them. */
   floor?: Floor;
+}
+
+/** The left, top, width and height of a picture inside a frame, as shares of it. It may reach past the edges. */
+export interface Laid {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 export interface SceneArt extends ArtNotes {
@@ -47,11 +68,20 @@ export type SceneArtExport = Omit<SceneArt, 'blob' | 'worldId' | 'id'> & { data:
 
 export const artId = (kind: SceneArtKind, ownerId: string) => `${kind}:${ownerId}`;
 
-/** What has to be made again when this one is: they show the same clothes, or have to line up with it. */
-const FOLLOWS: Partial<Record<SceneArtKind, SceneArtKind[]>> = {
-  place: ['night', 'front'], standing: ['face', 'side', 'walk'], side: ['walk']
+/** What each one is made from: it shows the same clothes, or has to line up with it. */
+const MADE_FROM: Partial<Record<SceneArtKind, SceneArtKind>> = {
+  night: 'place', front: 'place', face: 'standing', side: 'standing', walk: 'side', listen: 'face', talk: 'face'
 };
-export const madeFrom = (kind: SceneArtKind): readonly SceneArtKind[] => FOLLOWS[kind] ?? [];
+export const sourceOf = (kind: SceneArtKind): SceneArtKind | null => MADE_FROM[kind] ?? null;
+
+/** Everything made from this one, at whatever remove. It has to be made again when this one is. */
+export function madeFrom(kind: SceneArtKind): SceneArtKind[] {
+  const comesFrom = (k: SceneArtKind): boolean => {
+    const from = sourceOf(k);
+    return !!from && (from === kind || comesFrom(from));
+  };
+  return ART_KINDS.filter(comesFrom);
+}
 
 const isNumber = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -71,13 +101,19 @@ export function readNotes(raw: unknown): ArtNotes {
     out.body = { x: body.x, top: body.top, bottom: body.bottom };
   }
   if (isNumber(raw.pace) && raw.pace > 0) out.pace = raw.pace;
+  const laid = raw.laid;
+  if (isRecord(laid) && isNumber(laid.x) && isNumber(laid.y) && isNumber(laid.w) && isNumber(laid.h) && laid.w > 0 && laid.h > 0) {
+    out.laid = { x: laid.x, y: laid.y, w: laid.w, h: laid.h };
+  }
+  if (Array.isArray(raw.tones) && raw.tones.length === 12 && raw.tones.every(isNumber)) out.tones = raw.tones;
+  if (raw.open === true) out.open = true;
   const floor = raw.floor;
   if (isRecord(floor) && isNumber(floor.horizon) && isNumber(floor.from)) out.floor = { horizon: floor.horizon, from: floor.from };
   return out;
 }
 
-/** The type a kept file must have. A walking clip is a video, the rest are pictures. */
-const DATA = { walk: /^data:video\/(?:mp4|webm|quicktime)[;,]/, picture: /^data:image\/(?:png|jpeg|webp)[;,]/ };
+/** The type a kept file must have. */
+const DATA = { clip: /^data:video\/(?:mp4|webm|quicktime)[;,]/, picture: /^data:image\/(?:png|jpeg|webp)[;,]/ };
 
 /** A picture from a world file, checked. Null when it isn't one Play could draw. */
 export function artFromFile(worldId: string, raw: unknown, toBlob: (dataUrl: string) => Blob): SceneArt | null {
@@ -85,10 +121,10 @@ export function artFromFile(worldId: string, raw: unknown, toBlob: (dataUrl: str
   const kind = ART_KINDS.find((k) => k === raw.kind);
   const { ownerId, data } = raw;
   if (!kind || typeof ownerId !== 'string' || !ownerId || typeof data !== 'string') return null;
-  if (!(kind === 'walk' ? DATA.walk : DATA.picture).test(data)) return null;
+  if (!(isClip(kind) ? DATA.clip : DATA.picture).test(data)) return null;
   const notes = readNotes(raw);
   if (kind === 'standing' && !notes.feet) return null;
-  if (kind === 'walk' && (!notes.backing || !notes.body)) return null;
+  if (isClip(kind) && !(notes.backing && (kind === 'walk' ? notes.body : notes.laid))) return null;
   try {
     return {
       id: artId(kind, ownerId), worldId, ownerId, kind, blob: toBlob(data),

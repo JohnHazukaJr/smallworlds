@@ -20,6 +20,16 @@ describe('a picture from a world file', () => {
     expect(read({ kind: 'place', ownerId: 'quay', data: PNG, floor: { horizon: 0.4, from: 0.6 } })?.floor).toEqual({ horizon: 0.4, from: 0.6 });
   });
 
+  it('keeps where a clip of a face goes on their picture', () => {
+    const tones = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+    const talk = { kind: 'talk', ownerId: 'mara', data: MP4, backing: [0, 1, 0], laid: { x: -0.1, y: 0.09, w: 1.2, h: 1.1 }, tones, open: true };
+    expect(read(talk)).toMatchObject({ kind: 'talk', laid: { x: -0.1, y: 0.09, w: 1.2, h: 1.1 }, tones, open: true });
+    expect(read({ ...talk, tones: [1, 0], open: 'yes' })).not.toHaveProperty('tones');
+    for (const bad of [{ ...talk, laid: undefined }, { ...talk, laid: { x: 0, y: 0, w: 0, h: 1 } }, { ...talk, backing: null }, { ...talk, data: PNG }]) {
+      expect(read(bad)).toBeNull();
+    }
+  });
+
   it('is left out when Play could not draw it', () => {
     const good = { kind: 'place', ownerId: 'quay', data: PNG };
     expect(read(good)).not.toBeNull();
@@ -56,6 +66,7 @@ describe('importing a world with pictures', () => {
 
 it('a new place picture makes the night and front ones out of date, and new clothes the walk', () => {
   expect(madeFrom('place')).toEqual(['night', 'front']);
-  expect(madeFrom('standing')).toEqual(['face', 'side', 'walk']);
+  expect(madeFrom('standing')).toEqual(['face', 'side', 'walk', 'listen', 'talk']);
+  expect(madeFrom('face')).toEqual(['listen', 'talk']);
   expect(madeFrom('walk')).toEqual([]);
 });

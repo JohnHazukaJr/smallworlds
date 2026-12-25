@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { StreamMeta } from '../ai/engine';
+import { sayingSeconds } from '../play/pace';
 import { NOTHING_READ, readOn, type Reading } from '../play/reading';
 import { PlayScene, type LostWhy } from '../play/scene';
 import { useReducedMotion } from './LivingClip';
@@ -99,6 +100,29 @@ export function useReading(saved: StageLine[], stream: PlayStream, streaming: bo
     next: () => { if (now.at + 1 < lines.length) to(now.at + 1); },
     back: () => { if (now.at > 0) to(now.at - 1); }
   };
+}
+
+/** Even one word moves the lips for this long. */
+const SAID_LEAST = 0.6;
+
+/**
+ * Whether the line that is up is still being said. Nobody can hear it, so it goes by how long that
+ * would take, and lasts at least until it is all written. `name` is the line's, from `useReading`.
+ */
+export function useSaying(name: string, said: string, growing: boolean): boolean {
+  const [over, setOver] = useState(false);
+  const began = useRef(0);
+  useEffect(() => {
+    began.current = performance.now();
+    setOver(false);
+  }, [name]);
+  useEffect(() => {
+    if (over || growing || !said) return;
+    const left = Math.max(SAID_LEAST, sayingSeconds(said) - (performance.now() - began.current) / 1000);
+    const done = window.setTimeout(() => setOver(true), left * 1000);
+    return () => window.clearTimeout(done);
+  }, [name, said, growing, over]);
+  return !!said && !over;
 }
 
 /** A size that follows an element. */

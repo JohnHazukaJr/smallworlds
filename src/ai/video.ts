@@ -164,9 +164,10 @@ export function pickVideoShape(info?: VideoModelInfo | null, want: ClipWant = PO
 export function clipRate(info: VideoModelInfo | null, shape: VideoShape): number | null {
   const skus = info?.pricing_skus ?? {};
   const size = shape.resolution ? `_${shape.resolution}` : '';
-  const key = [`duration_seconds_without_audio${size}`, 'duration_seconds_without_audio', `duration_seconds${size}`, 'duration_seconds']
-    .find((k) => Number(skus[k]) > 0);
-  return key && shape.duration ? Number(skus[key]) * shape.duration : null;
+  const find = (names: string[]) => names.flatMap((name) => [`${name}${size}`, name]).map((name) => Number(skus[name])).find((rate) => rate > 0);
+  const cents = find(['cents_per_video_output_second_without_audio', 'cents_per_video_output_second']);
+  const rate = find(['duration_seconds_without_audio', 'duration_seconds']) ?? (cents && cents / 100);
+  return rate && shape.duration ? rate * shape.duration : null;
 }
 
 export function openRouterVideoBody(opts: {
@@ -312,12 +313,19 @@ async function openRouterModelInfo(provider: ProviderConfig, model: string, sign
   }
 }
 
+/**
+ * The shape a model will make a clip in, so its first frame can be drawn to fit. Free to ask.
+ * Venice goes by the frame itself.
+ */
+export async function clipShape(pick: LivingAvatarModel, want: ClipWant, signal?: AbortSignal): Promise<VideoShape> {
+  return pick.route === 'venice' ? {} : pickVideoShape(await openRouterModelInfo(pick.provider, pick.model, signal), want);
+}
+
 async function viaOpenRouter(
-  pick: LivingAvatarModel, prompt: string, frame: string,
-  signal: AbortSignal | undefined, onStatus: (s: LivingAvatarStatus) => void, want?: ClipWant
+  pick: LivingAvatarModel, prompt: string, frame: string, shape: VideoShape,
+  signal: AbortSignal | undefined, onStatus: (s: LivingAvatarStatus) => void
 ): Promise<LivingAvatarResult> {
   const { provider, model } = pick;
-  const shape = pickVideoShape(await openRouterModelInfo(provider, model, signal), want);
   const submit = (loopBack: boolean) => fetch(`${baseOf(provider)}/videos`, {
     method: 'POST',
     headers: headersFor(provider),
@@ -445,13 +453,14 @@ export function makeClip(opts: {
   prompt: string;
   /** The first frame, and the last where the model takes one. */
   frame: string;
-  want?: ClipWant;
+  /** From `clipShape`. */
+  shape: VideoShape;
   signal?: AbortSignal;
   onStatus?: (s: LivingAvatarStatus) => void;
 }): Promise<LivingAvatarResult> {
   const onStatus = opts.onStatus ?? (() => undefined);
   return opts.pick.route === 'openrouter'
-    ? viaOpenRouter(opts.pick, opts.prompt, opts.frame, opts.signal, onStatus, opts.want)
+    ? viaOpenRouter(opts.pick, opts.prompt, opts.frame, opts.shape, opts.signal, onStatus)
     : viaVenice(opts.pick, opts.prompt, opts.frame, opts.signal, onStatus);
 }
 
@@ -471,7 +480,8 @@ export async function makeLivingAvatar(opts: {
   // An uploaded photo may be of a real person: it moves, with none of the card's adult details.
   const adult = adultPicturesAllowed(opts.character) && madeHere(opts.character, opts.portrait);
   const prompt = livingAvatarPrompt(opts.character, { adult });
-  return makeClip({ pick, prompt, frame, signal: opts.signal, onStatus });
+  const shape = await clipShape(pick, PORTRAIT_CLIP, opts.signal);
+  return makeClip({ pick, prompt, frame, shape, signal: opts.signal, onStatus });
 }
 
 /** Whether any key that can make clips is set. */

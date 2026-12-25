@@ -1,6 +1,6 @@
-import { artId, type SceneArt } from './artRows';
+import { artId, type SceneArt, type SceneArtKind } from './artRows';
 import { playerSpot, seatPeople, spotAt, type Spot } from './floor';
-import type { PlayFigure } from './scene';
+import type { LaidClip, PlayFigure } from './scene';
 
 /** Someone in the scene, as the story has them. */
 export interface PersonHere {
@@ -48,13 +48,17 @@ export function castOf(
     const standing = art.get(artId('standing', p.id));
     const walk = art.get(artId('walk', p.id));
     const face = art.get(artId('face', p.id));
+    const clip = (kind: SceneArtKind): LaidClip | undefined => {
+      const row = art.get(artId(kind, p.id));
+      return row?.backing && row.laid ? { url: urlOf(row), backing: row.backing, tones: row.tones, laid: row.laid, open: row.open } : undefined;
+    };
     return {
       id: p.id, metres: p.metres, spot, facing, ...(comes(p) ? { enters: comes(p) } : {}),
       standing: standing?.feet ? { url: urlOf(standing), feet: standing.feet } : null,
-      face: standing?.feet && face ? { url: urlOf(face) } : null,
+      face: standing?.feet && face ? { url: urlOf(face), listen: clip('listen'), talk: clip('talk') } : null,
       portrait: p.photo ?? null,
       walking: standing?.feet && walk?.backing && walk.body
-        ? { url: urlOf(walk), backing: walk.backing, body: walk.body, ...(walk.pace ? { pace: walk.pace } : {}) }
+        ? { url: urlOf(walk), backing: walk.backing, tones: walk.tones, body: walk.body, pace: walk.pace }
         : null
     };
   };

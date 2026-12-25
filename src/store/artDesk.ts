@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { rememberedPortraitStyle } from '../ai/portrait';
 import {
-  makeFrontArt, makeMapArt, makeNightArt, makePersonArt, makePlaceArt, makeWalkArt, type MadeArt
+  makeClipArt, makeFrontArt, makeMapArt, makeNightArt, makePersonArt, makePlaceArt, type MadeArt
 } from '../ai/sceneArt';
 import { blobToDataUrl, db, guardStorage } from '../db';
 import { AppError, classifyError, logAppError } from '../errors';
@@ -125,7 +125,9 @@ async function makeOne(job: DeskJob, signal: AbortSignal): Promise<void> {
     standing: async () => makePersonArt({ ...shared, character: await person(), view: 'standing', eyes }),
     face: async () => makePersonArt({ ...shared, character: await person(), view: 'face', eyes, standing: await blobToDataUrl(await kept('standing')) }),
     side: async () => makePersonArt({ ...shared, character: await person(), view: 'side', eyes, standing: await blobToDataUrl(await kept('standing')) }),
-    walk: async () => makeWalkArt({ side: await kept('side'), signal }),
+    walk: async () => makeClipArt('walk', { picture: await kept('side'), signal }),
+    listen: async () => makeClipArt('listen', { picture: await kept('face'), signal }),
+    talk: async () => makeClipArt('talk', { picture: await kept('face'), signal }),
     map: async () => makeMapArt({ ...shared, places: await db.locations.where('worldId').equals(world.id).toArray() })
   };
   const made = await make[job.kind]();

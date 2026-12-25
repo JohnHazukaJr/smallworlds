@@ -1,4 +1,4 @@
-import { artId, madeFrom, type SceneArtKind } from './artRows';
+import { artId, isClip, madeFrom, sourceOf, type SceneArtKind } from './artRows';
 
 /**
  * Which pictures a scene can use, the order they are made in, and what they will cost. No database
@@ -31,6 +31,8 @@ export function jobTitle(job: Pick<ArtJob, 'kind' | 'name'>): string {
     case 'face': return `${name} up close`;
     case 'side': return `${name} from the side`;
     case 'walk': return `${name} walking`;
+    case 'listen': return `${name} listening`;
+    case 'talk': return `${name} talking`;
     case 'map': return 'the map';
     default: return name;
   }
@@ -39,36 +41,36 @@ export function jobTitle(job: Pick<ArtJob, 'kind' | 'name'>): string {
 /** Everything a place can have, best first. */
 export const placeJobs = (place: Named): ArtJob[] => [artJob('place', place), artJob('night', place), artJob('front', place)];
 
-/** What the player has switched on: walking clips, and looking people in the face. */
+/** What the player has switched on: walking clips, looking people in the face, and faces that move. */
 export interface PersonParts {
   walks: boolean;
   faces: boolean;
+  living: boolean;
 }
 
 /**
  * Everything a person can have. The side view is only there to walk from. Nobody looks the player's
  * own character in the face: the scene is seen through their eyes.
  */
-export const personJobs = (who: Named & { isPlayer?: boolean }, has: PersonParts): ArtJob[] => [
-  artJob('standing', who), ...(has.faces && !who.isPlayer ? [artJob('face', who)] : []),
-  ...(has.walks ? [artJob('side', who), artJob('walk', who)] : [])
-];
+export const personJobs = (who: Named & { isPlayer?: boolean }, has: PersonParts): ArtJob[] => {
+  const faces = has.faces && !who.isPlayer;
+  return [
+    artJob('standing', who), ...(faces ? [artJob('face', who)] : []),
+    ...(faces && has.living ? [artJob('listen', who), artJob('talk', who)] : []),
+    ...(has.walks ? [artJob('side', who), artJob('walk', who)] : [])
+  ];
+};
 
 /**
  * Everything one scene can use, in the order worth waiting for: the place and the people first,
- * so the scene can open, then their faces, the night, the foreground and the walking.
+ * so the scene can open, then their faces, the night and the foreground, and the clips, which take
+ * the longest.
  */
 export function sceneJobs(opts: { place: Named | null; people: ReadonlyArray<Named & { isPlayer?: boolean }> } & PersonParts): ArtJob[] {
   const place = opts.place ? placeJobs(opts.place) : [];
   const people = opts.people.flatMap((p) => personJobs(p, opts));
   const of = (...kinds: SceneArtKind[]) => people.filter((j) => kinds.includes(j.kind));
-  return [...place.slice(0, 1), ...of('standing'), ...of('face'), ...place.slice(1), ...of('side', 'walk')];
-}
-
-/** The picture another one is made from. */
-export function sourceOf(kind: SceneArtKind): SceneArtKind | null {
-  if (kind === 'walk') return 'side';
-  return (['place', 'standing'] as const).find((from) => madeFrom(from).includes(kind)) ?? null;
+  return [...place.slice(0, 1), ...of('standing'), ...of('face'), ...place.slice(1), ...of('listen', 'talk'), ...of('side', 'walk')];
 }
 
 /** The jobs with whatever they are made from put in front of them, unless it is there already. */
@@ -120,7 +122,7 @@ export function priceText(jobs: ReadonlyArray<Pick<ArtJob, 'kind'>>, prices: Art
   const known = jobs.map((j) => prices[j.kind]).filter((p): p is number => p !== null);
   const total = `$${Math.max(0.01, known.reduce((a, b) => a + b, 0)).toFixed(2)}`;
   if (known.length === jobs.length) return `about ${total}`;
-  const clipsOnly = jobs.every((j) => prices[j.kind] !== null || j.kind === 'walk');
-  if (known.length && clipsOnly) return `about ${total}, and more for the walking clips`;
+  const clipsOnly = jobs.every((j) => prices[j.kind] !== null || isClip(j.kind));
+  if (known.length && clipsOnly) return `about ${total}, and more for the clips`;
   return 'your picture model gives no price beforehand';
 }

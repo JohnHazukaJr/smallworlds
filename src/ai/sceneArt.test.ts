@@ -5,7 +5,7 @@ import { lightMapOf, mixShade, shadeAt } from '../play/light';
 import type { Character, Location, World } from '../types';
 import { emptyCharacter, emptyLocation, portraitKey } from '../worldOps';
 import { openRouterImageBody, pictureExtrasFor, pictureRate, type ImageModelOptions } from './image';
-import { everydayLook, frontPrompt, mapPrompt, nightPrompt, personPrompt, photoFor, placePrompt, walkClipModel, walkPrompt, type PersonView } from './sceneArt';
+import { everydayLook, frontPrompt, mapPrompt, nightPrompt, personPrompt, photoFor, placePrompt, clipModelFor, frameSize, layFace, listenPrompt, talkPrompt, walkPrompt, type PersonView } from './sceneArt';
 import { clipRate, ordinaryClipModel, pickVideoShape, VENICE_ADULT_VIDEO_MODEL } from './video';
 
 const world = { id: 'w', title: 'Saltmere', line: 'A harbour town, the present day.', ai: { contentNotes: '' } } as unknown as World;
@@ -237,8 +237,8 @@ describe('prices said beforehand', () => {
 describe('walking clips', () => {
   it('use the model they were tried out with, unless the player picked one', () => {
     const router = { id: 'o', kind: 'openai' as const, label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'k' };
-    type Settings = NonNullable<Parameters<typeof walkClipModel>[0]>;
-    const model = (videoModel: Settings['videoModel']) => walkClipModel({ providers: [router], videoModel } as Settings)?.model;
+    type Settings = NonNullable<Parameters<typeof clipModelFor>[1]>;
+    const model = (videoModel: Settings['videoModel']) => clipModelFor('walk', { providers: [router], videoModel } as Settings)?.model;
     expect(model(null)).toBe('google/veo-3.1-lite');
     expect(model({ providerId: 'o', model: 'alibaba/wan-3.0' })).toBe('alibaba/wan-3.0');
     expect(model({ providerId: 'o', model: 'bytedance/seedance-2.5' })).toBe('bytedance/seedance-2.5');
@@ -251,10 +251,59 @@ describe('walking clips', () => {
     expect(ordinaryClipModel({ providers: [] })).toBeNull();
   });
 
+  it('cost what their model asks by the second, whichever way it says so', () => {
+    expect(clipRate({ id: 'mischief', pricing_skus: { cents_per_video_output_second_768p: '2' } }, { duration: 5, resolution: '768p' })).toBeCloseTo(0.1);
+    expect(clipRate({ id: 'wan', pricing_skus: { duration_seconds_480p: '0.05', duration_seconds: '0.1' } }, { duration: 4, resolution: '480p' })).toBeCloseTo(0.2);
+  });
+
   it('ask for their own shape, and living portraits keep theirs', () => {
     const info = { id: 'm', supported_durations: [2, 4, 8], supported_resolutions: ['480p', '720p'], supported_aspect_ratios: ['9:16', '3:4', '16:9'] };
     expect(pickVideoShape(info)).toEqual({ duration: 4, resolution: '480p', aspect_ratio: '3:4' });
     expect(pickVideoShape(info, { ratios: ['9:16'], resolutions: ['720p'], seconds: 2 })).toEqual({ duration: 2, resolution: '720p', aspect_ratio: '9:16' });
+  });
+});
+
+describe('clips of a face', () => {
+  /** Head and shoulders cut out: a head 40 wide and 60 tall on shoulders 100 wide. */
+  const bust = (): Pixels => {
+    const [width, height] = [100, 180];
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const half = y < 60 ? 20 : y < 75 ? 12 : 50;
+        if (Math.abs(x + 0.5 - 50) < half) data[(y * width + x) * 4 + 3] = 255;
+      }
+    }
+    return { data, width, height };
+  };
+
+  it('fill the frame with head and shoulders, and never show where the picture ends', () => {
+    for (const [ratio, resolution] of [['3:4', '720p'], ['9:16', '768p'], ['1:1', '1080p']]) {
+      const frame = frameSize({ aspect_ratio: ratio, resolution });
+      const laid = layFace(bust(), frame);
+      expect(laid.y).toBeCloseTo(0.09);
+      expect(laid.y + laid.h).toBeGreaterThanOrEqual(0.999);
+      expect(laid.x + laid.w / 2).toBeCloseTo(0.5);
+      // The picture keeps its shape.
+      expect((laid.w * frame.w) / (laid.h * frame.h)).toBeCloseTo(100 / 180);
+    }
+  });
+
+  it('are drawn in the shape the model will use', () => {
+    expect(frameSize({ aspect_ratio: '3:4', resolution: '720p' })).toEqual({ w: 720, h: 960 });
+    expect(frameSize({ aspect_ratio: '9:16', resolution: '768p' })).toEqual({ w: 768, h: 1366 });
+    expect(frameSize({ aspect_ratio: '3:4', resolution: '2K' })).toEqual({ w: 720, h: 960 });
+    expect(frameSize({})).toEqual({ w: 720, h: 960 });
+  });
+
+  it('say who speaks and who doesn’t, with a camera that stays where it is', () => {
+    expect(listenPrompt('green')).toMatch(/lips stay closed the whole time/);
+    expect(talkPrompt('green')).toMatch(/closed at the very start and at the very end/);
+    for (const prompt of [listenPrompt('blue'), talkPrompt('blue')]) {
+      expect(prompt).toMatch(/^Locked-off camera/);
+      expect(prompt).toMatch(/plain, flat, even blue/);
+      expect(prompt).toMatch(/end in the very pose they start in/);
+    }
   });
 });
 

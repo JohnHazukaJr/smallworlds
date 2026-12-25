@@ -7,12 +7,15 @@
  *   node scripts/look-test.mjs show quay                        # free: screenshots of the scene
  *   node scripts/look-test.mjs show stand-ins                   # free: the same with drawn pictures
  *   node scripts/look-test.mjs finish front:quay raw/x.png      # free: finish a layer already paid for
+ *   node scripts/look-test.mjs frame talk:mara listen:jo        # free: the first frame of a clip, as it would be sent
+ *   node scripts/look-test.mjs strip talk:mara                  # free: a clip as a strip of its frames
  *
- * Pieces: place, night, front (of a place); portrait, standing, face, side, walk (of a person); map (of an area).
- * `standing:mara@gpt` makes the piece with another model (MODELS below) and keeps it apart.
+ * Pieces: place, night, front (of a place); portrait, standing, face, side, walk, listen, talk (of a person);
+ * map (of an area). `standing:mara@gpt` makes the piece with another model (MODELS below) and keeps it apart.
  *
  * Paid calls use EVAL_API_KEY from .env.eval.local. Every finished file is kept in
- * eval-results/look/, so nothing is paid for twice, and it stops at LOOK_MAX dollars in all.
+ * eval-results/look/, so nothing is paid for twice, and it stops at LOOK_MAX dollars in all. A new
+ * round with a limit of its own gets its own LOOK_LEDGER file.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -23,6 +26,7 @@ const PORT = Number(process.env.LOOK_PORT || 5197);
 const BASE = `http://localhost:${PORT}/`;
 const OUT = process.env.LOOK_OUT || join('eval-results', 'look');
 const LOOK_MAX = Number(process.env.LOOK_MAX || 3);
+const LEDGER = process.env.LOOK_LEDGER || 'ledger.json';
 mkdirSync(OUT, { recursive: true });
 
 const MODELS = {
@@ -31,8 +35,13 @@ const MODELS = {
   gpt: 'openai/gpt-image-2.5-sunburst',
   nano: 'google/gemini-nano-banana-3',
   wan: 'alibaba/wan-3.0',
-  hailuo: 'minimax/hailuo-3-max'
+  hailuo: 'minimax/hailuo-3-max',
+  mischief: 'tbc/mischief-2',
+  happywan: 'alibaba/happywan',
+  seedance: 'bytedance/seedance-2.6-flash'
 };
+/** Which picture each clip starts from. */
+const CLIPS = { walk: 'side', listen: 'face', talk: 'face' };
 
 const PLACES = {
   quay: {
@@ -156,7 +165,8 @@ async function makeInPage({ kind, who, place, person, area, models, key, inputs,
   const base = { world, style: 'realistic', onNote: (n) => notes.push(n) };
   const asBlob = async (url) => (await fetch(url)).blob();
   const pack = async (made) => ({
-    notes, model: made.model, cost: made.cost, meta: { feet: made.feet, backing: made.backing, body: made.body }, type: made.blob.type,
+    notes, model: made.model, cost: made.cost, type: made.blob.type,
+    meta: { feet: made.feet, backing: made.backing, tones: made.tones, body: made.body, pace: made.pace, laid: made.laid, open: made.open },
     base64: await new Promise((resolve) => {
       const r = new FileReader();
       r.onload = () => resolve(String(r.result).split(',')[1]);
@@ -176,7 +186,7 @@ async function makeInPage({ kind, who, place, person, area, models, key, inputs,
   if (kind === 'standing' || kind === 'side' || kind === 'face') {
     return pack(await art.makePersonArt({ ...base, character: c, view: kind, eyes, standing: inputs.standing ?? null }));
   }
-  if (kind === 'walk') return pack(await art.makeWalkArt({ side: await asBlob(inputs.side) }));
+  if (inputs.clip) return pack(await art.makeClipArt(kind, { picture: await asBlob(inputs.clip) }));
   if (kind === 'map') {
     const places = area.map((a, i) => emptyLocation('look', { name: a.name, tagline: a.tagline, summary: a.summary ?? '', id: `${who}-${i}`, createdAt: i }));
     area.forEach((a, i) => Object.assign(places[i], { parentId: a.in === undefined ? null : places[a.in].id, nearIds: (a.near ?? []).map((n) => places[n].id) }));
@@ -187,7 +197,7 @@ async function makeInPage({ kind, who, place, person, area, models, key, inputs,
 
 async function make(pieces) {
   const key = readKey();
-  const ledger = readJson('ledger.json', { startUsage: null, made: [] });
+  const ledger = readJson(LEDGER, { startUsage: null, made: [] });
   const before = await keyUsage(key);
   ledger.startUsage ??= before;
   // The key's own count runs a few minutes behind, so the prices each answer gave count too.
@@ -203,14 +213,14 @@ async function make(pieces) {
       const [kind, rest] = piece.split(':');
       const [who, tag] = rest.split('@');
       const models = { image: MODELS.image, video: MODELS.video };
-      if (tag) models[kind === 'walk' ? 'video' : 'image'] = MODELS[tag] ?? tag;
+      if (tag) models[CLIPS[kind] ? 'video' : 'image'] = MODELS[tag] ?? tag;
       const input = (k, t) => {
         const path = (t && have(`${k}:${who}@${t}`)) || have(`${k}:${who}`);
         return path ? dataUrl(path) : undefined;
       };
-      const inputs = { place: input('place'), portrait: input('portrait'), standing: input('standing', tag), side: input('side') };
+      const inputs = { place: input('place'), portrait: input('portrait'), standing: input('standing', tag), clip: CLIPS[kind] && input(CLIPS[kind]) };
       if ((kind === 'night' || kind === 'front') && !inputs.place) return console.log(`${piece}: needs place:${who} first`);
-      if (kind === 'walk' && !inputs.side) return console.log(`${piece}: needs side:${who} first`);
+      if (CLIPS[kind] && !inputs.clip) return console.log(`${piece}: needs ${CLIPS[kind]}:${who} first`);
       if (kind === 'face' && !inputs.standing) return console.log(`${piece}: needs standing:${who} first`);
       const page = await openPage(browser);
       page.on('request', (r) => {
@@ -246,7 +256,7 @@ async function make(pieces) {
         console.log(`${piece}: ${made.model}, $${made.cost.toFixed(3)}, ${Math.round((Date.now() - started) / 1000)}s ${JSON.stringify(made.meta)} ${made.notes.join(' ')}`);
       } catch (e) {
         await page.waitForTimeout(500);
-        ledger.made.push({ piece, model: models.image, cost: paid, failed: true, at: new Date().toISOString() });
+        ledger.made.push({ piece, model: CLIPS[kind] ? models.video : models.image, cost: paid, failed: true, at: new Date().toISOString() });
         console.log(`${piece}: FAILED after $${paid.toFixed(3)}: ${String(e.message).split('\n')[0].slice(0, 400)}`);
       } finally {
         await page.close();
@@ -254,7 +264,7 @@ async function make(pieces) {
     }));
   });
   ledger.usage = await keyUsage(key);
-  saveJson('ledger.json', ledger);
+  saveJson(LEDGER, ledger);
   saveJson('meta.json', meta);
   console.log(`In all: $${Math.max(ledger.usage - ledger.startUsage, told()).toFixed(3)} of $${LOOK_MAX}`);
 }
@@ -280,36 +290,61 @@ async function finish(piece, raw) {
   });
 }
 
-/** A clip as a strip of frames, first to last, to judge the stride and whether it loops. */
-async function strip(piece) {
+/** The first frame of each clip, as it would be sent. */
+async function frames(pieces) {
   await withApp(async (browser) => {
-    const page = await openPage(browser, { viewport: { width: 1440, height: 560 } });
-    const seconds = await page.evaluate(async (url) => {
-      const video = document.createElement('video');
-      video.muted = true;
-      video.src = URL.createObjectURL(await (await fetch(url)).blob());
-      await new Promise((r) => { video.onloadeddata = r; });
-      const canvas = document.createElement('canvas');
-      canvas.width = 1440;
-      canvas.height = 560;
-      canvas.style.cssText = 'position:fixed;inset:0;z-index:99';
-      const g = canvas.getContext('2d');
-      const high = 280;
-      const wide = (high * video.videoWidth) / video.videoHeight;
-      const across = Math.floor(1440 / wide);
-      const n = across * 2;
-      for (let i = 0; i < n; i++) {
-        video.currentTime = (i / (n - 1)) * (video.duration - 0.05);
-        await new Promise((r) => { video.onseeked = r; });
-        g.drawImage(video, (i % across) * wide, Math.floor(i / across) * high, wide, high);
-      }
-      document.body.append(canvas);
-      return video.duration;
-    }, dataUrl(have(piece)));
+    const page = await openPage(browser);
     mkdirSync(join(OUT, 'shots'), { recursive: true });
-    await page.screenshot({ path: join(OUT, 'shots', `${piece.replace(/[:@]/g, '-')}-strip.png`) });
-    console.log(`${piece}: ${seconds.toFixed(2)}s long`);
+    for (const piece of pieces) {
+      const [kind, who] = piece.split(':');
+      const ratios = (process.env.LOOK_RATIOS || '3:4,9:16').split(',');
+      for (const ratio of ratios) {
+        const made = await page.evaluate(async ({ kind, url, ratio }) => {
+          const art = await import('/src/ai/sceneArt.ts');
+          const { canvas, laid, backing } = await art.firstFrame(kind, await (await fetch(url)).blob(), art.frameSize({ aspect_ratio: ratio, resolution: '720p' }));
+          return { frame: canvas.toDataURL('image/jpeg', 0.92), laid, backing: backing.name };
+        }, { kind, url: dataUrl(have(`${CLIPS[kind]}:${who}`)), ratio });
+        writeFileSync(join(OUT, 'shots', `frame-${kind}-${who}-${ratio.replace(':', 'x')}.jpg`), Buffer.from(made.frame.split(',')[1], 'base64'));
+        console.log(piece, ratio, made.backing, JSON.stringify(made.laid));
+      }
+    }
   });
+}
+
+/** A clip as a strip of frames, first to last, to judge the movement and whether it loops. Of a face, only the head. */
+async function strip(pieces) {
+  await withApp((browser) => Promise.all(pieces.map((piece) => stripOf(browser, piece))));
+}
+
+async function stripOf(browser, piece) {
+  const page = await openPage(browser, { viewport: { width: 1440, height: 560 } });
+  const seconds = await page.evaluate(async ({ url, head }) => {
+    const video = document.createElement('video');
+    video.muted = true;
+    video.src = URL.createObjectURL(await (await fetch(url)).blob());
+    await new Promise((r) => { video.onloadeddata = r; });
+    const canvas = document.createElement('canvas');
+    canvas.width = 1440;
+    canvas.height = 560;
+    canvas.style.cssText = 'position:fixed;inset:0;z-index:99';
+    const g = canvas.getContext('2d');
+    const high = 280;
+    const [w, h] = [video.videoWidth, video.videoHeight];
+    const part = head ? { x: w * 0.2, y: h * 0.05, w: w * 0.6, h: w * 0.66 } : { x: 0, y: 0, w, h };
+    const wide = (high * part.w) / part.h;
+    const across = Math.floor(1440 / wide);
+    const n = across * 2;
+    for (let i = 0; i < n; i++) {
+      video.currentTime = (i / (n - 1)) * (video.duration - 0.05);
+      await new Promise((r) => { video.onseeked = r; });
+      g.drawImage(video, part.x, part.y, part.w, part.h, (i % across) * wide, Math.floor(i / across) * high, wide, high);
+    }
+    document.body.append(canvas);
+    return `${video.duration.toFixed(2)}s long, ${w} by ${h}`;
+  }, { url: dataUrl(have(piece)), head: /^(listen|talk):/.test(piece) });
+  mkdirSync(join(OUT, 'shots'), { recursive: true });
+  await page.screenshot({ path: join(OUT, 'shots', `${piece.replace(/[:@]/g, '-')}-strip.png`) });
+  console.log(`${piece}: ${seconds}`);
 }
 
 // ---------- showing ----------
@@ -338,11 +373,19 @@ async function stage({ place, people, clip }) {
     const pixels = g.getImageData(0, 0, c.width, c.height);
     return { url, feet: cutout.feetOf(pixels, { x: 0, y: 0, w: c.width, h: c.height }) };
   };
-  const walkingIn = async (from, backing) => {
+  /** A clip, with the picture it was made from. */
+  const clipIn = async (kind, from, source) => {
     const blob = await (await fetch(from)).blob();
-    const read = await art.readWalk(blob, backing);
-    console.info(`walks ${read.pace?.toFixed(2) ?? 'at an unknown number of'} body heights a second in the clip`);
-    return { url: URL.createObjectURL(blob), ...read };
+    const url = URL.createObjectURL(blob);
+    const video = document.createElement('video');
+    video.src = url;
+    await new Promise((r) => { video.onloadedmetadata = r; });
+    const shape = video.videoWidth / video.videoHeight;
+    const [ratio] = [['9:16', 9 / 16], ['3:4', 3 / 4], ['1:1', 1]].sort((a, b) => Math.abs(a[1] - shape) - Math.abs(b[1] - shape))[0];
+    const sent = await art.firstFrame(kind, await (await fetch(source)).blob(), art.frameSize({ aspect_ratio: ratio, resolution: `${video.videoWidth}p` }));
+    const read = await (kind === 'walk' ? art.readWalk : art.readFace)(blob, sent);
+    console.info(`walks and talks: ${kind} ${JSON.stringify({ pace: read.pace, open: read.open, laid: read.laid })}`);
+    return { url, ...read };
   };
   document.body.innerHTML = '';
   const canvas = document.createElement('canvas');
@@ -365,8 +408,12 @@ async function stage({ place, people, clip }) {
     figures.push({
       id: p.id, metres: heightOf(p.card), spot: i === 0 ? floor.playerSpot(W) : floor.spotAt(i - 1, W), facing: i === 0 ? 1 : -1,
       standing: p.standing ? await standingIn(p.standing) : p.photo ? null : S.standInPerson(drawn[i % drawn.length]),
-      face: p.face ? { url: await local(p.face) } : null, portrait: p.photo ? await local(p.photo) : null,
-      walking: p.walk ? await walkingIn(p.walk, p.backing)
+      face: p.face ? {
+        url: await local(p.face),
+        ...(p.listen ? { listen: await clipIn('listen', p.listen, p.face) } : {}), ...(p.talk ? { talk: await clipIn('talk', p.talk, p.face) } : {})
+      } : null,
+      portrait: p.photo ? await local(p.photo) : null,
+      walking: p.walk ? await clipIn('walk', p.walk, p.side)
         : clip && i === 0 ? { url: await local(`data:video/webm;base64,${clip}`), ...S.STAND_IN_WALK } : null
     });
   }
@@ -413,7 +460,6 @@ const PHOTOS_ONLY = !!process.env.LOOK_PHOTOS;
 const GLIDE = [0.15, 0.3, 0.45, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.9, 1.1, 1.6];
 
 async function show(where, wanted, tag) {
-  const meta = readJson('meta.json', {});
   const floors = readJson('floors.json', {});
   let place = null;
   const people = [];
@@ -431,8 +477,10 @@ async function show(where, wanted, tag) {
         people.push({ id, card: PEOPLE[id], photo: url(photo) });
         continue;
       }
-      const walk = pick('walk', id);
-      people.push({ id, card: PEOPLE[id], standing: url(standing), face: url(pick('face', id)), walk: url(walk), backing: walk ? meta[walk].backing : null });
+      people.push({
+        id, card: PEOPLE[id], standing: url(standing), face: url(pick('face', id)), side: url(pick('side', id)),
+        walk: url(pick('walk', id)), listen: url(pick('listen', id)), talk: url(pick('talk', id))
+      });
     }
   }
   const dir = join(OUT, 'shots');
@@ -468,6 +516,21 @@ async function show(where, wanted, tag) {
           }
         }
       }
+      if (names.includes('alive')) {
+        // Listening first, then a line of a few seconds, then listening again: as it plays.
+        for (const who of people.length ? people.flatMap((p, i) => (p.talk || p.listen ? [i] : [])) : []) {
+          at(`${size}: alive`);
+          await page.evaluate((who) => {
+            window.look('day', 'clear', who);
+            window.play.scene.setPaused(false);
+          }, who);
+          for (let i = 0; i < 9; i++) {
+            if (i === 3 || i === 7) await page.evaluate((id) => window.play.scene.setTalking(id), i === 3 ? people[who].id : null);
+            await page.waitForTimeout(i ? 420 : 900);
+            await shoot(`alive-${people[who].id}-${i}`);
+          }
+        }
+      }
       if (names.includes('walk')) {
         await page.evaluate(() => {
           window.look('day', 'clear');
@@ -499,7 +562,10 @@ if (mode === 'make') {
 } else if (mode === 'finish') {
   watchdog(Number(process.env.LOOK_SECONDS || 80));
   await finish(...rest);
+} else if (mode === 'frame') {
+  watchdog(Number(process.env.LOOK_SECONDS || 80));
+  await frames(rest);
 } else if (mode === 'strip') {
   watchdog(Number(process.env.LOOK_SECONDS || 80));
-  await strip(...rest);
+  await strip(rest);
 } else console.log('Use: look-test.mjs make <piece…> | finish front:<place> raw/<file> | strip walk:<person> | show <place|stand-ins> [shot…]');

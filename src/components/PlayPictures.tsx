@@ -13,7 +13,7 @@ import { formatUserError } from '../errors';
 import {
   artJob, jobTitle, personJobs, placeJobs, priceText, sceneJobs, type ArtJob, type ArtPrices, type Named, type PersonParts
 } from '../play/artNeeds';
-import { artId, madeFrom, type SceneArt, type SceneArtKind } from '../play/artRows';
+import { ART_KINDS, artId, madeFrom, type SceneArt, type SceneArtKind } from '../play/artRows';
 import { ageMissing } from '../play/closeUp';
 import { artUrl, deleteArt, dismissArt, makeArt, stopArt, useArtDesk } from '../store/artDesk';
 import { useSettings } from '../store/settings';
@@ -30,7 +30,7 @@ export function useKeptArt(worldId: string): KeptArt | undefined {
   return useMemo(() => (rows ? new Map(rows.map((r) => [r.id, r])) : undefined), [rows]);
 }
 
-const NO_PRICES: ArtPrices = { place: null, night: null, front: null, standing: null, face: null, side: null, walk: null, map: null };
+const NO_PRICES = Object.fromEntries(ART_KINDS.map((kind) => [kind, null])) as ArtPrices;
 /** After this long the buttons work without a price rather than waiting for one. */
 const PRICE_WAIT_MS = 5000;
 
@@ -56,7 +56,17 @@ function usePrices(world: World, kept: KeptArt | undefined, wanted: boolean): Ar
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 /** Which pictures of people the player wants. */
-const partsOf = (options: PlayOptions | undefined): PersonParts => ({ walks: options?.walks !== false, faces: options?.faces !== false });
+const partsOf = (options: PlayOptions | undefined): PersonParts => ({
+  walks: options?.walks !== false, faces: options?.faces !== false, living: options?.living !== false
+});
+/** Clips cost the most, so they are only made along the way once the player has asked for some. */
+const waitsToBeAsked = (kind: SceneArtKind, options: PlayOptions | undefined) => (kind === 'listen' || kind === 'talk') && options?.living !== true;
+
+/** Make what the player asked for. */
+function make(worldId: string, jobs: readonly ArtJob[]) {
+  if (jobs.some((j) => j.kind === 'talk')) useSettings.getState().setPlayOptions({ living: true });
+  void makeArt(worldId, jobs);
+}
 
 /** Whether a picture can be made at all, and what to say when it can't. */
 function noModel(world: World): string {
@@ -125,11 +135,11 @@ export function PictureBar({ world, place, people, kept, onOpen }: {
 
   // Each one is tried once by itself. After a failure the player decides.
   const tried = useRef(new Set<string>());
-  const auto = options?.auto === true && !blocked;
-  const autoKey = auto ? missing.map((j) => j.id).join('|') : '';
+  const wanted = options?.auto === true && !blocked ? missing.filter((j) => !waitsToBeAsked(j.kind, options)) : [];
+  const autoKey = wanted.map((j) => j.id).join('|');
   useEffect(() => {
     if (!autoKey) return;
-    const fresh = missing.filter((j) => !tried.current.has(j.id));
+    const fresh = wanted.filter((j) => !tried.current.has(j.id));
     fresh.forEach((j) => tried.current.add(j.id));
     if (fresh.length) void makeArt(world.id, fresh);
   }, [autoKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -148,7 +158,7 @@ export function PictureBar({ world, place, people, kept, onOpen }: {
     return (
       <Bar>
         <span role="alert">Couldn’t make {jobTitle(failed)}. {formatUserError(failed.error)}</span>
-        <Button size="sm" onClick={() => void makeArt(world.id, mine.filter((j) => j.state === 'failed'))}>Try again</Button>
+        <Button size="sm" onClick={() => make(world.id, mine.filter((j) => j.state === 'failed'))}>Try again</Button>
         <Button size="sm" variant="quiet" onClick={() => dismissArt()}>Dismiss</Button>
       </Bar>
     );
@@ -170,7 +180,7 @@ export function PictureBar({ world, place, people, kept, onOpen }: {
         Play needs pictures of {place.name.trim() || 'this place'}
         {others > 0 && ` and the ${count(others, 'person', 'people')} here`}.
       </span>
-      <Button size="sm" variant="primary" loading={!prices} onClick={() => void makeArt(world.id, missing)}>
+      <Button size="sm" variant="primary" loading={!prices} onClick={() => make(world.id, missing)}>
         Make {count(needed.length, 'picture', 'pictures')}
       </Button>
       <Button size="sm" variant="quiet" onClick={onOpen}>Choose…</Button>
@@ -194,7 +204,7 @@ type Owner = Named & { kind: 'place' | 'person' | 'map'; isPlayer?: boolean; pic
 
 const PARTS: Record<Owner['kind'], ReadonlyArray<readonly [SceneArtKind, string]>> = {
   place: [['place', 'day'], ['night', 'night'], ['front', 'foreground']],
-  person: [['standing', 'standing'], ['face', 'face'], ['walk', 'walking']],
+  person: [['standing', 'standing'], ['face', 'face'], ['listen', 'listening'], ['talk', 'talking'], ['walk', 'walking']],
   map: [['map', 'its picture']]
 };
 const jobsOf = (o: Owner, parts: PersonParts): ArtJob[] => (
@@ -239,7 +249,7 @@ export function PictureSheet({ open, onClose, narrow, world, place, people, plac
   const missingOf = (owners: Owner[]): ArtJob[] => owners.filter((o) => !o.blocked)
     .flatMap((o) => jobsOf(o, parts))
     .filter((j) => !kept.has(j.id) && !busy.has(j.id));
-  const make = (list: ArtJob[]) => void makeArt(world.id, list);
+  const makeThese = (list: ArtJob[]) => make(world.id, list);
   const makeAll = async (list: ArtJob[]) => {
     const n = list.filter((j) => j.kind !== 'side').length;
     const ok = await confirmDialog({
@@ -247,7 +257,7 @@ export function PictureSheet({ open, onClose, narrow, world, place, people, plac
       body: `For every place and person in this world: ${prices ? priceText(list, prices) : 'the price isn’t known yet'}. You can stop at any time.`,
       confirmLabel: 'Make them'
     });
-    if (ok) make(list);
+    if (ok) makeThese(list);
   };
   const list = (title: string, owners: Owner[], all: 'button' | 'ask') => {
     const missing = missingOf(owners);
@@ -259,13 +269,13 @@ export function PictureSheet({ open, onClose, narrow, world, place, people, plac
         <ul className="m-0 flex list-none flex-col gap-1 p-0">
           {owners.map((o) => (
             <PictureRow
-              key={o.id} owner={o} kept={kept} busy={busy} missing={missingOf([o])} prices={prices} canMake={!blocked} onMake={make}
+              key={o.id} owner={o} kept={kept} busy={busy} missing={missingOf([o])} prices={prices} canMake={!blocked} onMake={makeThese}
             />
           ))}
         </ul>
         {missing.length > 0 && !blocked && (
           <div className="flex flex-wrap items-center gap-3">
-            <Button size="sm" variant={all === 'button' ? 'primary' : 'secondary'} loading={!prices} onClick={() => (all === 'button' ? make(missing) : void makeAll(missing))}>
+            <Button size="sm" variant={all === 'button' ? 'primary' : 'secondary'} loading={!prices} onClick={() => (all === 'button' ? makeThese(missing) : void makeAll(missing))}>
               Make {all === 'button' ? 'what’s missing here' : 'all of these'} ({shown})
             </Button>
             {prices && <span className="text-xs text-fg-muted">{priceText(missing, prices)}</span>}
@@ -292,7 +302,13 @@ export function PictureSheet({ open, onClose, narrow, world, place, people, plac
       />
       <div className="flex flex-col gap-2">
         <Choice on={parts.faces} onChange={(on) => setOptions({ faces: on })} label="Look them in the face" note="You step up to whoever speaks. One more picture of each person, looking at you." />
-        <Choice on={parts.walks} onChange={(on) => setOptions({ walks: on })} label="Walking clips" note="A short clip of each person walking. Without one, they fade from spot to spot." />
+        {parts.faces && (
+          <Choice
+            on={parts.living} onChange={(on) => setOptions({ living: on })} label="Living faces"
+            note={`Up close they breathe and blink, and their mouth moves while they talk. Two short clips of each person${each(['listen', 'talk'], prices)}.`}
+          />
+        )}
+        <Choice on={parts.walks} onChange={(on) => setOptions({ walks: on })} label="Walking clips" note={`A short clip of each person walking${each(['side', 'walk'], prices)}. Without one, they fade from spot to spot.`} />
         <Choice on={options?.auto === true} onChange={(on) => setOptions({ auto: on })} label="Make new ones as I go" note="Whenever you arrive somewhere or meet someone without pictures. Each one costs money." />
         {world.ai.mature && (
           <Choice
@@ -306,6 +322,11 @@ export function PictureSheet({ open, onClose, narrow, world, place, people, plac
     </Sheet>
   );
 }
+
+/** ", about $0.24 each", or nothing while that isn't known. */
+const each = (kinds: SceneArtKind[], prices: ArtPrices | null): string => (
+  prices && kinds.every((kind) => prices[kind] !== null) ? `, ${priceText(kinds.map((kind) => ({ kind })), prices)} a person` : ''
+);
 
 function Choice({ on, onChange, label, note }: { on: boolean; onChange: (on: boolean) => void; label: string; note: string }) {
   return (
@@ -338,7 +359,7 @@ function PictureRow({ owner, kept, busy, missing, prices, canMake, onMake }: {
       : owner.blocked ?? 'No pictures yet';
 
   /** One again, with whatever was made from it, so they still match. */
-  const again = (kind: SceneArtKind) => onMake([artJob(kind, owner), ...madeFrom(kind).filter((k) => kept.has(artId(k, owner.id))).map((k) => artJob(k, owner))]);
+  const again = (kind: SceneArtKind) => [artJob(kind, owner), ...madeFrom(kind).filter((k) => kept.has(artId(k, owner.id))).map((k) => artJob(k, owner))];
   const remove = async () => {
     const ok = await confirmDialog({
       title: `Delete ${owner.kind === 'map' ? 'the map' : owner.name}’s pictures for Play?`, body: 'They are only on this device. Making them again costs money.', confirmLabel: 'Delete', tone: 'danger'
@@ -350,7 +371,11 @@ function PictureRow({ owner, kept, busy, missing, prices, canMake, onMake }: {
   const price = prices && missing.length ? priceText(missing, prices) : '';
   const items: MenuItem[] = [
     ...(missing.length && !owner.blocked ? [{ label: has.length ? 'Make the rest' : 'Make them', disabled: !canMake || making, onSelect: () => onMake(missing) }] : []),
-    ...has.map(([kind, label]) => ({ label: `Make ${label} again`, disabled: !canMake || making || !!owner.blocked, onSelect: () => again(kind) })),
+    ...has.map(([kind, label]) => {
+      const jobs = again(kind);
+      const costs = priceText(jobs, prices);
+      return { label: `Make ${label} again${costs.startsWith('about') ? `, ${costs}` : ''}`, disabled: !canMake || making || !!owner.blocked, onSelect: () => onMake(jobs) };
+    }),
     ...(has.length ? [{ label: 'Delete', danger: true, separated: true, disabled: making, onSelect: () => void remove() }] : [])
   ];
   return (

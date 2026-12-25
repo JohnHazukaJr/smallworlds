@@ -1147,6 +1147,11 @@ export interface AppSettings {
 export interface PlayOptions {
   /** Step up to whoever speaks and look them in the face, with a picture of them for it. Unset means yes. */
   faces?: boolean;
+  /**
+   * Clips of their face, listening and talking, for while the player looks at them. Unset means they
+   * are offered, but only made along the way (`auto`) once the player has asked for some.
+   */
+  living?: boolean;
   /** Make a walking clip along with someone's picture. Unset means yes. */
   walks?: boolean;
   /** Make missing pictures by itself on arriving somewhere. Unset means no: each one costs money. */

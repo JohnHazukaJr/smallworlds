@@ -28,6 +28,15 @@ describe('who stands where', () => {
     expect(face(row('face', 'ada'))).toBeNull();
   });
 
+  it('has their face move once there are clips that can be laid over it', () => {
+    const laid = { x: 0, y: 0, w: 1, h: 1 };
+    const both = [row('standing', 'ada', { feet: FEET }), row('face', 'ada')];
+    const face = (...rows: SceneArt[]) => castOf([ada], kept(...both, ...rows), url, new Map(), WIDE).figures[0].face;
+    expect(face(row('talk', 'ada', { backing: [0, 1, 0], laid }), row('listen', 'ada'))).toEqual({
+      url: 'blob:face:ada', talk: { url: 'blob:talk:ada', backing: [0, 1, 0], laid }
+    });
+  });
+
   it('leaves out a player with no picture: the place is seen through their eyes', () => {
     expect(castOf([you, ada], kept(), url, new Map(), WIDE).figures.map((f) => f.id)).toEqual(['ada']);
   });

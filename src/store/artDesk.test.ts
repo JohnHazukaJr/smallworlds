@@ -42,7 +42,7 @@ vi.mock('../ai/sceneArt', () => {
     makeNightArt: (o: Opts) => fake.ask(`night:${o.place!.id}`, o),
     makeFrontArt: (o: Opts) => fake.ask(`front:${o.place!.id}`, o),
     makePersonArt: (o: Opts) => fake.ask(`${o.view}:${o.character!.id}`, o),
-    makeWalkArt: (o: Opts) => fake.ask('walk', o),
+    makeClipArt: (kind: string, o: Opts) => fake.ask(kind, o),
     makeMapArt: (o: Opts) => fake.ask('map', o)
   };
 });
@@ -70,7 +70,7 @@ const refuse = async (name: string, error: unknown) => {
 
 const quay = { id: 'q', name: 'The Quay' };
 const mara = { id: 'm', name: 'Mara' };
-const scene = sceneJobs({ place: quay, people: [mara], walks: true, faces: true });
+const scene = sceneJobs({ place: quay, people: [mara], walks: true, faces: true, living: false });
 
 beforeEach(async () => {
   stopArt();

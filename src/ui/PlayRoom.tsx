@@ -6,6 +6,7 @@ import { artId } from '../play/artRows';
 import { bubbleAt, bubbleOn, type BubblePlace } from '../play/bubble';
 import { castOf, facedAt, focusOf, type Arrival, type Cast, type PersonHere } from '../play/figures';
 import { eyesOf, NEAR_CAPTION, safeFloor, type Floor, type Spot } from '../play/floor';
+import { spokenIn } from '../play/pace';
 import { isIndoors, readSky, skyLook, skySources } from '../play/sky';
 import { heightOf } from '../play/stature';
 import type { LostWhy } from '../play/scene';
@@ -18,7 +19,7 @@ import { Face } from './Face';
 import { Button, CloseIcon, cx, IconButton, MapIcon, Menu, Spin } from './kit';
 import { CloseUp, CloseUpMaking, useCloseUp } from './PlayCloseUp';
 import { keysTaken, useFeet } from './playFeet';
-import { useBox, useReading, useScene, type PlayStream } from './playHooks';
+import { useBox, useReading, useSaying, useScene, type PlayStream } from './playHooks';
 import { AdjustView, TalkingTo, Words } from './PlayParts';
 import { ExitPanel, Exits, type Travel } from './PlayTravel';
 import { speakerAt } from './presence';
@@ -267,6 +268,9 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
     if (faced) scene.meet(faced, cover, youId);
     else scene.watch(focus.ids, focus.close, above);
   }, [scene, ready, focusKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sayer = current?.kind === 'speak' && !between ? saidBy(current) : undefined;
+  const saying = useSaying(lineName, current && sayer ? spokenIn(current.text) : '', reading.growing);
+  useEffect(() => { scene?.setTalking(saying ? sayer ?? null : null); }, [scene, saying, sayer]);
   /** Away from their face until the next line, and from the talk. */
   const stepBack = () => {
     setStoodBack(lineName);
@@ -335,8 +339,7 @@ export function PlayRoom({ stage, story, world, place, kept, missing, shell, tra
     ? { id: current.speakerId, name: current.speaker, hue: 0, photo: current.portrait } : undefined;
   /** A line that is too long for a bubble, or whose bubble would hide a face. It goes along the bottom. */
   const [noRoomFor, setNoRoomFor] = useState<string | null>(null);
-  const sayer = current?.kind === 'speak' && bubbles && !between && !covered && noRoomFor !== lineKey ? saidBy(current) : undefined;
-  const bubbling = sayer && drawn.includes(sayer) ? sayer : null;
+  const bubbling = sayer && bubbles && !covered && noRoomFor !== lineKey && drawn.includes(sayer) ? sayer : null;
   const bubbleRef = useRef<HTMLDivElement>(null);
   const bubbleSide = useRef<{ for: string; side: BubblePlace['side'] } | null>(null);
   const markRef = useRef<HTMLDivElement>(null);

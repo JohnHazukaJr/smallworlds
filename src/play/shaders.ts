@@ -157,12 +157,58 @@ vec3 litBy(vec3 c, vec3 around, float side, float rim, float up) {
 }
 `;
 
-/** Someone standing, from a see-through picture. */
+/** A clip with the flat colour behind the person taken out of it, ready to lay over something. */
+const KEYED = /* glsl */ `
+vec2 chroma(vec3 c) {
+  return vec2(-0.168736 * c.r - 0.331264 * c.g + 0.5 * c.b, 0.5 * c.r - 0.418688 * c.g - 0.081312 * c.b);
+}
+float solidAt(sampler2D clip, vec2 uv, vec3 backing) {
+  return smoothstep(0.13, 0.24, distance(chroma(texture2D(clip, uv).rgb), chroma(backing)));
+}
+/** How much greener something is than it is anything else (or bluer, or more magenta), as the backing is. */
+float likeIt(vec3 c, vec3 own) {
+  vec3 low = mix(vec3(1.0), c, own);
+  vec3 high = c * (1.0 - own);
+  return min(low.r, min(low.g, low.b)) - max(high.r, max(high.g, high.b));
+}
+vec4 keyed(sampler2D clip, vec2 uv, vec3 backing, mat4 tones) {
+  vec2 px = 1.0 / vec2(textureSize(clip, 0));
+  vec3 c = clamp((tones * vec4(texture2D(clip, uv).rgb, 1.0)).rgb, 0.0, 1.0);
+  float a = solidAt(clip, uv, backing);
+  // Video blurs colour across the outline, so the edge is the least solid of its neighbours.
+  float across = min(solidAt(clip, uv + vec2(px.x, 0.0), backing), solidAt(clip, uv - vec2(px.x, 0.0), backing));
+  float down = min(solidAt(clip, uv + vec2(0.0, px.y), backing), solidAt(clip, uv - vec2(0.0, px.y), backing));
+  a = min(a, 0.35 + 0.65 * min(across, down));
+  // The backing shines through thin hair and reflects off skin. All of it is taken out again, and
+  // where it was much, the place shows through instead. Blue jeans in front of green stay as they are.
+  vec3 was = clamp((tones * vec4(backing, 1.0)).rgb, 0.0, 1.0);
+  vec3 own = step(0.5 * max(was.r, max(was.g, was.b)), was);
+  float through = clamp(likeIt(c, own) / max(0.05, likeIt(was, own)), 0.0, 1.0);
+  c = max(c - through * was, 0.0);
+  return vec4(c * a, a * (1.0 - smoothstep(0.2, 1.0, through)));
+}
+`;
+
+/**
+ * Someone from a see-through picture, with up to two clips of them laid over it: one that goes on all
+ * the time, and one that comes up over that while they talk.
+ */
 export const figureFragment = /* glsl */ `
 ${COMMON}
 ${COLOUR}
 ${PLACE}
 ${LIT}
+${KEYED}
+uniform sampler2D uRest;
+uniform vec4 uRestLaid;   // where the picture lies in the clip's frame: left, top, width, height
+uniform vec3 uRestBacking;
+uniform mat4 uRestTones;  // what brings the clip's colours back to the picture's
+uniform float uRestShown;
+uniform sampler2D uTalk;
+uniform vec4 uTalkLaid;
+uniform vec3 uTalkBacking;
+uniform mat4 uTalkTones;
+uniform float uTalkShown;
 uniform sampler2D uMap;
 uniform vec2 uMapSize;
 uniform float uLod;
@@ -183,8 +229,17 @@ vec4 blurred(float lod) {
   }
   return sum / 10.0;
 }
+vec4 laidOver(vec4 t, sampler2D clip, vec4 laid, vec3 backing, mat4 tones, float shown) {
+  if (shown <= 0.0) return t;
+  vec2 uv = laid.xy + vUv * laid.zw;
+  // It runs out softly at its sides and its foot, where the picture goes on. Above it there is only air.
+  float inside = smoothstep(0.0, 0.08, min(uv.x, 1.0 - uv.x)) * smoothstep(0.0, 0.1, 1.0 - uv.y) * step(0.0, uv.y);
+  return inside > 0.0 ? mix(t, keyed(clip, uv, backing, tones), inside * shown) : t;
+}
 void main() {
   vec4 t = uBlur > 0.05 ? blurred(uLod + uBlur) : textureLod(uMap, vUv, uLod);
+  t = laidOver(t, uRest, uRestLaid, uRestBacking, uRestTones, uRestShown);
+  t = laidOver(t, uTalk, uTalkLaid, uTalkBacking, uTalkTones, uTalkShown);
   float a = uBlur > 0.05 ? t.a : smoothstep(0.08, 0.94, t.a);
   if (uFoot > 0.0) a *= clamp((1.0 - vUv.y) / uFoot, 0.0, 1.0);
   if (a * uFade < 0.004) discard;
@@ -208,38 +263,25 @@ ${COMMON}
 ${COLOUR}
 ${PLACE}
 ${LIT}
+${KEYED}
 uniform sampler2D uMap;
-uniform vec2 uClipSize;
 uniform vec3 uBacking;
+uniform mat4 uTones;
 uniform float uFlip;
 varying vec2 vUv;
 varying vec2 vPos;
-vec2 chroma(vec3 c) {
-  return vec2(-0.168736 * c.r - 0.331264 * c.g + 0.5 * c.b, 0.5 * c.r - 0.418688 * c.g - 0.081312 * c.b);
-}
-float solid(vec2 uv) {
-  vec3 c = texture2D(uMap, uv).rgb;
-  return smoothstep(0.13, 0.24, distance(chroma(c), chroma(uBacking)));
-}
 void main() {
-  vec2 uv = vUv;
-  vec2 px = 1.0 / uClipSize;
-  vec3 c = texture2D(uMap, uv).rgb;
-  float a = solid(uv);
-  // Video blurs colour across the outline, so the edge is the least solid of its neighbours.
-  a = min(a, 0.35 + 0.65 * min(min(solid(uv + vec2(px.x, 0.0)), solid(uv - vec2(px.x, 0.0))), min(solid(uv + vec2(0.0, px.y)), solid(uv - vec2(0.0, px.y)))));
+  vec4 t = keyed(uMap, vUv, uBacking, uTones);
+  float a = t.a;
   if (a * uFade < 0.01) discard;
-  // Take the backing colour's reflection off them: nothing on them is greener (or bluer, or more
-  // magenta) than it is anything else. Blue jeans in front of green stay as they are.
-  vec3 own = step(0.5 * max(uBacking.r, max(uBacking.g, uBacking.b)), uBacking);
-  vec3 low = mix(vec3(1.0), c, own);
-  vec3 high = c * (1.0 - own);
-  c -= own * max(0.0, min(low.r, min(low.g, low.b)) - max(high.r, max(high.g, high.b)));
-  float left = solid(uv - vec2(px.x * 9.0, 0.0));
-  float right = solid(uv + vec2(px.x * 9.0, 0.0));
+  vec3 c = t.rgb / max(a, 0.004);
+  vec2 far = 9.0 / vec2(textureSize(uMap, 0));
+  float left = solidAt(uMap, vUv - vec2(far.x, 0.0), uBacking);
+  float right = solidAt(uMap, vUv + vec2(far.x, 0.0), uBacking);
   float side = clamp(left - right, -1.0, 1.0);
   if (uFlip > 0.5) side = -side;
-  float rim = 1.0 - min(1.0, (left + right + solid(uv - vec2(0.0, px.y * 9.0)) + solid(uv + vec2(0.0, px.y * 9.0))) * 0.25);
+  float ends = solidAt(uMap, vUv - vec2(0.0, far.y), uBacking) + solidAt(uMap, vUv + vec2(0.0, far.y), uBacking);
+  float rim = 1.0 - min(1.0, (left + right + ends) * 0.25);
   vec3 around = placeAt(placeUv(vPos), log2(uPlaceSize.y / 14.0));
   c = litBy(c, around, side, rim, 1.0 - vUv.y);
   gl_FragColor = vec4(c * a, a) * uFade;

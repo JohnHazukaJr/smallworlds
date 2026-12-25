@@ -1,8 +1,9 @@
 import {
   BufferAttribute, BufferGeometry, Camera, ClampToEdgeWrapping, CustomBlending, DoubleSide, DstColorFactor, LinearFilter,
-  LinearMipmapLinearFilter, LinearSRGBColorSpace, Mesh, NoBlending, NoColorSpace, NormalBlending, Scene, ShaderMaterial,
+  LinearMipmapLinearFilter, LinearSRGBColorSpace, Matrix4, Mesh, NoBlending, NoColorSpace, NormalBlending, Scene, ShaderMaterial,
   SrcColorFactor, Texture, Vector2, Vector3, Vector4, VideoTexture, WebGLRenderer, type IUniform
 } from 'three';
+import type { Laid } from './artRows';
 import { cornersOf, headMarks, type Feet, type HeadMarks, type Pixels } from './cutout';
 import {
   clamp, clampView, cornerAt, DEFAULT_EYES, DEFAULT_FLOOR, depthAt, figureHeight, nearness, PACE, PAN, rowAt, safeFloor,
@@ -14,6 +15,7 @@ import {
   screenVertex, shadowFragment, shadowVertex, weatherFragment
 } from './shaders';
 import { PLAIN_DAY, skyLook, type Rgb, type SkyLook } from './sky';
+import type { Tones } from './tones';
 import { blurAt, clampShot, faceShot, Glide, headFills, headFor, STANDING_BACK, stepped, unstepped, wallScale, type Head, type Shot } from './stepUp';
 
 /**
@@ -31,10 +33,23 @@ export interface StandingPicture {
 export interface WalkingClip {
   url: string;
   backing: Rgb;
+  tones?: Tones;
   /** Where they are in the frame, as shares of it: the middle of their feet, their head, their soles. */
   body: { x: number; top: number; bottom: number };
   /** How fast they walk in it, in body heights a second. The clip is sped up or slowed to match the scene. */
   pace?: number;
+}
+
+/** A looping clip of them in front of a flat colour, laid over the picture it was made from. */
+export interface LaidClip {
+  url: string;
+  backing: Rgb;
+  /** What brings its colours back to those of the picture. */
+  tones?: Tones;
+  /** Where that picture lies in the clip's frame. */
+  laid: Laid;
+  /** It doesn't end as it begins. */
+  open?: boolean;
 }
 
 export interface PlayFigure {
@@ -44,8 +59,8 @@ export interface PlayFigure {
   /** Which way they look: 1 is right, as pictured. */
   facing: 1 | -1;
   standing?: StandingPicture | null;
-  /** Them from the waist up, looking straight at us. */
-  face?: { url: string } | null;
+  /** Them from the waist up, looking straight at us, and the clips of them doing that. */
+  face?: { url: string; listen?: LaidClip; talk?: LaidClip } | null;
   /** All there is to go by without a standing picture: their head and shoulders. */
   portrait?: string | null;
   walking?: WalkingClip | null;
@@ -79,6 +94,23 @@ export interface OnScreen {
 
 type Uniforms = Record<string, IUniform>;
 
+/** A clip that plays without a sound, over and over. */
+interface Film {
+  video: HTMLVideoElement;
+  map: VideoTexture;
+  state: 'loading' | 'ready' | 'broken';
+}
+
+/** One that is laid over a picture. */
+interface Overlay extends Film {
+  /** How far it has come up, 0 to 1. */
+  shown: number;
+  /** There is a picture of it to draw. */
+  begun: boolean;
+  /** It doesn't end as it begins, so it fades where it starts over. */
+  open: boolean;
+}
+
 interface Person {
   figure: PlayFigure;
   at: Spot;
@@ -94,7 +126,10 @@ interface Person {
   there: number;
   /** How far their head is beside their feet, in their own heights. */
   askew: number;
-  clip: { mesh: Mesh<BufferGeometry, ShaderMaterial>; video: HTMLVideoElement; state: 'loading' | 'ready' | 'broken' } | null;
+  /** Them walking. */
+  clip: (Film & { mesh: Mesh<BufferGeometry, ShaderMaterial> }) | null;
+  /** Their face, listening and talking. Only loaded for whoever we look at. */
+  alive: { listen: Overlay | null; talk: Overlay | null } | null;
   shadow: Mesh<BufferGeometry, ShaderMaterial>;
   /** Width over height of the standing picture. */
   aspect: number;
@@ -125,8 +160,12 @@ const SWAP = 0.4;
 export const SIDE = 0.08;
 /** This far past an edge someone is out of sight, in picture heights. */
 const OUT = 0.3;
-/** Nothing but breathing is going on: about this many milliseconds between pictures. */
+/**
+ * Nothing but breathing is going on: about this many milliseconds between pictures. A clip up close
+ * brings its own pace: each of its pictures is drawn as it comes in, and there is no need for more.
+ */
 const IDLE_GAP = 38;
+const CLIP_GAP = 90;
 /** Shoes sit this far into their shadow, as a share of their height. */
 const SINK = 0.006;
 /** How long someone takes to look at us, or away again, and to get out of the way or back. */
@@ -143,6 +182,15 @@ const USED_TO_DARK = 0.25;
 /** Nobody stands still as a post: up close we sway this far to the side, and look past them by this much of a glance. */
 const SWAYS = 0.0035;
 const GLANCES = 0.12;
+/** How long a clip of a face takes to come up over the picture, and the talking one over the listening one. */
+const STIR_SECONDS = 0.3;
+const SPEAK_SECONDS = 0.18;
+/** One that doesn't end as it begins is only the picture for a moment, this long before and after it starts over. */
+const OVER_SECONDS = 0.22;
+/** Whoever we looked at last may be next again, so this many people's faces stay ready to move. */
+const ALIVE_AT_ONCE = 2;
+/** Whether this browser says when a video has its next picture. */
+const SAYS_WHEN = typeof HTMLVideoElement !== 'undefined' && 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
 /** Where a head and its eyes are in a portrait that stands in for someone. */
 const BUST: Head = { size: 0.228, eyes: 0.8 };
 /** How far out of focus the place is: not at all, behind two people talking, and behind a face. */
@@ -186,6 +234,11 @@ function readLight(img: HTMLImageElement): LightMap {
     ? lightMapOf(small)
     : { width: 1, height: 1, cells: new Float32Array([0.2, 0.2, 0.2]), mean: [0.2, 0.2, 0.2], black: [0, 0, 0], vivid: 0.35 };
 }
+
+/** Tones as the drawing programs take them. */
+const tonesFor = (t: Tones | undefined): Matrix4 => (
+  t ? new Matrix4().set(t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9], t[10], t[11], 0, 0, 0, 1) : new Matrix4()
+);
 
 /** A square from (0,0) top left to (1,1) bottom right, in strips so a figure can bend. */
 function square(strips: number): BufferGeometry {
@@ -249,6 +302,14 @@ export class PlayScene {
   private overFeet = 0;
   /** Whose eyes these are. Up close, their own figure is out of the way. */
   private mine: string | null = null;
+  /** Who is saying something, so their mouth moves. */
+  private talking: string | null = null;
+  /** Whose faces can move, the latest first. */
+  private stirred: string[] = [];
+  /** A clip up close has a new picture to draw. */
+  private fresh = false;
+  /** One is playing. */
+  private filming = false;
   private nudge = 0;
   private lean = 0;
   private leanTo = 0;
@@ -428,7 +489,15 @@ export class PlayScene {
 
   setPaused(paused: boolean) {
     this.paused = paused;
+    if (paused) this.rest();
     this.wake();
+  }
+
+  /** Whose mouth moves while we look at them: whoever is saying something. */
+  setTalking(id: string | null) {
+    if (this.talking === id) return;
+    this.talking = id;
+    if (!this.still) this.invalidate();
   }
 
   /**
@@ -463,6 +532,8 @@ export class PlayScene {
         before.standing?.url !== figure.standing?.url || before.portrait !== figure.portrait
         || before.walking?.url !== figure.walking?.url || before.face?.url !== figure.face?.url
       ) void this.dress(figure.id);
+      // The next look at them loads the new ones. The picture underneath stays up meanwhile.
+      else if (before.face?.listen?.url !== figure.face?.listen?.url || before.face?.talk?.url !== figure.face?.talk?.url) this.calm(had);
     }
     if (figures.length > 0) this.peopled = true;
     this.invalidate();
@@ -732,7 +803,9 @@ export class PlayScene {
 
   /** True once every picture and clip asked for is in, or has failed. */
   get loaded(): boolean {
-    return [...this.people.values()].every((p) => p.loading === null && p.clip?.state !== 'loading');
+    return [...this.people.values()].every((p) => (
+      p.loading === null && ![p.clip, p.alive?.listen, p.alive?.talk].some((film) => film?.state === 'loading')
+    ));
   }
 
   close() {
@@ -761,7 +834,7 @@ export class PlayScene {
     let seed = 0;
     for (const ch of figure.id) seed = (seed * 31 + ch.charCodeAt(0)) % 997;
     return {
-      figure, at: { ...figure.spot }, still: null, marks: null, face: null, near: 0, there: 1, askew: 0, clip: null, shadow, aspect: 0.4, pixels: 1000,
+      figure, at: { ...figure.spot }, still: null, marks: null, face: null, near: 0, there: 1, askew: 0, clip: null, alive: null, shadow, aspect: 0.4, pixels: 1000,
       bust: false, facing: figure.facing, turn: null, fade: 0, fadeTo: 1, stride: 0, phase: (seed / 997) * Math.PI * 2, shade: null, path: null,
       leaving: false, entering: false, loading: null
     };
@@ -779,9 +852,8 @@ export class PlayScene {
     const late = () => this.closed || person.loading !== token || this.people.get(id) !== person;
     if (late()) return;
     this.dropMesh(person.still);
-    this.dropMesh(person.face?.mesh ?? null);
+    this.dropFace(person);
     person.still = null;
-    person.face = null;
     person.marks = null;
     person.bust = !full;
     if (img) {
@@ -815,8 +887,17 @@ export class PlayScene {
   private addFigure(img: HTMLImageElement, fragment: string): Mesh<BufferGeometry, ShaderMaterial> {
     return this.add(this.bendy, figureVertex, fragment, {
       ...this.litUniforms(), uMap: { value: textureOf(img, fragment === figureFragment) }, uMapSize: { value: new Vector2(img.naturalWidth, img.naturalHeight) },
-      uLod: { value: 0 }, uBlur: { value: 0 }, uSpan: { value: 1 }, uFoot: { value: 0 }
+      uLod: { value: 0 }, uBlur: { value: 0 }, uSpan: { value: 1 }, uFoot: { value: 0 },
+      ...this.overlay('uRest'), ...this.overlay('uTalk')
     }, 20);
+  }
+
+  /** Room for a clip to be laid over a picture. */
+  private overlay(name: 'uRest' | 'uTalk'): Uniforms {
+    return {
+      [name]: { value: this.blank }, [`${name}Laid`]: { value: new Vector4(0, 0, 1, 1) }, [`${name}Backing`]: { value: new Vector3() },
+      [`${name}Tones`]: { value: new Matrix4() }, [`${name}Shown`]: { value: 0 }
+    };
   }
 
   private litUniforms(): Uniforms {
@@ -826,7 +907,8 @@ export class PlayScene {
     };
   }
 
-  private addClip(person: Person, walking: WalkingClip) {
+  /** A clip, not playing yet. `heard` runs once its first picture is in, or it turns out not to play. */
+  private film(url: string, heard: () => void): Film {
     const video = document.createElement('video');
     video.muted = true;
     video.loop = true;
@@ -835,25 +917,35 @@ export class PlayScene {
     const map = new VideoTexture(video);
     map.colorSpace = NoColorSpace;
     map.flipY = false;
+    const film: Film = { video, map, state: 'loading' };
+    const is = (state: Film['state']) => () => {
+      if (film.state === 'broken') return;
+      film.state = state;
+      heard();
+      this.invalidate();
+    };
+    video.addEventListener('loadeddata', is('ready'), { once: true });
+    video.addEventListener('error', is('broken'), { once: true });
+    video.src = url;
+    return film;
+  }
+
+  private dropFilm(film: Film | null | undefined) {
+    if (!film) return;
+    film.state = 'broken';
+    film.video.pause();
+    film.map.dispose();
+    film.video.removeAttribute('src');
+    film.video.load();
+  }
+
+  private addClip(person: Person, walking: WalkingClip) {
+    const film = this.film(walking.url, () => this.letIn(person));
     const mesh = this.add(this.bendy, figureVertex, clipFragment, {
-      ...this.litUniforms(), uMap: { value: map },
-      uClipSize: { value: new Vector2(1, 1) }, uBacking: { value: new Vector3(...walking.backing) }
+      ...this.litUniforms(), uMap: { value: film.map }, uBacking: { value: new Vector3(...walking.backing) }, uTones: { value: tonesFor(walking.tones) }
     }, 20);
     mesh.visible = false;
-    const clip: NonNullable<Person['clip']> = { mesh, video, state: 'loading' };
-    video.addEventListener('loadeddata', () => {
-      mesh.material.uniforms.uClipSize.value.set(video.videoWidth, video.videoHeight);
-      clip.state = 'ready';
-      this.letIn(person);
-      this.invalidate();
-    }, { once: true });
-    video.addEventListener('error', () => {
-      clip.state = 'broken';
-      this.letIn(person);
-      this.invalidate();
-    }, { once: true });
-    video.src = walking.url;
-    person.clip = clip;
+    person.clip = Object.assign(film, { mesh });
   }
 
   private dropMesh(mesh: Mesh<BufferGeometry, ShaderMaterial> | null) {
@@ -866,11 +958,121 @@ export class PlayScene {
 
   private dropClip(person: Person) {
     if (!person.clip) return;
-    person.clip.video.pause();
-    person.clip.video.removeAttribute('src');
-    person.clip.video.load();
-    this.dropMesh(person.clip.mesh);
+    const { clip } = person;
     person.clip = null;
+    this.dropMesh(clip.mesh);
+    this.dropFilm(clip);
+  }
+
+  private dropFace(person: Person) {
+    this.calm(person);
+    this.dropMesh(person.face?.mesh ?? null);
+    person.face = null;
+  }
+
+  // ---------- faces that move ----------
+
+  /** Load the clips of whoever we look at. The ones of whoever we looked at before the last go. */
+  private stir(person: Person) {
+    const { face } = person;
+    const { id, face: has } = person.figure;
+    if (!face || !has || person.alive || this.still || !(has.listen || has.talk)) return;
+    const m = face.mesh.material.uniforms;
+    const lay = (clip: LaidClip | undefined, over: 'uRest' | 'uTalk'): Overlay | null => {
+      if (!clip) return null;
+      const film: Overlay = Object.assign(this.film(clip.url, () => undefined), { shown: 0, begun: false, open: !!clip.open });
+      m[over].value = film.map;
+      m[`${over}Laid`].value.set(clip.laid.x, clip.laid.y, clip.laid.w, clip.laid.h);
+      m[`${over}Backing`].value.set(...clip.backing);
+      m[`${over}Tones`].value = tonesFor(clip.tones);
+      this.eachPicture(film);
+      return film;
+    };
+    person.alive = { listen: lay(has.listen, 'uRest'), talk: lay(has.talk, 'uTalk') };
+    this.stirred = [id, ...this.stirred.filter((other) => other !== id)];
+    for (const old of this.stirred.slice(ALIVE_AT_ONCE)) {
+      const other = this.people.get(old);
+      if (other) this.calm(other);
+    }
+    this.stirred.length = Math.min(this.stirred.length, ALIVE_AT_ONCE);
+  }
+
+  /** Back to the picture alone. */
+  private calm(person: Person) {
+    const { alive } = person;
+    if (!alive) return;
+    person.alive = null;
+    for (const over of ['uRest', 'uTalk']) {
+      const m = person.face?.mesh.material.uniforms;
+      if (!m) break;
+      m[over].value = this.blank;
+      m[`${over}Shown`].value = 0;
+    }
+    this.dropFilm(alive.listen);
+    this.dropFilm(alive.talk);
+    this.invalidate();
+  }
+
+  /** Draw each new picture of a clip as it comes in. A browser that can't say when gets our own pace. */
+  private eachPicture(film: Overlay) {
+    const { video } = film;
+    if (!SAYS_WHEN) {
+      video.addEventListener('timeupdate', () => { film.begun = true; }, { once: true });
+      return;
+    }
+    const next = () => {
+      if (film.state === 'broken') return;
+      film.begun = true;
+      this.fresh = true;
+      video.requestVideoFrameCallback(next);
+    };
+    video.requestVideoFrameCallback(next);
+  }
+
+  /** Bring the clips of a face up and down, and play what can be seen of them. True while one shows. */
+  private stirring(person: Person, dt: number): boolean {
+    const { alive } = person;
+    if (!alive) return false;
+    const { listen, talk } = alive;
+    const seen = person.near > 0 && !this.still;
+    const talks = seen && person === this.faced && this.talking === person.figure.id && talk?.state === 'ready';
+    const to = (film: Overlay | null, on: boolean, seconds: number) => {
+      if (film) film.shown = seen && film.begun && film.state === 'ready' ? clamp(film.shown + (on ? dt : -dt) / seconds, 0, 1) : 0;
+    };
+    to(talk, talks, SPEAK_SECONDS);
+    to(listen, true, STIR_SECONDS);
+    const play = (film: Overlay | null, on: boolean) => {
+      if (film?.state !== 'ready' || film.video.paused !== on) return;
+      if (!on) return film.video.pause();
+      // A browser that won't play it leaves the picture as it was.
+      film.video.play().catch((e: unknown) => {
+        if (e instanceof DOMException && e.name !== 'AbortError') film.state = 'broken';
+      });
+    };
+    play(talk, talks || !!talk?.shown);
+    play(listen, seen && !(talks && talk?.shown === 1));
+    return !!listen?.shown || !!talk?.shown;
+  }
+
+  /** How much of a clip is to be seen at this moment. */
+  private showing(film: Overlay | null | undefined): number {
+    if (!film?.shown) return 0;
+    const { currentTime: at, duration } = film.video;
+    const turn = film.open && duration > 0 ? clamp(Math.min(at, duration - at) / OVER_SECONDS, 0, 1) : 1;
+    return smooth(film.shown * turn, 0, 1);
+  }
+
+  /** Whether a clip of a face is on its way up or down. */
+  private stirs(person: Person): boolean {
+    return [person.alive?.listen, person.alive?.talk].some((film) => !!film && film.shown > 0 && film.shown < 1);
+  }
+
+  /** Nothing plays while nothing is drawn. */
+  private rest() {
+    for (const { alive } of this.people.values()) {
+      alive?.listen?.video.pause();
+      alive?.talk?.video.pause();
+    }
   }
 
   private remove(id: string) {
@@ -878,7 +1080,7 @@ export class PlayScene {
     if (!person) return;
     person.path?.done();
     this.dropMesh(person.still);
-    this.dropMesh(person.face?.mesh ?? null);
+    this.dropFace(person);
     this.dropClip(person);
     this.scene.remove(person.shadow);
     person.shadow.material.dispose();
@@ -1043,6 +1245,7 @@ export class PlayScene {
   };
 
   private wake = () => {
+    if (document.hidden) this.rest();
     this.last = performance.now();
     this.invalidate();
   };
@@ -1061,7 +1264,7 @@ export class PlayScene {
     if (Math.abs(this.sky.night - this.skyTo.night) + Math.abs(this.sky.exposure - this.skyTo.exposure) > 0.004) return true;
     if ((!this.still && this.sky.rain + this.sky.snow > 0.01) || Math.abs(this.soft - this.softTarget()) > 0.02) return true;
     return [...this.people.values()].some((p) => !!p.path || !!p.turn || p.stride > 0.01 || Math.abs(p.fade - p.fadeTo) > 0.01
-      || p.near !== (p === this.faced ? 1 : 0) || (p.there > 0 && p.there < 1));
+      || p.near !== (p === this.faced ? 1 : 0) || (p.there > 0 && p.there < 1) || this.stirs(p));
   }
 
   private loop = (now: number) => {
@@ -1071,10 +1274,11 @@ export class PlayScene {
     if (!busy && this.still) return;
     this.raf = requestAnimationFrame(this.loop);
     const gap = now - this.last;
-    if (!busy && gap < IDLE_GAP) return;
+    if (!busy && !this.fresh && gap < (this.filming ? CLIP_GAP : IDLE_GAP)) return;
     this.last = now;
     this.keepUp(gap, busy);
     this.dirty = false;
+    this.fresh = false;
     this.step(clamp(gap / 1000, 0, 0.1));
     this.draw();
   };
@@ -1092,6 +1296,7 @@ export class PlayScene {
 
   private step(dt: number) {
     this.clock += this.still ? 0 : dt;
+    this.filming = false;
     for (const [id, person] of [...this.people]) {
       const path = person.path;
       if (path) {
@@ -1124,6 +1329,8 @@ export class PlayScene {
       }
       const met = person === this.faced;
       person.near = this.still ? Number(met) : clamp(person.near + (met ? dt : -dt) / MEET_SECONDS, 0, 1);
+      if (met) this.stir(person);
+      if (this.stirring(person, dt)) this.filming = SAYS_WHEN;
       const there = !this.inTheWay(person, this.standing(person).away);
       person.there = this.still ? Number(there) : clamp(person.there + (there ? dt : -dt) / ASIDE_SECONDS, 0, 1);
       person.askew += (this.askewOf(person) - person.askew) * (this.still ? 1 : ease(dt, 8));
@@ -1269,8 +1476,12 @@ export class PlayScene {
       const { left, top, wide, high } = turned;
       light(face.mesh, [left, top, wide, high], person.fade * clamp(looks / (1 - SWAP), 0, 1), 1);
       const m = face.mesh.material.uniforms;
+      const [listens, talks] = [this.showing(person.alive?.listen), this.showing(person.alive?.talk)];
+      m.uRestShown.value = listens;
+      m.uTalkShown.value = talks;
       m.uFlip.value = face.mirrored ? 1 : 0;
-      m.uSway.value.multiplyScalar(tall / high);
+      // A clip moves by itself, and has to stay over the picture.
+      m.uSway.value.multiplyScalar((tall / high) * (1 - Math.max(listens, talks)));
       m.uSpan.value = clamp(high / tall, 0.1, 1);
       m.uFoot.value = WAIST;
       m.uLod.value = Math.max(0, Math.log2(face.pixels / high / onScreen));

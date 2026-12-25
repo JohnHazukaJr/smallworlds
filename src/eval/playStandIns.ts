@@ -178,13 +178,13 @@ export function standInPerson(look: StandInLook): { url: string; feet: Feet } {
   return { url: canvas.toDataURL('image/webp', 0.92), feet: { x: 0.5, w: 0.52, soles: [{ x: 0.36, w: 0.24, up: 0 }, { x: 0.64, w: 0.24, up: 0 }] } };
 }
 
-/** The same person from the waist up, with eyes that look at us. */
-export function standInFace(look: StandInLook): string {
+/** The same person from the waist up, with eyes that look at us unless they are shut, and a mouth that can open. */
+function upClose(look: StandInLook, open = 0, shut = false): HTMLCanvasElement {
   const scale = 2.4;
   const { canvas, g } = board(280 * scale, 492 * scale);
   g.setTransform(scale, 0, 0, scale, -70 * scale, -10 * scale);
   person(g, look, null);
-  for (const x of [192, 230]) {
+  for (const x of shut ? [] : [192, 230]) {
     g.fillStyle = '#ffffff';
     g.beginPath();
     g.ellipse(x, 96, 12, 8, 0, 0, Math.PI * 2);
@@ -195,9 +195,34 @@ export function standInFace(look: StandInLook): string {
     g.fill();
   }
   g.fillStyle = '#9c5a4c';
-  g.fillRect(196, 134, 30, 5);
-  return canvas.toDataURL('image/webp', 0.92);
+  g.fillRect(196, 134 - open * 2, 30, 5 + open * 14);
+  if (open > 0.1) {
+    g.fillStyle = '#ffffff';
+    g.fillRect(199, 136, 24, open * 11);
+  }
+  return canvas;
 }
+
+export const standInFace = (look: StandInLook): string => upClose(look).toDataURL('image/webp', 0.92);
+
+/** A clip of that picture in front of green, as JPEG frames: talking with a mouth that opens and shuts, or listening with a long blink. */
+export function standInFaceFrames(look: StandInLook, talks: boolean, count = 24): string[] {
+  const { canvas, g } = board(480, 640);
+  const { laid } = STAND_IN_FACE;
+  return Array.from({ length: count }, (_, i) => {
+    const at = i / count;
+    g.fillStyle = '#00b140';
+    g.fillRect(0, 0, 480, 640);
+    g.drawImage(upClose(look, talks ? Math.abs(Math.sin(at * Math.PI * 4)) : 0, !talks && at > 0.4 && at < 0.7), laid.x * 480, laid.y * 640, laid.w * 480, laid.h * 640);
+    return canvas.toDataURL('image/jpeg', 0.95);
+  });
+}
+
+/** What is read off such a clip. */
+export const STAND_IN_FACE = {
+  backing: [0, 0.694, 0.251] as const,
+  laid: { x: -0.05, y: 0.09, w: 1.1, h: (1.1 * 480 * 492) / 280 / 640 }
+};
 
 /**
  * One full stride of walking on the spot in front of green, as JPEG frames. The scripts turn

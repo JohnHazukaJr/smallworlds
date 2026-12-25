@@ -1,19 +1,21 @@
 /**
  * The pictures Play is built from: a wide place, the same place at night, what stands closest to
- * us, and each person with nothing behind them, standing, walking, and looking us in the face.
+ * us, and each person with nothing behind them, standing, walking, and looking us in the face,
+ * where they listen and talk.
  *
  * An adult wears what they wear in their own photo. Anyone under 18 is always in ordinary clothes,
  * and nobody is undressed, because anyone can share a scene with anyone. Adult moments go through
  * the chapter pictures instead.
  */
 import {
-  backingFor, chroma, feetOf, figureBox, footSpread, groundedOnly, headMarks, isSeeThrough, middleIsClear, type Box, type Feet, type Pixels
+  backingFor, chroma, feetOf, figureBox, footSpread, groundedOnly, headMarks, isSeeThrough, middleIsClear, type Box, type Pixels
 } from '../play/cutout';
 import { pastPrice, type ArtPrices } from '../play/artNeeds';
-import type { SceneArt, SceneArtKind } from '../play/artRows';
+import { isClip, type ArtNotes, type ClipKind, type Laid, type SceneArt, type SceneArtKind } from '../play/artRows';
 import { paceOf } from '../play/floor';
 import { areaPlan, whereabouts, type AreaPlan } from '../play/areaPlan';
 import { isIndoors, type Rgb } from '../play/sky';
+import { offBy, tonesBetween } from '../play/tones';
 import type { Character, Location, World } from '../types';
 import { useSettings } from '../store/settings';
 import { characterPortraits, faceRefFor } from '../worldOps';
@@ -27,24 +29,19 @@ import {
   minorRefusalMessage, portraitStyleLine, refIdentityLine, subjectAgeReading, unfitForMinor, visualLooks, type PortraitStyle
 } from './portrait';
 import {
-  makeClip, OPENROUTER_VIDEO_MODELS, ordinaryClipModel, quoteClip, type ClipWant, type LivingAvatarModel, type LivingAvatarStatus
+  clipShape, makeClip, OPENROUTER_VIDEO_MODELS, ordinaryClipModel, quoteClip, type ClipWant, type LivingAvatarModel,
+  type LivingAvatarStatus, type VideoShape
 } from './video';
 
-/** One finished piece, ready to keep. */
-export interface MadeArt {
+/** One finished piece, ready to keep, with what was read off it. */
+export interface MadeArt extends Omit<ArtNotes, 'floor'> {
   blob: Blob;
   model: string;
   /** US dollars, as far as the provider said. */
   cost: number;
-  /** A person: where their shoes are in the picture. */
-  feet?: Feet;
-  /** A walking clip: the flat colour behind them, where they are in the frame, and how fast they walk. */
-  backing?: Rgb;
-  body?: { x: number; top: number; bottom: number };
-  pace?: number;
 }
 
-type PictureKind = Exclude<SceneArtKind, 'walk'>;
+type PictureKind = Exclude<SceneArtKind, ClipKind>;
 
 /** The shape and size each picture is asked for, and the most pictures sent along with it. */
 const ASK: Record<PictureKind, { shape: ImageSizeKind; extras: PictureExtras; refs: number }> = {
@@ -262,6 +259,32 @@ export function walkPrompt(backing: string): string {
   ].join(' ');
 }
 
+/**
+ * A clip of a face is laid over the picture it starts from, so above all nothing may shift: the
+ * camera comes first and last.
+ */
+const upClose = (backing: string, does: string) => [
+  'Locked-off camera on a tripod: the framing stays exactly as it is in the picture from the first moment to the last. No zoom, no push-in, no cut.',
+  does,
+  'Their face, hair and everything they wear stay exactly as they are in the picture, in the same light.',
+  `Behind them is only plain, flat, even ${backing}: no shadow, no texture.`,
+  'They stay in the same spot, at the same distance, and end in the very pose they start in, so it loops.'
+].join(' ');
+
+/** Hearing us out, for while someone else talks or nobody does. */
+export const listenPrompt = (backing: string): string => upClose(backing, [
+  'The person stands still and looks into the lens in silence, while somebody else is talking.',
+  'They breathe calmly, blink two or three times, and their eyes and brows stir a little. The head hardly moves.',
+  'They say nothing: the lips stay closed the whole time.'
+].join(' '));
+
+/** Saying something. It isn't what they really say, so it is the rhythm of ordinary talk. */
+export const talkPrompt = (backing: string): string => upClose(backing, [
+  'The person stands still and talks, looking into the lens the whole time.',
+  'They speak in an easy, everyday way: the lips and jaw form one word after another in a natural rhythm with a short pause here and there, the brows and cheeks move along, they blink now and then, and the head moves slightly with the words.',
+  'The hands stay out of the picture. The lips are closed at the very start and at the very end.'
+].join(' '));
+
 // ---------- making them ----------
 
 function draw(image: HTMLImageElement, maxHeight: number): { canvas: HTMLCanvasElement; pixels: Pixels } {
@@ -442,51 +465,129 @@ export async function makePersonArt(opts: MakeOptions & {
   return { blob: await toBlob(crop(cut.canvas, box), 'image/webp', 0.92), model: made.model, cost: cut.cost, feet: feetOf(cut.pixels, box) };
 }
 
-// ---------- walking ----------
+// ---------- clips ----------
 
-const WALK_CLIP: ClipWant = { ratios: ['9:16', '2:3', '3:4', '1:1'], resolutions: ['720p', '768p', '480p'], seconds: 2 };
-/** Tried and good at this: it keeps the plain colour behind them, and costs the least. */
-const WALK_MODEL = 'google/veo-3.1-lite';
+interface Size {
+  w: number;
+  h: number;
+}
 
-/** Which model makes walking clips: the player's own pick, or the one they were tried out with. */
-export function walkClipModel(settings = useSettings.getState()): LivingAvatarModel | null {
+/** The first frame of a clip: a picture on a flat colour, and where in the frame it lies. */
+interface FirstFrame {
+  canvas: HTMLCanvasElement;
+  backing: { name: string; colour: Rgb };
+  laid: Laid;
+}
+
+/** How one kind of clip is made. */
+interface ClipPlan {
+  want: ClipWant;
+  /** The model it was tried out with, used unless the player picked one. */
+  tried: string;
+  prompt: (backing: string) => string;
+  /** Where the picture it starts from goes in the frame. */
+  lay: (picture: Pixels, frame: Size) => Laid;
+  /** What there is to know about the finished clip. Throws for one that can't be used. */
+  read: (clip: Blob, sent: FirstFrame) => Promise<ArtNotes>;
+}
+
+/** Where someone walking is in the frame: room over the head, and under the feet. */
+const WALKS_IN = { top: 0.12, bottom: 0.92 };
+
+function layWalk(p: Pixels, frame: Size): Laid {
+  const high = Math.min(frame.h * (WALKS_IN.bottom - WALKS_IN.top), (frame.w * 0.86 * p.height) / p.width);
+  const wide = (high * p.width) / p.height;
+  return { x: 0.5 - wide / frame.w / 2, y: WALKS_IN.bottom - high / frame.h, w: wide / frame.w, h: high / frame.h };
+}
+
+/** The frame of a face is this many times as wide as it is from the crown down to the shoulders. */
+const FACE_WIDE = 1.45;
+/** What is free above the head, so hair that moves stays inside. */
+const FACE_ROOM = 0.09;
+
+/**
+ * Head and shoulders fill the frame, for as many pixels in the face as there can be. The rest of
+ * them goes on past its edges: the picture underneath has it. Its own lower edge stays out of sight,
+ * or a model would see someone cut in half.
+ */
+export function layFace(p: Pixels, frame: Size): Laid {
+  const marks = headMarks(p);
+  if (!marks) throw new AIError('Their face could not be made out in the picture this clip is made from. Make that one again.');
+  const reach = Math.min(0.55, Math.max(0.28, marks.shoulders - marks.top));
+  const high = Math.max(frame.w / (FACE_WIDE * reach), (frame.h * (1 - FACE_ROOM)) / (1 - marks.top));
+  const wide = (high * p.width) / p.height;
+  return { x: 0.5 - (marks.x * wide) / frame.w, y: FACE_ROOM - (marks.top * high) / frame.h, w: wide / frame.w, h: high / frame.h };
+}
+
+const FACE_CLIP: ClipWant = { ratios: ['3:4', '2:3', '9:16', '1:1'], resolutions: ['720p', '768p', '1080p', '480p'], seconds: 4 };
+const CLIPS: Record<ClipKind, ClipPlan> = {
+  // Veo keeps the plain colour behind them, and costs the least.
+  walk: {
+    want: { ratios: ['9:16', '2:3', '3:4', '1:1'], resolutions: ['720p', '768p', '480p'], seconds: 2 }, tried: 'google/veo-3.1-lite',
+    prompt: walkPrompt, lay: layWalk, read: readWalk
+  },
+  // Mischief talks like anyone would, and ends in the very picture it began with.
+  listen: { want: FACE_CLIP, tried: 'tbc/mischief-2', prompt: listenPrompt, lay: layFace, read: readFace },
+  talk: { want: FACE_CLIP, tried: 'tbc/mischief-2', prompt: talkPrompt, lay: layFace, read: readFace }
+};
+
+/** Which model makes a clip: the player's own pick, or the one this kind was tried out with. */
+export function clipModelFor(kind: ClipKind, settings = useSettings.getState()): LivingAvatarModel | null {
   const pick = ordinaryClipModel(settings);
   const chosen = settings.videoModel?.model === pick?.model;
-  return pick && !chosen && pick.model === OPENROUTER_VIDEO_MODELS[0] ? { ...pick, model: WALK_MODEL } : pick;
+  return pick && !chosen && pick.model === OPENROUTER_VIDEO_MODELS[0] ? { ...pick, model: CLIPS[kind].tried } : pick;
 }
-const FRAME = { w: 720, h: 1280, top: 0.12, bottom: 0.92 };
 
-/** The first frame of a walking clip: their side view on a flat colour nothing they wear shares. */
-export async function walkFrame(side: Blob): Promise<{ frame: string; backing: { name: string; colour: Rgb } }> {
-  const url = URL.createObjectURL(side);
+/** The frame a clip of this shape has, in pixels. */
+export function frameSize(shape: VideoShape, want: ClipWant = FACE_CLIP): Size {
+  const [across, down] = (shape.aspect_ratio ?? want.ratios[0]).split(':').map(Number);
+  const pixels = Number.parseInt(shape.resolution ?? '', 10);
+  const short = pixels >= 360 ? Math.min(pixels, 1080) : 720;
+  const even = (n: number) => Math.round(n / 2) * 2;
+  return across <= down ? { w: short, h: even((short * down) / across) } : { w: even((short * across) / down), h: short };
+}
+
+/** The first frame of a clip: their picture on a flat colour nothing they wear shares. */
+export async function firstFrame(kind: ClipKind, picture: Blob, size: Size): Promise<FirstFrame> {
+  const url = URL.createObjectURL(picture);
   try {
     const img = new Image();
     img.src = url;
     await img.decode();
-    const { canvas, pixels } = draw(img, 1200);
+    const { pixels } = draw(img, 1200);
     const backing = backingFor(pixels);
+    const laid = CLIPS[kind].lay(pixels, size);
     const out = document.createElement('canvas');
-    out.width = FRAME.w;
-    out.height = FRAME.h;
+    out.width = size.w;
+    out.height = size.h;
     const g = out.getContext('2d');
     if (!g) throw new AIError('Image processing is not available in this browser.');
     g.fillStyle = `rgb(${backing.colour.map((c) => Math.round(c * 255)).join(',')})`;
-    g.fillRect(0, 0, FRAME.w, FRAME.h);
+    g.fillRect(0, 0, size.w, size.h);
     g.imageSmoothingQuality = 'high';
-    const high = Math.min(FRAME.h * (FRAME.bottom - FRAME.top), (FRAME.w * 0.86 * canvas.height) / canvas.width);
-    const wide = (high * canvas.width) / canvas.height;
-    g.drawImage(canvas, (FRAME.w - wide) / 2, FRAME.h * FRAME.bottom - high, wide, high);
-    return { frame: out.toDataURL('image/jpeg', 0.95), backing };
+    g.drawImage(img, laid.x * size.w, laid.y * size.h, laid.w * size.w, laid.h * size.h);
+    return { canvas: out, backing, laid };
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
-/** Moments looked at in a finished clip: enough to count quick steps. */
-const LOOKS = 36;
+interface Watched {
+  /** The colour really behind them. */
+  backing: Rgb;
+  seconds: number;
+  /** Even moments of it, with that colour taken out. */
+  seen: Pixels[];
+  /** The first and the last picture as they are, and the frame it was sent, cut the way the model cut it. */
+  first: Pixels;
+  last: Pixels;
+  sent: Pixels;
+  /** How much larger than the clip's frame the one it was sent is, once it fills it. */
+  over: Size;
+}
 
-/** Read a finished clip: the colour really behind them, where they are in the frame, and their pace. */
-export async function readWalk(blob: Blob, backing: Rgb): Promise<Pick<MadeArt, 'backing' | 'body' | 'pace'>> {
+/** Look at a finished clip. */
+async function watchClip(blob: Blob, sent: FirstFrame, looks: number): Promise<Watched> {
   const video = document.createElement('video');
   video.muted = true;
   video.playsInline = true;
@@ -506,42 +607,86 @@ export async function readWalk(blob: Blob, backing: Rgb): Promise<Pick<MadeArt, 
     canvas.width = w;
     canvas.height = h;
     const g = canvas.getContext('2d', { willReadFrequently: true });
-    if (!g) return { backing, body: { x: 0.5, top: FRAME.top, bottom: FRAME.bottom } };
+    if (!g) throw new AIError('Image processing is not available in this browser.');
+    g.imageSmoothingQuality = 'high';
+    // A frame of another shape than the model makes is cut off evenly on both sides.
+    const fill = Math.max(w / sent.canvas.width, h / sent.canvas.height);
+    const over = { w: (sent.canvas.width * fill) / w, h: (sent.canvas.height * fill) / h };
+    g.drawImage(sent.canvas, (w * (1 - over.w)) / 2, (h * (1 - over.h)) / 2, w * over.w, h * over.h);
+    const picture = g.getImageData(0, 0, w, h);
     const seconds = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 2;
-    const seen: Array<{ box: Box; pixels: Pixels }> = [];
-    let real: Rgb = backing;
-    for (let i = 0; i < LOOKS; i++) {
+    const look = async (at: number) => {
       const there = next('seeked');
-      video.currentTime = ((i + 0.5) / LOOKS) * seconds;
+      video.currentTime = at;
       await there;
       g.drawImage(video, 0, 0, w, h);
-      const frame = g.getImageData(0, 0, w, h);
-      if (i === 0) {
-        real = cornerColour(frame);
-        if (chromaGap(real, backing) > 0.2) throw new AIError('The clip lost its plain background, so they can’t be cut out of it. Try again.');
-      }
-      const pixels = withoutBacking(frame, real);
-      const box = figureBox(pixels);
-      if (box) seen.push({ box, pixels });
-    }
-    if (seen.length < LOOKS / 2) throw new AIError('Nobody could be made out in the finished clip. Try again.');
-    const middle = (list: number[]) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
-    const tall = middle(seen.map((s) => s.box.h));
-    const pace = paceOf(seen.map((s) => footSpread(s.pixels, s.box, tall)), seconds);
-    return {
-      backing: real,
-      body: {
-        x: middle(seen.map((s) => (s.box.x + s.box.w / 2) / w)),
-        top: middle(seen.map((s) => s.box.y / h)),
-        bottom: middle(seen.map((s) => (s.box.y + s.box.h) / h))
-      },
-      ...(pace ? { pace } : {})
+      return g.getImageData(0, 0, w, h);
     };
+    const first = await look(0.001);
+    const backing = cornerColour(first);
+    if (chromaGap(backing, sent.backing.colour) > 0.2) throw new AIError('The clip lost its plain background, so they can’t be cut out of it. Try again.');
+    const seen: Pixels[] = [];
+    for (let i = 0; i < looks; i++) seen.push(withoutBacking(await look(((i + 0.5) / looks) * seconds), backing));
+    return { backing, seconds, seen, first, last: await look(Math.max(0, seconds - 0.04)), sent: picture, over };
   } finally {
     video.removeAttribute('src');
     video.load();
     URL.revokeObjectURL(url);
   }
+}
+
+/** Moments looked at in a walking clip: enough to count quick steps. */
+const LOOKS = 36;
+/** A first picture further off than this from the one that was sent, 0 to 255, is not that picture. */
+const NOT_IT = 12;
+
+/** Read a finished walking clip: its colours, where they are in the frame, and their pace. */
+export async function readWalk(blob: Blob, from: FirstFrame): Promise<Pick<ArtNotes, 'backing' | 'tones' | 'body' | 'pace'>> {
+  const { backing, seconds, seen, first, sent } = await watchClip(blob, from, LOOKS);
+  const found = seen.flatMap((pixels) => {
+    const box = figureBox(pixels);
+    return box ? [{ box, pixels }] : [];
+  });
+  if (found.length < LOOKS / 2) throw new AIError('Nobody could be made out in the finished clip. Try again.');
+  const middle = (list: number[]) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+  const { width: w, height: h } = found[0].pixels;
+  const tall = middle(found.map((s) => s.box.h));
+  const pace = paceOf(found.map((s) => footSpread(s.pixels, s.box, tall)), seconds);
+  const { tones, off } = tonesBetween(first, sent);
+  return {
+    backing, ...(off < NOT_IT ? { tones } : {}),
+    body: {
+      x: middle(found.map((s) => (s.box.x + s.box.w / 2) / w)),
+      top: middle(found.map((s) => s.box.y / h)),
+      bottom: middle(found.map((s) => (s.box.y + s.box.h) / h))
+    },
+    ...(pace ? { pace } : {})
+  };
+}
+
+/**
+ * How far a head may go from where it began, as a share of the frame, and how much larger or smaller
+ * it may look. In a good clip it stays well inside this. A camera that moves in goes past it.
+ */
+const STRAYS = { aside: 0.09, up: 0.05, size: 0.09 };
+/** The last picture may differ this much more from the one sent than the first does, 0 to 255, and still run into it. */
+const RUNS_ON = 3;
+
+/** A clip of a face is only good when it starts from their picture and stays over it. */
+export async function readFace(blob: Blob, from: FirstFrame): Promise<Pick<ArtNotes, 'backing' | 'tones' | 'laid' | 'open'>> {
+  const { backing, seen, first, last, sent, over } = await watchClip(blob, from, 12);
+  const { tones, off } = tonesBetween(first, sent);
+  if (off > NOT_IT) throw new AIError('The finished clip doesn’t start from their picture, so it can’t be laid over it. Try again.');
+  const heads = seen.map((pixels) => headMarks(pixels));
+  const start = heads[0];
+  const stays = start && heads.every((m) => m && Math.abs(m.x - start.x) < STRAYS.aside && Math.abs(m.top - start.top) < STRAYS.up
+    && Math.abs((m.shoulders - m.top) / (start.shoulders - start.top) - 1) < STRAYS.size);
+  if (!stays) throw new AIError('In the finished clip they moved, or the camera did, so it can’t be laid over their picture. Try again.');
+  const { laid } = from;
+  return {
+    backing, tones, ...(offBy(last, sent, tones) > off + RUNS_ON ? { open: true as const } : {}),
+    laid: { x: 0.5 + (laid.x - 0.5) * over.w, y: 0.5 + (laid.y - 0.5) * over.h, w: laid.w * over.w, h: laid.h * over.h }
+  };
 }
 
 const chromaGap = (a: Rgb, b: Rgb) => {
@@ -553,7 +698,8 @@ const chromaGap = (a: Rgb, b: Rgb) => {
 function cornerColour(p: Pixels): Rgb {
   const total = [0, 0, 0];
   let n = 0;
-  for (const [x0, y0] of [[2, 2], [p.width - 14, 2], [2, Math.round(p.height * 0.3)], [p.width - 14, Math.round(p.height * 0.3)]]) {
+  const lower = Math.round(p.height * 0.15);
+  for (const [x0, y0] of [[2, 2], [p.width - 14, 2], [2, lower], [p.width - 14, lower]]) {
     for (let y = y0; y < y0 + 12; y++) {
       for (let x = x0; x < x0 + 12; x++) {
         for (let k = 0; k < 3; k++) total[k] += p.data[(y * p.width + x) * 4 + k];
@@ -573,16 +719,19 @@ function withoutBacking(p: Pixels, backing: Rgb): Pixels {
   return { data, width: p.width, height: p.height };
 }
 
-/** A looping clip of them walking on the spot, from their finished side view. */
-export async function makeWalkArt(opts: {
-  side: Blob; pick?: LivingAvatarModel | null; signal?: AbortSignal; onStatus?: (s: LivingAvatarStatus) => void;
+/** A looping clip of someone, from the finished picture it starts with. */
+export async function makeClipArt(kind: ClipKind, opts: {
+  picture: Blob; pick?: LivingAvatarModel | null; signal?: AbortSignal; onStatus?: (s: LivingAvatarStatus) => void;
 }): Promise<MadeArt> {
-  const pick = opts.pick ?? walkClipModel();
-  if (!pick) throw new AIError('Walking clips need an OpenRouter or Venice key. Add one in Settings.');
-  const { frame, backing } = await walkFrame(opts.side);
-  const made = await makeClip({ pick, prompt: walkPrompt(backing.name), frame, want: WALK_CLIP, signal: opts.signal, onStatus: opts.onStatus })
+  const pick = opts.pick ?? clipModelFor(kind);
+  if (!pick) throw new AIError('Clips need an OpenRouter or Venice key. Add one in Settings.');
+  const { want, prompt, read } = CLIPS[kind];
+  const shape = await clipShape(pick, want, opts.signal);
+  const sent = await firstFrame(kind, opts.picture, frameSize(shape, want));
+  const frame = sent.canvas.toDataURL('image/jpeg', 0.95);
+  const made = await makeClip({ pick, prompt: prompt(sent.backing.name), frame, shape, signal: opts.signal, onStatus: opts.onStatus })
     .catch((e: unknown) => { throw e instanceof AIError && isPictureDeclined(e) ? pictureFailure(e, pick.model, 'video') : e; });
-  return { blob: made.blob, model: made.model, cost: made.cost ?? 0, ...await readWalk(made.blob, backing.colour) };
+  return { blob: made.blob, model: made.model, cost: made.cost ?? 0, ...await read(made.blob, sent) };
 }
 
 // ---------- prices ----------
@@ -593,17 +742,17 @@ export async function makeWalkArt(opts: {
  */
 export async function artPrices(world: World, kept: readonly SceneArt[]): Promise<ArtPrices> {
   const picture = configuredImageModel(world);
-  const clipModel = walkClipModel();
   const priceOf = async (kind: SceneArtKind): Promise<number | null> => {
-    const model = kind === 'walk' ? clipModel : picture;
+    const clipModel = isClip(kind) ? clipModelFor(kind) : null;
+    const model = isClip(kind) ? clipModel : picture;
     if (!model) return null;
     const paid = pastPrice(kept, kind, model.model);
     if (paid !== null) return paid;
-    if (kind === 'walk') return clipModel ? quoteClip(clipModel, WALK_CLIP) : null;
+    if (isClip(kind)) return clipModel ? quoteClip(clipModel, CLIPS[kind].want) : null;
     const { shape, extras, refs } = ASK[kind];
     return quotePicture(model, shape, extras, refs);
   };
-  const kinds = [...Object.keys(ASK), 'walk'] as SceneArtKind[];
+  const kinds = [...Object.keys(ASK), ...Object.keys(CLIPS)] as SceneArtKind[];
   const prices = await Promise.all(kinds.map(priceOf));
   return Object.fromEntries(kinds.map((k, i) => [k, prices[i]])) as ArtPrices;
 }
