@@ -121,6 +121,8 @@ export interface World {
   chatGroups?: ChatGroup[];
   /** Background people: everyone worth meeting twice who is not one of the cast (see walkOns.ts). */
   walkOns?: WalkOn[];
+  /** What people here know of their world, each read when it comes up (see lore.ts). */
+  lore?: LoreEntry[];
   /** When the build's final check last passed. A press that finds nothing new and nothing edited since skips it. */
   checkedAt?: number;
   /** Fingerprints of the fields the AI wrote. A field whose text no longer matches was edited by a person (see provenance.ts). */
@@ -146,6 +148,20 @@ export interface WorldMechanics {
   /** At most four. */
   stats: StatDef[];
   difficulty: MechanicsDifficulty;
+}
+
+/** One entry of a world's lorebook: how something works there, a group, a family, a custom, something in its past. */
+export interface LoreEntry {
+  id: string;
+  /** What people there call it. */
+  name: string;
+  /** Other words they use for it. */
+  also?: string[];
+  text: string;
+  /** How it stands since the story changed it. What is written above stays as it was. */
+  now?: string;
+  /** Who wrote it, when it was not the author. 'ai' is still as the AI drafted it, so a redraft may replace it. */
+  by?: 'ai' | 'story';
 }
 
 /** A thing that matters, kept with whoever has it or where it lies (see things.ts). */

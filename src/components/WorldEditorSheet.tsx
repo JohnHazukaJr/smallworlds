@@ -19,6 +19,7 @@ import type {
 import { TrackedScoreSection, WorldBondPaceChips } from './BondScores';
 import { StoryDateFields } from './StoryDateFields';
 import { GameRulesSection } from './GameRulesSection';
+import { Lorebook } from './Lorebook';
 import { SeasonPlan } from './SeasonPlan';
 import { hasWritingModel } from '../ai/models';
 import { WorldChangeBox } from './WorldChangeBox';
@@ -233,6 +234,9 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
                 <ErrorNote error={flesh.error} onDismiss={() => setFlesh({ busy: null, error: '', errorFor: null })} />
               )}
             </div>
+            <Field label="Lorebook" note="looked up when it comes up">
+              <Lorebook world={world} hasAI={hasWritingModel(world)} />
+            </Field>
           </>
         )}
 

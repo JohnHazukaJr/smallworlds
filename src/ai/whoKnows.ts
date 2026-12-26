@@ -5,6 +5,7 @@
  *
  * Pure: no database and no model. messages.ts loads the rows, engine.ts records who was there.
  */
+import { loreFor, loreLines } from '../lore';
 import { memoryCardLine, recallMemories } from '../npcMemory';
 import { agoPhrase, aheadPhrase, sincePhrase } from '../storyClock';
 import type { CalendarEvent, Character, ContinuityFact, Episode, OpenThread, StoryTime, Turn, World } from '../types';
@@ -209,6 +210,15 @@ export function worldTheyKnow(world: Pick<World, 'bible' | 'line'>, characters: 
   const keep = (s: string) => notPlayer(s) && !walled(s, people);
   return bibleFor(world.bible, 'person', cap, { notes: false, secrets: false, keep })
     || keptSentences((world.line ?? '').trim(), (s) => !hiddenTruth(s) && keep(s));
+}
+
+/** What people there know of whatever these words name: their world's lorebook, without what these must not hear. */
+export function loreTheyKnow(world: Pick<World, 'lore'>, characters: Character[], people: readonly Walled[], words: string): string[] {
+  const notPlayer = notAboutPlayer({ characters });
+  const keep = (s: string) => notPlayer(s) && !hiddenTruth(s) && !walled(s, people);
+  return loreLines(loreFor(world.lore, [words], 3)
+    .map((e) => ({ ...e, text: keptSentences(e.text, keep), now: keptSentences(e.now ?? '', keep) }))
+    .filter((e) => e.text || e.now), 700, 300);
 }
 
 // ---------- facts, open questions and dates ----------

@@ -44,7 +44,7 @@ import {
 } from './prompts';
 import { utilityCall } from './utilityCall';
 import {
-  datesTheyKnow, instructionFor, lastSeenIn, ownCard, placesTheyKnow, thereThroughout, whatTheyKnow, worldTheyKnow, type Lived, type SceneSeen, type StoryOnFile
+  datesTheyKnow, instructionFor, lastSeenIn, loreTheyKnow, ownCard, placesTheyKnow, thereThroughout, whatTheyKnow, worldTheyKnow, type Lived, type SceneSeen, type StoryOnFile
 } from './whoKnows';
 import { sectionBody } from './worldBible';
 
@@ -262,13 +262,15 @@ export function rulesOf({ world, characters }: MessageScene, people: Character[]
   return out;
 }
 
-/** The date, and what is around it that these people know of. */
-export function nowFor(scene: MessageScene, people: Character[]): string[] {
+/** The date, what is around it that these people know of, and what they know about what the last messages name. */
+export function nowFor(scene: MessageScene, people: Character[], lately = ''): string[] {
   const dates = datesTheyKnow(scene, people);
+  const lore = loreTheyKnow(scene.world, scene.characters, people, lately);
   return [
     `Today is ${formatStoryDateLong(worldCalendar(scene.world), scene.today)}.` +
       (scene.clock == null ? '' : ` It is ${timeOfDay(scene.clock, scene.world)}.`),
-    ...(dates.length ? [`Around now: ${dates.join('; ')}.`] : [])
+    ...(dates.length ? [`Around now: ${dates.join('; ')}.`] : []),
+    ...(lore.length ? [`Everyone there knows: ${lore.join(' ')}`] : [])
   ];
 }
 
@@ -301,7 +303,7 @@ export function buildMessagePrompt(
     ...(intimate && person.intimacy?.trim() ? { intimacy: person.intimacy.trim() } : {})
   }, undefined, { forPerson: true });
   const now = [
-    ...nowFor(scene, [person]),
+    ...nowFor(scene, [person], recall),
     person.state?.location?.trim() ? `Where ${name} is: ${clip(person.state.location, 160)}` : '',
     person.state?.emotion?.trim() ? `How ${name} feels: ${clip(person.state.emotion, 120)}` : '',
     `${name} and ${them} are apart. ${name} writes from their own day, and does not know where ${them} is or what is happening there ` +

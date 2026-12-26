@@ -10,7 +10,7 @@ import { AIError } from './client';
 import { creationBrief } from './creationBrief';
 import { rowList } from './modelShape';
 import { utilityCall } from './utilityCall';
-import { bibleFor } from './worldBible';
+import { worldWithLore } from './worldBible';
 
 /** Most one call writes. More than this and they start to blur into each other. */
 const MOST_AT_ONCE = 12;
@@ -52,7 +52,7 @@ export function backgroundPrompt(input: {
   const line = (name: string, about: string) => `- ${name.trim()}${about.trim() ? `: ${about.trim()}` : ''}`;
   return [
     `World: ${world.title}${world.line.trim() ? ` — ${world.line.trim()}` : ''}`,
-    `World bible:\n${bibleFor(world.bible, 'character', 3000) || '(none)'}`,
+    `World bible:\n${worldWithLore(world, 'character', 3000, input.note ?? '', 1500) || '(none)'}`,
     `Where the story opens:\n${input.premise.trim() || '(not written)'}`,
     `Main cast:\n${cast.filter((c) => c.name.trim()).map((c) => line(c.name, [c.isPlayer ? 'the player' : '', c.role].filter(Boolean).join(', '))).join('\n') || '(none)'}`,
     `Places:\n${places.filter((p) => p.name.trim()).map((p) => line(p.name, (p.summary ?? '').slice(0, 140))).join('\n') || '(none)'}`,

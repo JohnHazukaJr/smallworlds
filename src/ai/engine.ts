@@ -32,7 +32,7 @@ import {
 import { AIError, streamChat, isPromptPackRetryError, type ChatMessage } from './client';
 import { contextWindowFor, imageModelFor, proseModelFor, utilityModelFor } from './models';
 import { ARCHIVIST_TOOL, KEEPER_TOOL, utilityCall, withNewFaces, withRequired, type ToolSpec } from './utilityCall';
-import { BIBLE_SECTIONS, bibleFor, bibleNotes, composeBible, isSectionedBible, missingSections, optionalSections, parseBible, type BibleSectionKey } from './worldBible';
+import { BIBLE_SECTIONS, bibleFor, bibleNotes, composeBible, isSectionedBible, missingSections, optionalSections, parseBible, worldWithLore, type BibleSectionKey } from './worldBible';
 import { characterTexts, placeTexts, seasonTexts, stampAiWrite, stampDrafted, withCharacterMarks, withPlaceMarks, worldTexts } from '../provenance';
 import { auditWorld, repairPatches, reviewWorld } from './worldCheck';
 import { suggestWorldLook } from './worldLook';
@@ -107,6 +107,7 @@ import { placeMeant, placeOutline, planSceneMove, samePlace } from '../samePlace
 import { freshNote, freshWalk, undoWalkAfter } from '../travel';
 import { planForOutline } from '../storyline';
 import { ownTitle, soFarLines, toldChapters } from '../storySoFar';
+import { changeLore, loreAfterChapter, loreBrief, type LoreFiling } from '../lore';
 import { keepsThings, saveThings, thingsBrief, thingsElsewhere, thingsLine } from '../things';
 import { reviewPlan, withPlan } from './storyline';
 import { asGuest, changeWalkOns, describedGuests, notInChapter, walkOnsAfterChapter, walkOnTag, type WalkOnFiling } from '../walkOns';
@@ -2649,6 +2650,8 @@ export async function commitSoftEpisodeWrap(
   // disjoint cards (present vs absent), so they can run at once.
   const offscreen = fileOffscreenLife(world, episode, characters, recap, gapDays);
   const source = close.trim() || recap;
+  // A world with a lorebook has it grow with the story.
+  const lore = (await db.worlds.get(world.id))?.lore ?? [];
   const toldSeason = currentsOn(world) ? reviewPlan(world, season, episode, { recap, source }) : Promise.resolve(false);
   try {
     const result = await utilityJson<{
@@ -2664,6 +2667,7 @@ export async function commitSoftEpisodeWrap(
       }>;
       place?: { name?: string; currentState?: string; atmosphere?: string };
       walkOns?: unknown;
+      lore?: unknown;
       title?: unknown;
       line?: unknown;
     }>(
@@ -2677,6 +2681,7 @@ export async function commitSoftEpisodeWrap(
           '"age":"<how old, or about how old>","voice":"<how they talk, a few words>","place":"<the saved place they belong to, or empty>",' +
           `"happened":"<what passed between them and ${playerName}, one line, or empty>","again":true}]`
         : '') +
+      (lore.length > 0 ? ',"lore":[{"name":"","text":"","now":""}]' : '') +
       '}. ' +
       'title: what a novel would call this chapter, 2-6 words, from what happened in it. ' +
       'line: the chapter in one sentence of at most 25 words, naming who did what and what it changed. ' +
@@ -2689,6 +2694,11 @@ export async function commitSoftEpisodeWrap(
       (walkOns.length > 0
         ? 'walkOns: one row for every name under Walk-ons, only from what the chapter shows. again: false for someone nameless or just passing, who has no reason to turn up again. '
         : '') +
+      (lore.length > 0
+        ? 'lore: what the chapter showed of the world itself that later chapters must keep to: how something works there, a group, a family, a custom, something in its past. Never what happened in the chapter, and never one person or place. ' +
+          'Most chapters add none, and none adds more than two. text: under 60 words, starting with what it is, as anyone there could tell it. ' +
+          'For something already in the Lorebook that this chapter changed: its exact name there, and now: how it stands since, in one line. '
+        : '') +
       'Do not invent people, relationships, or calendar hits.',
       `World: ${world.title}. Chapter ${episode.number}.\n` +
       `Place: ${episode.location || '(unnamed)'}\n` +
@@ -2696,10 +2706,11 @@ export async function commitSoftEpisodeWrap(
       `Present: ${inScene.map((c) => c.name).join(', ') || '(none)'}\n` +
       (walkOns.length > 0
         ? `Walk-ons: ${walkOns.map(walkOnTag).join('; ')}\nSaved places: ${locations.map((l) => l.name.trim()).filter(Boolean).slice(0, 40).join(', ') || '(none)'}\n`
-        : '') + '\n' +
+        : '') +
+      (lore.length > 0 ? `Lorebook:\n${loreBrief(lore, `${recap}\n${source}`, 1400)}\n` : '') + '\n' +
       (summary ? `Mid-chapter summary (context only):\n${summary}\n\n` : '') +
       `Recap:\n${recap}\n\nChapter material, ending included:\n${source}`,
-      1400 + Math.min(6, walkOns.length) * 130,
+      1400 + Math.min(6, walkOns.length) * 130 + (lore.length > 0 ? 300 : 0),
       undefined,
       45_000,
       'wrap'
@@ -2708,6 +2719,11 @@ export async function commitSoftEpisodeWrap(
     atmosphereNote = capped.place?.atmosphere?.trim() || undefined;
     wrap = await nameChapter(episode, locations, wrap, result);
     await keepWalkOns(world, episode, characters, locations, rowList<WalkOnFiling>(result.walkOns));
+    const learned = lore.length > 0 ? rowList<LoreFiling>(result.lore) : [];
+    if (learned.length > 0) {
+      const taken = [...characters, ...guests, ...locations].map((x) => x.name);
+      await changeLore(world.id, (list) => loreAfterChapter(list, learned, taken));
+    }
     await fileSoftWrapContinuity(world, season, episode, capped);
   } catch (e) {
     logAppError(e, 'soft wrap continuity');
@@ -3424,7 +3440,7 @@ export async function draftCharacter(
     world,
     `You write the sheet of one person in a story. ${SHEET_RULE}\nCall return_json with this shape:\n` +
     characterSheetShape({ adult: !world?.ai.mature || young ? 'no' : 'if-adult', importance: true }),
-    `${world ? `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'character', 2600)}\n\n` : ''}` +
+    `${world ? `World: ${world.title} — ${world.line}\nWorld bible:\n${worldWithLore(world, 'character', 2600, description)}\n\n` : ''}` +
     `${call.context ? `The rest of the world (fit it; use its names; do not contradict it):\n${call.context}\n\n` : ''}` +
     `Character to create: ${description}`,
     2000,
@@ -3641,7 +3657,7 @@ export async function draftLocation(
     `${PLACE_SHEET_SHAPE}\n` +
     'inside names an existing place this one is within (a room inside a building, a building inside a district), or stays empty.' +
     (world ? ` ${stancePlaybook(storyStanceOf(world))}` : ''),
-    `${world ? `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'place', 2200)}\n\n` : ''}` +
+    `${world ? `World: ${world.title} — ${world.line}\nWorld bible:\n${worldWithLore(world, 'place', 2200, description)}\n\n` : ''}` +
     `${call.context ? `The rest of the world (fit it; use its names; do not contradict it):\n${call.context}\n\n` : ''}` +
     `${guidance}\n\nLocation to create: ${description}`,
     1000,
@@ -3694,7 +3710,7 @@ const RELATIONSHIP_POV_RULES =
   '"the protagonist" or by their role — not as if the Subject were the reader. ' +
   'Two or three links are plenty. When other NPCs are on the roster, include peer NPC links, not only Subject↔protagonist.';
 
-function worldFleshPreamble(world: World | null, opts: { subjectIsPlayer?: boolean; opening?: string } = {}): string {
+function worldFleshPreamble(world: World | null, opts: { subjectIsPlayer?: boolean; opening?: string; /** What the sheet is about, for the lorebook. */ about?: string } = {}): string {
   if (!world) return '';
   const lineLabel = opts.subjectIsPlayer
     ? `addresses the player protagonist, who is the Subject, in ${povPersonLabel(world.ai.pov)}; canon for who they are`
@@ -3703,7 +3719,7 @@ function worldFleshPreamble(world: World | null, opts: { subjectIsPlayer?: boole
   return (
     `World: ${world.title}\n` +
     `World logline (${lineLabel}): ${world.line}\n` +
-    `World bible:\n${bibleFor(world.bible, 'character', 2200)}\n\n` +
+    `World bible:\n${opts.about ? worldWithLore(world, 'character', 2200, opts.about) : bibleFor(world.bible, 'character', 2200)}\n\n` +
     (opening
       ? `The opening (canon: where the story starts${opts.subjectIsPlayer ? '; what it says about the protagonist is canon for this sheet' : ''}):\n${opening.slice(0, 1500)}\n\n`
       : '')
@@ -3857,7 +3873,9 @@ export async function fleshOutCharacter(
     `Call return_json with this shape:\n${characterSheetShape({ adult: adult ? (character.age.trim() ? 'yes' : 'if-adult') : 'no', ties: true })}\n` +
     `Only link to names listed in Other cast. Prefer unlinked cast first. If Other cast is empty, return relationships: []. ` +
     `state is live opening condition (goal/emotion/where/condition), separate from enduring voice fields. ${RELATIONSHIP_POV_RULES}`,
-    worldFleshPreamble(world, { subjectIsPlayer: !!character.isPlayer, opening: await openingFor(world, call) }) +
+    worldFleshPreamble(world, {
+      subjectIsPlayer: !!character.isPlayer, opening: await openingFor(world, call), about: `${character.name}. ${character.role}. ${character.summary}`
+    }) +
     (call.context ? `The rest of the world (fit it; use its names):\n${call.context}\n\n` : '') +
     `Other cast (relationship targets):\n${JSON.stringify(roster, null, 2)}\n\n` +
     `SUBJECT sheet (JSON, blank strings/arrays mean unset):\n${JSON.stringify(current, null, 2)}` + draftNoteLine(call.note),
@@ -4082,7 +4100,7 @@ export async function fleshOutLocation(
     `You flesh out location sheets for longform interactive fiction. ${NON_DESTRUCTIVE_RULE}\n` +
     `Call return_json with this shape: ${PLACE_SHEET_SHAPE}\n` +
     'inside names an existing place this one is within, or stays empty.',
-    `${world ? `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'place', 2200)}\n\n` : ''}` +
+    `${world ? `World: ${world.title} — ${world.line}\nWorld bible:\n${worldWithLore(world, 'place', 2200, `${location.name}. ${location.summary}`)}\n\n` : ''}` +
     `${guidance}\n\nCurrent location sheet (JSON, blank strings/arrays mean unset):\n${JSON.stringify(current, null, 2)}` + draftNoteLine(call.note),
     1000,
     call

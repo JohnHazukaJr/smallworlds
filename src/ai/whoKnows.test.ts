@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CalendarEvent, Character, ContinuityFact, Episode, OpenThread, Turn, TurnBeat } from '../types';
 import {
-  datesTheyKnow, inTheOpen, instructionFor, knowsFact, knowsThread, lastSeenIn, ownCard, recapFor, sawAll, thereThroughout, untilTheyLeft,
+  datesTheyKnow, inTheOpen, instructionFor, knowsFact, knowsThread, lastSeenIn, loreTheyKnow, ownCard, recapFor, sawAll, thereThroughout, untilTheyLeft,
   wasThere, whatTheyAllKnow, whatTheyKnow, worldTheyKnow, type Lived, type StoryOnFile
 } from './whoKnows';
 
@@ -114,6 +114,16 @@ describe('what may be told', () => {
     const known = worldTheyKnow(world, everyone, [mara]);
     expect(known).toContain('A harbour town.');
     for (const gone of ['heist', 'Rowan', 'drowned', 'Wistful']) expect(known).not.toContain(gone);
+  });
+
+  it('and so is its lorebook, for what the last messages name', () => {
+    const world = { lore: [
+      { id: '1', name: 'Tide Court', text: 'It settles quarrels between boats. Rowan sat on it once. Hidden: it takes bribes. Jo is standing for the Tide Court.' },
+      { id: '2', name: 'Skerry', text: 'A game with six flat stones.' }
+    ] };
+    const keptFrom = person('mara', 'Mara Vell', { mustNotKnow: 'Jo is standing for the Tide Court' });
+    expect(loreTheyKnow(world, everyone, [keptFrom], 'did you hear about the tide court??')).toEqual(['Tide Court: It settles quarrels between boats.']);
+    expect(loreTheyKnow(world, everyone, [mara], 'on my way')).toEqual([]);
   });
 });
 

@@ -1,6 +1,7 @@
 import { figureText, looksText } from '../looks';
 import { intimateAllowed, subjectAgeReading } from './portrait';
 import { activeMechanics } from '../mechanics';
+import { loreFor, loreLines } from '../lore';
 import { keepsThings, thingsElsewhere, thingsLine } from '../things';
 import { BEAT_FORMAT_RULES, beatsToTagged, validBeats } from './beatProtocol';
 import { AUTHOR_PLAN_FORMAT } from './authorPlan';
@@ -723,9 +724,18 @@ export function worldSection(world: World, cap: number): string | null {
   return body ? `## The world\n${body}` : null;
 }
 
-/** The world's situational sections that bear on this moment: factions, custom, history, tensions. */
-function worldNowSection(world: World, query: string, tight: boolean): string | null {
-  const body = rankedBibleSections(world.bible, query, tight ? 1 : 2, tight ? 700 : 1400);
+/** The end of the page: what has just been said and shown. */
+const lastOfThePage = (turns: readonly Turn[], max = 1800): string => turns.slice(-8).map((t) => t.text).join('\n').slice(-max);
+
+/**
+ * The world where it touches this moment: the lorebook entries that have come up, and with the room
+ * left, the situational parts of its page (factions, custom, history, tensions).
+ */
+function worldNowSection(world: World, query: string, saying: readonly string[], tight: boolean): string | null {
+  const lore = loreLines(loreFor(world.lore, saying, tight ? 3 : 5), tight ? 450 : 1000);
+  const left = (tight ? 700 : 1400) - lore.join('').length;
+  const page = left >= 300 ? rankedBibleSections(world.bible, query, tight || lore.length > 0 ? 1 : 2, left) : '';
+  const body = [lore.map((line) => `- ${line}`).join('\n'), page].filter(Boolean).join('\n\n');
   return body ? `## The world, where it touches this moment\n${body}` : null;
 }
 
@@ -1598,12 +1608,13 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   const scene: string[] = [];
   const when = whenSection(ctx);
   if (when) scene.push(when);
-  const worldNow = worldNowSection(ctx.world, query, tight);
+  const nextBeat = liveCurrents(ctx.episode.plotTargets)[0]?.text ?? '';
+  const worldNow = worldNowSection(ctx.world, query, [opts.playerText, lastOfThePage(ctx.turns), nextBeat, ctx.episode.location], tight);
   if (worldNow) scene.push(worldNow);
   const threads = threadsBlock(ctx, 'narrator', 'narrator', tight ? 4 : SCENE_THREAD_CAP, query);
   if (threads) scene.push(threads);
   // What the move is about; when there is no move, what the next beat is.
-  const about = opts.playerText.trim() || (liveCurrents(ctx.episode.plotTargets)[0]?.text ?? '');
+  const about = opts.playerText.trim() || nextBeat;
   const back = lookingBackSection(ctx, about);
   if (back) scene.push(back);
   const things = tracksThings(ctx);

@@ -8,6 +8,8 @@
  * Each caller asks for the sections it needs (bibleFor) instead of the first N characters,
  * and the scene writer ranks the situational ones against the moment (rankedBibleSections).
  */
+import { loreBrief } from '../lore';
+import type { World } from '../types';
 
 export type BibleSectionKey = 'setting' | 'laws' | 'powers' | 'life' | 'history' | 'tensions' | 'tone';
 
@@ -348,6 +350,12 @@ export function bibleFor(text: string, purpose: BiblePurpose, cap = 2400, reader
   for (const s of parsed.sections.filter((x) => x.key === null)) blocks.push({ head: `${s.title}:`, body: s.body });
   const sections = fitBlocks(blocks.map((b) => ({ ...b, body: keptSentences(b.body, keep) })), sectionCap);
   return [notes ? `${NOTES_HEAD}\n${notes}` : '', sections].filter(Boolean).join('\n\n');
+}
+
+/** The page for a call that plans, or writes someone or somewhere new, with what the lorebook says about the matter at hand. */
+export function worldWithLore(world: Pick<World, 'bible' | 'lore'>, purpose: BiblePurpose, cap: number, about: string, loreCap = 900): string {
+  const known = loreBrief(world.lore, about, loreCap);
+  return [bibleFor(world.bible, purpose, cap), known && `What people there know:\n${known}`].filter(Boolean).join('\n\n');
 }
 
 const STOP = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'what', 'when', 'where', 'have', 'they', 'them', 'their', 'there', 'your', 'you', 'are', 'was', 'were', 'not', 'but', 'his', 'her', 'she', 'him', 'who', 'all', 'any', 'can', 'will', 'its', 'our', 'out', 'has', 'had']);

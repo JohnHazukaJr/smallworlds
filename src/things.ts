@@ -11,6 +11,7 @@ import { db, guardStorage, uid } from './db';
 import { activeMechanics } from './mechanics';
 import { samePlace } from './samePlace';
 import type { Character, InventoryItem, Location, World } from './types';
+import { wordsIn } from './words';
 
 /** Most one person or place keeps. */
 export const THINGS_CAP = 24;
@@ -37,9 +38,6 @@ export function keepsThings(
 
 // ---------- names ----------
 
-const singular = (word: string) =>
-  (/(?:ch|sh|x|ss|zz)es$/.test(word) ? word.slice(0, -2) : word.length > 3 && /[^su]s$/.test(word) ? word.slice(0, -1) : word);
-const wordsIn = (text: string) => (text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) ?? []).map((w) => singular(w.replace(/['’]s?$/, '')));
 /** The words that say which thing it is: "the silver coins" is "silver coin". */
 const nameWords = (name: string): string[] =>
   wordsIn(flat(name).replace(/^(?:an?|the|some|his|her|their|my|your|our|its|this|that|these|those)\s+/i, ''));

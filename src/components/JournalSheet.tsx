@@ -8,6 +8,7 @@ import { draftChapterCurrents } from '../ai/engine';
 import { currentsOn } from '../ai/currents';
 import { hasWritingModel } from '../ai/models';
 import { formatUserError } from '../errors';
+import { Lorebook } from './Lorebook';
 import { SeasonPlan } from './SeasonPlan';
 import { StorySoFar } from './StorySoFar';
 import { Things } from './Things';
@@ -20,10 +21,10 @@ const KIND_LABEL: Record<CurrentKind, string> = {
 
 function Section({ title, empty, children }: { title: string; empty?: string; children?: ReactNode }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <section aria-label={title} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <Mono style={{ fontSize: 'var(--text-xs)', letterSpacing: '0.01em', }}>{title}</Mono>
       {children ?? <div className="label">{empty}</div>}
-    </div>
+    </section>
   );
 }
 
@@ -234,6 +235,10 @@ export function JournalSheet({
           ))}
         </Section>
       )}
+
+      <Section title="Lorebook">
+        <Lorebook world={world} hasAI={hasWritingModel(world)} />
+      </Section>
     </Sheet>
   );
 }

@@ -23,7 +23,7 @@ import { creationBrief } from './creationBrief';
 import { rowList, textList } from './modelShape';
 import { stancePlaybook } from './storyStance';
 import { utilityCall } from './utilityCall';
-import { bibleFor } from './worldBible';
+import { worldWithLore } from './worldBible';
 
 const PLAN_TIMEOUT_MS = 120_000;
 const REVIEW_TIMEOUT_MS = 45_000;
@@ -127,9 +127,10 @@ export function planPrompt(input: PlanInput): string {
   const aims = (season.plotTargets ?? []).filter((t) => t.status === 'pending' && t.text.trim()).map((t) => clip(t.text, 200));
   const chapters = input.chapters.flatMap((e) => (e.wrap?.recap?.trim() ? [`${e.number}. ${clip(e.wrap.recap, 600)}`] : []));
   const note = clip(input.note, 600);
+  const about = [note, ...aims, season.premise, ...input.threads, ...people.map((c) => c.role)].join('. ');
   return [
     `World: ${world.title}${world.line.trim() ? ` — ${world.line.trim()}` : ''}`,
-    `World bible:\n${bibleFor(world.bible, 'memory', 4500) || '(none)'}`,
+    `World bible:\n${worldWithLore(world, 'memory', 4500, about, 2400) || '(none)'}`,
     `Today is ${input.today}.`,
     season.bible?.recap?.trim() ? `Before this season:\n${clip(season.bible.recap, 1500)}` : '',
     `Where the season opens:\n${season.premise.trim() || '(not written)'}`,

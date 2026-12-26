@@ -1,6 +1,6 @@
 /**
  * A long-running world in the running app: background people on the Cast screen and in the story,
- * the season's plan, and the things that matter.
+ * the season's plan, the things that matter, and the lorebook.
  * With stand-ins for the models, so nothing here costs money.
  *
  *   npm run smoke:world        (SMOKE_ONLY, SMOKE_SHOTS and SMOKE_VERBOSE as in smokeKit.mjs)
@@ -264,7 +264,8 @@ async function season(browser, base, label, device) {
 async function things(browser, base, label, device) {
   const at = await open(browser, base, label, device, seed);
   const { page, step, shot, say, asked } = at;
-  const journal = page.locator('aside.sheet-panel');
+  const sheet = page.locator('aside.sheet-panel');
+  const journal = sheet.getByRole('region', { name: 'Things', exact: true });
   const openJournal = () => page.getByRole('button', { name: 'Journal' }).first().click();
   await step('the story keeps track once it is asked to, starting with what you carry', async () => {
     await openJournal();
@@ -308,7 +309,7 @@ async function things(browser, base, label, device) {
     await journal.getByRole('button', { name: /^brass key · Ada Vane/ }).waitFor();
     await fits(page);
     await shot('moved');
-    await journal.getByRole('button', { name: 'Done' }).click();
+    await sheet.getByRole('button', { name: 'Done' }).click();
   });
   await step('people and places show what they have', async () => {
     await goTo(page, 'cast');
@@ -330,6 +331,83 @@ async function things(browser, base, label, device) {
   await at.close();
 }
 
+/** The lorebook: written, looked up when it comes up, changed by the story, and there in the world editor too. */
+async function lore(browser, base, label, device) {
+  const at = await open(browser, base, label, device, seed);
+  const { page, step, shot, say, asked } = at;
+  const sheet = page.locator('aside.sheet-panel');
+  const book = sheet.getByRole('region', { name: 'Lorebook' });
+  const openJournal = () => page.getByRole('button', { name: 'Journal' }).first().click();
+  const court = 'The Tide Court settles quarrels between boats. It sits on the first Monday, in the net loft.';
+  await step('an entry with only a name can be written for you', async () => {
+    await page.evaluate((text) => { window.models.kept = { entries: [{ name: 'Tide Court', also: ['the Court'], text }] }; }, court);
+    await openJournal();
+    await book.getByRole('textbox', { name: 'Add an entry' }).fill('Tide Court');
+    await book.getByRole('button', { name: 'Add', exact: true }).click();
+    await book.getByRole('button', { name: 'Write it for me' }).click();
+    await comesTo(() => book.getByRole('textbox', { name: 'What everyone knows' }).inputValue(), court);
+    expect(await book.getByRole('textbox', { name: 'Other names for it, with commas' }).inputValue() === 'the Court', 'its other name is missing');
+    await fits(page);
+    await shot('written');
+    await book.getByRole('button', { name: 'Tide Court' }).click();
+  });
+  await step('and more are written about what is asked for', async () => {
+    await page.evaluate(() => {
+      window.models.kept = { entries: [
+        { name: 'Skerry', also: [], text: 'A game with six flat stones and a chalk line. Loser buys.' }, { name: 'Tide Court', text: 'Again.' }, { name: 'Ada Vane', text: 'A person.' }
+      ] };
+    });
+    await book.getByRole('textbox', { name: 'Or have some written' }).fill('what they play');
+    await book.getByRole('button', { name: 'Write them' }).click();
+    await page.getByText('Added Skerry.').waitFor();
+    const sent = await page.evaluate(() => window.models.filed.at(-1));
+    expect(sent.includes('The author asks for: "what they play"') && sent.includes('- Tide Court: The Tide Court settles'), 'the call was not told what is there');
+    await fits(page);
+    await shot('book');
+    await sheet.getByRole('button', { name: 'Done' }).click();
+  });
+  await step('the writer reads one when it comes up, and only then', async () => {
+    await say('"What did the court decide?" I ask Ada.', { reply: '@Ada Vane\n"That it is nobody\'s business."', kept: {} });
+    await page.getByText('That it is nobody').first().waitFor();
+    const sent = await asked();
+    expect(sent.includes(`## The world, where it touches this moment\n- Tide Court: ${court}`), 'the entry did not reach the writer');
+    expect(!sent.includes('chalk line'), 'one nobody mentioned did');
+  });
+  await step('a chapter that ends adds to it, and says how things stand now', async () => {
+    await page.evaluate(() => {
+      window.models.kept = { title: 'The Court', line: 'Ada will not say.', lore: [
+        { name: 'the Court', now: 'It has moved to the chapel since the fire.' }, { name: 'Lamplighters', text: 'A guild of six who keep the harbour lamps lit, paid by the Court.' }
+      ] };
+    });
+    await page.getByRole('button', { name: 'More', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: 'End chapter' }).click();
+    await page.getByText(/^Chapter ended\./).waitFor();
+    await openJournal();
+    await book.getByRole('button', { name: /^Tide Court It has moved to the chapel/ }).waitFor();
+    await book.getByRole('button', { name: /^Lamplighters/ }).click();
+    await book.getByText('The story added this one.').waitFor();
+    await fits(page);
+    await shot('grown');
+    await sheet.getByRole('button', { name: 'Done' }).click();
+  });
+  await step('it is in the world editor too, where a fresh take leaves alone what is not the AI\'s', async () => {
+    await page.getByRole('button', { name: 'More', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: 'Edit world' }).click();
+    await sheet.getByRole('button', { name: 'Lore', exact: true }).click();
+    await page.evaluate(() => { window.models.kept = { entries: [{ name: 'Smoke Night', text: 'Fires along the shore on the shortest day.' }] }; });
+    await sheet.getByRole('button', { name: 'Redraft' }).last().click();
+    await sheet.getByRole('button', { name: 'Redraft' }).last().click();
+    await sheet.getByRole('button', { name: /^Smoke Night/ }).waitFor();
+    await comesTo(() => sheet.getByRole('button', { name: /^Skerry/ }).count(), 0);
+    await sheet.getByRole('button', { name: /^Tide Court/ }).scrollIntoViewIfNeeded();
+    await fits(page);
+    await shot('editor');
+    await sheet.getByRole('button', { name: 'Undo redraft' }).click();
+    await sheet.getByRole('button', { name: /^Skerry/ }).waitFor();
+  });
+  await at.close();
+}
+
 await runGroups(Object.fromEntries([
-  ...each('people', people), ...each('story', story), ...each('season', season), ...each('things', things)
+  ...each('people', people), ...each('story', story), ...each('season', season), ...each('things', things), ...each('lore', lore)
 ]), { port: 5247 });

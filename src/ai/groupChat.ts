@@ -108,6 +108,7 @@ export function buildGroupPrompt(
   const nameOf = (m: TextMessage) => (m.from === 'player' ? them : firstName(m.senderId));
   const bounds = scene.world.ai.contentNotes?.trim() ? `\nWorld-specific boundaries: ${scene.world.ai.contentNotes.trim()}` : '';
   const example = speakers[0]?.name.trim().split(/\s+/)[0] ?? 'Mara';
+  const lately = thread.filter(wasRead).slice(-Math.max(6, unanswered(thread).length)).map((m) => m.text).join(' ');
   const system = [
     `You write the group chat "${group.name}" in a long story: ${them} and ${names.join(', ')}. ` +
       `Write only messages from ${speakers.map((c) => c.name.trim()).join(', ')}. Never ${them}'s.`,
@@ -130,10 +131,10 @@ export function buildGroupPrompt(
     `## Content\nA group chat: nothing sexual or explicit, in any message, whatever anyone asks.` +
       `${minor ? ' Someone in it is under 18: nothing romantic or suggestive either.' : ''}${bounds}`,
     ...rulesOf(scene, members),
-    whatTheyAllKnow(scene, speakers, members, them, thread.filter(wasRead).slice(-Math.max(6, unanswered(thread).length)).map((m) => m.text).join(' ')),
+    whatTheyAllKnow(scene, speakers, members, them, lately),
     before.length ? `## This chat until now, oldest first\n${chatRecord(scene.world, before, scene.today, nameOf)}` : '',
     `## Who is in it\n${members.map((c) => memberCard(ownCard(c), scene.characters)).join('\n')}`,
-    `## Right now\n${nowFor(scene, members).join('\n')}`
+    `## Right now\n${nowFor(scene, members, lately).join('\n')}`
   ].filter(Boolean).join('\n\n');
 
   const { turns: messages, note } = liveChat(scene.world, live, scene.today, {

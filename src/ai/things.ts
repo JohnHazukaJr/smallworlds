@@ -12,7 +12,7 @@ import { creationBrief } from './creationBrief';
 import { rowList } from './modelShape';
 import { findPerson } from './nameMatch';
 import { utilityCall } from './utilityCall';
-import { bibleFor } from './worldBible';
+import { worldWithLore } from './worldBible';
 
 const MOST_AT_ONCE = 24;
 const TIMEOUT_MS = 120_000;
@@ -46,7 +46,7 @@ export function thingsPrompt(input: { world: World; premise: string; cast: Chara
   const note = (input.note ?? '').trim().slice(0, 600);
   return [
     `World: ${world.title}${world.line.trim() ? ` — ${world.line.trim()}` : ''}`,
-    `World bible:\n${bibleFor(world.bible, 'character', 3000) || '(none)'}`,
+    `World bible:\n${worldWithLore(world, 'character', 3000, input.note ?? '', 1500) || '(none)'}`,
     `Where the story opens:\n${input.premise.trim() || '(not written)'}`,
     `Main cast:\n${cast.filter((c) => c.name.trim()).map((c) => line(c.name, [
       [c.isPlayer ? 'the player' : '', c.role.trim()].filter(Boolean).join(', '), (c.summary ?? '').trim().slice(0, 160)
