@@ -16,9 +16,16 @@ export const TextInput = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLIn
   return <input ref={ref} className={cx(control, 'h-10', className)} {...rest} />;
 });
 
-export const TextArea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement> & { reading?: boolean }>(
-  function TextArea({ className, reading, ...rest }, ref) {
-    return <textarea ref={ref} className={cx(control, 'min-h-24 resize-y leading-relaxed', reading && 'font-read text-base', className)} {...rest} />;
+/** `snug` is only as tall as what is written in it, for a list of short ones. */
+export const TextArea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement> & { reading?: boolean; snug?: boolean }>(
+  function TextArea({ className, reading, snug, ...rest }, ref) {
+    return (
+      <textarea
+        ref={ref} rows={snug ? 1 : undefined}
+        className={cx(control, 'leading-relaxed', snug ? 'field-sizing-content resize-none' : 'min-h-24 resize-y', reading && 'font-read text-base', className)}
+        {...rest}
+      />
+    );
   }
 );
 

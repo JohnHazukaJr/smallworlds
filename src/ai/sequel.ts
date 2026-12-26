@@ -22,6 +22,7 @@ import { utilityModelFor } from './models';
 import { isShortName, showsShortName } from './nameMatch';
 import { playerMoveLabel } from './prompts';
 import { snapshotWorld, undoRedraft, type RedraftUndo } from './redraft';
+import { planSoFar } from './storyline';
 import { utilityCall } from './utilityCall';
 import { BIBLE_SECTIONS, sectionBody } from './worldBible';
 
@@ -198,6 +199,7 @@ export async function draftSequel(
       (season.bible?.recap?.trim() ? `Before this season:\n${clip(season.bible.recap, 1200)}\n\n` : '\n') +
       `Time gap before the next season: ${gapLabel}. ${GAP_EFFECTS[opts.gap] ?? ''}\n` +
       (note ? `Author's note for the sequel: ${note}\n` : '') +
+      (season.storyline ? `\nThe season's plan, and how far its stories got:\n${planSoFar(season.storyline)}\n` : '') +
       `\nOpen threads:\n${listed.map((t, i) => `${i + 1}. ${t.text}`).join('\n') || '(none)'}\n\n` +
       `Chapters:\n${tight ? clip(chapters, 16_000) : chapters}`,
     3000,

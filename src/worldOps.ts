@@ -552,7 +552,6 @@ export async function createWorld(input: NewWorldInput): Promise<World> {
     },
     calendarEventPrefs: {
       enabled: true,
-      aiSeedOnSeasonStart: false,
       defaultVisibility: 'title'
     },
     createdAt: now,

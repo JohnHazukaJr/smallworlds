@@ -73,8 +73,8 @@ export async function comesTo(read, wanted, ms = 6_000) {
   }
 }
 
-/** One profile: a page on the world that `seed` makes in it, with `step` to check things on it. */
-export async function open(browser, base, label, device, seed) {
+/** One profile: a page on the world that `seed` makes in it (given `arg`), with `step` to check things on it. */
+export async function open(browser, base, label, device, seed, arg) {
   const context = await browser.newContext(device);
   await context.addInitScript(standInModels);
   const page = await context.newPage();
@@ -84,7 +84,7 @@ export async function open(browser, base, label, device, seed) {
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
   await page.goto(base, { timeout: 30_000 });
   await page.waitForFunction(() => document.querySelector('#root')?.childElementCount > 0, null, { timeout: 30_000 });
-  const seeded = await page.evaluate(seed);
+  const seeded = await page.evaluate(seed, arg);
   const shot = async (name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label.replace(':', '-')}-${name}.png`) }); };
   const step = async (name, fn) => {
     const began = Date.now();

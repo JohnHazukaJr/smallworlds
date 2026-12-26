@@ -1,10 +1,10 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { draftBackground } from '../ai/background';
 import { uid } from '../db';
 import { formatUserError } from '../errors';
 import type { Character, Episode, EpisodeGuest, Location, WalkOn, World } from '../types';
 import { ErrorNote } from '../ui/bits';
-import { AIAssistButton, Button, Card, confirmDialog, FormField, PageHeader, Select, TextArea, TextInput, toast } from '../ui/kit';
+import { AIAssistButton, Button, Card, confirmDialog, FormField, PageHeader, SavedText, Select, TextInput, toast } from '../ui/kit';
 import { castWalkOn, changeWalkOns, editWalkOn, removeWalkOn, type WalkOnEdit } from '../walkOns';
 import { WalkOnCard } from './WalkOnCard';
 
@@ -195,12 +195,12 @@ function WalkOnFields({ walkOn, places, onEdit }: { walkOn: WalkOn; places: Loca
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap gap-3">
-        <Line className="flex-1 min-w-40" label="Name" value={walkOn.name} max={60} required onSave={(name) => onEdit({ name })} />
-        <Line className="w-32" label="Age" value={walkOn.age ?? ''} max={40} onSave={(age) => onEdit({ age })} />
+        <SavedText className="flex-1 min-w-40" label="Name" value={walkOn.name} max={60} required onSave={(name) => onEdit({ name })} />
+        <SavedText className="w-32" label="Age" value={walkOn.age ?? ''} max={40} onSave={(age) => onEdit({ age })} />
       </div>
-      <Line label="Who they are here" value={walkOn.role ?? ''} max={90} onSave={(role) => onEdit({ role })} />
-      <Line label="What they are like" value={walkOn.brief} max={400} long onSave={(brief) => onEdit({ brief })} />
-      <Line label="How they talk" value={walkOn.voice ?? ''} max={140} onSave={(voice) => onEdit({ voice })} />
+      <SavedText label="Who they are here" value={walkOn.role ?? ''} max={90} onSave={(role) => onEdit({ role })} />
+      <SavedText label="What they are like" value={walkOn.brief} max={400} long onSave={(brief) => onEdit({ brief })} />
+      <SavedText label="How they talk" value={walkOn.voice ?? ''} max={140} onSave={(voice) => onEdit({ voice })} />
       <FormField label="Usually found">
         {({ id }) => (
           <Select id={id} value={places.some((p) => p.id === walkOn.placeId) ? walkOn.placeId! : ''} onChange={(e) => onEdit({ placeId: e.target.value || null })}>
@@ -222,33 +222,6 @@ function WalkOnFields({ walkOn, places, onEdit }: { walkOn: WalkOn; places: Loca
           </ul>
         </div>
       )}
-    </div>
-  );
-}
-
-/** A field that saves when you leave it. An empty name goes back to what it was. */
-function Line({ label, value, max, long, required, className, onSave }: {
-  label: string; value: string; max: number; long?: boolean; required?: boolean; className?: string; onSave: (text: string) => void;
-}) {
-  const [text, setText] = useState(value);
-  const id = useId();
-  useEffect(() => setText(value), [value]);
-  const leave = () => {
-    const next = text.trim().slice(0, max);
-    if (required && !next) setText(value);
-    else if (next !== value.trim()) onSave(next);
-  };
-  // Closing the row, or going to another screen, is leaving it too.
-  const last = useRef(leave);
-  last.current = leave;
-  useEffect(() => () => last.current(), []);
-  const field = { id, value: text, maxLength: max, onBlur: leave };
-  return (
-    <div className={`flex flex-col gap-2 ${className ?? ''}`}>
-      <label htmlFor={id} className="text-sm font-medium text-fg">{label}</label>
-      {long
-        ? <TextArea {...field} rows={3} onChange={(e) => setText(e.target.value)} />
-        : <TextInput {...field} onChange={(e) => setText(e.target.value)} />}
     </div>
   );
 }

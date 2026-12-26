@@ -5,18 +5,15 @@ import { rewindStory, saveCheckpoint, undoRewindStory, type RewindEffects } from
 import { planLeft, stanceFromFeel, withNewPeople, withPerson, YOU, type WorldCreation } from '../castDraft';
 import { LISTED_THREAD_CAP, threadPassChanges } from '../threadPass';
 import { beginAppWrite, endAppWrite } from '../security/writeGate';
-import { emptyCalendarEvent, evaluateCalendarEvents } from '../calendarEvents';
+import { evaluateCalendarEvents } from '../calendarEvents';
 import { logAppError } from '../errors';
 import { GAP_DAYS, GAP_LABELS } from '../ui/theme';
 import type {
-  CalendarEventKind, CalendarEventPromptPolicy, CalendarEventScale,
   Character, CharacterState, ComposeMode,   Episode, EpisodeGuest, EpisodeWrap, Location,
   CarriedBeat, OpenThread, PlayerGoal, Relationship, ScoreMark, Season,
   NpcMemory, OffscreenBeat, StoryStance, Turn, TurnBeat, TurnLength, TurnRole, WalkOn, World
 } from '../types';
-import {
-  CALENDAR_EVENT_CAP, defaultVisibilityForKind, isPlayerAgencyMode, worldCalendarEventPrefs
-} from '../types';
+import { isPlayerAgencyMode, worldCalendarEventPrefs } from '../types';
 import { normalizeRelationships, suggestInverseKind } from '../relationships';
 import {
   applyTrackedShifts, authoredMarks, bondCue, bondScore, FALLBACK_BOND_MARKS, FALLBACK_GOAL_MARKS,
@@ -108,6 +105,8 @@ import {
 import { looseName } from '../placeNames';
 import { placeMeant, placeOutline, planSceneMove, samePlace } from '../samePlace';
 import { freshNote, freshWalk, undoWalkAfter } from '../travel';
+import { planForOutline } from '../storyline';
+import { reviewPlan, withPlan } from './storyline';
 import { asGuest, changeWalkOns, describedGuests, notInChapter, walkOnsAfterChapter, walkOnTag, type WalkOnFiling } from '../walkOns';
 import { intimateAllowed } from './portrait';
 import { sceneNamesMinor } from './ageRead';
@@ -872,9 +871,9 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   // learns who they are; saying a name brings nobody in.
   const lastReply = ctx.turns.filter((t) => t.role !== 'user').at(-1);
   const onTheLine = notHere(ctx).filter((p) => spokeIn(lastReply, p.id));
-  const elsewhere = injectionReply ? [] : [...new Set([
+  const meant = injectionReply ? [] : [...new Set([
     ...onTheLine, ...namedElsewhere(plainMove, everyoneMeant(ctx), hereIds(ctx))
-  ])].slice(0, ELSEWHERE_CARDS);
+  ])];
 
   // A chapter opens with its outline, so the first reply already knows where the story heads.
   if (!injectionReply && currentsOn(opts.world) && !ctx.episode.currentsAt) {
@@ -884,6 +883,9 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     const outlined = await db.episodes.get(ctx.episode.id);
     if (outlined) ctx.episode = { ...ctx.episode, plotTargets: outlined.plotTargets, currentsAt: outlined.currentsAt };
   }
+  // Whoever drives the outline's next beat may be about to walk in, so the writer knows them too.
+  const nextBeat = !injectionReply && currentsOn(opts.world) ? liveCurrents(ctx.episode.plotTargets)[0]?.who ?? [] : [];
+  const elsewhere = [...new Set([...meant, ...notHere(ctx).filter((p) => nextBeat.includes(p.name.trim()))])].slice(0, ELSEWHERE_CARDS);
 
   // Pacing is the author's judgment, from the voice rules and the outline: no counters here.
   const sceneGuests = () => activeGuests(ctx.episode);
@@ -933,7 +935,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     });
 
   // When it is about someone who is not here, and calls nobody here by name, the author sees who it is for.
-  const aimed = elsewhere.length > 0 || stranger
+  const aimed = meant.length > 0 || stranger
     ? picked.filter((p) => p.id === address.preferId || calledByName(plainMove, p, candidates))
     : picked;
 
@@ -2571,6 +2573,8 @@ export interface SoftWrapCommit {
   wrap: EpisodeWrap;
   /** Fresh weather for the next chapter. Omitted when the close did not name any. */
   atmosphereNote?: string;
+  /** The season's main line came to its end in this chapter. */
+  seasonTold?: boolean;
 }
 
 /**
@@ -2639,8 +2643,9 @@ export async function commitSoftEpisodeWrap(
   // People elsewhere take their turn alongside the continuity pass. The two write
   // disjoint cards (present vs absent), so they can run at once.
   const offscreen = fileOffscreenLife(world, episode, characters, recap, gapDays);
+  const source = close.trim() || recap;
+  const toldSeason = currentsOn(world) ? reviewPlan(world, season, episode, { recap, source }) : Promise.resolve(false);
   try {
-    const source = close.trim() || recap;
     const result = await utilityJson<{
       facts?: string[];
       threads?: string[];
@@ -2706,7 +2711,7 @@ export async function commitSoftEpisodeWrap(
     await db.episodes.update(episode.id, { wrap, updatedAt: Date.now() });
   }
 
-  return atmosphereNote ? { wrap, atmosphereNote } : { wrap };
+  return { wrap, ...(atmosphereNote ? { atmosphereNote } : {}), ...(await toldSeason ? { seasonTold: true } : {}) };
 }
 
 /** The world remembers a closing chapter's walk-ons: what passed with those it knew, and whoever may turn up again. */
@@ -2777,13 +2782,16 @@ async function fileOffscreenLife(
   }
 }
 
-/** Chapters with a draft in flight, so two quick replies do not draft twice. */
-const draftingCurrents = new Set<string>();
+/** Outlines being drafted: whoever asks meanwhile waits for the same one. */
+const draftingCurrents = new Map<string, Promise<number>>();
 
 /** Replies in a chapter before it may close on its own (a long chapter may close sooner). */
 const CHAPTER_MIN_REPLIES = 14;
 
 let turnoverInFlight: Promise<unknown> | null = null;
+
+/** Said once, when the season's main line has been told. The story may go on as long as the player likes. */
+export const SEASON_TOLD_NOTE = 'That was the end of this season’s main story. Play on as long as you like; “Start a sequel” in the menu opens the next season.';
 
 /**
  * Close a chapter and open the next: the recap and off-screen life, then a new chapter carrying
@@ -2795,13 +2803,14 @@ export async function turnChapterOver(
   season: Season,
   episodeId: string,
   opts: { automatic?: boolean; onNotice?: (message: string) => void; /** A plan to open on. */ nextDay?: number; nextClock?: number } = {}
-): Promise<{ next: Episode; movedOn: string[] } | null> {
+): Promise<{ next: Episode; movedOn: string[]; seasonTold: boolean } | null> {
   const run = (async () => {
     const current = await db.episodes.get(episodeId);
     if (!current || current.status === 'ended') return null;
     const hasTurns = (await db.turns.where('episodeId').equals(episodeId).count()) > 0;
     let atmosphereNote: string | undefined;
     let movedOn: string[] = [];
+    let seasonTold = false;
     const day = episodeSceneDay(current, worldCalendar(world));
     // An automatic chapter is a page turn, not a time skip.
     const nextDay = opts.automatic ? day : opts.nextDay == null ? null : Math.max(day, opts.nextDay);
@@ -2809,6 +2818,7 @@ export async function turnChapterOver(
       const filed = await commitSoftEpisodeWrap(world, season, current, nextDay == null ? undefined : nextDay - day);
       atmosphereNote = filed.atmosphereNote;
       movedOn = (filed.wrap.offscreen ?? []).map((o) => o.name);
+      seasonTold = !!filed.seasonTold;
     }
     const after = (await db.episodes.get(episodeId)) ?? current;
     const carried = pendingPlotTargets(after.plotTargets);
@@ -2830,11 +2840,11 @@ export async function turnChapterOver(
     });
     await daysWentBy(world.id, day, episodeSceneDay(next, worldCalendar(world)));
     if (opts.automatic) {
-      opts.onNotice?.(movedOn.length > 0
+      opts.onNotice?.((movedOn.length > 0
         ? `Chapter ${current.number} closes here. While you were away, ${namesPhrase(movedOn)} went on with their lives.`
-        : `Chapter ${current.number} closes here; the story goes on in chapter ${next.number}.`);
+        : `Chapter ${current.number} closes here; the story goes on in chapter ${next.number}.`) + (seasonTold ? ` ${SEASON_TOLD_NOTE}` : ''));
     }
-    return { next, movedOn };
+    return { next, movedOn, seasonTold };
   })();
   turnoverInFlight = run;
   try {
@@ -2849,32 +2859,43 @@ async function outlineBeforeWriting(world: World, season: Season, episodeId: str
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
     draftChapterCurrents(world, season, episodeId, { signal }),
-    new Promise<void>((resolve) => { timer = setTimeout(resolve, OUTLINE_WAIT_MS); })
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, OUTLINE_WAIT_MS);
+      // An outline already under way is not this reply's to stop, but Stop does not wait for it.
+      signal?.addEventListener('abort', () => resolve(), { once: true });
+    })
   ]);
   if (timer) clearTimeout(timer);
 }
 
 const OUTLINE_WAIT_MS = 30_000;
 
+interface OutlineCall { force?: boolean; signal?: AbortSignal }
+
 /**
- * Draft this chapter's currents from the story so far: people's goals, the date
- * and what is coming up, the last chapter and what happened off-screen, and what
- * has happened here. Runs once per chapter after a reply; `force` redrafts now
- * (the Journal's Redraft). Returns how many were drafted. Never throws unless forced.
+ * Draft this chapter's currents from the season's plan and the story so far: people's goals, the
+ * date and what is coming up, the last chapter and what happened off-screen, and what has happened
+ * here. Runs once per chapter; `force` redrafts now (the Journal's Redraft). Returns how many were
+ * drafted. Never throws unless forced.
  */
-export async function draftChapterCurrents(
-  world: World,
-  season: Season,
-  episodeId: string,
-  opts: { force?: boolean; signal?: AbortSignal } = {}
-): Promise<number> {
-  if (!currentsOn(world) || draftingCurrents.has(episodeId)) return 0;
+export function draftChapterCurrents(world: World, season: Season, episodeId: string, opts: OutlineCall = {}): Promise<number> {
+  const running = draftingCurrents.get(episodeId);
+  if (running) return running;
+  const run = outlineChapter(world, season, episodeId, opts).finally(() => draftingCurrents.delete(episodeId));
+  draftingCurrents.set(episodeId, run);
+  return run;
+}
+
+async function outlineChapter(world: World, opened: Season, episodeId: string, opts: OutlineCall): Promise<number> {
+  if (!currentsOn(world)) return 0;
   const episode = await db.episodes.get(episodeId);
   if (!episode || episode.status !== 'active') return 0;
   if (!opts.force && episode.currentsAt) return 0;
-  draftingCurrents.add(episodeId);
   try {
-    const ctx = await loadContext(world, season, episode);
+    const season = await withPlan(world, opened, opts.signal);
+    const [ctx, chapters] = await Promise.all([
+      loadContext(world, season, episode), db.episodes.where('seasonId').equals(season.id).toArray()
+    ]);
     const cal = worldCalendar(world);
     const day = episodeSceneDay(episode, cal);
     const parts = partsForDay(cal, day);
@@ -2882,7 +2903,7 @@ export async function draftChapterCurrents(
     const player = ctx.characters.find((c) => c.isPlayer);
     const dueEvents = worldCalendarEventPrefs(world).enabled
       ? ctx.calendarEvents
-        .filter((e) => (e.status === 'scheduled' || e.status === 'due') && e.storyDay >= day && e.storyDay <= day + 14)
+        .filter((e) => (e.status === 'scheduled' || e.status === 'due') && e.storyDay >= day && e.storyDay <= day + (season.storyline ? 60 : 14))
         .sort((a, b) => a.storyDay - b.storyDay)
       : [];
     const authorTargets = [
@@ -2892,10 +2913,10 @@ export async function draftChapterCurrents(
     const chapterSoFar = episode.runningSummary?.trim() ||
       compressOmittedTurns(ctx.turns.slice(-10), ctx.characters, episode.guests ?? []);
 
-    const raw = await utilityJson<unknown>(
+    const raw = await utilityCall<unknown>({
       world,
-      currentsSystem(stance),
-      currentsPrompt({
+      system: currentsSystem(stance, !!season.storyline),
+      user: currentsPrompt({
         world,
         stance,
         today: storyMoment(world, storyNow(episode, cal)),
@@ -2903,6 +2924,11 @@ export async function draftChapterCurrents(
         dueEvents,
         todayDay: day,
         premise: season.premise ?? '',
+        ...(season.storyline ? {
+          plan: planForOutline(season.storyline, (id) => chapters.find((e) => e.id === id)?.number),
+          places: ctx.locations.map((l) => l.name.trim()).filter(Boolean)
+        } : {}),
+        around: ctx.walkOns.map(walkOnTag),
         authorTargets,
         earlierCurrents: liveCurrents(episode.plotTargets),
         priorRecap: ctx.priorEpisode?.wrap?.recap ?? '',
@@ -2913,13 +2939,11 @@ export async function draftChapterCurrents(
         presentIds: episode.castIds,
         playerName: player?.name ?? ''
       }),
-      1400,
-      opts.signal,
-      45_000,
-      'utility'
-    );
+      // What a chapter is about is writing, so the writing model outlines it.
+      maxTokens: 1400, signal: opts.signal, timeoutMs: 60_000, create: 'write'
+    });
     const drafted = cleanCurrents(raw, {
-      names: ctx.characters.map((c) => c.name).filter(Boolean),
+      names: [...ctx.characters, ...ctx.walkOns].map((p) => p.name).filter(Boolean),
       playerName: player?.name ?? '',
       cap: stanceGuide(stance).max,
       makeId: uid
@@ -2937,8 +2961,6 @@ export async function draftChapterCurrents(
     if (opts.force) throw e;
     if ((e as Error).name !== 'AbortError') logAppError(e, 'chapter currents');
     return 0;
-  } finally {
-    draftingCurrents.delete(episodeId);
   }
 }
 
@@ -3349,143 +3371,7 @@ export async function openNextSeason(world: World, season: Season, plan: NextSea
 
   await daysWentBy(world.id, calForSeason.currentDay, seasonOpenDay);
 
-  const nextPrefs = worldCalendarEventPrefs(world);
-  if (nextPrefs.enabled && nextPrefs.aiSeedOnSeasonStart) {
-    try {
-      await seedSeasonCalendarEvents(world, next, { autoCommit: true });
-    } catch (e) {
-      logAppError(e, 'calendar seed on season start');
-    }
-  }
-
   return next;
-}
-
-export interface SeedCalendarEventDraft {
-  title: string;
-  summary: string;
-  kind: CalendarEventKind;
-  scale: CalendarEventScale;
-  storyDay: number;
-  endDay?: number;
-  promptPolicy: CalendarEventPromptPolicy;
-  characterIds?: string[];
-}
-
-/**
- * Propose dated season calendar texture via the utility model.
- * When autoCommit is true, writes scheduled events (capped) into Dexie.
- */
-export async function seedSeasonCalendarEvents(
-  world: World,
-  season: Season,
-  opts?: { autoCommit?: boolean; signal?: AbortSignal; horizonDays?: number }
-): Promise<SeedCalendarEventDraft[]> {
-  const cal = worldCalendar(world);
-  const openDay = Math.max(1, cal.currentDay);
-  const horizon = Math.max(30, Math.min(180, opts?.horizonDays ?? 90));
-  const endDay = openDay + horizon;
-  const characters = await db.characters.where('worldId').equals(world.id).toArray();
-  const existing = await db.calendarEvents.where('seasonId').equals(season.id).toArray();
-  const activeCount = existing.filter((e) => e.status === 'scheduled' || e.status === 'due').length;
-  const room = Math.max(0, CALENDAR_EVENT_CAP - activeCount);
-  if (room === 0) return [];
-
-  const castLines = characters
-    .filter((c) => !c.isPlayer)
-    .slice(0, 12)
-    .map((c) => {
-      const rel = c.relationships.slice(0, 3).map((r) => {
-        const t = characters.find((x) => x.id === r.targetId)?.name;
-        return t ? `${r.kind}→${t}` : null;
-      }).filter(Boolean).join(', ');
-      return `- ${c.name}${c.role ? ` (${c.role})` : ''}${rel ? ` · ${rel}` : ''}`;
-    })
-    .join('\n');
-
-  const targets = pendingPlotTargets(season.plotTargets).map((t) => `- ${t.text}`).join('\n');
-  const months = cal.months.join(', ');
-
-  const result = await utilityJson<{
-    events?: Array<{
-      title?: string;
-      summary?: string;
-      kind?: string;
-      scale?: string;
-      storyDay?: number;
-      endDay?: number;
-      promptPolicy?: string;
-      characterNames?: string[];
-    }>;
-  }>(
-    world,
-    'You seed a season calendar of dated texture for longform interactive fiction. ' +
-    'Call return_json with this shape: {"events":[{"title":"...","summary":"...","kind":"holiday|festival|ceremony|gathering|sport|disaster|personal|mundane|custom",' +
-    '"scale":"small|medium|large","storyDay":<int>,"endDay":<optional int>,"promptPolicy":"soft|hard","characterNames":["optional cast names"]}]}\n' +
-    'Rules:\n' +
-    '- Prefer mostly small/medium mundane, gathering, holiday, festival, ceremony, sport — keep the world feeling lived-in.\n' +
-    '- At most 1–2 personal or disaster events; never tragedy spam.\n' +
-    '- Spread storyDay across the given range; use the world month names when writing summaries.\n' +
-    '- Soft is default; hard only for events that should pressure the director while due.\n' +
-    `- Propose at most ${Math.min(room, 10)} events.`,
-    `World: ${world.title} — ${world.line}\n` +
-    `Bible excerpt: ${bibleFor(world.bible, 'premise', 1600)}\n` +
-    `Season ${season.number} premise: ${season.premise || '(unwritten)'}\n` +
-    `Calendar: ${cal.system || '(unnamed)'} · months: ${months}\n` +
-    `Open day ${openDay} (${formatStoryDate(cal, openDay)}) through day ${endDay}.\n` +
-    `Cast:\n${castLines || '(none)'}\n` +
-    `Season plot targets:\n${targets || '(none)'}\n` +
-    `Existing event titles to avoid duplicating:\n${existing.map((e) => `- ${e.title}`).join('\n') || '(none)'}`,
-    2800,
-    opts?.signal
-  );
-
-  const kinds = new Set([
-    'holiday', 'festival', 'ceremony', 'gathering', 'sport', 'disaster', 'personal', 'mundane', 'custom'
-  ]);
-  const drafts: SeedCalendarEventDraft[] = (result.events ?? [])
-    .map((e) => {
-      const kind = kinds.has((e.kind ?? '').toLowerCase())
-        ? (e.kind!.toLowerCase() as CalendarEventKind)
-        : 'mundane';
-      const scale = e.scale === 'large' || e.scale === 'medium' ? e.scale : 'small';
-      const day = Math.max(openDay, Math.min(endDay, Math.floor(Number(e.storyDay) || openDay)));
-      const end = e.endDay != null && Number.isFinite(e.endDay)
-        ? Math.max(day, Math.min(endDay, Math.floor(e.endDay)))
-        : undefined;
-      const names = (e.characterNames ?? []).map((n) => n.trim().toLowerCase()).filter(Boolean);
-      const characterIds = characters
-        .filter((c) => names.includes(c.name.trim().toLowerCase()))
-        .map((c) => c.id)
-        .slice(0, 4);
-      return {
-        title: (e.title ?? '').trim(),
-        summary: (e.summary ?? '').trim(),
-        kind,
-        scale: scale as CalendarEventScale,
-        storyDay: day,
-        endDay: end,
-        promptPolicy: e.promptPolicy === 'hard' ? 'hard' as const : 'soft' as const,
-        characterIds: characterIds.length ? characterIds : undefined
-      };
-    })
-    .filter((e) => e.title && e.summary)
-    .slice(0, room);
-
-  if (opts?.autoCommit && drafts.length > 0) {
-    const now = Date.now();
-    await db.calendarEvents.bulkAdd(
-      drafts.map((d) => emptyCalendarEvent(world.id, season.id, {
-        ...d,
-        visibility: defaultVisibilityForKind(d.kind),
-        source: 'ai-seed',
-        createdAt: now,
-        updatedAt: now
-      }, { currentDay: openDay }))
-    );
-  }
-
-  return drafts;
 }
 
 /** AI-assisted character draft from a one-line description. */

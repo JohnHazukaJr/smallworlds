@@ -19,6 +19,8 @@ import type {
 import { TrackedScoreSection, WorldBondPaceChips } from './BondScores';
 import { StoryDateFields } from './StoryDateFields';
 import { GameRulesSection } from './GameRulesSection';
+import { SeasonPlan } from './SeasonPlan';
+import { hasWritingModel } from '../ai/models';
 import { WorldChangeBox } from './WorldChangeBox';
 import { WorldLookEditor } from './WorldLookEditor';
 import { AppearanceFields } from './AppearanceFields';
@@ -256,6 +258,9 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
                 <ErrorNote error={flesh.error} onDismiss={() => setFlesh({ busy: null, error: '', errorFor: null })} />
               )}
             </div>
+            <Field label={`Season ${season.number}`} note="what it asks, what has happened, and where it is heading">
+              <SeasonPlan world={world} season={season} chapter={episode} hasAI={hasWritingModel(world)} />
+            </Field>
             <Field label="Calendar" note="follows the story">
               {(() => {
                 const cal = worldCalendar(world);
@@ -372,7 +377,7 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
               })()}
             </Field>
             <Field label="Heading" note="optional">
-              <input key={season.id + '-title'} defaultValue={season.title}
+              <input key={`${season.id}-title-${season.title}`} defaultValue={season.title}
                 onBlur={(e) => patchSeason({ title: e.target.value })} />
             </Field>
             <Field label={`Chapter ${episode.number} title`} note="optional">
@@ -491,7 +496,7 @@ export function WorldEditorSheet({ open, onClose, narrow, world, season, episode
                 <Chip active={world.ai.offscreenLife === false} onClick={() => patchAI({ offscreenLife: false })}>Off</Chip>
               </div>
             </Field>
-            <Field label="Chapter outline" note="When a chapter opens, the AI outlines where it is heading: a few beats the world and its people play out. Going along or pressing Continue plays the next beat; steering anywhere else bends the outline to follow you. One utility-model call per chapter.">
+            <Field label="Chapter outline" note="When a chapter opens, the AI outlines where it is heading, from the season’s plan on the Plot tab: a few beats the world and its people play out. Going along or pressing Continue plays the next beat; steering anywhere else bends the outline to follow you. One call to the writing model per chapter.">
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <Chip active={world.ai.chapterCurrents !== false} onClick={() => patchAI({ chapterCurrents: true })}>On</Chip>
                 <Chip active={world.ai.chapterCurrents === false} onClick={() => patchAI({ chapterCurrents: false })}>Off</Chip>

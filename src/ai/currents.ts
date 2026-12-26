@@ -58,18 +58,27 @@ export function stanceGuide(stance: StoryStance): { min: number; max: number; ru
   }
 }
 
-export function currentsSystem(stance: StoryStance): string {
+/** How a chapter uses the season's plan (storyline.ts). */
+const FROM_THE_PLAN =
+  'The season\'s plan says where the story is heading. This chapter takes one or two of its lines a step further and leaves the others for later: ' +
+  'go on from where the last chapter ended, or pick up a line that has waited. What has really happened always outranks the plan. ' +
+  'At least one beat is simply life here, with nothing hanging on it: what the day, the season or the place brings, with somebody the player knows in it. ' +
+  'Beats need not all fall today: days or weeks may pass between them once nothing is left hanging, and a beat on another day says when. ' +
+  'A thing the plan still has to show may turn up in a beat in passing, with nobody remarking on it.';
+
+/** `planned`: the season has a plan, and the prompt gives it. */
+export function currentsSystem(stance: StoryStance, planned = false): string {
   const g = stanceGuide(stance);
   return (
     'You outline the next chapter of an interactive story: the beats it is heading through, in order, so the story has somewhere to go. ' +
-    `Write ${g.min}–${g.max} beats, first to last. ${g.rule} ` +
+    `Write ${g.min}–${g.max} beats, first to last. ${planned && stance === 'longform' ? '' : `${g.rule} `}${planned ? `${FROM_THE_PLAN} ` : ''}` +
     'A beat is something the world or its people do or bring about ("Ada brings the forged page to the Council"), never a plan for the player: do not say what the player will do, should do, or will feel. ' +
-    'Every beat must grow from something established: a person\'s goal, an open thread, something the player did, a dated event, or the time of year. ' +
+    `Every beat must grow from something established: ${planned ? 'the plan, ' : ''}a person's goal, an open thread, something the player did, a dated event, or the time of year. ` +
     'The first beat can happen soon, from where the story stands now; each later beat follows from the ones before. ' +
-    'Keep the whole outline chapter-sized. Do not invent major new characters, secrets, or twists. Do not repeat the author\'s targets; beats may serve them. ' +
+    `Keep the whole outline chapter-sized. Do not invent major new characters, secrets, or twists${planned ? ' the plan does not have' : ''}. Do not repeat the author's targets; beats may serve them. ` +
     'Earlier beats that are still alive may carry over (reworded if the story moved them); drop ones the story left behind. ' +
     'could: two or three different places it might lead, none required, at least one that the player could prevent or ignore. ' +
-    'Return JSON only: {"currents":[{"text":"<one line, present tense, about the world>","kind":"agenda|season|consequence|thread|texture",' +
+    'Call return_json with this shape: {"currents":[{"text":"<one line, present tense, about the world>","kind":"agenda|season|consequence|thread|texture",' +
     '"who":["<exact names of people driving it>"],"could":["<short>","<short>"]}]}'
   );
 }
@@ -84,6 +93,11 @@ export interface CurrentsInput {
   dueEvents: Pick<CalendarEvent, 'title' | 'summary' | 'storyDay'>[];
   todayDay: number;
   premise: string;
+  /** The season's plan as planForOutline writes it. */
+  plan?: string;
+  places?: string[];
+  /** The world's background people, each with what they are. */
+  around?: string[];
   authorTargets: string[];
   earlierCurrents: PlotTarget[];
   priorRecap: string;
@@ -122,10 +136,13 @@ export function currentsPrompt(input: CurrentsInput): string {
   return [
     `World: ${input.world.title}. ${bibleFor(input.world.bible, 'memory', 1800)}`,
     input.premise ? `Season premise: ${clip(input.premise, 400)}` : '',
+    input.plan ? `The season's plan:\n${input.plan}` : '',
     `Today: ${input.today}. ${input.timeOfYear}`,
     events.length ? `Dated events coming up:\n${events.join('\n')}` : 'No dated events coming up.',
     `The player is ${input.playerName || 'the protagonist'}.`,
     people.length ? `People:\n${people.join('\n')}` : '',
+    input.around?.length ? `Others around: ${input.around.slice(0, 24).join('; ')}` : '',
+    input.places?.length ? `Places: ${input.places.slice(0, 24).join('; ')}` : '',
     input.threads.length ? `Open threads:\n${input.threads.slice(0, 10).map((t) => `- ${clip(t, 160)}`).join('\n')}` : '',
     input.authorTargets.length ? `The author's own targets (do not repeat):\n${input.authorTargets.map((t) => `- ${clip(t, 160)}`).join('\n')}` : '',
     input.priorRecap ? `Last chapter:\n${clip(input.priorRecap, 1200)}` : '',

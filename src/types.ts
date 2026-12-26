@@ -236,10 +236,64 @@ export interface Season {
   bible: SeasonBible | null;
   /** Season-arc plot targets (typically seeded from Raise at season handoff). */
   plotTargets?: PlotTarget[];
+  /** Where the season is heading (see storyline.ts). Chapter outlines draw from it. Null: the author wants none this season. */
+  storyline?: Storyline | null;
   status: 'active' | 'wrapped';
   createdAt: number;
   /** bumped on mutating writes — used for sync LWW */
   updatedAt?: number;
+}
+
+/** One step of a line: something that happens in the world. */
+export interface StoryStep {
+  id: string;
+  text: string;
+  /** Still to come, happened, or left behind by the story. */
+  status: 'ahead' | 'told' | 'dropped';
+  /** The chapter it happened in. */
+  episodeId?: string;
+  /** Written or changed by the author: planning again leaves it as it is. */
+  by?: 'author';
+}
+
+/** What runs through a season: the main story, a side story, or how things stand with one person. */
+export type StoryLineKind = 'main' | 'side' | 'personal';
+
+export interface StoryLine {
+  id: string;
+  kind: StoryLineKind;
+  title: string;
+  /** What is at stake in it, in a sentence. */
+  about: string;
+  /** Who drives it, by name. */
+  who?: string[];
+  steps: StoryStep[];
+  by?: 'author';
+}
+
+/** Something small shown early that turns out to matter. */
+export interface StorySeed {
+  id: string;
+  /** What is seen or heard. */
+  show: string;
+  /** What it turns out to be. */
+  means: string;
+  status: 'ahead' | 'shown' | 'paid' | 'dropped';
+  episodeId?: string;
+}
+
+/** The plan of a season: what the world and its people do if nobody changes it. Never what the player does. */
+export interface Storyline {
+  /** The question the season answers. */
+  question: string;
+  /** How it comes to a head if nothing changes its course. */
+  ending: string;
+  lines: StoryLine[];
+  seeds?: StorySeed[];
+  /** What the author wrote themselves: planning again keeps it. */
+  own?: Array<'question' | 'ending'>;
+  /** The story has gone somewhere the steps ahead no longer fit: what changed. They are planned again before the next chapter. */
+  off?: string;
 }
 
 /** A walk-on: someone in a chapter who has no Cast card. The world keeps the ones worth meeting again, under the same id. */
@@ -976,15 +1030,12 @@ export interface CalendarEvent {
 export interface WorldCalendarEventPrefs {
   /** Master switch — when false, events are ignored in prompts/evaluation. */
   enabled: boolean;
-  /** Opt-in: seed AI texture when a new season begins. */
-  aiSeedOnSeasonStart: boolean;
   /** Default visibility for newly created manual events. */
   defaultVisibility: CalendarEventVisibility;
 }
 
 export const DEFAULT_CALENDAR_EVENT_PREFS: WorldCalendarEventPrefs = {
   enabled: true,
-  aiSeedOnSeasonStart: false,
   defaultVisibility: 'title'
 };
 
@@ -996,7 +1047,6 @@ export function worldCalendarEventPrefs(
   const p = world?.calendarEventPrefs;
   return {
     enabled: p?.enabled ?? DEFAULT_CALENDAR_EVENT_PREFS.enabled,
-    aiSeedOnSeasonStart: p?.aiSeedOnSeasonStart ?? DEFAULT_CALENDAR_EVENT_PREFS.aiSeedOnSeasonStart,
     defaultVisibility: p?.defaultVisibility ?? DEFAULT_CALENDAR_EVENT_PREFS.defaultVisibility
   };
 }

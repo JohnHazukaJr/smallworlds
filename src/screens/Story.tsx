@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import {
-  turnChapterOver, draftColdOpenNarration,
+  turnChapterOver, draftChapterCurrents, draftColdOpenNarration, SEASON_TOLD_NOTE,
   deleteTurn, deleteTurnsFrom, restoreTurns, rewindTo, switchTurnAlt, undoRewind, type RewindUndo,
   endStoryWrite,
   canRewriteFromHere,
@@ -17,6 +17,7 @@ import {
   type DeliveryTone
 } from '../ai/deliveryTone';
 import { composeOutgoingLine } from '../ai/composeLine';
+import { currentsOn } from '../ai/currents';
 import { namesPhrase } from '../ai/offscreenLife';
 import {
   groupSpeakParagraphs,
@@ -1305,6 +1306,13 @@ export function Story() {
     };
   }, [readMode, composerOpen, episode?.id]);
 
+  // The chapter is outlined while its first page is read, so the first reply need not wait for it.
+  const toOutline = hasAI && !!world && currentsOn(world) && !!season && episode?.status === 'active' && !episode.currentsAt
+    && !streaming && (episode.number > 1 || turns.length > 0);
+  useEffect(() => {
+    if (toOutline) void draftChapterCurrents(world, season, episode.id);
+  }, [toOutline, episode?.id]);
+
   // Location hue → mood when the episode hasn't pinned a mood.
   useEffect(() => {
     if (!episode || !activeLocation || episode.moodPinned) return;
@@ -2026,9 +2034,9 @@ export function Story() {
       if (!turned) return;
       const movedOn = turned.movedOn;
       // Say who moved, never what they did: that is for the story to reveal.
-      setNotice(movedOn.length > 0
+      setNotice((movedOn.length > 0
         ? `Chapter ended. While you were away, ${namesPhrase(movedOn)} went on with their lives.`
-        : 'Chapter ended. The next chapter is open.');
+        : 'Chapter ended. The next chapter is open.') + (turned.seasonTold ? ` ${SEASON_TOLD_NOTE}` : ''));
     } catch (e) {
       setError(classifyError(e));
     } finally {

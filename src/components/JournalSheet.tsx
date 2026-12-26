@@ -6,7 +6,9 @@ import type { Character, CurrentKind, Episode, OpenThread, PlotTarget, PlotTarge
 import { Mono, Sheet } from '../ui/bits';
 import { draftChapterCurrents } from '../ai/engine';
 import { currentsOn } from '../ai/currents';
+import { hasWritingModel } from '../ai/models';
 import { formatUserError } from '../errors';
+import { SeasonPlan } from './SeasonPlan';
 
 const TARGET_LABEL: Record<PlotTargetStatus, string> = { pending: 'open', hit: 'done', dropped: 'dropped' };
 const CURRENT_LABEL: Record<PlotTargetStatus, string> = { pending: 'to come', hit: 'happened', dropped: 'dropped' };
@@ -113,6 +115,10 @@ export function JournalSheet({
       <div className="serif" style={{ fontWeight: 300, fontSize: 'var(--text-xl)', color: 'var(--ink-heading)' }}>Journal</div>
       {saveError && <div className="label" style={{ color: 'var(--danger, inherit)' }}>{saveError}</div>}
 
+      <Section title={`Season ${season.number}${season.title.trim() ? ` · ${season.title.trim()}` : ''}`}>
+        <SeasonPlan world={world} season={season} chapter={episode} hasAI={hasWritingModel(world)} />
+      </Section>
+
       <Section title={`Open threads · ${openThreads.length}`} empty="Nothing unresolved yet.">
         {openThreads.length > 0 ? openThreads.map((t) => (
           <Row
@@ -149,11 +155,13 @@ export function JournalSheet({
         ))}
       </Section>
 
-      <Section title={`This chapter is reaching for`} empty="No plot targets for this chapter.">
-        {targets.length > 0 ? targets.map((t) => (
-          <Row key={t.id} text={t.text} meta={TARGET_LABEL[t.status]} faded={t.status !== 'pending'} />
-        )) : undefined}
-      </Section>
+      {targets.length > 0 && (
+        <Section title="This chapter is reaching for">
+          {targets.map((t) => (
+            <Row key={t.id} text={t.text} meta={TARGET_LABEL[t.status]} faded={t.status !== 'pending'} />
+          ))}
+        </Section>
+      )}
 
       {currentsOn(world) && (
         <Section title={`Chapter outline · ${liveCount} to come`}>

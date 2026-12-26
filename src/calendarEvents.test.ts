@@ -155,7 +155,6 @@ describe('calendar event prefs', () => {
   it('resolves world prefs defaults', () => {
     expect(worldCalendarEventPrefs(null)).toMatchObject({
       enabled: true,
-      aiSeedOnSeasonStart: false,
       defaultVisibility: 'title'
     });
   });

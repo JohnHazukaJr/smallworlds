@@ -1,5 +1,6 @@
 /**
- * A long-running world in the running app: background people on the Cast screen and in the story.
+ * A long-running world in the running app: background people on the Cast screen and in the story,
+ * and the season's plan.
  * With stand-ins for the models, so nothing here costs money.
  *
  *   npm run smoke:world        (SMOKE_ONLY, SMOKE_SHOTS and SMOKE_VERBOSE as in smokeKit.mjs)
@@ -9,7 +10,8 @@ import { comesTo, each, expect, fits, open, runGroups } from './smokeKit.mjs';
 // ---------- what runs in the page ----------
 
 /** A school by the sea: two people in the scene, a village below, and a few background people. */
-async function seed() {
+async function seed(kept = {}) {
+  window.models.kept = kept;
   const { db, uid } = await import('/src/db.ts');
   const { createWorld, emptyCharacter, emptyLocation } = await import('/src/worldOps.ts');
   const { useSettings } = await import('/src/store/settings.ts');
@@ -157,4 +159,93 @@ async function story(browser, base, label, device) {
   await at.close();
 }
 
-await runGroups(Object.fromEntries([...each('people', people), ...each('story', story)]), { port: 5247 });
+/** What either model says when a season is planned and its chapter outlined. */
+const PLANNED = {
+  title: 'The Unsigned Letter', question: 'Does the school stay open?', ending: 'The governors vote on the last day of term.',
+  lines: [
+    { kind: 'main', title: 'The vote', about: 'The governors want to close the school, and somebody inside is helping them.', who: ['Ada Vane'], steps: ['A letter from the governors is read out at breakfast.', 'An inspector moves into the empty tower.'] },
+    { kind: 'personal', title: 'Ada and the piano', about: 'Ada has been offered a post in the city.', who: ['Ada Vane'], steps: ['Ada tells one person about the offer, and it is not Rowan.'] }
+  ],
+  seeds: [{ show: 'Ada closes the piano lid on a letter.', means: 'It is the offer from the city.' }],
+  dates: [{ title: 'Harbour fair', what: 'Stalls along the quay.', kind: 'festival', month: 'January', date: 20 }],
+  currents: [{ text: 'The post arrives at breakfast, and one letter has no name on it.', kind: 'thread', who: ['Ada Vane'] }]
+};
+
+/** The season's plan: made as the story opens, shown without spoiling, changed, played, and planned again. */
+async function season(browser, base, label, device) {
+  const at = await open(browser, base, label, device, seed, PLANNED);
+  const { page, step, shot } = at;
+  const plan = (read) => page.evaluate(async (path) => {
+    const { db } = await import('/src/db.ts');
+    const s = (await db.seasons.toArray()).at(-1);
+    return path.split('.').reduce((v, k) => v?.[k], s) ?? null;
+  }, read);
+  const journal = page.locator('aside.sheet-panel');
+  const openJournal = () => page.getByRole('button', { name: 'Journal' }).first().click();
+  await step('it is planned while the first page is read, and the chapter outlined from it', async () => {
+    await comesTo(() => plan('storyline.question'), 'Does the school stay open?');
+    await comesTo(() => page.evaluate(async () => {
+      const { db } = await import('/src/db.ts');
+      return (await db.episodes.toArray())[0].plotTargets?.[0]?.text ?? null;
+    }), 'The post arrives at breakfast, and one letter has no name on it.');
+    const outline = await page.evaluate(() => window.models.filed.at(-1));
+    expect(outline.includes('Next: A letter from the governors is read out at breakfast.'), 'the outline did not get the plan');
+  });
+  await step('the Journal says what the season asks, and keeps the rest to itself', async () => {
+    await openJournal();
+    await journal.getByText('Does the school stay open?').waitFor();
+    await journal.getByText('Harbour fair').waitFor();
+    expect(await journal.getByText('An inspector moves').count() === 0, 'what is ahead was given away');
+    await fits(page);
+    await shot('journal');
+  });
+  await step('what is ahead can be read and changed', async () => {
+    await journal.getByRole('button', { name: 'Show what is ahead (may spoil)' }).click();
+    await journal.getByRole('textbox', { name: 'The vote, step 2' }).fill('An inspector arrives by boat.');
+    await journal.getByRole('textbox', { name: 'Something of your own that should happen' }).fill('The kitchen cat goes missing');
+    await journal.getByRole('button', { name: 'Add it' }).click();
+    await journal.getByText('The kitchen cat goes missing').first().waitFor();
+    await comesTo(() => plan('storyline.lines.0.steps.1.text'), 'An inspector arrives by boat.');
+    expect(await plan('storyline.lines.0.steps.1.by') === 'author', 'the change is not the author\'s');
+    await fits(page);
+    await shot('ahead');
+    await journal.getByRole('button', { name: 'Hide what is ahead' }).click();
+  });
+  await step('a chapter that ends says what came of it', async () => {
+    await journal.getByRole('button', { name: 'Done' }).click();
+    await page.evaluate(() => { window.models.kept = { ...window.models.kept, told: [1] }; });
+    await page.getByRole('button', { name: 'More', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: 'End chapter' }).click();
+    await page.getByText(/^Chapter ended\./).waitFor();
+    await openJournal();
+    await journal.getByText('A letter from the governors is read out at breakfast.').waitFor();
+    await journal.getByText('Chapter 1:').waitFor();
+    await fits(page);
+    await shot('told');
+  });
+  await step('planned again with a wish, it keeps what happened, and can be undone', async () => {
+    await page.evaluate((next) => { window.models.kept = next; }, {
+      question: 'Who is helping the governors?', ending: 'It comes out at the fair.', currents: [{ text: 'The new inspector asks Ada to play for him.' }],
+      lines: [{ kind: 'main', title: 'The vote', about: 'The governors have a friend at the school.', steps: ['The inspector knows a name he should not.'] }]
+    });
+    await journal.getByRole('button', { name: 'Redraft' }).first().click();
+    await journal.getByRole('textbox', { name: /What should be different in what is ahead/ }).fill('less about the vote');
+    await journal.getByRole('button', { name: 'Redraft' }).first().click();
+    await journal.getByText('Who is helping the governors?').waitFor();
+    await journal.getByText('A letter from the governors is read out at breakfast.').waitFor();
+    const sent = await page.evaluate(() => window.models.filed.find((s) => s.includes('The author asks: "less about the vote"')) ?? '');
+    expect(sent.includes('Happened: A letter from the governors'), 'the new plan was not told what happened');
+    const steps = await page.evaluate(async () => {
+      const { db } = await import('/src/db.ts');
+      return (await db.seasons.toArray())[0].storyline.lines.map((l) => l.steps.map((s) => `${s.status} ${s.text}`).join('; ')).join(' | ');
+    });
+    expect(steps.includes('ahead An inspector arrives by boat.; ahead The inspector knows a name he should not.'), `the author's step was lost: ${steps}`);
+    expect(steps.includes('The kitchen cat goes missing'), 'the author\'s own story was lost');
+    await journal.getByRole('button', { name: 'Undo redraft' }).click();
+    await journal.getByText('Does the school stay open?').waitFor();
+    await fits(page);
+  });
+  await at.close();
+}
+
+await runGroups(Object.fromEntries([...each('people', people), ...each('story', story), ...each('season', season)]), { port: 5247 });
