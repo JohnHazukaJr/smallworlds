@@ -265,13 +265,14 @@ export function BookStage({
       const dest = replyTurn({
         followedEnd: follow.current,
         pagesAtStart: armCount.current ?? count,
-        pagesNow: count
+        pagesNow: count,
+        end
       });
       armCount.current = null;
       if (dest != null) {
         const land = dest;
         follow.current = land === end;
-        if (leafMotion(reduced) === 'cut' || land === pageRef.current) {
+        if (leafMotion(reduced) === 'cut' || land <= pageRef.current) {
           pendingPage.current = null;
           setLeaf(null);
           setPage(land);
@@ -302,7 +303,8 @@ export function BookStage({
       && !pageTurnPending(pendingPage.current)
     ) {
       const land = Math.min(count - 1, parked);
-      follow.current = land === end;
+      // Past the words is still following: it was the line that says it is writing that needed a new page.
+      follow.current = land >= end;
       if (pageRef.current !== land) {
         pendingPage.current = null;
         setLeaf(null);

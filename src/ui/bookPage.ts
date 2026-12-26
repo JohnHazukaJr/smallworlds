@@ -30,16 +30,18 @@ export function leafMotion(reducedMotion: boolean): 'animate' | 'cut' {
 /**
  * Destination page after a reply that finished cleanly.
  * Null when the reader left the end, or the reply fit on the pages already open.
- * The index is the first new page, so the leaf turns once.
+ * The index is the first new page, so the leaf turns once. Never past `end`, the last page with
+ * words on it: a reply that just fits can leave its buttons alone on the page after.
  */
 export function replyTurn(opts: {
   followedEnd: boolean;
   pagesAtStart: number;
   pagesNow: number;
+  end: number;
 }): number | null {
   if (!opts.followedEnd) return null;
   if (!(opts.pagesNow > opts.pagesAtStart) || opts.pagesAtStart < 1) return null;
-  return Math.min(opts.pagesNow - 1, opts.pagesAtStart);
+  return Math.min(opts.end, opts.pagesAtStart);
 }
 
 /** Shade across the page underneath, strongest when the leaf is halfway. */

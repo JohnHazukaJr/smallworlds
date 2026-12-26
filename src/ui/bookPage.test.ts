@@ -130,12 +130,16 @@ describe('readingEnd', () => {
 
 describe('replyTurn', () => {
   it('turns once onto the next page when a finished reply needs one', () => {
-    expect(replyTurn({ followedEnd: true, pagesAtStart: 3, pagesNow: 5 })).toBe(3);
+    expect(replyTurn({ followedEnd: true, pagesAtStart: 3, pagesNow: 5, end: 4 })).toBe(3);
   });
 
   it('stays put when the reader left the end, or the reply fit', () => {
-    expect(replyTurn({ followedEnd: false, pagesAtStart: 3, pagesNow: 5 })).toBeNull();
-    expect(replyTurn({ followedEnd: true, pagesAtStart: 3, pagesNow: 3 })).toBeNull();
+    expect(replyTurn({ followedEnd: false, pagesAtStart: 3, pagesNow: 5, end: 4 })).toBeNull();
+    expect(replyTurn({ followedEnd: true, pagesAtStart: 3, pagesNow: 3, end: 2 })).toBeNull();
+  });
+
+  it('stays with the words when only the buttons under them went over the page', () => {
+    expect(replyTurn({ followedEnd: true, pagesAtStart: 2, pagesNow: 3, end: 1 })).toBe(1);
   });
 
   it('cuts the leaf when motion is reduced and turns otherwise', () => {
