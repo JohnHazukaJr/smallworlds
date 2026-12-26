@@ -72,13 +72,26 @@ Set the defaults under Settings → Models (each world can choose its own):
   *must-not-know-yet* plot walls), typed relationships, hard behaviour anchors, free-form AI
   directives, and a current-state snapshot that evolves with the story. Only in-scene characters get
   their full sheet in the prompt. Describe a character in one sentence to get an AI-drafted sheet.
+  About six is a good number: everyone else can be a background person.
+- **Background people** — a teacher, a shopkeeper, the girl two desks over: a few lines each, up to
+  80 in a world. They turn up where they would be, remember what passed between you, and can be made
+  main cast when they start to matter.
+- **Lorebook** — what everyone in the world knows: its houses, laws, customs, games. An entry is read
+  only when its name comes up, so a big world does not crowd the prompt. When the story changes
+  something, the entry says how it stands now.
+- **Things** — what people carry and what was left where, kept true by the story as it is written.
 - **Chapters** — a chapter closes by itself where its story comes to rest, or when you end it. What
-  happened is filed into continuity, and people go on with their lives while you are away. Ending a
-  season opens the review.
-- **Next season** — the sequel engine. The season is read back into beats; you mark each
-  Drop / Soften / Keep / Raise, choose the time gap, decide who returns, review what changed
-  off-screen, and set the premise. A season bible (weighted recap + carried beats + evolved
-  character states) seeds season N+1 without dragging thousands of old turns into context.
+  happened is filed into continuity, and people go on with their lives while you are away. Every
+  chapter leaves a line behind, so a long story still knows how it began.
+- **Seasons** — a season has a plan: the question it asks, a main story with side and personal ones
+  beside it, small things shown early that matter later, and dates through the year. Each chapter
+  takes one or two of its stories a step further. The plan is checked against what was played, and
+  what lies ahead is planned again when you take the story elsewhere. It is in the Journal, with
+  what is still to come hidden until you ask.
+- **Start a sequel** (⋯ on the Story screen) — say how much time passes, and anything the next season
+  should have. It reads the chapters and proposes the season: its first day and place, and what
+  changed for the people, places, lorebook and world notes. Untick what you don't want. Everyone is
+  as much older as the calendar says, and one Undo takes it all back.
 - **Settings (world section)** — point of view, tense, mature content, narrator hard rules, content
   boundaries, the shape of the story, instructions followed word for word, and this world's own models.
 
