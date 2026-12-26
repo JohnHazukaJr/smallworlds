@@ -236,6 +236,8 @@ export interface Season {
   bible: SeasonBible | null;
   /** Season-arc plot targets (typically seeded from Raise at season handoff). */
   plotTargets?: PlotTarget[];
+  /** A finished season in a sentence or two, for the seasons after the next one. */
+  inShort?: string;
   /** Where the season is heading (see storyline.ts). Chapter outlines draw from it. Null: the author wants none this season. */
   storyline?: Storyline | null;
   status: 'active' | 'wrapped';
@@ -352,6 +354,8 @@ export interface EpisodeWrapBeat {
 /** Filed when an episode ends — seeds the next episode's "previously" context. */
 export interface EpisodeWrap {
   recap: string;
+  /** The chapter in one sentence, for the list of everything that happened (see storySoFar.ts). */
+  line?: string;
   beats: EpisodeWrapBeat[];
   guestEffects: string[];
   /** What people who were elsewhere did while this chapter happened. Filed once, at End chapter. */

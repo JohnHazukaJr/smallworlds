@@ -15,7 +15,8 @@ import type { ChatMessage } from './client';
 import { inferContextWindowTokens } from './contextBudget';
 import { deliveryPhrase, parseDeliveryTone } from './deliveryTone';
 import { offscreenLines } from './offscreenLife';
-import { isCurrent, outlineSection } from './currents';
+import { isCurrent, liveCurrents, outlineSection } from './currents';
+import { earlierSeasons, lineOf, ownTitle, recalledChapter, soFarLines, toldChapters } from '../storySoFar';
 import { placesAround, placeWhereLine, resolveScenePlace } from '../places';
 import { roomOf } from '../samePlace';
 import { foundAt, notInChapter, walkOnSubject, walkOnTag } from '../walkOns';
@@ -176,7 +177,9 @@ export interface PromptContext {
   calendarEvents?: CalendarEvent[];
   /** Immediately prior wrapped episode in this season (newest of priorEpisodes). */
   priorEpisode?: Episode | null;
-  /** Up to 3 most recent wrapped episodes before the current one (oldest → newest). */
+  /** Every season of the world, for a line on the ones long gone. */
+  seasons?: Season[];
+  /** Every wrapped episode before the current one in this season (oldest → newest). */
   priorEpisodes?: Episode[];
   /** The world's background people, as stored now. */
   walkOns?: WalkOn[];
@@ -230,33 +233,8 @@ const PRIOR_EPISODE_DIGEST_COUNT = 3;
 
 type PromptAgent = 'narrator' | 'character' | 'guest' | 'director';
 
-type PriorCapPreset = {
-  beatCapImmediate: number;
-  beatCapDigest: number;
-  recapDigestChars: number;
-  recapImmediateChars: number;
-  runningCap: number;
-};
-
-/** Agent-specific prior-wrap + running-summary budgets (largest → leanest). */
-const PRIOR_CAPS: Record<PromptAgent, PriorCapPreset> = {
-  narrator: {
-    beatCapImmediate: 6, beatCapDigest: 2,
-    recapDigestChars: 280, recapImmediateChars: 1800, runningCap: 1400
-  },
-  character: {
-    beatCapImmediate: 6, beatCapDigest: 2,
-    recapDigestChars: 280, recapImmediateChars: 1800, runningCap: 1400
-  },
-  guest: {
-    beatCapImmediate: 6, beatCapDigest: 2,
-    recapDigestChars: 280, recapImmediateChars: 1800, runningCap: 1400
-  },
-  director: {
-    beatCapImmediate: 6, beatCapDigest: 2,
-    recapDigestChars: 220, recapImmediateChars: 720, runningCap: 700
-  }
-};
+/** How much of the summary of this chapter's earlier turns is shown. */
+const RUNNING_SUMMARY_CHARS = 1400;
 
 const FACT_CAPS: Record<PromptAgent, { facts: number; threads: number }> = {
   narrator: { facts: CONTINUITY_FACT_CAP, threads: THREAD_CAP },
@@ -680,21 +658,13 @@ function currentLocationBlock(ctx: PromptContext): string[] {
   return out;
 }
 
-function resolvedPriorEpisodes(ctx: PromptContext): Episode[] {
-  const fromList = (ctx.priorEpisodes ?? []).filter(
-    (e) => e.number < ctx.episode.number && e.status === 'ended' && !!e.wrap?.recap?.trim()
-  );
-  if (fromList.length > 0) return fromList.slice(-PRIOR_EPISODE_DIGEST_COUNT);
-  if (
-    ctx.priorEpisode &&
-    ctx.priorEpisode.number < ctx.episode.number &&
-    ctx.priorEpisode.status === 'ended' &&
-    ctx.priorEpisode.wrap?.recap?.trim()
-  ) {
-    return [ctx.priorEpisode];
-  }
-  return [];
+/** The season's chapters before this one, oldest first. */
+function chaptersBefore(ctx: PromptContext): Episode[] {
+  const known = ctx.priorEpisodes?.length ? ctx.priorEpisodes : ctx.priorEpisode ? [ctx.priorEpisode] : [];
+  return toldChapters(known).filter((e) => e.number < ctx.episode.number);
 }
+
+const resolvedPriorEpisodes = (ctx: PromptContext): Episode[] => chaptersBefore(ctx).slice(-PRIOR_EPISODE_DIGEST_COUNT);
 
 function clipText(text: string, max: number): string {
   const t = text.trim();
@@ -702,50 +672,39 @@ function clipText(text: string, max: number): string {
   return `${t.slice(0, max - 1).trimEnd()}…`;
 }
 
-/** Immediate prior: capped wrap. Older priors: shorter digests. */
-function formatPriorEpisodesSection(
-  ctx: PromptContext,
-  opts: {
-    beatCapImmediate: number;
-    beatCapDigest: number;
-    recapDigestChars: number;
-    recapImmediateChars?: number;
-  }
-): string | null {
-  const priors = resolvedPriorEpisodes(ctx);
-  if (priors.length === 0) return null;
-  const immediateCap = opts.recapImmediateChars ?? PRIOR_CAPS.narrator.recapImmediateChars;
-  const blocks = [...priors].reverse().map((ep, idx) => {
-    const immediate = idx === 0;
-    const recap = (ep.wrap?.recap ?? '').trim();
-    const beats = (ep.wrap?.beats ?? [])
-      .slice(0, immediate ? opts.beatCapImmediate : opts.beatCapDigest)
-      .map((b) => `- ${clipText(b.text, 220)}${b.consequence ? ` → ${clipText(b.consequence, 160)}` : ''}`)
-      .join('\n');
-    const guestFx = immediate
-      ? (ep.wrap?.guestEffects ?? [])
-        .map((g) => g.trim())
-        .filter(Boolean)
-        .slice(0, 4)
-        .map((g) => `- ${clipText(g, 180)}`)
-        .join('\n')
-      : '';
-    const meanwhile = immediate ? offscreenLines(ep.wrap?.offscreen) : '';
-    const title = ep.title ? ` — ${ep.title}` : '';
-    const body = clipText(recap, immediate ? immediateCap : opts.recapDigestChars);
-    const heading = immediate
-      ? `### Chapter ${ep.number}${title} (the one before)`
-      : `### Chapter ${ep.number}${title}`;
-    return (
-      `${heading}\n${body}` +
-      (beats ? `\n\nWhat still matters:\n${beats}` : '') +
-      (guestFx ? `\n\nWalk-on effects that still matter:\n${guestFx}` : '') +
-      (meanwhile
-        ? `\n\nMeanwhile, elsewhere (the player did not see this; let it surface only through what people say and do):\n${meanwhile}`
-        : '')
-    );
-  });
-  return `## Earlier chapters\n${blocks.join('\n\n')}`;
+/** The season so far: every chapter in a line, then the one just before in full. */
+function storySoFarSection(ctx: PromptContext, tight: boolean): string | null {
+  const chapters = chaptersBefore(ctx);
+  const last = chapters.at(-1);
+  if (!last) return null;
+  const lines = soFarLines(chapters.slice(0, -1).slice(tight ? -8 : 0), tight ? 800 : 3000);
+  const beats = (last.wrap?.beats ?? [])
+    .slice(0, tight ? 2 : 3)
+    .map((b) => `- ${clipText(b.text, 220)}${b.consequence ? ` → ${clipText(b.consequence, 160)}` : ''}`)
+    .join('\n');
+  const guestFx = (last.wrap?.guestEffects ?? []).map((g) => g.trim()).filter(Boolean).slice(0, 4).map((g) => `- ${clipText(g, 180)}`).join('\n');
+  const meanwhile = offscreenLines(last.wrap?.offscreen);
+  const title = ownTitle(last);
+  return [
+    '## The story so far',
+    lines.length > 0 ? `${lines.join('\n')}\n` : '',
+    `### Chapter ${last.number}${title ? `, ${title}` : ''} (the one before)\n${clipText(last.wrap?.recap ?? '', tight ? 400 : 900)}`,
+    beats ? `\nWhat still matters:\n${beats}` : '',
+    guestFx ? `\nWalk-on effects that still matter:\n${guestFx}` : '',
+    meanwhile ? `\nMeanwhile, elsewhere (the player did not see this; let it surface only through what people say and do):\n${meanwhile}` : ''
+  ].filter(Boolean).join('\n');
+}
+
+/** The older chapter this move looks back to, in full, and who was there: only they remember it first-hand. */
+function lookingBackSection(ctx: PromptContext, move: string): string | null {
+  const here = ctx.characters.filter((c) => c.isPlayer || ctx.episode.castIds.includes(c.id));
+  const names = [...here, ...activeGuests(ctx.episode)].map((p) => p.name);
+  const ep = recalledChapter(move, chaptersBefore(ctx), names);
+  if (!ep) return null;
+  const there = ctx.characters.filter((c) => !c.isPlayer && ep.castIds.includes(c.id) && c.name.trim()).map((c) => c.name.trim());
+  const title = ownTitle(ep);
+  return `## Looking back: chapter ${ep.number}${title ? `, ${title}` : ''}\n` +
+    `${there.length > 0 ? `${there.join(', ')} ${there.length > 1 ? 'were' : 'was'} there. ` : ''}${clipText(ep.wrap?.recap || lineOf(ep), 1000)}`;
 }
 
 
@@ -764,7 +723,7 @@ function worldNowSection(world: World, query: string, tight: boolean): string | 
 const SEASON_RECAP_CAP = 1600;
 
 /** What came before this season: its recap, carried beats, and what changed in the gap. */
-export function seasonBibleSection(season: Season, recapCap = SEASON_RECAP_CAP): string | null {
+export function seasonBibleSection(season: Season, recapCap = SEASON_RECAP_CAP, longAgo: string[] = []): string | null {
   const bible = season.bible;
   if (!bible || !(bible.recap?.trim() || bible.carriedBeats?.length || bible.offscreenChanges?.trim())) return null;
   const beats = (bible.carriedBeats ?? [])
@@ -773,7 +732,7 @@ export function seasonBibleSection(season: Season, recapCap = SEASON_RECAP_CAP):
     .map((b) => `- [${b.disposition.toUpperCase()}] ${clipText(b.text, 200)}${b.consequence ? ` → ${clipText(b.consequence, 160)}` : ''}`)
     .join('\n');
   return (
-    `## Previously (before this season)\n${clipText(bible.recap ?? '', recapCap)}` +
+    `## Previously (before this season)\n${longAgo.length ? `${longAgo.join('\n')}\n\n` : ''}${clipText(bible.recap ?? '', recapCap)}` +
     (beats
       ? `\n\nCarried forward (RAISE = hot background, KEEP = alive, SOFTEN = distant echo; background, not a checklist):\n${beats}`
       : '') +
@@ -1617,15 +1576,10 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   const worldBlock = worldSection(ctx.world, tight ? 1600 : 3200);
   if (worldBlock) sections.push(worldBlock);
   sections.push(situationPremise(ctx));
-  const seasonBlock = seasonBibleSection(ctx.season, tight ? 600 : SEASON_RECAP_CAP);
+  const seasonBlock = seasonBibleSection(ctx.season, tight ? 600 : SEASON_RECAP_CAP, earlierSeasons(ctx.seasons ?? [], ctx.season));
   if (seasonBlock) sections.push(seasonBlock);
-  const prior = formatPriorEpisodesSection(ctx, {
-    beatCapImmediate: tight ? 2 : 3,
-    beatCapDigest: 1,
-    recapDigestChars: 160,
-    recapImmediateChars: tight ? 400 : 700
-  });
-  if (prior) sections.push(prior);
+  const soFar = storySoFarSection(ctx, tight);
+  if (soFar) sections.push(soFar);
   // Everything below changes from turn to turn: moods, recalled memories, facts ranked against
   // this line, the room's ledger. It goes after the transcript, not in the system prompt, so the
   // system prompt and the transcript stay a stable prefix the provider can serve from its cache.
@@ -1636,6 +1590,9 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   if (worldNow) scene.push(worldNow);
   const threads = threadsBlock(ctx, 'narrator', 'narrator', tight ? 4 : SCENE_THREAD_CAP, query);
   if (threads) scene.push(threads);
+  // What the move looks back to; when there is no move, what the next beat does.
+  const back = lookingBackSection(ctx, opts.playerText.trim() || (liveCurrents(ctx.episode.plotTargets)[0]?.text ?? ''));
+  if (back) scene.push(back);
   const answererNames = new Set((opts.answerers ?? []).map((a) => a.name.trim().toLowerCase()));
   const ordered = [...opts.speakers].sort((a, b) => {
     const ar = answererNames.has(a.name.trim().toLowerCase()) ? 0 : 1;
@@ -1692,7 +1649,7 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   // The running summary covers turns that dropped out of the transcript, so it must come before
   // the transcript: after it, the writer reads old events as the latest ones. It is refiled only
   // now and then, so last in the system prompt it costs the cache little.
-  const running = runningSummaryFor(ctx.episode, tight ? 700 : PRIOR_CAPS.narrator.runningCap);
+  const running = runningSummaryFor(ctx.episode, tight ? 700 : RUNNING_SUMMARY_CHARS);
   if (running) sections.push(running);
   const here = [
     '## Here',

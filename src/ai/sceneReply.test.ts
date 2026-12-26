@@ -630,6 +630,48 @@ describe('a prompt the provider can cache', () => {
   });
 });
 
+describe('the story so far', () => {
+  const ended = (number: number, title: string, line: string, recap: string, castIds: string[] = []): Episode => ({
+    ...episode(), id: `past${number}`, number, title, status: 'ended', castIds, wrap: { recap, line, beats: [], guestEffects: [] }
+  });
+  const chapters = [
+    ended(1, 'The Forged Page', 'Ada finds a forged page and hides it from Sam.', 'Ada found a forged page. Ben sealed it in a tin box under the lighthouse stair.', ['c2']),
+    ended(2, '', 'The Council sits all night and settles nothing.', 'The Council sat all night. Nothing was settled.'),
+    ended(3, 'Harbour office', 'Ben is seen near the quay.', 'Ben was seen near the quay, and he denied it.')
+  ];
+  const build = (playerText: string, over: Partial<PromptContext> = {}) => buildSceneReply({
+    ctx: { ...ctx(), episode: { ...episode(), number: 4 }, priorEpisodes: chapters, characters: [npc('c1', 'Ada'), npc('c2', 'Ben')], ...over },
+    mode: 'play', playerText, length: 'beat', speakers: [{ id: 'c1', name: 'Ada', kind: 'cast' }], present: [{ name: 'Ada' }]
+  });
+
+  it('is every chapter in a line, and the one before in full, in the cached prompt', () => {
+    const { system } = build('I sit down.');
+    const told = system.slice(system.indexOf('## The story so far'));
+    expect(told).toContain('1. The Forged Page: Ada finds a forged page and hides it from Sam.\n2. The Council sits all night and settles nothing.\n');
+    expect(told).toContain('### Chapter 3 (the one before)\nBen was seen near the quay, and he denied it.');
+    expect(told).not.toContain('tin box');
+  });
+
+  it('brings back a chapter the move looks back to, with who was there, beside the scene', () => {
+    const built = build('"Where is the tin box from the lighthouse?"');
+    expect(built.system).not.toContain('tin box');
+    expect(promptText(built)).toContain('## Looking back: chapter 1, The Forged Page\nBen was there. Ada found a forged page.');
+    expect(promptText(build('I sit down.'))).not.toContain('Looking back');
+  });
+
+  it('with no move, it is the next beat that looks back', () => {
+    const beat = { ...episode(), number: 4, plotTargets: [{ id: 'o', text: 'Somebody has dug the tin box out from the lighthouse stair', status: 'pending' as const, source: 'outline' as const }] };
+    expect(promptText(build('', { episode: beat }))).toContain('## Looking back: chapter 1');
+  });
+
+  it('keeps a line on the seasons long gone', () => {
+    const seasons = [{ ...season(), id: 's1', number: 1, title: 'The Forged Ledger', inShort: 'The harbour nearly lost its charter.' }, { ...season(), id: 's2', number: 2 }];
+    const third = { ...season(), id: 's3', number: 3, bible: { recap: 'The winter was hard.', carriedBeats: [], offscreenChanges: '' } };
+    expect(build('I sit down.', { season: third, seasons: [...seasons, third] }).system)
+      .toContain('## Previously (before this season)\nSeason 1, "The Forged Ledger": The harbour nearly lost its charter.\n\nThe winter was hard.');
+  });
+});
+
 describe('the world in the scene prompt', () => {
   const sectioned = [
     'A port of public debts.',

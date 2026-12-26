@@ -12,11 +12,13 @@ import {
   bibleChanges, bibleWith, personChanges, personPatch, placeChanges, placePatch, settledThreadIds,
   threadChanges, type SequelChange
 } from '../sequelPatch';
+import { earlierSeasons } from '../storySoFar';
 import { LISTED_THREAD_CAP } from '../threadPass';
 import type { BeatDisposition, CarriedBeat, Character, Episode, EpisodeGuest, Location, Season, Turn, World } from '../types';
 import { GAP_EFFECTS, GAP_LABELS } from '../ui/theme';
 import { isContextOverflowError, streamChat } from './client';
 import { openNextSeason } from './engine';
+import { creationBrief } from './creationBrief';
 import { rowList, textList } from './modelShape';
 import { utilityModelFor } from './models';
 import { isShortName, showsShortName } from './nameMatch';
@@ -35,6 +37,8 @@ export interface SequelPlan {
   aims: string[];
   /** What changed while time passed. */
   offscreen: string;
+  /** The season just ended in a sentence or two, for the seasons after the next. */
+  inShort?: string;
 }
 
 /** A sequel ready to review. */
@@ -61,6 +65,7 @@ const NO_INVENTING = 'Keep proper nouns, debts, injuries, promises, and who know
 const PLAN_SYSTEM =
   'You plan the next season of a long interactive story from what has been played. ' + NO_INVENTING + '\n' +
   'recap: "previously" for the writer, 200-400 words, what happened and where things stand.\n' +
+  'inShort: the season just ended in one or two sentences, for somebody who comes back to it years later.\n' +
   'premise: 2-4 sentences: where the story stands when the next season opens after the time gap, ending on an open question. Follow the author\'s note when there is one.\n' +
   'aims: 2-5 things this season works toward, grown from what is unresolved.\n' +
   'carried: 3-8 events that still matter. weight: raise (drives this season), keep (remembered), soften (distant).\n' +
@@ -146,6 +151,11 @@ function json<T>(world: World, system: string, user: string, maxTokens: number, 
   return utilityCall<T>({ world, system, user, maxTokens, signal, timeoutMs: SEQUEL_TIMEOUT_MS, job: 'wrap' });
 }
 
+/** The season itself is written by the writing model, like everything else a world starts from. */
+function writeJson<T>(world: World, system: string, user: string, maxTokens: number, signal?: AbortSignal): Promise<T> {
+  return utilityCall<T>({ world, system: `${system}\n\n${creationBrief(world)}`, user, maxTokens, signal, timeoutMs: SEQUEL_TIMEOUT_MS, create: 'write' });
+}
+
 function chunk<T>(items: T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
@@ -171,11 +181,12 @@ export async function draftSequel(
   const progress = opts.onProgress ?? (() => {});
   const { signal } = opts;
   progress('Reading the chapters…');
-  const [episodes, characters, locations, openThreads] = await Promise.all([
+  const [episodes, characters, locations, openThreads, seasons] = await Promise.all([
     db.episodes.where('seasonId').equals(season.id).sortBy('number'),
     db.characters.where('worldId').equals(world.id).toArray(),
     db.locations.where('worldId').equals(world.id).toArray(),
-    db.threads.where('seasonId').equals(season.id).filter((t) => t.status === 'open').toArray()
+    db.threads.where('seasonId').equals(season.id).filter((t) => t.status === 'open').toArray(),
+    db.seasons.where('worldId').equals(world.id).toArray()
   ]);
   const chapterParts: string[] = [];
   for (const ep of episodes) {
@@ -189,13 +200,15 @@ export async function draftSequel(
   const note = opts.note?.trim();
 
   progress('Planning the next season…');
-  const planRaw = await withOverflowRetry((tight) => json<Record<string, unknown>>(
+  const longAgo = earlierSeasons(seasons, season);
+  const planRaw = await withOverflowRetry((tight) => writeJson<Record<string, unknown>>(
     world,
-    PLAN_SYSTEM +
-      '\n{"recap":"","premise":"","aims":[""],"offscreen":"","carried":[{"text":"","consequence":"","weight":"raise|keep|soften"}],"settled":[{"n":1,"why":""}]}',
+    PLAN_SYSTEM + '\nCall return_json with this shape:' +
+      '\n{"recap":"","inShort":"","premise":"","aims":[""],"offscreen":"","carried":[{"text":"","consequence":"","weight":"raise|keep|soften"}],"settled":[{"n":1,"why":""}]}',
     `World: ${world.title}\n` +
       `World notes:\n${clip(world.bible, tight ? 1500 : 3000) || '(none)'}\n\n` +
       `This season's premise: ${season.premise?.trim() || '(none)'}\n` +
+      (longAgo.length > 0 ? `Long before:\n${longAgo.join('\n')}\n` : '') +
       (season.bible?.recap?.trim() ? `Before this season:\n${clip(season.bible.recap, 1200)}\n\n` : '\n') +
       `Time gap before the next season: ${gapLabel}. ${GAP_EFFECTS[opts.gap] ?? ''}\n` +
       (note ? `Author's note for the sequel: ${note}\n` : '') +
@@ -210,6 +223,7 @@ export async function draftSequel(
     premise: typeof planRaw.premise === 'string' ? planRaw.premise.trim() : '',
     aims: textList(planRaw.aims).slice(0, 5),
     offscreen: typeof planRaw.offscreen === 'string' ? planRaw.offscreen.trim() : '',
+    inShort: typeof planRaw.inShort === 'string' ? clip(planRaw.inShort, 500) : '',
     carried: rowList<Record<string, unknown>>(planRaw.carried).flatMap((b) => {
       const text = typeof b.text === 'string' ? b.text.trim() : '';
       if (!text) return [];

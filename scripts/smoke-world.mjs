@@ -213,7 +213,9 @@ async function season(browser, base, label, device) {
   });
   await step('a chapter that ends says what came of it', async () => {
     await journal.getByRole('button', { name: 'Done' }).click();
-    await page.evaluate(() => { window.models.kept = { ...window.models.kept, told: [1] }; });
+    await page.evaluate(() => {
+      window.models.kept = { ...window.models.kept, told: [1], title: 'Porridge and Bad News', line: 'Ada reads the letter out, and nobody finishes breakfast.' };
+    });
     await page.getByRole('button', { name: 'More', exact: true }).first().click();
     await page.getByRole('menuitem', { name: 'End chapter' }).click();
     await page.getByText(/^Chapter ended\./).waitFor();
@@ -222,6 +224,16 @@ async function season(browser, base, label, device) {
     await journal.getByText('Chapter 1:').waitFor();
     await fits(page);
     await shot('told');
+  });
+  await step('and leaves a line in the story so far, which can be put right', async () => {
+    await journal.getByText('Ada reads the letter out, and nobody finishes breakfast.').waitFor();
+    await journal.getByRole('button', { name: /^Chapter 1 · Porridge and Bad News/ }).click();
+    await journal.getByRole('textbox', { name: 'In a line' }).fill('Rowan reads the letter out, and nobody finishes breakfast.');
+    await journal.getByRole('textbox', { name: 'What happened' }).focus();
+    await fits(page);
+    await shot('so-far');
+    await journal.getByRole('button', { name: /^Chapter 1 · Porridge and Bad News/ }).click();
+    await journal.getByText('Rowan reads the letter out, and nobody finishes breakfast.').waitFor();
   });
   await step('planned again with a wish, it keeps what happened, and can be undone', async () => {
     await page.evaluate((next) => { window.models.kept = next; }, {

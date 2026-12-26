@@ -46,7 +46,8 @@ function standInModels() {
     if (writing) await window.models.held;
     // Called off by then, it answers nothing.
     init.signal?.throwIfAborted();
-    const answer = writing ? says.shift() ?? '@narration\nThe stove ticks on.' : JSON.stringify(kept);
+    const answer = writing ? says.shift() ?? '@narration\nThe stove ticks on.'
+      : sent.startsWith('Summarize a chapter') ? 'They talked until the stove went cold, and went to bed on an open question.' : JSON.stringify(kept);
     if (!body.stream) return Response.json({ choices: [{ message: { content: answer }, finish_reason: 'stop' }] });
     const say = (o) => `data: ${typeof o === 'string' ? o : JSON.stringify(o)}\n\n`;
     return new Response(

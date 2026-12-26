@@ -4,7 +4,7 @@ import { DEFAULT_AI } from '../worldOps';
 
 vi.mock('../db', async () => (await import('../test/fakeDb')).fakeDbModule());
 
-const model = vi.hoisted(() => ({ recap: '', asked: [] as Array<{ kind: string; system: string; user: string }> }));
+const model = vi.hoisted(() => ({ recap: '', filing: {} as Record<string, unknown>, asked: [] as Array<{ kind: string; system: string; user: string }> }));
 vi.mock('./client', async (original) => ({
   ...(await original<typeof import('./client')>()),
   streamChat: async (req: { system: string; messages: Array<{ content: string }> }) => {
@@ -21,12 +21,12 @@ vi.mock('./utilityCall', async (original) => ({
   ...(await original<typeof import('./utilityCall')>()),
   utilityCall: async ({ system, user }: { system: string; user: string }) => {
     model.asked.push({ kind: 'filing', system, user });
-    return {};
+    return model.filing;
   }
 }));
 
 import { resetFakeDb, tables } from '../test/fakeDb';
-import { commitSoftEpisodeWrap } from './engine';
+import { commitSoftEpisodeWrap, turnChapterOver } from './engine';
 
 const world = {
   id: 'w', title: 'Harbour', ai: { ...DEFAULT_AI, offscreenLife: false }, activeSeasonId: 's',
@@ -48,7 +48,7 @@ const fill = async (count: number, chars: number, ending: string) => {
 
 beforeEach(async () => {
   resetFakeDb();
-  Object.assign(model, { recap: 'It rained, and the lamp went out.', asked: [] });
+  Object.assign(model, { recap: 'It rained, and the lamp went out.', filing: {}, asked: [] });
   await tables.worlds.add(world as never);
   await tables.seasons.add(season as never);
   await tables.episodes.add(episode as never);
@@ -65,5 +65,39 @@ describe('closing a long chapter', () => {
       expect(user.includes('Beat 0.'), kind).toBe(true);
       expect(user.length, kind).toBeLessThan(16_000);
     }
+  });
+});
+
+describe('a closed chapter in the story so far', () => {
+  const closed = async () => (await tables.episodes.get('e')) as unknown as Episode;
+  const named = { title: '“The Lamp Goes Out”', line: 'Ada pockets the ledger while the lamp is out, and nobody sees but Sam.' };
+
+  it('gets a title and a line of its own', async () => {
+    await fill(3, 200, 'Ada pockets the ledger and the lamp goes out.');
+    model.filing = named;
+    const notices: string[] = [];
+    const turned = await turnChapterOver(world, season, 'e', { automatic: true, onNotice: (n) => notices.push(n) });
+    expect(await closed()).toMatchObject({ title: 'The Lamp Goes Out', wrap: { line: named.line, recap: 'It rained, and the lamp went out.' } });
+    expect(notices[0]).toBe('Chapter 4, “The Lamp Goes Out”, closes here; the story goes on in chapter 5.');
+    expect(turned?.next.title).toBe('');
+  });
+
+  it('a title that only names the place gives way, the author\'s own does not', async () => {
+    await fill(3, 200, 'Ada pockets the ledger and the lamp goes out.');
+    model.filing = named;
+    await tables.episodes.update('e', { title: 'Long Room' });
+    await commitSoftEpisodeWrap(world, season, (await closed()));
+    expect((await closed()).title).toBe('The Lamp Goes Out');
+    await tables.episodes.update('e', { title: 'What the Lamp Saw' });
+    await commitSoftEpisodeWrap(world, season, (await closed()));
+    expect((await closed()).title).toBe('What the Lamp Saw');
+  });
+
+  it('a filing that brings neither leaves both alone', async () => {
+    await fill(3, 200, 'Ada pockets the ledger and the lamp goes out.');
+    model.filing = { title: 7, line: null };
+    await commitSoftEpisodeWrap(world, season, (await closed()));
+    expect(await closed()).toMatchObject({ title: '' });
+    expect((await closed()).wrap!.line).toBeUndefined();
   });
 });

@@ -106,6 +106,7 @@ import { looseName } from '../placeNames';
 import { placeMeant, placeOutline, planSceneMove, samePlace } from '../samePlace';
 import { freshNote, freshWalk, undoWalkAfter } from '../travel';
 import { planForOutline } from '../storyline';
+import { ownTitle, soFarLines, toldChapters } from '../storySoFar';
 import { reviewPlan, withPlan } from './storyline';
 import { asGuest, changeWalkOns, describedGuests, notInChapter, walkOnsAfterChapter, walkOnTag, type WalkOnFiling } from '../walkOns';
 import { intimateAllowed } from './portrait';
@@ -166,7 +167,7 @@ async function withOverflowRetry<T>(
 
 async function loadContext(world: World, season: Season, episode: Episode) {
   await ensurePlacesMigrated(world.id).catch(() => undefined);
-  const [characters, locations, continuity, threads, turns, seasonEpisodes, calendarEvents, stored] = await Promise.all([
+  const [characters, locations, continuity, threads, turns, seasonEpisodes, calendarEvents, seasons, stored] = await Promise.all([
     db.characters.where('worldId').equals(world.id).toArray(),
     db.locations.where('worldId').equals(world.id).toArray(),
     db.continuity.where('seasonId').equals(season.id).toArray(),
@@ -174,17 +175,14 @@ async function loadContext(world: World, season: Season, episode: Episode) {
     db.turns.where('episodeId').equals(episode.id).sortBy('createdAt'),
     db.episodes.where('seasonId').equals(season.id).sortBy('number'),
     db.calendarEvents.where('seasonId').equals(season.id).toArray(),
+    db.seasons.where('worldId').equals(world.id).toArray(),
     db.worlds.get(world.id)
   ]);
-  const endedPriors = seasonEpisodes.filter(
-    (e) => e.number < episode.number && e.status === 'ended' && !!e.wrap?.recap?.trim()
-  );
-  /** Last up to 3 wrapped episodes — newest last (immediate prior is `.at(-1)`). */
-  const priorEpisodes = endedPriors.slice(-3);
+  const priorEpisodes = toldChapters(seasonEpisodes).filter((e) => e.number < episode.number);
   const priorEpisode = priorEpisodes.at(-1) ?? null;
   return {
     world, season, episode, characters, locations, continuity, threads, turns,
-    calendarEvents, priorEpisode, priorEpisodes,
+    calendarEvents, priorEpisode, priorEpisodes, seasons,
     /** Read fresh: a chapter that just closed may have added to them. */
     walkOns: (stored ?? world).walkOns ?? []
   };
@@ -2659,10 +2657,12 @@ export async function commitSoftEpisodeWrap(
       }>;
       place?: { name?: string; currentState?: string; atmosphere?: string };
       walkOns?: unknown;
+      title?: unknown;
+      line?: unknown;
     }>(
       world,
       'You are a continuity editor filing the end of a chapter. Call return_json with this shape: ' +
-      '{"facts":["..."],"threads":["..."],"staleFacts":["..."],' +
+      '{"title":"...","line":"...","facts":["..."],"threads":["..."],"staleFacts":["..."],' +
       '"characterUpdates":[{"name":"<exact name of someone present>","goal":"","emotion":"","location":"","condition":""}],' +
       '"place":{"name":"<place>","currentState":"<how the room is left>","atmosphere":"<weather now, or empty>"}' +
       (walkOns.length > 0
@@ -2671,6 +2671,8 @@ export async function commitSoftEpisodeWrap(
           `"happened":"<what passed between them and ${playerName}, one line, or empty>","again":true}]`
         : '') +
       '}. ' +
+      'title: what a novel would call this chapter, 2-6 words, from what happened in it. ' +
+      'line: the chapter in one sentence of at most 25 words, naming who did what and what it changed. ' +
       `At most ${SOFT_WRAP_FACT_CAP} durable facts, ${SOFT_WRAP_FACT_CAP} stale facts, and ${SOFT_WRAP_THREAD_CAP} unresolved threads. ` +
       'Facts must still be true in the next chapter (revelations, injuries, promises, debts). ' +
       'staleFacts: known facts this chapter made false, in their existing wording. Omit if none. ' +
@@ -2697,6 +2699,7 @@ export async function commitSoftEpisodeWrap(
     );
     const capped = capSoftWrapExtract(result, inSceneNames);
     atmosphereNote = capped.place?.atmosphere?.trim() || undefined;
+    wrap = await nameChapter(episode, locations, wrap, result);
     await keepWalkOns(world, episode, characters, locations, rowList<WalkOnFiling>(result.walkOns));
     await fileSoftWrapContinuity(world, season, episode, capped);
   } catch (e) {
@@ -2712,6 +2715,19 @@ export async function commitSoftEpisodeWrap(
   }
 
   return { wrap, ...(atmosphereNote ? { atmosphereNote } : {}), ...(await toldSeason ? { seasonTold: true } : {}) };
+}
+
+/** A closed chapter gets its line in the story so far, and a title when it only had the name of a place. */
+async function nameChapter(episode: Episode, locations: Location[], wrap: EpisodeWrap, filed: { title?: unknown; line?: unknown }): Promise<EpisodeWrap> {
+  const said = (v: unknown, max: number) => (typeof v === 'string' ? v : '').replace(/\s+/g, ' ').trim().replace(/^["“](.*)["”]$/, '$1').slice(0, max);
+  const line = said(filed.line, 240);
+  const title = said(filed.title, 80);
+  const was = episode.title?.trim().toLowerCase() ?? '';
+  const unnamed = !was || [episode.location, ...locations.map((l) => l.name)].some((name) => name?.trim().toLowerCase() === was);
+  if (!line && !(title && unnamed)) return wrap;
+  const next = line ? { ...wrap, line } : wrap;
+  await db.episodes.update(episode.id, { wrap: next, ...(title && unnamed ? { title } : {}), updatedAt: Date.now() });
+  return next;
 }
 
 /** The world remembers a closing chapter's walk-ons: what passed with those it knew, and whoever may turn up again. */
@@ -2840,9 +2856,11 @@ export async function turnChapterOver(
     });
     await daysWentBy(world.id, day, episodeSceneDay(next, worldCalendar(world)));
     if (opts.automatic) {
+      const title = ownTitle(after);
+      const closes = `Chapter ${current.number}${title ? `, “${title}”,` : ''} closes here`;
       opts.onNotice?.((movedOn.length > 0
-        ? `Chapter ${current.number} closes here. While you were away, ${namesPhrase(movedOn)} went on with their lives.`
-        : `Chapter ${current.number} closes here; the story goes on in chapter ${next.number}.`) + (seasonTold ? ` ${SEASON_TOLD_NOTE}` : ''));
+        ? `${closes}. While you were away, ${namesPhrase(movedOn)} went on with their lives.`
+        : `${closes}; the story goes on in chapter ${next.number}.`) + (seasonTold ? ` ${SEASON_TOLD_NOTE}` : ''));
     }
     return { next, movedOn, seasonTold };
   })();
@@ -2931,6 +2949,7 @@ async function outlineChapter(world: World, opened: Season, episodeId: string, o
         around: ctx.walkOns.map(walkOnTag),
         authorTargets,
         earlierCurrents: liveCurrents(episode.plotTargets),
+        soFar: soFarLines(ctx.priorEpisodes.slice(0, -1), 2400),
         priorRecap: ctx.priorEpisode?.wrap?.recap ?? '',
         meanwhile: offscreenLines(ctx.priorEpisode?.wrap?.offscreen),
         chapterSoFar,
@@ -3251,6 +3270,8 @@ export interface NextSeasonPlan {
   aims: string[];
   /** Open threads the sequel settled: resolved, not carried. */
   settledThreadIds: string[];
+  /** The season that ends here, in a sentence or two. */
+  inShort?: string;
 }
 
 /**
@@ -3307,7 +3328,7 @@ export async function openNextSeason(world: World, season: Season, plan: NextSea
   };
 
   await db.transaction('rw', [db.seasons, db.episodes, db.worlds, db.characters, db.threads, db.continuity], async () => {
-    await db.seasons.update(season.id, { status: 'wrapped', updatedAt: now });
+    await db.seasons.update(season.id, { status: 'wrapped', ...(plan.inShort ? { inShort: plan.inShort } : {}), updatedAt: now });
     // The chapter still open ends here; its pages stay readable.
     for (const ep of priorEps) {
       if (ep.status === 'active') await db.episodes.update(ep.id, { status: 'ended', storyDayEnd: calForSeason.currentDay, updatedAt: now });

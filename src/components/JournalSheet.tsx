@@ -9,6 +9,7 @@ import { currentsOn } from '../ai/currents';
 import { hasWritingModel } from '../ai/models';
 import { formatUserError } from '../errors';
 import { SeasonPlan } from './SeasonPlan';
+import { StorySoFar } from './StorySoFar';
 
 const TARGET_LABEL: Record<PlotTargetStatus, string> = { pending: 'open', hit: 'done', dropped: 'dropped' };
 const CURRENT_LABEL: Record<PlotTargetStatus, string> = { pending: 'to come', hit: 'happened', dropped: 'dropped' };
@@ -117,6 +118,10 @@ export function JournalSheet({
 
       <Section title={`Season ${season.number}${season.title.trim() ? ` · ${season.title.trim()}` : ''}`}>
         <SeasonPlan world={world} season={season} chapter={episode} hasAI={hasWritingModel(world)} />
+      </Section>
+
+      <Section title="The story so far">
+        <StorySoFar season={season} />
       </Section>
 
       <Section title={`Open threads · ${openThreads.length}`} empty="Nothing unresolved yet.">
