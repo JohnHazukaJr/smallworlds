@@ -824,7 +824,10 @@ export function evaluateWorldWriteReady(opts: {
     (c) => c.summary.trim() && c.speechStyle.trim() && c.anchors.some((a) => a.trim())
   );
   if (!readyNpc) {
-    missing.push('Add at least one NPC to this chapter with voice, summary, and an anchor');
+    // Only a story's first page needs somebody on it. A later chapter or season may open with the player alone.
+    if ((episode?.number ?? 1) <= 1 && (season?.number ?? 1) <= 1) {
+      missing.push('Add at least one NPC to this chapter with voice, summary, and an anchor');
+    }
   } else {
     if (!readyNpc.exampleLines.some((l) => l.trim())) {
       warnings.push('This NPC has no example lines — voice lands cleaner with 1–2 samples');

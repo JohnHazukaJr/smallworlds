@@ -53,11 +53,13 @@ function baseKey(key: string): string {
  * Reduced motion cuts straight to the destination page.
  */
 export function BookStage({
-  episodeId, reveal, streaming, fontPx, signature, pieces, tail, stain
+  episodeId, blank, reveal, streaming, fontPx, signature, pieces, tail, stain
 }: {
   /** A wash laid over the sheet (pointer-transparent), e.g. the place's mood. */
   stain?: ReactNode;
   episodeId: string;
+  /** Nothing is written yet: the book opens at its first page, and its reader counts as being at the end. */
+  blank?: boolean;
   /** Bumps when a reply finishes cleanly. One forward turn if the reader is at the end. */
   reveal: number;
   /** True from the moment a reply starts until it settles. */
@@ -112,7 +114,8 @@ export function BookStage({
 
   const openPieceKey = () => {
     const keys = laidRef.current.pages[pageRef.current] ?? [];
-    const key = keys.find((item) => storyKey(item)) ?? keys[0];
+    // An opening is held by its heading, not by the recap under it.
+    const key = (blank ? undefined : keys.find((item) => storyKey(item))) ?? keys[0];
     return key ? baseKey(key) : null;
   };
 
@@ -248,8 +251,8 @@ export function BookStage({
     if (episodeChanged || before === 0) {
       const held = heldOpenPiece(episodeId);
       const restored = held ? pageHolding(pages, held) : -1;
-      const land = restored >= 0 ? restored : end;
-      follow.current = land === end;
+      const land = restored >= 0 ? restored : blank ? 0 : end;
+      follow.current = blank || land === end;
       if (follow.current) rememberOpenPiece(episodeId, null);
       pendingPage.current = null;
       armCount.current = streaming ? count : null;
@@ -260,6 +263,12 @@ export function BookStage({
     }
     if (streamingStarted) armCount.current = before > 0 ? before : count;
     streamingRef.current = streaming;
+    if (streamingStarted && blank) {
+      // The first words come after the opening, on its last page.
+      setLeaf(null);
+      setPage(count - 1);
+      return;
+    }
 
     if (revealChanged) {
       const dest = replyTurn({
@@ -318,7 +327,7 @@ export function BookStage({
     // layout opened on page one.
     if (!streaming && !dragRef.current && !pageTurnPending(pendingPage.current)) {
       const land = pageAfterRelayout({
-        following: follow.current,
+        following: follow.current && !blank,
         end,
         heldPage: heldKey ? pageHolding(pages, heldKey) : -1,
         current: pageRef.current
@@ -338,7 +347,7 @@ export function BookStage({
       return;
     }
     const next = Math.max(0, Math.min(countRef.current - 1, dest));
-    follow.current = next === endRef.current;
+    follow.current = blank || next === endRef.current;
     if (follow.current && episodeRef.current) rememberOpenPiece(episodeRef.current, null);
     setLeaf(null);
     setPage(next);
@@ -359,7 +368,7 @@ export function BookStage({
 
   const columnPin = useRef(0);
   useLayoutEffect(() => {
-    if (!scrollFlow || !follow.current) return;
+    if (!scrollFlow || !follow.current || blank) return;
     const prose = sheetRef.current?.querySelector('.book-prose.is-scroll');
     if (!(prose instanceof HTMLElement)) return;
     columnPin.current += 1;
@@ -432,7 +441,7 @@ export function BookStage({
     const next = Math.max(0, Math.min(countNow - 1, dest));
     if (next === pageRef.current && !leaf) return;
     const settleFollow = () => {
-      follow.current = next === endRef.current;
+      follow.current = blank || next === endRef.current;
       if (follow.current) rememberOpenPiece(episodeId, null);
     };
     if (leafMotion(reduced) === 'cut' || from >= 1) {

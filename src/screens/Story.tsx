@@ -1019,7 +1019,11 @@ export function Story() {
     },
     [world?.id, season?.id, season?.number]
   );
-  const pastEpisodes = useMemo(() => (pastSeasons ?? []).flatMap((s) => s.episodes), [pastSeasons]);
+  /** While a season turns over, both lists hold the old season for a moment. Its chapters count once. */
+  const pastEpisodes = useMemo(() => {
+    const thisSeason = new Set((seasonEpisodes ?? []).map((e) => e.id));
+    return (pastSeasons ?? []).flatMap((s) => s.episodes).filter((e) => !thisSeason.has(e.id));
+  }, [pastSeasons, seasonEpisodes]);
   /** "Season two · " on chapter headings, once a world has more than one season. */
   const seasonNumberOf = useMemo(() => {
     const map = new Map<string, number>();
@@ -1049,7 +1053,15 @@ export function Story() {
     },
     [bookKey]
   );
-  const bookEntries = bookTurnsLive ?? [];
+  /** The season whose page also holds the ones before it. A new season opens on a clean page, like a new volume. */
+  const [olderFor, setOlderFor] = useState<string | null>(null);
+  const olderShown = !!season && olderFor === season.id;
+  const bookEntries = useMemo(
+    () => (bookTurnsLive ?? []).filter((e) => olderShown || e.episode.seasonId === season?.id),
+    [bookTurnsLive, olderShown, season?.id]
+  );
+  /** Nothing to read but the season's own opening. */
+  const blankPage = bookEntries.length === 0;
   const turns = episode ? bookEntries.filter((e) => e.episode.id === episode.id).map((e) => e.turn) : [];
   /** Play only shows you people you have met. */
   const met = useMemo(
@@ -1229,6 +1241,8 @@ export function Story() {
   const scrollRef = useRef<HTMLElement>(null);
   const followScroll = useRef(true);
   const scrollEpisode = useRef<string | undefined>(undefined);
+  /** The chapter whose blank page has been shown from its top. */
+  const topShown = useRef<string | undefined>(undefined);
   const scrollPin = useRef(0);
   /** First turn of the reply in progress. While set, the column does not jump to the end. */
   const replyFrom = useRef(0);
@@ -1357,6 +1371,12 @@ export function Story() {
         return;
       }
       if (!followScroll.current) return;
+      if (blankPage) {
+        // An opening is read from its top, once. The reader still counts as following.
+        if (topShown.current !== episode?.id) el.scrollTop = 0;
+        topShown.current = episode?.id;
+        return;
+      }
       scrollPin.current += 1;
       el.scrollTop = el.scrollHeight;
       requestAnimationFrame(() => {
@@ -1371,6 +1391,7 @@ export function Story() {
     observer.observe(el);
     if (el.firstElementChild) observer.observe(el.firstElementChild);
     const onScroll = () => {
+      if (blankPage) return;
       const height = el.scrollHeight;
       const shrank = height < lastHeight;
       lastHeight = height;
@@ -1391,7 +1412,11 @@ export function Story() {
       observer.disconnect();
       el.removeEventListener('scroll', onScroll);
     };
-  }, [book, turns.length, episode?.id, storyRowsReady, fontPx, height]);
+  }, [book, turns.length, blankPage, episode?.id, storyRowsReady, fontPx, height]);
+  // The first words come under the opening, which can be taller than the screen.
+  useEffect(() => {
+    if (streaming && blankPage && !book) scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
+  }, [streaming, blankPage, book]);
 
   const momentBusyRef = useRef(false);
   /**
@@ -2217,7 +2242,14 @@ export function Story() {
   }`;
   const sendTitle = `Send (${/Mac|iPhone|iPad|iPod/.test(navigator.platform) ? 'Cmd' : 'Ctrl'}+Enter)`;
   const chapters = seasonEpisodes ?? [];
-  const bookChapters = [...pastEpisodes, ...chapters];
+  const bookChapters = olderShown ? [...pastEpisodes, ...chapters] : chapters;
+  const moreTurns = manuscript.length > turnWindow;
+  const earlierTurns = (bookTurnsLive ?? []).length - Math.min(manuscript.length, turnWindow);
+  const earlierLabel = moreTurns ? 'Show earlier turns' : 'Show earlier seasons';
+  const showEarlier = () => {
+    if (!moreTurns) setOlderFor(season.id);
+    setTurnWindow((n) => (moreTurns ? n : manuscript.length) + 60);
+  };
   const activeChapterIds = new Set(chapters.map((chapter) => chapter.id));
   const picturePlacement = placeChapterPictures({
     turns: manuscript.map((entry) => ({
@@ -2327,10 +2359,10 @@ export function Story() {
         />
       );
     };
-    // Somewhere new, with nothing written there yet: what the place is like.
+    // Somewhere new, with nothing written there yet: what the place is like. A new season: its premise.
     const outlook = freshWalk(episode, turns) && activeLocation
       ? firstSentence(activeLocation.summary || activeLocation.atmosphere, 220) ?? `You are at ${activeLocation.name.trim()}.`
-      : null;
+      : turns.length === 0 && episode.number === 1 ? season.premise.trim() : '';
     const stage: StageProps = {
       toolsFor: stageTools,
       backdrop: backdrop.kind === 'image' ? backdrop.src : undefined,
@@ -2401,24 +2433,26 @@ export function Story() {
     }
   }
   const bookPieces: BookPiece[] = [];
+  const bookEnd: BookPiece[] = [];
   if (book) {
     const visible = manuscript.slice(-turnWindow);
     const chapterTitle = episode.title.trim() || activeLocation?.name || episode.location || 'Untitled chapter';
-    if (manuscript.length > turnWindow) {
-      bookPieces.push({
+    // Under a new season's opening, which starts on the first page. Above the words of one that has some.
+    if (earlierTurns > 0) {
+      (blankPage ? bookEnd : bookPieces).push({
         key: 'earlier',
         node: (
           <div style={{ textAlign: 'center', marginBottom: 16 }}>
             <button
               type="button"
               className="serif"
-              onClick={() => setTurnWindow((n) => n + 60)}
+              onClick={showEarlier}
               style={{
                 border: 0, background: 'transparent', cursor: 'pointer',
                 fontSize: 'var(--text-sm)', fontStyle: 'italic', color: 'var(--ink-muted)', padding: '6px 8px'
               }}
             >
-              Show earlier turns
+              {earlierLabel}
             </button>
           </div>
         )
@@ -2513,6 +2547,7 @@ export function Story() {
         )
       });
     }
+    bookPieces.push(...bookEnd);
     for (const picture of picturePlacement.leading) {
       bookPieces.push({
         key: `picture-${picture.id}`,
@@ -2713,6 +2748,7 @@ export function Story() {
         {figureMode ? stageView : book ? (
           <BookStage
             episodeId={episode.id}
+            blank={blankPage}
             reveal={pageReveal}
             streaming={streaming}
             fontPx={fontPx}
@@ -2952,20 +2988,20 @@ export function Story() {
               </div>
             )}
 
-            {manuscript.length > turnWindow && (
+            {earlierTurns > 0 && (
               <div style={{ margin: '0 0 28px', textAlign: 'center' }}>
                 <button
                   type="button"
-                  onClick={() => setTurnWindow((n) => n + 60)}
+                  onClick={showEarlier}
                   className="serif"
-                  title={`${manuscript.length - turnWindow} earlier turns`}
+                  title={`${earlierTurns} earlier turns`}
                   style={{
                     border: 0, background: 'transparent', cursor: 'pointer',
                     fontSize: 'var(--text-sm)', fontStyle: 'italic', color: 'var(--ink-muted)',
                     padding: '6px 8px'
                   }}
                 >
-                  Show earlier turns
+                  {earlierLabel}
                 </button>
               </div>
             )}
@@ -3058,7 +3094,7 @@ export function Story() {
           {sequelUndo && !streaming && (
             <div className="glass-nudge flex flex-wrap items-center gap-3 border border-solid border-accent/35 bg-accent/10" role="status">
               <div className="min-w-0 flex-1 text-xs leading-relaxed text-fg">
-                Season {numberWord(season.number)} has begun. People, places and the world notes were updated.
+                Season {numberWord(season.number)} has begun.
               </div>
               <Button variant="quiet" size="sm" onClick={() => void undoSequel()}>Undo the sequel</Button>
               <IconButton label="Dismiss" size="sm" onClick={() => setSequelUndo(null)}>×</IconButton>

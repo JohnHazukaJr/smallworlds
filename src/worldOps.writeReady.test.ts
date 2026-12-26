@@ -250,6 +250,22 @@ describe('evaluateWorldWriteReady episode copy', () => {
   });
 });
 
+describe('evaluateWorldWriteReady once the story has begun', () => {
+  const alone = (over: { chapter: number; season: number }) => evaluateWorldWriteReady({
+    world: world(),
+    season: season({ number: over.season }),
+    episode: { ...episode(['p1'], 'loc1'), number: over.chapter },
+    characters: [emptyCharacter('w1', { id: 'p1', isPlayer: true, name: 'you', summary: 'A smuggler.' })],
+    locations: [emptyLocation('w1', { id: 'loc1', name: 'Quay' })]
+  }).missing;
+
+  it('wants somebody on the first page of a story, and lets a later chapter or season open with the player alone', () => {
+    expect(alone({ chapter: 1, season: 1 }).some((m) => /NPC/.test(m))).toBe(true);
+    expect(alone({ chapter: 2, season: 1 })).toEqual([]);
+    expect(alone({ chapter: 1, season: 2 })).toEqual([]);
+  });
+});
+
 describe('scene membership helpers', () => {
   it('toggles NPCs and keeps the player in scene', () => {
     expect(nextSceneCastIds(['p1'], 'n1', false)).toEqual(['p1', 'n1']);
