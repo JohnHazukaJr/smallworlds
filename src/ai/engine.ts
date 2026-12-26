@@ -1790,7 +1790,7 @@ async function maybeRefreshLiveMemory(
         (currentRules ? `Outline (★ is the next beat):\n${currentsLiveList(liveCurrentList)}\n\n` : '') +
         (directionRules ? `Directions in force:\n${directionList.map((d, i) => `${i + 1}. ${d.text.trim()}`).join('\n')}\n\n` : '') +
         `Recent beats:\n${digest.slice(-6000)}\n\n` +
-        `Newest beats:\n${newest.slice(0, 4000)}\n\n` +
+        `Newest beats:\n${newest.slice(-4000)}\n\n` +
         `Call keep_scene.`,
       1000 + (suggestRules ? 200 : 0),
       signal,
@@ -2504,23 +2504,27 @@ export async function fileSoftWrapContinuity(
   }
 }
 
+/** How much of a chapter its close is read from. */
+const CLOSE_DIGEST_CHARS = 14_000;
+
 /**
- * The chapter the model should read at End chapter.
- * Earlier turns may be compressed. The last turns are always included whole.
+ * The chapter the model should read at End chapter: how it ended, and as much of what came
+ * before as still fits. The next chapter starts from the ending, so it is never the part cut.
  */
 export function chapterCloseDigest(
   turns: Turn[],
   characters: Character[],
-  guests: EpisodeGuest[] = []
+  guests: EpisodeGuest[] = [],
+  chars = CLOSE_DIGEST_CHARS
 ): string {
   if (turns.length === 0) return '';
+  const mark = '--- End of the chapter ---';
   const tailCount = Math.min(4, turns.length);
-  const tail = turns.slice(-tailCount);
   const earlier = turns.slice(0, turns.length - tailCount);
-  const close = compressOmittedTurns(tail, characters, guests);
+  const close = compressOmittedTurns(turns.slice(-tailCount), characters, guests, Math.floor(chars * 0.6));
   if (earlier.length === 0) return close;
-  const head = compressOmittedTurns(earlier, characters, guests);
-  return [head, '--- End of the chapter ---', close].filter(Boolean).join('\n\n');
+  const head = compressOmittedTurns(earlier, characters, guests, chars - close.length - mark.length - 40);
+  return [head, mark, close].filter(Boolean).join('\n\n');
 }
 
 export interface SoftWrapCommit {
@@ -2564,7 +2568,7 @@ export async function commitSoftEpisodeWrap(
             role: 'user',
             content:
               `World: ${world.title}. Chapter ${episode.number}` +
-              `${episode.title ? ` (${episode.title})` : ''}.\n\n${context}${close.slice(0, 12000)}`
+              `${episode.title ? ` (${episode.title})` : ''}.\n\n${context}${close}`
           }],
           maxTokens: 400
         });
@@ -2624,7 +2628,7 @@ export async function commitSoftEpisodeWrap(
       `Time before the next chapter: ${gapPhrase(gapDays)}.\n` +
       `Present: ${inScene.map((c) => c.name).join(', ') || '(none)'}\n\n` +
       (summary ? `Mid-chapter summary (context only):\n${summary}\n\n` : '') +
-      `Recap:\n${recap}\n\nChapter material, ending included:\n${source.slice(0, 14000)}`,
+      `Recap:\n${recap}\n\nChapter material, ending included:\n${source}`,
       1400,
       undefined,
       45_000,

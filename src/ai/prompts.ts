@@ -1200,12 +1200,13 @@ export function packTurnsDetailed(
 export function compressOmittedTurns(
   omitted: Turn[],
   characters: Character[],
-  guests: EpisodeGuest[] = []
+  guests: EpisodeGuest[] = [],
+  chars = OMITTED_DIGEST_CHARS
 ): string {
   if (omitted.length === 0) return '';
   const labeled = omitted.map((t) => labelTurnCompact(t, characters, guests)).join('\n\n');
-  if (labeled.length <= OMITTED_DIGEST_CHARS) return labeled;
-  const slice = Math.max(240, Math.floor(OMITTED_DIGEST_CHARS / OMITTED_SLICE_COUNT) - 16);
+  if (labeled.length <= chars) return labeled;
+  const slice = Math.max(240, Math.floor(chars / OMITTED_SLICE_COUNT) - 16);
   const parts: string[] = [];
   for (let i = 0; i < OMITTED_SLICE_COUNT; i++) {
     const start = Math.floor((labeled.length - slice) * (i / (OMITTED_SLICE_COUNT - 1)));
