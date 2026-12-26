@@ -1,11 +1,13 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useState } from 'react';
+import { redraftThings } from '../ai/redraft';
 import { draftThings } from '../ai/things';
 import { db, safeWrite } from '../db';
 import { addThing, changeThing, everyThing, keepsThings, keepThings, THINGS_CAP } from '../things';
 import type { Character, InventoryItem, Location, World } from '../types';
 import { ErrorNote } from '../ui/bits';
 import { AIAssistButton, Button, FormField, SavedText, Select, TextInput, toast } from '../ui/kit';
+import { RedraftButton } from '../ui/kit/RedraftButton';
 
 type Row = ReturnType<typeof everyThing>[number];
 
@@ -107,6 +109,9 @@ export function Things({ world, only, hasAI, onUse }: {
       {!only && (
         <div className="flex flex-wrap items-center gap-2">
           {ask}
+          {hasAI && !asking && hidden.length > 0 && (
+            <RedraftButton worldId={world.id} what="the things nobody has come across" run={(opts) => redraftThings(world.id, opts)} />
+          )}
           {!asking && <Button size="sm" variant="quiet" onClick={() => save(() => keepThings(world.id, false))}>Stop keeping track</Button>}
         </div>
       )}

@@ -42,6 +42,7 @@ export function lorePrompt(input: {
   const { world, cast, places } = input;
   const there = (world.lore ?? []).filter((e) => e.name.trim() && e.name !== input.one && !(input.anew && untouchedLore(e)));
   const note = (input.note ?? '').trim().slice(0, 600);
+  const all = !input.one && (input.anew || (!note && there.length === 0));
   return [
     `World: ${world.title}${world.line.trim() ? ` — ${world.line.trim()}` : ''}`,
     `World bible:\n${bibleFor(world.bible, 'plan', 5000) || '(none)'}`,
@@ -51,11 +52,12 @@ export function lorePrompt(input: {
     there.length > 0 ? `Already in the lorebook (write none of it again):\n${loreBrief(there, note, 3000)}` : '',
     input.one
       ? `Write one entry: "${input.one}".`
-      : note
-      ? `The author asks for: "${note}". Write the entries that asks for and no others, ${MOST_AT_ONCE} at most.`
-      : there.length > 0
-        ? 'Write up to 8 more that it is missing.'
-        : `Write what this world needs, up to ${MOST_AT_ONCE}: a handful for an everyday town, many for a world with rules, groups and a past of its own.`
+      : all
+        ? `${note ? `The author asks this of the new draft: "${note}". ` : ''}Write what this world needs${there.length > 0 ? ' besides' : ''}, up to ${MOST_AT_ONCE}: ` +
+          'a handful for an everyday town, many for a world with rules, groups and a past of its own.'
+        : note
+          ? `The author asks for: "${note}". Write the entries that asks for and no others, ${MOST_AT_ONCE} at most.`
+          : 'Write up to 8 more that it is missing.'
   ].filter(Boolean).join('\n\n');
 }
 

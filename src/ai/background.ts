@@ -42,7 +42,10 @@ const SYSTEM =
   '- place: where they are usually found, by its exact name from Places. Empty for somebody who gets around.';
 
 /** How many, when the author did not say. The world decides, not a number in the code. */
-function howMany(present: number, note: string, include: number, size?: BackgroundCall['size']): string {
+function howMany(present: number, note: string, include: number, size: BackgroundCall['size'], replaced: number): string {
+  if (replaced > 0) {
+    return `${note ? `The author asks this of the new draft: "${note}". ` : ''}Write ${Math.min(MOST_AT_ONCE, Math.max(4, replaced))}${present > 0 ? ', unlike the ones already there' : ''}.`;
+  }
   if (note) return `The author asks for: "${note}". Write the people that asks for, ${MOST_AT_ONCE} at most.`;
   if (present > 0) return 'Write 4 more, unlike the ones already there.';
   const rest = size === 'small'
@@ -54,10 +57,12 @@ function howMany(present: number, note: string, include: number, size?: Backgrou
 }
 
 export function backgroundPrompt(input: {
-  world: World; premise: string; cast: Character[]; places: Location[]; note?: string; include?: string[]; size?: BackgroundCall['size']; anew?: boolean;
+  world: World; premise: string; cast: Character[]; places: Location[]; note?: string; include?: string[]; size?: BackgroundCall['size'];
+  /** Those a fresh take puts others in place of. */
+  replaced?: WalkOn[];
 }): string {
-  const { world, cast, places, include = [] } = input;
-  const there = (world.walkOns ?? []).filter((w) => w.name.trim() && !(input.anew && untouchedWalkOn(w)));
+  const { world, cast, places, include = [], replaced = [] } = input;
+  const there = (world.walkOns ?? []).filter((w) => w.name.trim() && !replaced.includes(w));
   const line = (name: string, about: string) => `- ${name.trim()}${about.trim() ? `: ${about.trim()}` : ''}`;
   return [
     `World: ${world.title}${world.line.trim() ? ` — ${world.line.trim()}` : ''}`,
@@ -67,7 +72,7 @@ export function backgroundPrompt(input: {
     `Places:\n${places.filter((p) => p.name.trim()).map((p) => line(p.name, (p.summary ?? '').slice(0, 140))).join('\n') || '(none)'}`,
     there.length > 0 ? `Background people already there:\n${there.map((w) => `- ${walkOnTag(w)}`).join('\n')}` : '',
     include.length > 0 ? `The author's notes name these people, so each of them is in it, as the notes have them:\n${include.map((p) => `- ${p}`).join('\n')}` : '',
-    howMany(there.length, (input.note ?? '').trim().slice(0, 600), include.length, input.size)
+    howMany(there.length, (input.note ?? '').trim().slice(0, 600), include.length, input.size, replaced.length)
   ].filter(Boolean).join('\n\n');
 }
 
@@ -82,10 +87,11 @@ export async function draftBackground(worldId: string, call: BackgroundCall = {}
     db.episodes.where('worldId').equals(worldId).toArray()
   ]);
   const met = new Set(chapters.flatMap((e) => (e.guests ?? []).map((g) => g.id)));
+  const makesWay = (w: WalkOn) => !!call.anew && untouchedWalkOn(w) && !met.has(w.id);
   const raw = await utilityCall<Record<string, unknown>>({
     world,
     system: `${SYSTEM}\n\n${creationBrief(world)}`,
-    user: backgroundPrompt({ world, premise: season?.premise ?? '', cast, places, note: call.note, include: call.include, size: call.size, anew: call.anew }),
+    user: backgroundPrompt({ world, premise: season?.premise ?? '', cast, places, note: call.note, include: call.include, size: call.size, replaced: (world.walkOns ?? []).filter(makesWay) }),
     maxTokens: 2600,
     signal: call.signal,
     timeoutMs: TIMEOUT_MS,
@@ -94,7 +100,7 @@ export async function draftBackground(worldId: string, call: BackgroundCall = {}
   const rows = rowList<WalkOnDraft>(raw.people ?? raw, 'brief').slice(0, MOST_AT_ONCE);
   let added: WalkOn[] = [];
   await changeWalkOns(worldId, (all) => {
-    const list = call.anew ? all.filter((w) => !untouchedWalkOn(w) || met.has(w.id)) : all;
+    const list = all.filter((w) => !makesWay(w));
     added = walkOnsFrom(rows, {
       taken: [...cast, ...list], by: 'ai', now: Date.now(),
       placeId: (name) => (name ? samePlace(name, places, { people: cast })?.id : undefined)

@@ -1,8 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useId, useState } from 'react';
 import { currentsOn } from '../ai/currents';
-import { draftChapterCurrents } from '../ai/engine';
-import { planSeason } from '../ai/storyline';
+import { redraftSeason } from '../ai/redraft';
 import { db, safeWrite } from '../db';
 import {
   addLine, addStep, ahead, changeStoryline, dropSeed, dropStoryline, endLine, rewriteStep, sayOf, told
@@ -35,11 +34,8 @@ export function SeasonPlan({ world, season, chapter, hasAI }: {
   const change = (edit: (p: Storyline) => Storyline) =>
     void safeWrite(() => changeStoryline(season.id, (p) => (p ? edit(p) : null)), setError);
 
-  const make = async (opts: { note?: string; signal: AbortSignal }) => {
-    // With nothing asked for, a redraft is a fresh take: it does not read what the last one had ahead.
-    await planSeason(world.id, season.id, { ...opts, anew: !opts.note });
-    if (chapter?.currentsAt && currentsOn(world)) await draftChapterCurrents(world, season, chapter.id, { force: true, signal: opts.signal });
-  };
+  /** With nothing asked for, a redraft is a fresh take. With a wish, it changes the plan there is. */
+  const make = (opts: { note?: string; signal: AbortSignal }) => redraftSeason(world.id, season.id, { ...opts, anew: !opts.note });
 
   if (!plan) {
     return (
@@ -58,7 +54,7 @@ export function SeasonPlan({ world, season, chapter, hasAI }: {
                 <TextInput id={id} value={note} maxLength={400} placeholder="A mystery at the school, a rival who turns out decent" onChange={(e) => setNote(e.target.value)} />
               )}
             </FormField>
-            <AIAssistButton label="Plan the season" workingLabel="Planning the season…" run={(signal) => make({ note: note.trim() || undefined, signal })} />
+            <AIAssistButton label="Plan the season" workingLabel="Planning the season…" run={async (signal) => { await make({ note: note.trim() || undefined, signal }); }} />
           </>
         )}
       </div>
@@ -85,7 +81,7 @@ export function SeasonPlan({ world, season, chapter, hasAI }: {
       <ComingUp world={world} season={season} chapter={chapter} />
       <div className="flex flex-col items-start gap-2">
         <Button size="sm" aria-expanded={shown} onClick={() => setShown(!shown)}>{shown ? 'Hide what is ahead' : 'Show what is ahead (may spoil)'}</Button>
-        {hasAI && <RedraftButton worldId={world.id} what="what is ahead" run={async (opts) => { await make(opts); return true; }} />}
+        {hasAI && <RedraftButton worldId={world.id} what="what is ahead" run={make} />}
       </div>
       {error && <ErrorNote error={error} onDismiss={() => setError('')} />}
       {shown && <Ahead plan={plan} onChange={change} onRemove={() => void (async () => {

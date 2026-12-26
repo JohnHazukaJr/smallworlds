@@ -5,7 +5,7 @@
  */
 import { db } from '../db';
 import { samePlace } from '../samePlace';
-import { addDrafted, thingsBrief } from '../things';
+import { addDrafted, makesWay, thingsBrief } from '../things';
 import type { Character, InventoryItem, Location, World } from '../types';
 import { AIError } from './client';
 import { creationBrief } from './creationBrief';
@@ -37,11 +37,15 @@ const SYSTEM =
   '- Ordinary things count: a letter, a key, a photograph, a flask. Leave out clothes, furniture, food, and what anybody always has on them, unless there is something about it.\n' +
   '- qty: 1, unless it is counted.';
 
-export function thingsPrompt(input: { world: World; premise: string; cast: Character[]; places: Location[]; note?: string; anew?: boolean }): string {
-  const { world, cast, places } = input;
+export function thingsPrompt(input: {
+  world: World; premise: string; cast: Character[]; places: Location[]; note?: string;
+  /** A fresh take: which of the things there make way for it. */
+  goes?: (item: InventoryItem, holderId: string) => boolean;
+}): string {
+  const { world, cast, places, goes } = input;
   const line = (name: string, about: string) => `- ${name.trim()}${about.trim() ? `: ${about.trim()}` : ''}`;
-  const staying = (items: InventoryItem[] = []) => items.filter((i) => !input.anew || i.by !== 'ai');
-  const there = thingsBrief(cast.map((c) => ({ ...c, inventory: staying(c.inventory) })), places.map((p) => ({ ...p, items: staying(p.items) })), 40);
+  const staying = (items: InventoryItem[] | undefined, id: string) => (items ?? []).filter((i) => !goes?.(i, id));
+  const there = thingsBrief(cast.map((c) => ({ ...c, inventory: staying(c.inventory, c.id) })), places.map((p) => ({ ...p, items: staying(p.items, p.id) })), 40);
   const note = (input.note ?? '').trim().slice(0, 600);
   return [
     `World: ${world.title}${world.line.trim() ? ` — ${world.line.trim()}` : ''}`,
@@ -52,7 +56,10 @@ export function thingsPrompt(input: { world: World; premise: string; cast: Chara
     ].filter(Boolean).join('. '))).join('\n') || '(none)'}`,
     `Places:\n${places.filter((p) => p.name.trim()).map((p) => line(p.name, (p.summary ?? '').slice(0, 120))).join('\n') || '(none)'}`,
     there ? `Things already there (write none of them again):\n${there}` : '',
-    note ? `The author asks for: "${note}". Write the things that asks for and no others.` : there ? 'Write a few more that the world is missing.' : 'Write the things that matter as this story opens.'
+    note && !goes
+      ? `The author asks for: "${note}". Write the things that asks for and no others.`
+      : (note ? `The author asks this of the new draft: "${note}". ` : '') +
+        (!there ? 'Write the things that matter as this story opens.' : goes ? 'Write the rest of the things that matter.' : 'Write a few more that the world is missing.')
   ].filter(Boolean).join('\n\n');
 }
 
@@ -62,21 +69,23 @@ const text = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s
 export async function draftThings(worldId: string, call: ThingsCall = {}): Promise<InventoryItem[]> {
   const world = await db.worlds.get(worldId);
   if (!world) throw new Error('World not found.');
-  const [season, cast, places] = await Promise.all([
+  const [season, cast, places, lines] = await Promise.all([
     world.activeSeasonId ? db.seasons.get(world.activeSeasonId) : undefined,
     db.characters.where('worldId').equals(worldId).toArray(),
-    db.locations.where('worldId').equals(worldId).toArray()
+    db.locations.where('worldId').equals(worldId).toArray(),
+    db.turns.where('worldId').equals(worldId).count()
   ]);
+  const player = cast.find((c) => c.isPlayer);
+  const goes = call.anew ? (item: InventoryItem, holderId: string) => makesWay({ item, holderId }, player?.id, lines > 0) : undefined;
   const raw = await utilityCall<Record<string, unknown>>({
     world,
     system: `${SYSTEM}\n\n${creationBrief(world)}`,
-    user: thingsPrompt({ world, premise: season?.premise ?? '', cast, places, note: call.note, anew: call.anew }),
+    user: thingsPrompt({ world, premise: season?.premise ?? '', cast, places, note: call.note, goes }),
     maxTokens: 2200,
     signal: call.signal,
     timeoutMs: TIMEOUT_MS,
     create: 'write'
   });
-  const player = cast.find((c) => c.isPlayer);
   const drafts = rowList<Record<string, unknown>>(raw.things ?? raw, 'note').slice(0, MOST_AT_ONCE).flatMap((row) => {
     const name = text(row.name, 60).replace(/^(?:an?|the) /i, '');
     const who = text(row.who, 80);
@@ -88,7 +97,7 @@ export async function draftThings(worldId: string, call: ThingsCall = {}): Promi
     const qty = Math.min(99, Math.max(1, Math.round(Number(row.qty) || 1)));
     return [{ holderId: holder.id, thing: { name, qty, ...(note ? { note } : {}), ...(spot ? { spot } : {}) } }];
   });
-  const added = await addDrafted(worldId, drafts, call.anew);
+  const added = await addDrafted(worldId, drafts, goes);
   if (added.length === 0) throw new AIError('Nothing new came back. Try again, or say what you have in mind.');
   return added;
 }

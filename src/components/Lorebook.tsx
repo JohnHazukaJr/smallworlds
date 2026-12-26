@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { draftLore, writeLore } from '../ai/lore';
+import { redraftLorebook } from '../ai/redraft';
 import { formatUserError } from '../errors';
 import { addLore, alsoFrom, editLore, LORE_NAME_MAX, LORE_NOW_MAX, LORE_TEXT_MAX, removeLore, untouchedLore, type LoreEdit } from '../lore';
 import type { LoreEntry, World } from '../types';
@@ -112,7 +113,7 @@ export function Lorebook({ world, hasAI }: { world: World; hasAI: boolean }) {
               }}
             />
             {lore.some(untouchedLore) && (
-              <RedraftButton worldId={world.id} what="the entries nobody has changed" run={async (opts) => (await draftLore(world.id, { ...opts, anew: true })).length > 0} />
+              <RedraftButton worldId={world.id} what="the entries nobody has changed" run={(opts) => redraftLorebook(world.id, opts)} />
             )}
           </div>
         </div>

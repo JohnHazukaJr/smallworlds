@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import {
-  REDRAFT_PARTS, redraftSummary, redraftWorld, snapshotWorld, undoRedraft, type RedraftPart, type RedraftUndo
+  REDRAFT_PARTS, redraftableParts, redraftSummary, redraftWorld, snapshotWorld, undoRedraft, type RedraftPart, type RedraftUndo
 } from '../ai/redraft';
 import { Button, TextInput, DraftIcon, UndoIcon } from '../ui/kit';
 import { ClassifiedErrorNote } from '../ui/bits';
@@ -29,6 +29,8 @@ export function WorldRedraftPanel({ worldId, before, after, disabled }: {
   const ctrl = useRef<AbortController | null>(null);
   useEffect(() => () => ctrl.current?.abort(), []);
   const begun = (useLiveQuery(() => db.turns.where('worldId').equals(worldId).count(), [worldId]) ?? 0) > 0;
+  const there = useLiveQuery(() => redraftableParts(worldId), [worldId]) ?? [];
+  const parts = there.filter((id) => ticked.has(id));
 
   const toggle = (id: RedraftPart) => setTicked((prev) => {
     const next = new Set(prev);
@@ -47,7 +49,6 @@ export function WorldRedraftPanel({ worldId, before, after, disabled }: {
     try {
       await before?.();
       undo = await snapshotWorld(worldId, 'Redraft the world');
-      const parts = REDRAFT_PARTS.map((p) => p.id).filter((id) => ticked.has(id));
       const r = await redraftWorld(worldId, parts, { note: note.trim() || undefined, signal: c.signal, onProgress: setProgress });
       await after?.();
       setNote('');
@@ -100,7 +101,7 @@ export function WorldRedraftPanel({ worldId, before, after, disabled }: {
           : 'People and places the AI made, that you have not touched, are replaced by new ones.'}
       </p>
       <div className="flex flex-wrap gap-x-4 gap-y-2">
-        {REDRAFT_PARTS.filter((p) => !(begun && p.id === 'memory')).map((p) => (
+        {REDRAFT_PARTS.filter((p) => there.includes(p.id)).map((p) => (
           <label key={p.id} className="flex items-center gap-2 text-xs text-fg">
             <input type="checkbox" className="w-auto" checked={ticked.has(p.id)} disabled={busy} onChange={() => toggle(p.id)} />
             {p.label}
@@ -118,7 +119,7 @@ export function WorldRedraftPanel({ worldId, before, after, disabled }: {
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="secondary" size="sm" icon={<DraftIcon size={16} />} loading={busy}
-          disabled={disabled || busy || ticked.size === 0}
+          disabled={disabled || busy || parts.length === 0}
           onClick={() => void go()}
         >
           {busy ? progress : 'Redraft'}

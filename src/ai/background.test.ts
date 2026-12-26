@@ -76,7 +76,9 @@ describe('writing background people', () => {
     call.reply = { people: [{ name: 'Old Tom', role: 'harbour pilot' }, { name: 'Pru', role: 'again' }, { name: 'Wen', role: 'cook' }] };
     await draftBackground('w', { anew: true });
     expect(call.user).toContain('- Pru (r)');
+    expect(call.user).toContain('- Mrs Hale (r)');
     expect(call.user).not.toContain('- Old Tom (r)');
+    expect(call.user).toContain('Write 4, unlike the ones already there.');
     expect((await people()).map((w) => [w.name, w.role])).toEqual([['Pru', 'r'], ['Coach Dunn', 'r'], ['Mrs Hale', 'r'], ['Old Tom', 'harbour pilot'], ['Wen', 'cook']]);
   });
 

@@ -24,6 +24,7 @@ vi.mock('./models', async (original) => ({
 
 import type { WorldPlan } from './engine';
 import { fleshOutWorldEverything } from './engine';
+import { REDRAFT_PARTS, redraftableParts, redraftWorld } from './redraft';
 import { BIBLE_SECTIONS } from './worldBible';
 import { resetFakeDb, tables } from '../test/fakeDb';
 import { DEFAULT_AI, emptyCharacter } from '../worldOps';
@@ -36,6 +37,12 @@ const SHEET = {
 };
 /** What each step's prompt opens with, and what the stand-in model answers. */
 const STEPS: Array<[step: string, opening: string, answer: unknown]> = [
+  ['plan', 'You plan who is in a story', {
+    characters: [{ name: 'Ada', age: '17', role: 'student', description: 'Ada keeps the boats.' }], locations: [{ name: 'The Castle', description: 'A school by a lake.' }]
+  }],
+  ['bible', 'You write the reference notes', Object.fromEntries(['setting', 'laws', 'powers', 'life', 'history', 'tensions', 'tone'].map((k) => [k, `The school in winter: ${k}.`]))],
+  ['premise', 'You flesh out season premises', { premise: 'Snow on the lake, and a boat is missing.' }],
+  ['rules', 'You propose hard narrator rules', { rules: ['Nobody drowns.'] }],
   ['sheet', 'You write the sheet of one person', SHEET],
   ['place', 'You design deep location sheets', { name: 'The Castle', summary: 'A school by a lake.', inhabitants: 'Students.' }],
   ['ties', 'You design relationship links', { relationships: [{ targetName: 'Ada', kind: 'friend', note: 'share a boat' }] }],
@@ -155,5 +162,63 @@ describe('building a small world', () => {
   it('gets only its people and places when that is all that was asked for', async () => {
     await build(plan({ big: true }), { bare: true });
     for (const step of ['lorebook', 'background people', 'things', 'season']) expect(steps()).not.toContain(step);
+  });
+});
+
+describe('redrafting a big world', () => {
+  const all = REDRAFT_PARTS.map((p) => p.id);
+  const redraft = async (parts = all, note?: string) => {
+    sent.calls = [];
+    return redraftWorld('w', parts, { note });
+  };
+
+  it('writes its lorebook, crowd, things and season again, in the order they read each other', async () => {
+    await build(plan({ big: true }));
+    expect(await redraftableParts('w')).toEqual(all);
+    const result = await redraft(all, 'set in winter');
+    expect(result.missed).toEqual([]);
+    expect(result.redrafted).toEqual(expect.arrayContaining(['lorebook', 'background', 'things', 'season']));
+    const order = steps();
+    const at = (step: string) => order.lastIndexOf(step);
+    expect([at('ties') < at('lorebook'), at('lorebook') < at('background people'), at('background people') < at('things'), at('things') < at('season')]).toEqual([true, true, true, true]);
+    // The note steers each new draft: it is not a list of what to write.
+    for (const step of ['lorebook', 'background people', 'things']) {
+      expect(sent.calls.filter((c) => c.step === step).at(-1)!.user).toContain('The author asks this of the new draft: "set in winter".');
+    }
+    expect(call('season').user).toContain('The author asks: "set in winter".');
+    expect((await world()).lore).toHaveLength(1);
+    expect((await world()).walkOns).toHaveLength(1);
+    // The new people carry the new things.
+    expect((await tables.characters.toArray()).flatMap((c) => (c.inventory ?? []) as unknown[])).toHaveLength(1);
+  });
+
+  it('leaves what the author wrote and what the story has met, and says so', async () => {
+    await build(plan({ big: true }));
+    await tables.worlds.update('w', {
+      lore: [{ id: 'l', name: 'The Tide Cup', text: 'Mine.' }], walkOns: [{ id: 'o', name: 'Professor Longbottom', brief: 'Kind.', by: 'ai', lastEpisodeId: 'e', createdAt: 1 }]
+    });
+    for (const c of await tables.characters.toArray()) {
+      await tables.characters.update(c.id, { inventory: ((c.inventory ?? []) as object[]).map((i) => ({ ...i, by: undefined })) });
+    }
+    const result = await redraft(['lorebook', 'background', 'things']);
+    expect(steps()).toEqual([]);
+    expect(result).toEqual({ redrafted: [], untouched: ['lorebook', 'background', 'things'], missed: [] });
+  });
+
+  it('once the story has begun, what you carry stays with you', async () => {
+    await build(plan({ big: true }));
+    await tables.turns.add({ id: 't', worldId: 'w', episodeId: 'e', role: 'user', text: 'x', createdAt: 1 } as never);
+    await tables.characters.update('you', { inventory: [{ id: 'scarf', name: 'school scarf', qty: 1, by: 'ai' }] });
+    expect(await redraftableParts('w')).toEqual(all.filter((p) => p !== 'memory'));
+    await redraft(['things']);
+    expect(call('things').user).toContain('- school scarf: Sam has it');
+    expect(call('things').user).not.toContain('- boathouse key');
+    expect(((await tables.characters.get('you'))!.inventory as Array<{ name: string }>).map((i) => i.name)).toEqual(['school scarf']);
+  });
+
+  it('is not offered what a world does without', async () => {
+    await build(plan());
+    await tables.seasons.update('s', { storyline: null });
+    expect(await redraftableParts('w')).toEqual(all.filter((p) => !['lorebook', 'things', 'season'].includes(p)));
   });
 });

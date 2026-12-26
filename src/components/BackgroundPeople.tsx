@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { draftBackground } from '../ai/background';
+import { redraftBackground } from '../ai/redraft';
 import { uid } from '../db';
 import { formatUserError } from '../errors';
 import type { Character, Episode, EpisodeGuest, Location, WalkOn, World } from '../types';
 import { ErrorNote } from '../ui/bits';
 import { AIAssistButton, Button, Card, confirmDialog, FormField, PageHeader, SavedText, Select, TextInput, toast } from '../ui/kit';
-import { castWalkOn, changeWalkOns, editWalkOn, removeWalkOn, type WalkOnEdit } from '../walkOns';
+import { RedraftButton } from '../ui/kit/RedraftButton';
+import { castWalkOn, changeWalkOns, editWalkOn, removeWalkOn, untouchedWalkOn, type WalkOnEdit } from '../walkOns';
 import { WalkOnCard } from './WalkOnCard';
 
 const NOWHERE = 'Around and about';
@@ -128,14 +130,19 @@ export function BackgroundPeople({ world, places, cast, chapter, hasAI, openId, 
               />
             )}
           </FormField>
-          <AIAssistButton
-            label="Write them" workingLabel="Writing them…"
-            run={async (signal) => {
-              const added = await draftBackground(world.id, { note, signal });
-              setNote('');
-              toast(added.length === 1 ? `Added ${added[0].name}.` : `Added ${added.length} people.`);
-            }}
-          />
+          <div className="flex flex-wrap items-start gap-2">
+            <AIAssistButton
+              label="Write them" workingLabel="Writing them…"
+              run={async (signal) => {
+                const added = await draftBackground(world.id, { note, signal });
+                setNote('');
+                toast(added.length === 1 ? `Added ${added[0].name}.` : `Added ${added.length} people.`);
+              }}
+            />
+            {people.some(untouchedWalkOn) && (
+              <RedraftButton worldId={world.id} what="the ones the story has not met" run={(opts) => redraftBackground(world.id, opts)} />
+            )}
+          </div>
         </Card>
       )}
       {people.length > 8 && (

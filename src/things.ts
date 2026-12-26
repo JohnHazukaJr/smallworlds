@@ -69,6 +69,14 @@ export function everyThing(people: readonly HasThings[], places: readonly Spot[]
   ];
 }
 
+/**
+ * What a fresh take puts others in place of: what the AI wrote that nobody has come across. What
+ * the player carries they have seen, once the story has begun.
+ */
+export function makesWay(t: { item: InventoryItem; holderId: string }, playerId: string | undefined, begun: boolean): boolean {
+  return t.item.by === 'ai' && !(begun && t.holderId === playerId);
+}
+
 const where = (w: Whereabouts) => (w.with ? `${w.with} has it` : [`at ${w.at}`, w.item.spot?.trim()].filter(Boolean).join(', '));
 
 /** Things a text names that are not here: somebody elsewhere has them, or they were left somewhere. */
@@ -274,7 +282,11 @@ export async function addThing(worldId: string, holderId: string, name: string):
  * Things the AI thought up, each with its person or place. `anew` lets go of those it thought up
  * before that nobody has touched. Gives back what was added.
  */
-export async function addDrafted(worldId: string, drafts: ReadonlyArray<{ holderId: string; thing: Omit<InventoryItem, 'id' | 'by'> }>, anew = false): Promise<InventoryItem[]> {
+export async function addDrafted(
+  worldId: string, drafts: ReadonlyArray<{ holderId: string; thing: Omit<InventoryItem, 'id' | 'by'> }>,
+  /** A fresh take: which of those there make way for it. */
+  goes: (item: InventoryItem, holderId: string) => boolean = () => false
+): Promise<InventoryItem[]> {
   return guardStorage(() => db.transaction('rw', [db.worlds, ...both()], async () => {
     const people = await db.characters.where('worldId').equals(worldId).toArray();
     const places = await db.locations.where('worldId').equals(worldId).toArray();
@@ -282,14 +294,14 @@ export async function addDrafted(worldId: string, drafts: ReadonlyArray<{ holder
     const before = new Map(lists);
     const added: InventoryItem[] = [];
     for (const { holderId, thing } of drafts) {
-      const list = lists.get(holderId)?.filter((i) => !anew || i.by !== 'ai' || added.includes(i));
+      const list = lists.get(holderId)?.filter((i) => added.includes(i) || !goes(i, holderId));
       if (!list || list.length >= THINGS_CAP || list.some((i) => thingKey(i.name) === thingKey(thing.name))) continue;
       const item: InventoryItem = { ...thing, id: uid(), by: 'ai' };
       added.push(item);
       lists.set(holderId, [...list, item]);
     }
     if (added.length === 0) return added;
-    if (anew) for (const [id, items] of lists) lists.set(id, items.filter((i) => i.by !== 'ai' || added.includes(i)));
+    for (const [id, items] of lists) lists.set(id, items.filter((i) => added.includes(i) || !goes(i, id)));
     await save(new Map([...lists].filter(([id, items]) => items.length !== before.get(id)!.length || items.some((i) => added.includes(i)))), new Set(people.map((c) => c.id)));
     await db.worlds.update(worldId, { things: true, updatedAt: Date.now() });
     return added;

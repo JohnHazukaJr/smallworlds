@@ -510,6 +510,33 @@ async function creation(browser, base, label, device) {
     await page.getByRole('button', { name: /Show 1 you have not come across/ }).waitFor();
     await fits(page);
     await shot('things');
+    await openPart('What is already true');
+  });
+  await step('redrafting the whole world covers them too, and is undone in one go', async () => {
+    await page.getByRole('button', { name: 'Redraft the whole world' }).click();
+    const panel = page.getByRole('group', { name: 'Redraft the whole world' });
+    for (const box of await panel.getByRole('checkbox').all()) await box.uncheck();
+    for (const name of ['The lorebook', 'Background people', 'Things', 'The season’s plan']) await panel.getByRole('checkbox', { name }).check();
+    await page.evaluate(() => {
+      window.models.kept = {
+        entries: [{ name: 'Lamplighters', text: 'A guild of six.' }], people: [{ name: 'Tam Reed', role: 'ferry clerk', age: '30', brief: 'Counts twice.' }],
+        things: [{ name: 'brass whistle', who: 'Ada Vane' }], question: 'Who will light the lamps?', lines: [{ kind: 'main', title: 'The lamps', steps: ['One lamp goes out.'] }]
+      };
+    });
+    await fits(page);
+    await shot('redraft');
+    await panel.getByRole('button', { name: 'Redraft', exact: true }).click();
+    await panel.getByText(/^Redrafted the lorebook, background people, things, the season’s plan\./).waitFor();
+    // The one whose sheet was changed by hand is the author's now.
+    await comesTo(() => page.evaluate(async () => {
+      const { db } = await import('/src/db.ts');
+      const w = (await db.worlds.toArray()).find((x) => x.lore?.length);
+      return [...w.lore, ...w.walkOns].map((x) => x.name).join(', ');
+    }), 'Lamplighters, Professor Oake, Tam Reed');
+    await panel.getByRole('button', { name: 'Undo redraft' }).click();
+    await panel.getByText('Put back as it was.').waitFor();
+    await comesTo(() => world('lore.0.name'), 'Tide Court');
+    await comesTo(() => world('walkOns.1.name'), 'Mrs Pell');
   });
   await at.close();
 }

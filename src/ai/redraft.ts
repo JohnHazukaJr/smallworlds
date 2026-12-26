@@ -12,16 +12,24 @@ import { db, guardStorage } from '../db';
 import { deleteCharacter, pictureFieldsOf } from '../worldOps';
 import { removePlace } from '../places';
 import { normalizeRelationships } from '../relationships';
+import { untouchedLore } from '../lore';
+import { everyThing, keepsThings, makesWay } from '../things';
+import { untouchedWalkOn } from '../walkOns';
 import { tombstoneFor } from '../worldRows';
 import {
   CHARACTER_TEXT_FIELDS, PLACE_TEXT_FIELDS, characterTexts, listText, originOf, placeTexts, premiseMarks,
   rulesMarks, tieIsDrafted, withCharacterMarks, withPlaceMarks
 } from '../provenance';
 import { BIBLE_SECTIONS, sectionBody, withSection, type BibleSectionKey } from './worldBible';
+import { draftBackground } from './background';
+import { currentsOn } from './currents';
 import {
-  fleshOutCharacter, fleshOutLocation, fleshOutNarratorRules, fleshOutPremise, fleshOutRelationships,
+  draftChapterCurrents, fleshOutCharacter, fleshOutLocation, fleshOutNarratorRules, fleshOutPremise, fleshOutRelationships,
   fleshOutWorldEverything, fleshOutWorldLore, lorePatch, runLimited, seedOpeningMemory, type CreateCall
 } from './engine';
+import { draftLore } from './lore';
+import { planSeason } from './storyline';
+import { draftThings } from './things';
 import { suggestWorldLook } from './worldLook';
 import type { Character, Episode, Location, Season, World } from '../types';
 
@@ -329,6 +337,46 @@ export async function redraftOpeningMemory(worldId: string, seasonId: string, op
   return true;
 }
 
+/** New entries in place of those the AI wrote that nobody has changed. */
+export async function redraftLorebook(worldId: string, opts: RedraftOpts = {}): Promise<boolean> {
+  if (!(await worldRow(worldId)).lore?.some(untouchedLore)) return false;
+  return (await draftLore(worldId, { ...opts, anew: true })).length > 0;
+}
+
+/** Others in place of the background people the AI wrote whom the story has not met. */
+export async function redraftBackground(worldId: string, opts: RedraftOpts = {}): Promise<boolean> {
+  if (!(await worldRow(worldId)).walkOns?.some(untouchedWalkOn)) return false;
+  return (await draftBackground(worldId, { ...opts, anew: true })).length > 0;
+}
+
+/** Whether there are things a fresh take would put others in place of. */
+async function hasDraftedThings(worldId: string): Promise<boolean> {
+  const [people, places, begun] = await Promise.all([
+    db.characters.where('worldId').equals(worldId).toArray(), db.locations.where('worldId').equals(worldId).toArray(), storyBegun(worldId)
+  ]);
+  return everyThing(people, places).some((t) => makesWay(t, people.find((c) => c.isPlayer)?.id, begun));
+}
+
+/** Others in place of the things the AI wrote that nobody has come across. */
+export async function redraftThings(worldId: string, opts: RedraftOpts = {}): Promise<boolean> {
+  if (!(await hasDraftedThings(worldId))) return false;
+  return (await draftThings(worldId, { ...opts, anew: true })).length > 0;
+}
+
+/**
+ * What is ahead of a season planned again, and the chapter in play outlined from it. What happened
+ * and what the author wrote themselves stays. `anew`: not reading what the last plan had ahead.
+ */
+export async function redraftSeason(worldId: string, seasonId: string, opts: RedraftOpts & { anew?: boolean } = {}): Promise<boolean> {
+  await planSeason(worldId, seasonId, opts);
+  const [world, season, chapters] = await Promise.all([
+    worldRow(worldId), db.seasons.get(seasonId), db.episodes.where('seasonId').equals(seasonId).toArray()
+  ]);
+  const chapter = chapters.find((e) => e.status === 'active');
+  if (season && chapter?.currentsAt && currentsOn(world)) await draftChapterCurrents(world, season, chapter.id, { force: true, signal: opts.signal });
+  return true;
+}
+
 /** A new look, unless the author chose this one. */
 export async function redraftLook(worldId: string, opts: RedraftOpts = {}): Promise<boolean> {
   const world = await worldRow(worldId);
@@ -341,7 +389,7 @@ export async function redraftLook(worldId: string, opts: RedraftOpts = {}): Prom
 // ---------------------------------------------------------------------------
 // The whole world
 
-export type RedraftPart = 'bible' | 'opening' | 'rules' | 'you' | 'people' | 'places' | 'ties' | 'memory' | 'look';
+export type RedraftPart = 'bible' | 'opening' | 'rules' | 'you' | 'people' | 'places' | 'ties' | 'lorebook' | 'background' | 'things' | 'memory' | 'season' | 'look';
 
 export const REDRAFT_PARTS: ReadonlyArray<{ id: RedraftPart; label: string }> = [
   { id: 'bible', label: 'The world bible' },
@@ -351,9 +399,28 @@ export const REDRAFT_PARTS: ReadonlyArray<{ id: RedraftPart; label: string }> = 
   { id: 'people', label: 'The people' },
   { id: 'places', label: 'The places' },
   { id: 'ties', label: 'How they know each other' },
+  { id: 'lorebook', label: 'The lorebook' },
+  { id: 'background', label: 'Background people' },
+  { id: 'things', label: 'Things' },
   { id: 'memory', label: 'What is already true' },
+  { id: 'season', label: 'The season’s plan' },
   { id: 'look', label: 'Its look' }
 ];
+
+/** The parts there are to redraft in this world: what is already true only until its story begins, and nothing it does without. */
+export async function redraftableParts(worldId: string): Promise<RedraftPart[]> {
+  const world = await db.worlds.get(worldId);
+  if (!world) return [];
+  const [begun, season, people, places] = await Promise.all([
+    storyBegun(worldId), world.activeSeasonId ? db.seasons.get(world.activeSeasonId) : undefined,
+    db.characters.where('worldId').equals(worldId).toArray(), db.locations.where('worldId').equals(worldId).toArray()
+  ]);
+  const there: Partial<Record<RedraftPart, boolean>> = {
+    lorebook: !!world.lore?.length, background: !!world.walkOns?.length, things: keepsThings(world, people, places),
+    memory: !begun, season: !!season?.storyline
+  };
+  return REDRAFT_PARTS.map((p) => p.id).filter((id) => there[id] ?? true);
+}
 
 export interface RedraftWorldResult {
   /** Parts that got a new draft. */
@@ -392,6 +459,8 @@ export async function redraftWorld(
   const world = await worldRow(worldId);
   const seasonId = world.activeSeasonId;
   const season = seasonId ? await db.seasons.get(seasonId) : undefined;
+  /** Asked before anybody goes, and takes what they carry along. */
+  const drafted = want.has('things') && await hasDraftedThings(worldId);
   const run = async (part: RedraftPart, label: string, job: () => Promise<boolean>) => {
     if (!want.has(part)) return;
     progress(label);
@@ -435,7 +504,11 @@ export async function redraftWorld(
   }
 
   await run('ties', 'Drawing the ties again…', () => redraftTies(worldId, null, opts));
+  await run('lorebook', 'Writing the lorebook again…', () => redraftLorebook(worldId, opts));
+  await run('background', 'Finding other background people…', () => redraftBackground(worldId, opts));
+  await run('things', 'Choosing other things…', async () => drafted && (await draftThings(worldId, { ...opts, anew: true })).length > 0);
   await run('memory', 'Writing what is already true…', async () => (season ? redraftOpeningMemory(worldId, season.id, opts) : false));
+  await run('season', 'Planning the season again…', async () => (season?.storyline ? redraftSeason(worldId, season.id, { ...opts, anew: true }) : false));
   await run('look', 'Choosing a new look…', () => redraftLook(worldId, opts));
   return result;
 }
