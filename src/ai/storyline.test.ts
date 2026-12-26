@@ -129,6 +129,9 @@ describe('reading a plan', () => {
     expect(dates[0].storyDay).toBeGreaterThan(today);
     expect(partsForDay(cal, dates[1].storyDay).year).toBe(partsForDay(cal, today).year + 1);
     expect(planDates(drafted, w, season(), today, ['halloween FEAST']).map((d) => d.title)).toEqual(['Summer exams']);
+    // A story that begins in September has its summer still ahead of it, not on its first day.
+    const autumn = world({ calendar: { currentDay: 1, system: '', yearOne: 2017, dayOneMonth: 8, dayOneDate: 1 } });
+    expect(planDates(drafted, autumn, season(), 1, []).map((d) => [d.storyDay, d.status])).toEqual([[61, 'scheduled'], [282, 'scheduled']]);
   });
 });
 

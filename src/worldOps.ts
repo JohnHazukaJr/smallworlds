@@ -265,6 +265,23 @@ export function dayFromParts(
   return Math.max(1, Math.floor(abs));
 }
 
+/** Which month a name means, in full or by its first letters; -1 when none. */
+export function monthNamed(cal: ResolvedCalendar, name: string): number {
+  const said = name.trim().toLowerCase();
+  const whole = cal.months.findIndex((m) => m.toLowerCase() === said);
+  return whole >= 0 || said.length < 3 ? whole : cal.months.findIndex((m) => m.toLowerCase().startsWith(said));
+}
+
+/** The next time a date comes round, from that day on. */
+export function nextDateFrom(cal: ResolvedCalendar, from: number, monthIndex: number, dayOfMonth: number): number {
+  const { year } = partsForDay(cal, from);
+  const date = Math.max(1, Math.min(monthLen(cal, monthIndex), Math.floor(dayOfMonth)));
+  const day = dayFromParts(cal, year, monthIndex, date);
+  // There is no day before the story's first: a date from before then reads as that one.
+  const at = partsForDay(cal, day);
+  return day >= from && at.monthIndex === monthIndex && at.dayOfMonth === date ? day : dayFromParts(cal, year + 1, monthIndex, date);
+}
+
 /** Advance absolute day by N calendar months (clamps day-of-month). */
 export function advanceMonths(cal: ResolvedCalendar, day: number, months: number): number {
   const p = partsForDay(cal, day);
@@ -312,10 +329,15 @@ export function startDatePatch(
   return { yearOne: year, dayOneMonth: m, dayOneDate: d, dayOneWeekday: weekday };
 }
 
-/** "Thursday, 12 March, Year 3". */
+/** Whether anyone has said when the story begins. A new world opens on the first day of year 1. */
+export function startIsPicked(cal: ResolvedCalendar): boolean {
+  return cal.currentDay > 1 || cal.yearOne !== 1 || cal.dayOneMonth !== 0 || cal.dayOneDate !== 1;
+}
+
+/** "Thursday, 12 March, Year 3"; a year of ours is only its number: "Friday, 1 September 2017". */
 export function formatStoryDateLong(cal: ResolvedCalendar, day: number): string {
   const p = partsForDay(cal, day);
-  return `${p.weekday}, ${p.dayOfMonth} ${p.monthName}, Year ${p.year}`;
+  return `${p.weekday}, ${p.dayOfMonth} ${p.monthName}${p.year >= 1000 && isEarthCalendar(cal) ? ` ${p.year}` : `, Year ${p.year}`}`;
 }
 
 /** The same with the day of the story: "Thursday, 12 March, Year 3 · day 72". */
@@ -326,7 +348,7 @@ export function formatStoryDate(cal: ResolvedCalendar, day: number): string {
 /** Compact label without absolute day (UI headers). */
 export function formatStoryDateShort(cal: ResolvedCalendar, day: number): string {
   const p = partsForDay(cal, day);
-  return `${p.weekday}, ${p.dayOfMonth} ${p.monthName} Y${p.year}`;
+  return `${p.weekday}, ${p.dayOfMonth} ${p.monthName} ${p.year >= 1000 && isEarthCalendar(cal) ? '' : 'Y'}${p.year}`;
 }
 
 /** "Thu 12 March", where room is short. A week of the world's own keeps its names whole. */

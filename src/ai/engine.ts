@@ -22,8 +22,8 @@ import {
 } from '../bonds';
 import {
   buildNextSeasonPlotTargets, calendarPatch, emptyCharacter, emptyLocation,
-  formatStoryDate, partsForDay, pendingPlotTargets,
-  povPersonLabel, storyMoment, storyStanceOf, worldCalendar, BIBLE_MIN_CHARS, nextEpisode
+  formatStoryDate, formatStoryDateLong, monthNamed, partsForDay, pendingPlotTargets,
+  povPersonLabel, startDatePatch, startIsPicked, storyMoment, storyStanceOf, worldCalendar, BIBLE_MIN_CHARS, nextEpisode
 } from '../worldOps';
 import {
   applyCurrentMoves, cleanCurrents, currentsLiveList, currentsLiveRules, currentsOn, currentsPrompt,
@@ -4127,6 +4127,8 @@ export interface WorldLoreResult {
   line: string;
   bible: string;
   calendarSystem?: string;
+  /** The day the story begins, as the model gave it. Asked for only in a new world with no date of its own. */
+  opens?: unknown;
   /** The world's draft marks after this write. Save them with the rest. */
   aiDraft: Record<string, string>;
 }
@@ -4210,17 +4212,20 @@ export async function fleshOutWorldLore(world: World, call: CreateCall = {}, hin
     titleSet ? '' : '"title": "<the world\'s name: short and plain>"',
     lineSet ? '' : `"line": "<what the story is, in one plain sentence, in ${povPersonLabel(world.ai.pov)}>"`
   ].filter(Boolean).map((h) => `${h}, `).join('');
+  const dated = undated(world);
   const result = await createJson<{
-    title?: string; line?: string; calendarSystem?: string; sections?: Partial<Record<BibleSectionKey, string>>;
+    title?: string; line?: string; calendarSystem?: string; opens?: unknown; sections?: Partial<Record<BibleSectionKey, string>>;
   }>(
     world,
     `You write the reference notes for a story world: what the story's writer reads before every scene. ${playbookFor(world)}\n` +
     `Call return_json with this shape: {${heads}` +
-    `"calendarSystem": "<what people here call their calendar, only in an invented world; else empty>", "sections": {${asks}}}\n` +
+    `"calendarSystem": "<what people here call their calendar, only in an invented world; else empty>", ` +
+    `${dated ? `"opens": {"month": "<one of: ${dated.months.join(', ')}>", "date": <day of the month>, "year": <number>}, ` : ''}"sections": {${asks}}}\n` +
     'Rules:\n' +
     '- The author\'s notes and any sections already written are canon. Build on them; never contradict or repeat them.\n' +
     '- Name real things: streets, shops, people, prices, dates. Each section is as long as this idea needs and no longer: a small everyday world gets a short page.\n' +
-    `- Leave out a section that does not belong in this world.${heads ? ' The title and logline asked for are required.' : ''}`,
+    `- Leave out a section that does not belong in this world.${heads ? ' The title and logline asked for are required.' : ''}` +
+    (dated ? '\n- opens: the day the story begins: the one the author gives, else when a story like it would (a school year in September, a harvest in autumn). year: the real one where the setting has one, 1 where nobody would say.' : ''),
     `World title: ${titleSet ? world.title.trim() : '(unset: write one)'}\nLogline: ${lineSet ? world.line.trim() : '(unset: write one)'}\n` +
     `\nAuthor's notes (canon):\n${notes || '(none)'}\n` +
     (hints.answers?.trim() ? `\nThe author's answers (canon):\n${hints.answers.trim()}\n` : '') +
@@ -4253,6 +4258,7 @@ export async function fleshOutWorldLore(world: World, call: CreateCall = {}, hin
     line: next.line,
     bible,
     calendarSystem: (result.calendarSystem ?? '').trim() || undefined,
+    opens: result.opens,
     aiDraft: stampAiWrite(world.aiDraft, worldTexts(world), worldTexts(next))
   };
 }
@@ -4262,21 +4268,39 @@ export async function fleshOutWorldLore(world: World, call: CreateCall = {}, hin
  * the world has none yet. The one save for the build, the start screen, and the world editor.
  */
 export function lorePatch(world: World, lore: WorldLoreResult): Partial<World> {
-  const calendar = lore.calendarSystem && !(world.calendar?.system ?? '').trim()
-    ? calendarPatch(world, { system: lore.calendarSystem })
-    : undefined;
+  const calendar = {
+    ...(lore.calendarSystem && !(world.calendar?.system ?? '').trim() ? { system: lore.calendarSystem } : {}),
+    ...openingDay(world, lore.opens)
+  };
   return {
     title: lore.title, line: lore.line, bible: lore.bible, aiDraft: lore.aiDraft,
-    ...(calendar ? { calendar } : {})
+    ...(Object.keys(calendar).length > 0 ? { calendar: calendarPatch(world, calendar) } : {})
   };
+}
+
+/** The calendar of a world still being made whose first day nobody has picked. */
+function undated(world: World): ReturnType<typeof worldCalendar> | null {
+  const cal = worldCalendar(world);
+  return world.creation && !startIsPicked(cal) ? cal : null;
+}
+
+/** The first day the draft asks for, in a world that has none of its own. */
+function openingDay(world: World, raw: unknown): Partial<NonNullable<World['calendar']>> {
+  const cal = undated(world);
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const monthIndex = cal ? monthNamed(cal, planStr(r.month)) : -1;
+  if (!cal || monthIndex < 0) return {};
+  const whole = (v: unknown) => Math.max(1, Math.floor(Number(v)) || 1);
+  return startDatePatch(cal, { year: whole(r.year), monthIndex, dayOfMonth: whole(r.date) });
 }
 
 /** AI-assisted flesh-out of the season premise (the plot). */
 export async function fleshOutPremise(world: World, season: Season, call: CreateCall = {}): Promise<string> {
+  const cal = worldCalendar(world);
   const { premise } = await createJson<{ premise?: string }>(
     world,
     `You flesh out season premises for longform interactive fiction. ${playbookFor(world)} ${NON_DESTRUCTIVE_RULE} If the premise is blank, write one from the world context: one paragraph, 2-5 sentences, present tense, a concrete situation. Call return_json with this shape: {"premise": string}`,
-    `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'premise', 3200)}\n\n${call.context ? `The people and places in it (canon):\n${call.context}\n\n` : ''}Season ${season.number} current premise (may be blank):\n${season.premise || '(blank)'}` + draftNoteLine(call.note),
+    `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'premise', 3200)}\n\n${call.context ? `The people and places in it (canon):\n${call.context}\n\n` : ''}${startIsPicked(cal) ? `It is ${formatStoryDateLong(cal, cal.currentDay)}.\n` : ''}Season ${season.number} current premise (may be blank):\n${season.premise || '(blank)'}` + draftNoteLine(call.note),
     900,
     call
   );

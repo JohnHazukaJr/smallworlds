@@ -16,7 +16,7 @@ import type {
   CalendarEvent, CalendarEventKind, Character, Episode, Season, StoryLine, StoryLineKind, StorySeed, StoryStance, Storyline, World
 } from '../types';
 import { walkOnTag } from '../walkOns';
-import { dayFromParts, formatStoryDateLong, partsForDay, storyStanceOf, worldCalendar } from '../worldOps';
+import { formatStoryDateLong, monthNamed, nextDateFrom, storyStanceOf, worldCalendar } from '../worldOps';
 import { isDeparted } from './characterWeight';
 import { AIError } from './client';
 import { creationBrief } from './creationBrief';
@@ -189,17 +189,14 @@ const DATE_KINDS: CalendarEventKind[] = ['holiday', 'festival', 'ceremony', 'gat
 /** The dated part of the plan, on real days of this world's calendar, each the next time that date comes round. */
 export function planDates(raw: unknown, world: World, season: Season, today: number, taken: string[]): CalendarEvent[] {
   const cal = worldCalendar(world);
-  const now = partsForDay(cal, today);
   const seen = new Set(taken.map((t) => t.trim().toLowerCase()));
   return rowList<Record<string, unknown>>((raw as { dates?: unknown } | null)?.dates, 'title').flatMap((row): CalendarEvent[] => {
     const title = text(row.title, 80);
-    const month = text(row.month, 40).toLowerCase();
-    const monthIndex = cal.months.findIndex((m) => m.toLowerCase() === month || (month.length >= 3 && m.toLowerCase().startsWith(month)));
+    const monthIndex = monthNamed(cal, text(row.month, 40));
     const date = Math.floor(Number(row.date));
     if (!title || seen.has(title.toLowerCase()) || monthIndex < 0 || !Number.isFinite(date) || date < 1) return [];
     seen.add(title.toLowerCase());
-    const thisYear = dayFromParts(cal, now.year, monthIndex, date);
-    const day = thisYear >= today ? thisYear : dayFromParts(cal, now.year + 1, monthIndex, date);
+    const day = nextDateFrom(cal, today, monthIndex, date);
     const kind = DATE_KINDS.find((k) => k === String(row.kind ?? '').trim().toLowerCase()) ?? 'gathering';
     return [emptyCalendarEvent(world.id, season.id, { title, summary: text(row.what, 240), kind, storyDay: day, source: 'ai-seed' }, { currentDay: today })];
   }).slice(0, 8);

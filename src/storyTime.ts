@@ -11,7 +11,7 @@ import { FEED_ID, inviteDay, invitesMissed, threadWith, unansweredRun } from './
 import { addMemories } from './npcMemory';
 import { isLater, minutesOn, MORNING, episodeSceneDay, pastMidnight, storyNow } from './storyClock';
 import type { CalendarEvent, Episode, NpcMemory, StoryTime, TextInvite, TextMessage, Turn, World } from './types';
-import { calendarPatch, storyStanceOf, weekdayForDay, worldCalendar } from './worldOps';
+import { calendarPatch, nextDateFrom, partsForDay, startDatePatch, storyStanceOf, weekdayForDay, worldCalendar } from './worldOps';
 
 const linesOf = (episodeId: string): Promise<Turn[]> => db.turns.where('episodeId').equals(episodeId).sortBy('createdAt');
 
@@ -40,6 +40,32 @@ async function moveTime(worldId: string, episodeId: string, next: Mover): Promis
     });
     if (cal.currentDay !== to.day) await db.worlds.update(worldId, { calendar: calendarPatch(world, { currentDay: to.day }), updatedAt });
     return { from, to };
+  }));
+}
+
+/**
+ * Before anything is played: the story begins on another date. What the year brings keeps its own
+ * dates, each the next time it comes round.
+ */
+export async function moveStart(worldId: string, pick: Parameters<typeof startDatePatch>[1]): Promise<void> {
+  await guardStorage(() => db.transaction('rw', db.worlds, db.calendarEvents, async () => {
+    const world = await db.worlds.get(worldId);
+    if (!world) return;
+    const was = worldCalendar(world);
+    const calendar = calendarPatch(world, startDatePatch(was, pick));
+    const now = worldCalendar({ ...world, calendar });
+    const updatedAt = Date.now();
+    await db.worlds.update(worldId, { calendar, updatedAt });
+    for (const ev of await db.calendarEvents.where('worldId').equals(worldId).toArray()) {
+      if (ev.status !== 'scheduled' && ev.status !== 'due') continue;
+      const on = partsForDay(was, ev.storyDay);
+      const storyDay = nextDateFrom(now, 1, on.monthIndex, on.dayOfMonth);
+      if (storyDay === ev.storyDay) continue;
+      await db.calendarEvents.update(ev.id, {
+        storyDay, status: storyDay > now.currentDay ? 'scheduled' : 'due', updatedAt,
+        ...(ev.endDay == null ? {} : { endDay: storyDay + ev.endDay - ev.storyDay })
+      });
+    }
   }));
 }
 

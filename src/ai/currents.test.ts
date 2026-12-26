@@ -4,7 +4,9 @@ import {
   applyCurrentMoves, cleanCurrents, currentsLiveRules, currentsOn, currentsPrompt, currentsSystem,
   outlineSection, liveCurrents, stanceGuide, timeOfYearLine, withCurrents
 } from './currents';
-import { gregorianWeekday, isEarthCalendar, partsForDay, startDatePatch, worldCalendar, formatStoryDate } from '../worldOps';
+import {
+  formatStoryDate, formatStoryDateLong, gregorianWeekday, isEarthCalendar, monthNamed, nextDateFrom, partsForDay, startDatePatch, worldCalendar
+} from '../worldOps';
 
 let n = 0;
 const makeId = () => `id${++n}`;
@@ -149,8 +151,21 @@ describe('start date', () => {
     expect(isEarthCalendar(base)).toBe(true);
     const patch = startDatePatch(base, { year: 1888, monthIndex: 9, dayOfMonth: 31 });
     const cal = worldCalendar({ calendar: { currentDay: 1, system: '', ...patch } } as World);
-    expect(formatStoryDate(cal, 1)).toBe('Wednesday, 31 October, Year 1888 · day 1');
+    expect(formatStoryDate(cal, 1)).toBe('Wednesday, 31 October 1888 · day 1');
+    expect(formatStoryDateLong(base, 1)).toBe('Monday, 1 January, Year 1');
     expect(partsForDay(cal, 2)).toMatchObject({ monthName: 'November', dayOfMonth: 1, weekday: 'Thursday' });
+  });
+
+  it('finds the next time a date comes round, over the turn of the year too', () => {
+    const cal = worldCalendar({ calendar: { currentDay: 1, system: '', yearOne: 2017, dayOneMonth: 8, dayOneDate: 1 } } as World);
+    const on = (from: number, month: string, date: number) => formatStoryDateLong(cal, nextDateFrom(cal, from, monthNamed(cal, month), date)).split(', ')[1];
+    expect(on(1, 'Oct', 31)).toBe('31 October 2017');
+    expect(on(1, 'june', 10)).toBe('10 June 2018');
+    expect(on(1, 'August', 31)).toBe('31 August 2018');
+    expect(on(62, 'October', 31)).toBe('31 October 2018');
+    expect(nextDateFrom(cal, 1, 8, 1)).toBe(1);
+    expect(on(1, 'February', 30)).toBe('28 February 2018');
+    expect([monthNamed(cal, 'Ju'), monthNamed(cal, ''), monthNamed(cal, 'Frost')]).toEqual([-1, -1, -1]);
   });
 
   it('keeps a chosen weekday on a custom calendar and clamps the day', () => {

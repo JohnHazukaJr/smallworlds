@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CalendarEvent, Character, Episode, StoryTime, TextMessage, Turn, World } from './types';
-import { DEFAULT_AI, worldCalendar } from './worldOps';
+import { DEFAULT_AI, formatStoryDateLong, worldCalendar } from './worldOps';
 
 vi.mock('./db', async () => (await import('./test/fakeDb')).fakeDbModule());
 
-import { backToLastLine, daysWentBy, minutesPass, putTimeBack, sentNow, setStoryTime, settleInvites, storyPasses, timeNow } from './storyTime';
+import { emptyCalendarEvent } from './calendarEvents';
+import { backToLastLine, daysWentBy, minutesPass, moveStart, putTimeBack, sentNow, setStoryTime, settleInvites, storyPasses, timeNow } from './storyTime';
 import { resetFakeDb, tables } from './test/fakeDb';
 
 const at = (day: number, hour: number, minute = 0): StoryTime => ({ day, clock: hour * 60 + minute });
@@ -71,6 +72,37 @@ describe('the story passing', () => {
     await lines([undefined]);
     await minutesPass('w', 1);
     expect(await sentNow('w')).toEqual({ storyDay: 12 });
+  });
+});
+
+describe('moving the day a story begins', () => {
+  const events = async () => (await tables.calendarEvents.toArray()) as unknown as CalendarEvent[];
+  const dates = async () => {
+    const cal = worldCalendar((await tables.worlds.get('w')) as unknown as World);
+    return (await events()).map((e) => `${e.title}: ${formatStoryDateLong(cal, e.storyDay)}`);
+  };
+  beforeEach(async () => {
+    await tables.worlds.update('w', { calendar: { currentDay: 1, system: '', yearOne: 2017, dayOneMonth: 8, dayOneDate: 1, dayOneWeekday: 4 } });
+    const event = (title: string, storyDay: number, over: Partial<CalendarEvent> = {}) =>
+      tables.calendarEvents.add(emptyCalendarEvent('w', 's', { id: title, title, storyDay, ...over }, { currentDay: 1 }) as never);
+    await event('Feast', 61, { endDay: 62 });
+    await event('Exams', 282);
+    await event('Called off', 40, { status: 'cancelled' });
+  });
+
+  it('leaves what the year brings on its own dates', async () => {
+    expect(await dates()).toEqual(['Feast: Tuesday, 31 October 2017', 'Exams: Saturday, 9 June 2018', 'Called off: Tuesday, 10 October 2017']);
+    await moveStart('w', { year: 2017, monthIndex: 9, dayOfMonth: 15 });
+    expect((await dates()).slice(0, 2)).toEqual(['Feast: Tuesday, 31 October 2017', 'Exams: Saturday, 9 June 2018']);
+    expect((await events())[0]).toMatchObject({ storyDay: 17, endDay: 18, status: 'scheduled' });
+    expect((await events())[2].storyDay).toBe(40);
+  });
+
+  it('takes one that has passed to the next year, and one on the day itself is due', async () => {
+    await moveStart('w', { year: 2017, monthIndex: 10, dayOfMonth: 2 });
+    expect((await dates())[0]).toBe('Feast: Wednesday, 31 October 2018');
+    await moveStart('w', { year: 2018, monthIndex: 5, dayOfMonth: 9 });
+    expect((await events())[1]).toMatchObject({ storyDay: 1, status: 'due' });
   });
 });
 

@@ -417,7 +417,7 @@ const MADE = {
   links: [{ from: 'Ada Vane', to: 'you', kind: 'friend', note: 'you share a desk' }], openingLocationIndex: 0,
   // The world, its opening and its sheets.
   title: 'The Tide Cup', line: 'A school on a cliff, and a boat race nobody forgets.', premise: 'Term starts, and the school\'s best boat is gone.', rules: ['Nobody drowns.'],
-  setting: 'A school on a cliff above a fishing village.', laws: 'Magic is taught, and rowing is not.', powers: 'The Head, and the Tide Court below.', life: 'Lessons, then boats.',
+  opens: { month: 'September', date: 1, year: 2020 }, setting: 'A school on a cliff above a fishing village.', laws: 'Magic is taught, and rowing is not.', powers: 'The Head, and the Tide Court below.', life: 'Lessons, then boats.',
   history: 'The old hall burned down twenty years ago.', tensions: 'The best boat is gone.', tone: 'Warm and wry.',
   name: 'Ada Vane', role: 'student', age: '17', summary: 'Keeps the boats of The Academy.', backstory: 'Grew up on the quay.', lifeNow: 'Up before the bell.', appearance: 'Tall.',
   looks: { face: 'long', hair: 'red' }, speechStyle: 'Talks fast.', desires: 'To row.', goal: 'to fit in', anchors: ['Never lies to a friend.', 'Hates waiting.'], exampleLines: ['Move over.'],
@@ -431,6 +431,7 @@ const MADE = {
   things: [{ name: 'boathouse key', note: 'on a red string', who: 'Ada Vane' }, { name: 'school scarf', who: 'Rowan' }],
   problems: [], question: 'Who took the boat?', ending: 'It comes back on the day of the race.',
   lines: [{ kind: 'main', title: 'The missing boat', about: 'Somebody wants the race called off.', who: ['Ada Vane'], steps: ['An oar washes up under the cliff.'] }],
+  dates: [{ title: 'Lantern feast', what: 'Lamps on the water.', kind: 'festival', month: 'October', date: 31 }],
   type: 'classic', hue: 200
 };
 
@@ -491,10 +492,18 @@ async function creation(browser, base, label, device) {
     await shot('lorebook');
     await openPart('The world');
     await openPart('How it opens');
-    await part('How it opens').getByText('Who took the boat?').scrollIntoViewIfNeeded();
+    const opening = part('How it opens');
+    await opening.getByText('Who took the boat?').scrollIntoViewIfNeeded();
     expect(await page.getByText('An oar washes up').count() === 0, 'what is ahead was given away');
     await fits(page);
     await shot('season');
+    // It opens when the idea says, and what the year brings stays on its date when that is changed.
+    await opening.getByText('Chapter 1 opens on Tuesday, 1 September 2020.').waitFor();
+    const feast = opening.locator('li, div, p').filter({ hasText: 'Lantern feast' }).last();
+    expect((await feast.textContent()).includes('31 October'), `the feast is on ${await feast.textContent()}`);
+    await opening.getByLabel('Start month').selectOption({ label: 'October' });
+    await opening.getByText('Chapter 1 opens on Thursday, 1 October 2020.').waitFor();
+    await comesTo(async () => (await feast.textContent()).includes('31 October'), true);
     await openPart('How it opens');
     await openPart('What is already true');
     await page.getByRole('button', { name: /^school scarf/ }).scrollIntoViewIfNeeded();

@@ -3,14 +3,14 @@ import { useState } from 'react';
 import { waitForPostTurn } from '../ai/engine';
 import { db, safeWrite } from '../db';
 import { clockField, hasClocks, isLater, MORNING, minutesOn, pastMidnight, readClock, shownTime, storyNow } from '../storyClock';
-import { setStoryTime } from '../storyTime';
+import { moveStart, setStoryTime } from '../storyTime';
 import { freshNote } from '../travel';
 import type { Episode, StoryTime, World } from '../types';
 import { ErrorNote } from '../ui/bits';
 import { Button, FormField, Select, TextInput } from '../ui/kit';
 import {
-  advanceMonths, calendarPatch, dayFromParts, formatStoryDate, formatStoryDateBrief, isEarthCalendar,
-  partsForDay, startDatePatch, formatStoryDateShort, worldCalendar
+  advanceMonths, dayFromParts, formatStoryDate, formatStoryDateBrief, formatStoryDateLong, isEarthCalendar,
+  partsForDay, worldCalendar
 } from '../worldOps';
 
 const MONO_INPUT = { fontFamily: 'var(--font-ui)', fontSize: 'var(--text-xs)' } as const;
@@ -165,16 +165,12 @@ export function StartDateFields({ world, narrow }: { world: World; narrow: boole
   const earth = isEarthCalendar(cal);
   const save = (pick: { year?: number; monthIndex?: number; dayOfMonth?: number; weekdayIndex?: number }) => {
     setError('');
-    const patch = startDatePatch(cal, {
+    void safeWrite(() => moveStart(world.id, {
       year: pick.year ?? start.year,
       monthIndex: pick.monthIndex ?? start.monthIndex,
       dayOfMonth: pick.dayOfMonth ?? start.dayOfMonth,
       weekdayIndex: pick.weekdayIndex
-    });
-    void safeWrite(
-      () => db.worlds.update(world.id, { calendar: calendarPatch(world, patch), updatedAt: Date.now() }),
-      setError
-    );
+    }), setError);
   };
   const monthLen = cal.monthLengths[start.monthIndex] ?? 30;
   const label = { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--text-xs)', opacity: 0.75 } as const;
@@ -233,7 +229,7 @@ export function StartDateFields({ world, narrow }: { world: World; narrow: boole
         )}
       </div>
       <div className="label" style={{ lineHeight: 1.5 }}>
-        Chapter 1 opens on {formatStoryDateShort(cal, 1).replace(/ Y(-?\d+)$/, ', Year $1')}. The time of year shapes weather,
+        Chapter 1 opens on {formatStoryDateLong(cal, 1)}. The time of year shapes weather,
         festivals, and what people are doing.
       </div>
       {error && <ErrorNote error={error} onDismiss={() => setError('')} />}

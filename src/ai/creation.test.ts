@@ -15,7 +15,7 @@ vi.mock('./models', async (original) => ({
 }));
 
 import { emptyCharacter, emptyLocation, DEFAULT_AI } from '../worldOps';
-import { draftCharacter, draftLocation, fleshOutCharacter, fleshOutLocation, fleshOutNarratorRules, fleshOutPremise, fleshOutRelationships, fleshOutWorldLore, missingDepth, notYetSeen, planWorld, repitch, repitchCast, sceneVoiceFromCharacter } from './engine';
+import { draftCharacter, draftLocation, fleshOutCharacter, fleshOutLocation, fleshOutNarratorRules, fleshOutPremise, fleshOutRelationships, fleshOutWorldLore, lorePatch, missingDepth, notYetSeen, planWorld, repitch, repitchCast, sceneVoiceFromCharacter } from './engine';
 import type { PlannedPerson, WorldPlan } from './engine';
 import { aroundNames, planLeft, planToBuild, tieToYou, withBrought, withoutPerson, type WorldCreation } from '../castDraft';
 import { characterIntimacyLine } from './prompts';
@@ -68,6 +68,34 @@ describe('every step that writes a world', () => {
       expect(req.system).toContain('no gore');
       expect(req.system.includes('private adult world')).toBe(mature);
     }
+  });
+});
+
+describe('the day a new world opens on', () => {
+  const answer = (opens: unknown) => reply({ title: 'T', line: 'L', opens, sections: { setting: 'A school.', life: 'Lessons.', tensions: 'Exams.', tone: 'Warm.' } });
+  const drafted = async (w: World, opens: unknown) => {
+    answer(opens);
+    return lorePatch(w, await fleshOutWorldLore(w)).calendar;
+  };
+  const making = (over: Partial<World> = {}) => ({ ...world(false), creation: { step: 'cast' }, ...over }) as unknown as World;
+
+  it('is written with the world, and the opening is written for that day', async () => {
+    const calendar = await drafted(making(), { month: 'September', date: 1, year: '2017' });
+    expect(systems()[0]).toContain('"opens": {"month": "<one of: January, February');
+    expect(calendar).toMatchObject({ yearOne: 2017, dayOneMonth: 8, dayOneDate: 1, dayOneWeekday: 4, currentDay: 1 });
+    reply({ premise: 'p' });
+    await fleshOutPremise(making({ calendar }), { number: 1, premise: '' } as never);
+    expect(streamChat.mock.calls[1][0].messages[0].content).toContain('It is Friday, 1 September 2017.\nSeason 1 current premise');
+  });
+
+  it('is left alone when it was picked, when the story is under way, and when no month came back', async () => {
+    const picked = making({ calendar: { currentDay: 1, system: '', dayOneMonth: 3 } } as Partial<World>);
+    expect(await drafted(picked, { month: 'September', date: 1 })).toBeUndefined();
+    expect(systems()[0]).not.toContain('"opens"');
+    expect(await drafted({ ...making(), creation: undefined }, { month: 'September', date: 1 })).toBeUndefined();
+    expect(await drafted(making(), { month: 'someday' })).toBeUndefined();
+    expect(await drafted(making(), 'September')).toBeUndefined();
+    expect(await drafted(making(), { month: 'Oct' })).toMatchObject({ yearOne: 1, dayOneMonth: 9, dayOneDate: 1 });
   });
 });
 
