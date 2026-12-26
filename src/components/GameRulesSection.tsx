@@ -1,10 +1,10 @@
-import { useState } from 'react';
-import { db, safeWrite, uid } from '../db';
+import { db, safeWrite } from '../db';
 import {
-  DEFAULT_STATS, INVENTORY_CAP, STAT_CAP, STAT_MAX, STAT_MIN, clampStat, defaultMechanics
+  DEFAULT_STATS, STAT_CAP, STAT_MAX, STAT_MIN, clampStat, defaultMechanics
 } from '../mechanics';
-import type { Character, InventoryItem, MechanicsDifficulty, StatDef, World, WorldMechanics } from '../types';
+import type { Character, MechanicsDifficulty, StatDef, World, WorldMechanics } from '../types';
 import { Chip, Field, Toggle } from '../ui/bits';
+import { Things } from './Things';
 
 const DIFFICULTIES: Array<{ id: MechanicsDifficulty; label: string }> = [
   { id: 'forgiving', label: 'Forgiving' },
@@ -21,7 +21,7 @@ function slug(name: string, taken: Set<string>): string {
 
 /**
  * Light game rules for one world: the on/off switch, how hard the world pushes
- * back, stat names, and the player's stats and pack.
+ * back, stat names, the player's stats, and what they carry.
  */
 export function GameRulesSection({
   world, player, onSaveFail
@@ -32,7 +32,6 @@ export function GameRulesSection({
 }) {
   const rules: WorldMechanics = world.mechanics ?? defaultMechanics();
   const stats = rules.stats.length > 0 ? rules.stats : DEFAULT_STATS;
-  const [newItem, setNewItem] = useState('');
 
   const patchRules = (patch: Partial<WorldMechanics>) =>
     void safeWrite(async () => {
@@ -42,7 +41,7 @@ export function GameRulesSection({
       await db.worlds.update(world.id, { mechanics: { ...base, ...patch }, updatedAt: Date.now() });
     }, onSaveFail);
 
-  const patchPlayer = (patch: Partial<Pick<Character, 'stats' | 'inventory'>>) => {
+  const patchPlayer = (patch: Partial<Pick<Character, 'stats'>>) => {
     if (!player) return;
     void safeWrite(() => db.characters.update(player.id, { ...patch, updatedAt: Date.now() }), onSaveFail);
   };
@@ -63,15 +62,6 @@ export function GameRulesSection({
 
   const setStat = (key: string, value: number) =>
     patchPlayer({ stats: { ...(player?.stats ?? {}), [key]: clampStat(value) } });
-
-  const items = player?.inventory ?? [];
-  const setItems = (next: InventoryItem[]) => patchPlayer({ inventory: next });
-  const addItem = () => {
-    const name = newItem.trim().slice(0, 60);
-    if (!name || items.length >= INVENTORY_CAP) return;
-    setItems([...items, { id: uid(), name, qty: 1 }]);
-    setNewItem('');
-  };
 
   return (
     <div style={{ borderTop: '1px solid var(--rule)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -149,51 +139,7 @@ export function GameRulesSection({
 
           {player && (
             <Field label="Carried" note="the story adds and removes things as they change hands">
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {items.length === 0 && <div className="label">Nothing yet.</div>}
-                {items.map((item) => (
-                  <div key={item.id} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <div style={{ flex: 1, fontSize: 'var(--text-sm)', color: 'var(--ink-heading)' }}>
-                      {item.name}
-                      {item.note && <span style={{ color: 'var(--ink-muted)' }}> — {item.note}</span>}
-                    </div>
-                    <input
-                      type="number"
-                      min={1}
-                      max={99}
-                      aria-label={`How many ${item.name}`}
-                      value={item.qty}
-                      onChange={(e) => {
-                        const qty = Math.max(1, Math.min(99, Math.round(Number(e.target.value) || 1)));
-                        setItems(items.map((row) => (row.id === item.id ? { ...row, qty } : row)));
-                      }}
-                      style={{ width: 64 }}
-                    />
-                    <button
-                      type="button"
-                      className="btn-quiet"
-                      style={{ fontSize: 'var(--text-xs)', minHeight: 36 }}
-                      aria-label={`Remove ${item.name}`}
-                      onClick={() => setItems(items.filter((row) => row.id !== item.id))}
-                    >×</button>
-                  </div>
-                ))}
-                {items.length < INVENTORY_CAP && (
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <input
-                      aria-label="New item"
-                      placeholder="add an item"
-                      value={newItem}
-                      onChange={(e) => setNewItem(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === 'Enter') addItem(); }}
-                      style={{ flex: 1 }}
-                    />
-                    <button type="button" className="btn-quiet" style={{ fontSize: 'var(--text-xs)', minHeight: 36 }} onClick={addItem}>
-                      add
-                    </button>
-                  </div>
-                )}
-              </div>
+              <Things world={world} only={player.id} hasAI={false} />
             </Field>
           )}
         </>

@@ -103,8 +103,10 @@ export interface World {
    * Omitted on older worlds → defaults via worldCalendarEventPrefs().
    */
   calendarEventPrefs?: WorldCalendarEventPrefs;
-  /** Light game rules: hidden checks and a small inventory. Omitted or off = pure narrative. */
+  /** Light game rules: hidden checks, with stats and what the player carries. Omitted or off = pure narrative. */
   mechanics?: WorldMechanics;
+  /** The story keeps track of who has what. Missing: once there is something to track (see things.ts). */
+  things?: boolean;
   /**
    * How this world looks: its palette, typefaces, texture, ornament, and cover (src/ui/worldLook).
    * Missing on older worlds; they get one derived from the world itself.
@@ -146,12 +148,17 @@ export interface WorldMechanics {
   difficulty: MechanicsDifficulty;
 }
 
-/** One thing a character carries. */
+/** A thing that matters, kept with whoever has it or where it lies (see things.ts). */
 export interface InventoryItem {
   id: string;
   name: string;
+  /** What it is or does, and what has become of it. */
   note?: string;
   qty: number;
+  /** At a place: where exactly, or who without a card has it ("under the stair", "with Old Tom"). */
+  spot?: string;
+  /** Still as the AI drafted it: the story has not shown it, and the author has not touched it. */
+  by?: 'ai';
 }
 
 export type CheckTier = 'crit' | 'success' | 'partial' | 'fail';
@@ -921,6 +928,8 @@ export interface Location {
   hidden?: string;
   /** Right now: its condition at the moment. Play updates it. */
   currentState: string;
+  /** Things that matter and lie here. Play puts them down and picks them up. */
+  items?: InventoryItem[];
   /** Notes for the AI while the scene is here. */
   customInstructions: string;
   /** Before the tree. Folded into the fields above on first open; kept so old rows and imports still load. */

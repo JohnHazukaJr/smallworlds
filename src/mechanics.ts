@@ -10,7 +10,7 @@
  */
 
 import type {
-  Character, CheckDifficulty, CheckResult, CheckTier, InventoryItem, MechanicsDifficulty, StatDef, World,
+  Character, CheckDifficulty, CheckResult, CheckTier, MechanicsDifficulty, StatDef, World,
   WorldMechanics
 } from './types';
 
@@ -129,66 +129,6 @@ export function checkChipDetail(check: CheckResult): string {
   const sign = check.modifier >= 0 ? '+' : '−';
   return `${check.intent} — ${check.dice[0]} + ${check.dice[1]} ${sign} ${Math.abs(check.modifier)} = ${check.total} (${check.difficulty})` +
     (check.item ? `, helped by ${check.item}` : '');
-}
-
-// ---------- inventory ----------
-
-export interface InventoryChange {
-  action?: string;
-  name?: string;
-  note?: string;
-  qty?: number;
-}
-
-function itemKey(name: string): string {
-  return name.trim().toLowerCase().replace(/^(a|an|the|some)\s+/, '');
-}
-
-/**
- * Apply gains and losses the live pass saw. Names match loosely ("the key" is
- * "key"). Returns null when nothing changed.
- */
-export function applyInventoryChanges(
-  items: InventoryItem[] | undefined,
-  changes: InventoryChange[] | undefined,
-  makeId: () => string
-): InventoryItem[] | null {
-  let out = [...(items ?? [])];
-  let changed = false;
-  for (const change of changes ?? []) {
-    const name = (change.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
-    if (!name) continue;
-    const qty = Math.max(1, Math.min(99, Math.round(Number(change.qty) || 1)));
-    const key = itemKey(name);
-    const at = out.findIndex((item) => itemKey(item.name) === key);
-    const action = (change.action ?? '').toLowerCase();
-    if (action === 'remove' || action === 'lose' || action === 'use') {
-      if (at < 0) continue;
-      const left = out[at].qty - qty;
-      out = left > 0
-        ? out.map((item, i) => (i === at ? { ...item, qty: left } : item))
-        : out.filter((_, i) => i !== at);
-      changed = true;
-      continue;
-    }
-    if (action !== 'add' && action !== 'gain') continue;
-    if (at >= 0) {
-      out = out.map((item, i) => (i === at ? { ...item, qty: Math.min(99, item.qty + qty) } : item));
-    } else {
-      if (out.length >= INVENTORY_CAP) continue;
-      const note = change.note?.trim().slice(0, 120);
-      out.push({ id: makeId(), name, ...(note ? { note } : {}), qty });
-    }
-    changed = true;
-  }
-  return changed ? out : null;
-}
-
-/** One line for prompts: "rope, lantern, silver coin ×3". */
-export function inventoryLine(items: InventoryItem[] | undefined): string {
-  return (items ?? [])
-    .map((item) => (item.qty > 1 ? `${item.name} ×${item.qty}` : item.name))
-    .join(', ');
 }
 
 /** The player's stat line for the referee: "Might +1, Wits +2". */

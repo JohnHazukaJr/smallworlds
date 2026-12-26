@@ -14,6 +14,7 @@ import { draftBondMeanings, draftCharacter, draftGoalMeanings, draftPlayerGoals,
 import { BondTrackBlock, PlayerGoalsEditor } from '../components/BondScores';
 import { StoryWeightPicker } from '../components/StoryWeightPicker';
 import { MemoriesEditor } from '../components/MemoriesEditor';
+import { Things } from '../components/Things';
 import { CharacterProfile } from '../components/CharacterProfile';
 import { AppearanceFields } from '../components/AppearanceFields';
 import { CharacterPortraitTools } from '../components/CharacterPortraitTools';
@@ -39,7 +40,7 @@ import { shouldFlushAutosave } from '../ui/autosave';
 type Tab = 'profile' | 'persona' | 'voice' | 'psyche' | 'secrets' | 'relations' | 'anchors' | 'memory' | 'ai';
 const TABS: Array<[Tab, string]> = [
   ['profile', 'At a glance'], ['persona', 'Persona'], ['voice', 'Voice'], ['psyche', 'Psyche'], ['secrets', 'Secrets'],
-  ['relations', 'Relations'], ['anchors', 'Anchors'], ['memory', 'Remembers'], ['ai', 'AI notes']
+  ['relations', 'Relations'], ['anchors', 'Anchors'], ['memory', 'Remembers and carries'], ['ai', 'AI notes']
 ];
 
 /** Debounced autosave of a character draft back to the DB. */
@@ -815,7 +816,12 @@ export function Cast() {
               )}
 
               {tab === 'memory' && (
-                <MemoriesEditor character={cast.find((c) => c.id === d.id) ?? d} onError={setError} />
+                <>
+                  <MemoriesEditor character={cast.find((c) => c.id === d.id) ?? d} onError={setError} />
+                  <Field label="Carries" note="things that matter: a key, a letter, a keepsake. The story moves them as they change hands">
+                    <Things world={world} only={d.id} hasAI={false} />
+                  </Field>
+                </>
               )}
 
               {tab === 'ai' && (

@@ -31,7 +31,7 @@ const PERSON: Record<keyof Character, boolean> = {
 const PLACE: Record<keyof Location, boolean> = {
   name: true, aliases: true, hue: true, portrait: true, summary: true, atmosphere: true, inhabitants: true,
   rules: true, hidden: true, customInstructions: true, tagline: true, features: true, history: true, secrets: true,
-  currentState: false, mapAt: false,
+  currentState: false, items: false, mapAt: false,
   id: false, worldId: false, parentId: false, residentIds: false, nearIds: false, area: false, near: false,
   aiDraft: false, createdAt: false, updatedAt: false
 };

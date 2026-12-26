@@ -6,9 +6,9 @@
  * here once, so the code after it can rely on the declared types.
  */
 
-import type { InventoryChange } from '../mechanics';
 import type { MemoryDraft } from '../npcMemory';
 import type { MovedTo } from '../samePlace';
+import type { ThingRow } from '../things';
 import type { CurrentMoveRow } from './currents';
 import { cleanRow, isPlainObject, rowList, textList, type Row } from './modelShape';
 
@@ -33,7 +33,7 @@ export interface LiveMemoryResult {
   numbers?: string[];
   knowledge?: Array<{ name?: string; nowKnows?: string }>;
   memories?: MemoryDraft[];
-  inventory?: InventoryChange[];
+  things?: ThingRow[];
   suggestions?: string[];
   bonds?: Array<{ name?: string; shift?: number; reason?: string }>;
   goals?: Array<{ index?: number; text?: string; shift?: number; reason?: string }>;
@@ -51,7 +51,7 @@ export interface LiveMemoryResult {
   daysLater?: number;
 }
 
-const ROW_FIELDS = ['people', 'updates', 'ties', 'knowledge', 'memories', 'inventory', 'bonds', 'goals', 'currents'] as const;
+const ROW_FIELDS = ['people', 'updates', 'ties', 'knowledge', 'memories', 'things', 'bonds', 'goals', 'currents'] as const;
 const TEXT_LIST_FIELDS = ['scene', 'facts', 'threads', 'suggestions', 'numbers'] as const;
 const OBJECT_FIELDS = ['place', 'movedTo'] as const;
 /** Numbers into a list the prompt showed, counted from 1. */

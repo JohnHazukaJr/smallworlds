@@ -352,15 +352,16 @@ export const LIVE_MEMORY_TOOL: ToolSpec = {
           }
         }
       },
-      inventory: {
+      things: {
         type: 'array',
+        description: 'Things that changed hands or place in the newest beats, and new ones that will matter.',
         items: {
           type: 'object',
           properties: {
-            action: { type: 'string', enum: ['add', 'remove'] },
             name: { type: 'string' },
-            note: { type: 'string' },
-            qty: { type: 'integer' }
+            where: { type: 'string', description: 'Who has it now, by name; or the place it was left, by name, and the spot; or "gone"' },
+            note: { type: 'string', description: 'What it is or does, or what became of it' },
+            qty: { type: 'integer', description: 'Only for things that are counted: how many they have now' }
           }
         }
       },
@@ -413,8 +414,8 @@ function pickTool(name: string, description: string, keys: string[], extra: Reco
 /** After every reply: the scene as it now stands. Small and focused, so the next reply reads it right. */
 export const KEEPER_TOOL: ToolSpec = pickTool(
   'keep_scene',
-  'Update who feels and wants what, the room, where the scene is, what time it is, who is there, what the player carries, the outline, directions, and next-move ideas.',
-  ['people', 'updates', 'scene', 'movedTo', 'inventory', 'suggestions', 'currents'],
+  'Update who feels and wants what, the room, where the scene is, what time it is, who is there, who has what, the outline, directions, and next-move ideas.',
+  ['people', 'updates', 'scene', 'movedTo', 'things', 'suggestions', 'currents'],
   {
     time: { type: 'string', description: 'The story\'s clock at the end of the newest beats, 24-hour HH:MM.' },
     daysLater: { type: 'integer', description: 'How many days after the date in Now that is. 0 on the same date.' },

@@ -4,7 +4,8 @@
  */
 
 import type { Character, CheckResult, World, WorldMechanics } from '../types';
-import { inventoryLine, isCheckDifficulty, resolveCheck, statLine, type Rng } from '../mechanics';
+import { isCheckDifficulty, resolveCheck, statLine, type Rng } from '../mechanics';
+import { thingsLine } from '../things';
 import type { ToolSpec } from './client';
 import { utilityCall } from './utilityCall';
 
@@ -81,7 +82,7 @@ export async function ruleMove(input: {
   const move = input.moveText.trim();
   if (!move) return null;
   const stats = statLine(input.mechanics.stats, input.player);
-  const carried = inventoryLine(input.player?.inventory);
+  const carried = thingsLine(input.player?.inventory);
   try {
     return await utilityCall<MoveRuling>({
       world: input.world,

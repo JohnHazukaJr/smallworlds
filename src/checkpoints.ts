@@ -9,7 +9,7 @@ import { db, guardStorage, uid } from './db';
 import { titleAfterMove } from './places';
 import { tombstoneFor } from './worldRows';
 import { threadsToReopen, type ReopenedThread } from './threadPass';
-import type { Character, ContinuityFact, Episode, OpenThread } from './types';
+import type { Character, ContinuityFact, Episode, InventoryItem, OpenThread } from './types';
 
 /** Older checkpoints are dropped: a rewind further back falls back to forgetting memories by time. */
 export const CHECKPOINTS_PER_EPISODE = 30;
@@ -32,7 +32,7 @@ export type SceneSnapshot = Partial<Pick<Episode, typeof SCENE_FIELDS[number]>>;
 export interface StorySnapshot {
   people: PersonSnapshot[];
   episode: EpisodeSnapshot;
-  places: Array<{ id: string; currentState: string }>;
+  places: Array<{ id: string; currentState: string; /** What lay there. Missing on older checkpoints. */ items?: InventoryItem[] }>;
   /** The season's open threads: a pass may close one or remove a repeat. Missing on older checkpoints. */
   openThreads?: OpenThread[];
 }
@@ -93,7 +93,7 @@ async function captureStory(worldId: string, episodeId: string): Promise<StorySn
   return {
     people: people.map((p) => ({ id: p.id, ...pickFields(p, PERSON_FIELDS) })),
     episode: pickFields(episode, [...SCENE_FIELDS, ...STORY_FIELDS]),
-    places: places.map((l) => ({ id: l.id, currentState: l.currentState })),
+    places: places.map((l) => ({ id: l.id, currentState: l.currentState, items: l.items ?? [] })),
     openThreads
   };
 }
@@ -145,7 +145,7 @@ async function restoreStory(episodeId: string, snap: StorySnapshot): Promise<voi
     updatedAt: now
   });
   for (const place of snap.places) {
-    await db.locations.update(place.id, { currentState: place.currentState, updatedAt: now });
+    await db.locations.update(place.id, { currentState: place.currentState, ...(place.items ? { items: place.items } : {}), updatedAt: now });
   }
 }
 

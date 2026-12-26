@@ -1,6 +1,7 @@
 import { figureText, looksText } from '../looks';
 import { intimateAllowed, subjectAgeReading } from './portrait';
-import { activeMechanics, inventoryLine } from '../mechanics';
+import { activeMechanics } from '../mechanics';
+import { keepsThings, thingsElsewhere, thingsLine } from '../things';
 import { BEAT_FORMAT_RULES, beatsToTagged, validBeats } from './beatProtocol';
 import { AUTHOR_PLAN_FORMAT } from './authorPlan';
 import { splitSceneReply, type SceneSpeaker } from './sceneReply';
@@ -114,7 +115,11 @@ function placePeople(l: Location, characters: Character[] = []): string[] {
 export function whereYouAreBlock(
   place: Location,
   all: Location[],
-  opts: { characters?: Character[]; sceneNote?: string; placeNote?: string; /** Background people of this place who are not in the scene. */ around?: EpisodeGuest[] } = {}
+  opts: {
+    characters?: Character[]; sceneNote?: string; placeNote?: string; /** Background people of this place who are not in the scene. */ around?: EpisodeGuest[];
+    /** Things that matter and lie here, in a line. */
+    things?: string;
+  } = {}
 ): string {
   const where = placeWhereLine(place, all);
   const now = [place.currentState.trim(), (opts.sceneNote ?? '').trim()].filter(Boolean).join(' ');
@@ -127,6 +132,7 @@ export function whereYouAreBlock(
     place.summary.trim() && `What it is: ${clipText(place.summary.trim(), 420)}`,
     place.atmosphere.trim() && `Feel: ${clipText(place.atmosphere.trim(), 320)}`,
     now && `Right now: ${clipText(now, 220)}`,
+    opts.things && `Things here: ${opts.things}`,
     place.inhabitants.trim() && `Who's usually here: ${clipText(place.inhabitants.trim(), 220)}`,
     people.length > 0 && `Belongs to: ${joinPlaceNames(people)}`,
     around.length > 0 && `Others found here (one may step in under this name when the moment has a use for them):\n${around.map((a) => `- ${a}`).join('\n')}`,
@@ -637,6 +643,8 @@ function situationPremise(ctx: PromptContext, opts?: { includeSeasonMeta?: boole
   return `## Opening\nWhat's live: ${live}`;
 }
 
+const tracksThings = (ctx: PromptContext) => keepsThings(ctx.world, ctx.characters, ctx.locations);
+
 function currentLocationBlock(ctx: PromptContext): string[] {
   const current = resolveScenePlace(ctx.episode, ctx.locations);
   const out: string[] = [];
@@ -648,7 +656,8 @@ function currentLocationBlock(ctx: PromptContext): string[] {
       characters: ctx.characters,
       sceneNote: ctx.episode.atmosphereNote,
       placeNote: ctx.episode.placeNote,
-      around: elsewhere
+      around: elsewhere,
+      things: tracksThings(ctx) ? thingsLine(current.items) : ''
     }));
   } else if (ctx.episode.location.trim()) {
     out.push(`## Where you are\n${clipText(ctx.episode.location.trim(), 200)}`);
@@ -1331,6 +1340,8 @@ export interface SceneVoice {
   figure?: string;
   /** Their love and sex life, under the same gate. */
   intimacy?: string;
+  /** Things that matter and are with them. */
+  carries?: string;
   /** Traits, flaws, and fears, in a line; a habit only until they have been seen in the chapter. */
   personality?: string;
   /** The author's standing instructions for this person. */
@@ -1425,6 +1436,7 @@ export function sceneSpeakerCard(voice: SceneVoice, tag?: string, opts: { forPer
     voice.emotion && `Now: ${clipText(voice.emotion, 120)}`,
     voice.lifeNow && `Lately (their own news, there to bring up when it fits): ${clipText(voice.lifeNow, 260)}`,
     voice.condition && `Condition: ${clipText(voice.condition, 120)}`,
+    voice.carries && `Carries (others know of it only if they have seen it): ${voice.carries}`,
     voice.ties && `Ties: ${clipText(voice.ties, 720)}`,
     example && `Example line (rhythm only, do not reuse it): "${clipText(example, 160)}"`,
     voice.desires && `Deeper want: ${clipText(voice.desires, 200)}`,
@@ -1590,9 +1602,16 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   if (worldNow) scene.push(worldNow);
   const threads = threadsBlock(ctx, 'narrator', 'narrator', tight ? 4 : SCENE_THREAD_CAP, query);
   if (threads) scene.push(threads);
-  // What the move looks back to; when there is no move, what the next beat does.
-  const back = lookingBackSection(ctx, opts.playerText.trim() || (liveCurrents(ctx.episode.plotTargets)[0]?.text ?? ''));
+  // What the move is about; when there is no move, what the next beat is.
+  const about = opts.playerText.trim() || (liveCurrents(ctx.episode.plotTargets)[0]?.text ?? '');
+  const back = lookingBackSection(ctx, about);
   if (back) scene.push(back);
+  const things = tracksThings(ctx);
+  if (things) {
+    const here = resolveScenePlace(ctx.episode, ctx.locations)?.id ?? '';
+    const away = thingsElsewhere(about, ctx.characters, ctx.locations, new Set([here, ...ctx.characters.filter((c) => c.isPlayer || ctx.episode.castIds.includes(c.id)).map((c) => c.id)]));
+    if (away.length > 0) scene.push(`## Not here\n${away.map((line) => `- ${line}`).join('\n')}`);
+  }
   const answererNames = new Set((opts.answerers ?? []).map((a) => a.name.trim().toLowerCase()));
   const ordered = [...opts.speakers].sort((a, b) => {
     const ar = answererNames.has(a.name.trim().toLowerCase()) ? 0 : 1;
@@ -1602,9 +1621,11 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   const player = ctx.characters.find((c) => c.isPlayer);
   const playerName = player?.name.trim() ?? '';
   const playerKey = playerName.toLowerCase();
-  const cardVoices = ordered.slice(0, FULL_SCENE_CARDS).map((voice) => {
+  const cardVoices = ordered.slice(0, FULL_SCENE_CARDS).map((plain) => {
+    const c = plain.kind === 'cast' ? ctx.characters.find((x) => x.id === plain.id) : undefined;
+    const carries = things ? thingsLine(c?.inventory, 240) : '';
+    const voice = carries ? { ...plain, carries } : plain;
     if (voice.looks || voice.kind !== 'cast') return voice;
-    const c = ctx.characters.find((x) => x.id === voice.id);
     const looks = c ? characterLooksLine(c) : '';
     const figure = c ? characterFigureLine(ctx.world, c) : '';
     const intimacy = c ? characterIntimacyLine(ctx.world, c) : '';
@@ -1640,9 +1661,9 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
     playerFigure ? `${playerName || 'The player'}'s figure and intimate details: ${clipText(playerFigure, 480)}` : ''
   ].filter(Boolean).join('\n');
   const goalBlock = playerGoalBlock(player?.goals);
-  const carried = activeMechanics(ctx.world) ? inventoryLine(player?.inventory) : '';
+  const carried = things ? thingsLine(player?.inventory, 480) : '';
   const carriesLine = carried
-    ? `${playerName || 'The player'} carries: ${carried}. They have nothing else unless the story gives it to them.`
+    ? `${playerName || 'The player'} carries: ${carried}. ${activeMechanics(ctx.world) ? 'They have nothing else unless the story gives it to them.' : 'Everyday things go without saying.'}`
     : '';
   // Who the player is barely changes, so it stays in the cached system prompt.
   sections.push(`## The player\n${playerLine}`);

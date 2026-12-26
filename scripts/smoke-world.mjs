@@ -1,6 +1,6 @@
 /**
  * A long-running world in the running app: background people on the Cast screen and in the story,
- * and the season's plan.
+ * the season's plan, and the things that matter.
  * With stand-ins for the models, so nothing here costs money.
  *
  *   npm run smoke:world        (SMOKE_ONLY, SMOKE_SHOTS and SMOKE_VERBOSE as in smokeKit.mjs)
@@ -260,4 +260,76 @@ async function season(browser, base, label, device) {
   await at.close();
 }
 
-await runGroups(Object.fromEntries([...each('people', people), ...each('story', story), ...each('season', season)]), { port: 5247 });
+/** Things: what the player carries, what the AI hid, and one changing hands in the story. */
+async function things(browser, base, label, device) {
+  const at = await open(browser, base, label, device, seed);
+  const { page, step, shot, say, asked } = at;
+  const journal = page.locator('aside.sheet-panel');
+  const openJournal = () => page.getByRole('button', { name: 'Journal' }).first().click();
+  await step('the story keeps track once it is asked to, starting with what you carry', async () => {
+    await openJournal();
+    await journal.getByRole('button', { name: 'Keep track of things' }).click();
+    await journal.getByRole('textbox', { name: 'A thing that matters' }).fill('brass key');
+    await journal.getByRole('button', { name: 'Add', exact: true }).click();
+    await journal.getByRole('textbox', { name: 'What it is' }).fill('opens the boathouse');
+    await journal.getByRole('combobox', { name: 'Where it is now' }).focus();
+    await fits(page);
+    await shot('added');
+  });
+  await step('what the AI thinks up for others stays out of sight', async () => {
+    await page.evaluate(() => {
+      window.models.kept = { things: [
+        { name: 'ledger', note: 'two sets of figures', who: 'Ada Vane' }, { name: 'tin box', note: 'dented, locked', place: 'The Anchor', spot: 'under the slip' }
+      ] };
+    });
+    await journal.getByRole('button', { name: 'Write some for me' }).click();
+    await journal.getByRole('textbox', { name: 'Anything in particular?' }).fill('something Ada hides');
+    await journal.getByRole('button', { name: 'Write them' }).click();
+    await journal.getByRole('button', { name: 'Show 2 you have not come across (may spoil)' }).waitFor();
+    expect(await journal.getByText('ledger').count() === 0, 'what Ada hides was given away');
+    const sent = await page.evaluate(() => window.models.filed.at(-1));
+    expect(sent.includes('The author asks for: "something Ada hides"') && sent.includes('- brass key (opens the boathouse): Rowan has it'), 'the call was not told what is there');
+    await fits(page);
+    await shot('hidden');
+  });
+  await step('taking one out puts the move in the box, and the story moves it on', async () => {
+    await journal.getByRole('button', { name: 'Take it out' }).click();
+    const box = page.getByPlaceholder(/What do you do/);
+    await comesTo(() => box.inputValue(), 'I take out the brass key.');
+    await say('I take out the brass key and give it to Ada.', {
+      reply: '@Ada Vane\n*closes her hand on it* "Where did you find this?"',
+      kept: { things: [{ name: 'brass key', where: 'Ada Vane' }] }
+    });
+    await page.getByText('Where did you find this?').first().waitFor();
+    const sent = await asked();
+    expect(sent.includes('Rowan carries: brass key (opens the boathouse).'), 'the writer was not told what Rowan carries');
+    expect(sent.includes('Carries (others know of it only if they have seen it): ledger (two sets of figures)'), 'nor what Ada does');
+    await openJournal();
+    await journal.getByRole('button', { name: /^brass key · Ada Vane/ }).waitFor();
+    await fits(page);
+    await shot('moved');
+    await journal.getByRole('button', { name: 'Done' }).click();
+  });
+  await step('people and places show what they have', async () => {
+    await goTo(page, 'cast');
+    await page.getByText('Ada Vane').first().click();
+    await page.getByRole('button', { name: 'Remembers and carries' }).click();
+    await page.getByRole('button', { name: /^brass key/ }).waitFor();
+    await page.getByRole('button', { name: /^ledger/ }).click();
+    await page.getByRole('combobox', { name: 'Where it is now' }).selectOption({ label: 'The Anchor' });
+    await comesTo(() => page.getByRole('button', { name: /^ledger/ }).count(), 0);
+    await fits(page);
+    await shot('card');
+    await goTo(page, 'locations');
+    await page.getByText('The Anchor').first().click();
+    await page.getByRole('button', { name: /^ledger/ }).waitFor();
+    await page.getByRole('button', { name: /^tin box/ }).scrollIntoViewIfNeeded();
+    await fits(page);
+    await shot('place');
+  });
+  await at.close();
+}
+
+await runGroups(Object.fromEntries([
+  ...each('people', people), ...each('story', story), ...each('season', season), ...each('things', things)
+]), { port: 5247 });

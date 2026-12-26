@@ -10,6 +10,7 @@ import { hasWritingModel } from '../ai/models';
 import { formatUserError } from '../errors';
 import { SeasonPlan } from './SeasonPlan';
 import { StorySoFar } from './StorySoFar';
+import { Things } from './Things';
 
 const TARGET_LABEL: Record<PlotTargetStatus, string> = { pending: 'open', hit: 'done', dropped: 'dropped' };
 const CURRENT_LABEL: Record<PlotTargetStatus, string> = { pending: 'to come', hit: 'happened', dropped: 'dropped' };
@@ -46,7 +47,7 @@ function Row({ text, meta, actions, faded }: { text: string; meta?: string; acti
  * for, and how their goals and closest ties stand.
  */
 export function JournalSheet({
-  open, onClose, narrow, world, season, episode, characters
+  open, onClose, narrow, world, season, episode, characters, onUse
 }: {
   open: boolean;
   onClose: () => void;
@@ -55,6 +56,8 @@ export function JournalSheet({
   season: Season;
   episode: Episode;
   characters: Character[];
+  /** Put a move into the box where the player writes. */
+  onUse: (text: string) => void;
 }) {
   const [showResolved, setShowResolved] = useState(false);
   // Hidden until asked: knowing what is in motion spoils finding it in play.
@@ -122,6 +125,10 @@ export function JournalSheet({
 
       <Section title="The story so far">
         <StorySoFar season={season} />
+      </Section>
+
+      <Section title="Things">
+        <Things world={world} hasAI={hasWritingModel(world)} onUse={onUse} />
       </Section>
 
       <Section title={`Open threads · ${openThreads.length}`} empty="Nothing unresolved yet.">

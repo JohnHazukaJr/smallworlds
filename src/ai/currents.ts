@@ -98,6 +98,8 @@ export interface CurrentsInput {
   places?: string[];
   /** The world's background people, each with what they are. */
   around?: string[];
+  /** The things that matter and where they are (see things.ts). */
+  things?: string;
   authorTargets: string[];
   earlierCurrents: PlotTarget[];
   /** The chapters before the last one, a line each. */
@@ -145,6 +147,7 @@ export function currentsPrompt(input: CurrentsInput): string {
     people.length ? `People:\n${people.join('\n')}` : '',
     input.around?.length ? `Others around: ${input.around.slice(0, 24).join('; ')}` : '',
     input.places?.length ? `Places: ${input.places.slice(0, 24).join('; ')}` : '',
+    input.things ? `Things that matter:\n${input.things}` : '',
     input.threads.length ? `Open threads:\n${input.threads.slice(0, 10).map((t) => `- ${clip(t, 160)}`).join('\n')}` : '',
     input.authorTargets.length ? `The author's own targets (do not repeat):\n${input.authorTargets.map((t) => `- ${clip(t, 160)}`).join('\n')}` : '',
     input.soFar?.length ? `The season so far:\n${input.soFar.join('\n')}` : '',

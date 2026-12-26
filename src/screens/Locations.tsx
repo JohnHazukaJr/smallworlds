@@ -13,6 +13,7 @@ import { FromWorldButton } from '../components/FromWorld';
 import { PlacePhotoTools } from '../components/PlacePhotoTools';
 import { PlaceRooms } from '../components/PlaceRooms';
 import { PlaceRulesEditor, PlaceSettingFields } from '../components/PlaceSettingFields';
+import { Things } from '../components/Things';
 import { db, safeWrite } from '../db';
 import { formatUserError } from '../errors';
 import { placeTree, placeWhereLine, removePlace, renamePlace, setScenePlace } from '../places';
@@ -39,8 +40,8 @@ function useAutosave(draft: Location | null, onError: (msg: string) => void) {
       const row = await db.locations.get(d.id);
       if (!shouldFlushAutosave(d.id, removed.current, !!row)) return;
       if (row && row.name !== d.name) await renamePlace(row, d.name);
-      // The photo is saved straight to the row as it is made; a stale draft must not undo it.
-      await db.locations.put({ ...d, ...(row ? { portrait: row.portrait } : {}), updatedAt: Date.now() });
+      // The photo is saved straight to the row as it is made, and what lies there changes in play; a stale draft must not undo either.
+      await db.locations.put({ ...d, ...(row ? { portrait: row.portrait, items: row.items } : {}), updatedAt: Date.now() });
     }, (msg) => onErrorRef.current(msg));
   };
   const flush = (d: Parameters<typeof flushAwait>[0]) => { void flushAwait(d); };
@@ -599,6 +600,9 @@ export function Locations() {
               <Field label="Who's usually here" note="regulars, staff, or a kind of crowd">
                 <input value={d.inhabitants} onChange={(e) => patch({ inhabitants: e.target.value })}
                   placeholder="Dock clerks, a night watchman, gulls." />
+              </Field>
+              <Field label="Things here" note="what matters and lies here: a hidden box, a letter behind the till. The story moves them as it goes">
+                <Things world={world} only={d.id} hasAI={false} />
               </Field>
 
               <PlaceSettingFields

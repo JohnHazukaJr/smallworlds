@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_STATS, activeMechanics, applyInventoryChanges, checkChipText, checkDirective, defaultMechanics,
-  inventoryLine, needsReferee, resolveCheck, statLine, tierFor
+  DEFAULT_STATS, activeMechanics, checkChipText, checkDirective, defaultMechanics,
+  needsReferee, resolveCheck, statLine, tierFor
 } from './mechanics';
 import { checkFromRuling } from './ai/checks';
 import type { CheckResult, InventoryItem } from './types';
@@ -106,31 +106,7 @@ describe('activeMechanics', () => {
   });
 });
 
-describe('inventory', () => {
-  let n = 0;
-  const makeId = () => `n${++n}`;
-  const pack: InventoryItem[] = [
-    { id: 'a', name: 'rope', qty: 1 },
-    { id: 'b', name: 'silver coin', qty: 3 }
-  ];
-
-  it('adds, stacks, spends, and drops what runs out', () => {
-    const next = applyInventoryChanges(pack, [
-      { action: 'add', name: 'a lantern' },
-      { action: 'add', name: 'Silver coin', qty: 2 },
-      { action: 'remove', name: 'the rope' },
-      { action: 'remove', name: 'map' },
-      { action: 'juggle', name: 'rope' }
-    ], makeId)!;
-    expect(next.map((i) => [i.name, i.qty])).toEqual([['silver coin', 5], ['a lantern', 1]]);
-    expect(inventoryLine(next)).toBe('silver coin ×5, a lantern');
-  });
-
-  it('reports no change as null', () => {
-    expect(applyInventoryChanges(pack, [{ action: 'remove', name: 'map' }], makeId)).toBeNull();
-    expect(applyInventoryChanges(pack, undefined, makeId)).toBeNull();
-  });
-
+describe('statLine', () => {
   it('writes a stat line for the referee', () => {
     expect(statLine(DEFAULT_STATS.slice(0, 2), { stats: { might: -1 } })).toBe(
       'Might -1 (force, endurance, fighting), Finesse +0 (speed, stealth, fine hands)'

@@ -11,6 +11,7 @@ import {
   ahead, beforeChapter, changeStoryline, LINE_WORD, LINES_CAP, needsPlanning, numberedSeeds, numberedSteps, replanned, reviewed, reviewMarks,
   seasonTold, SEEDS_CAP, STEPS_CAP, told, type PlanReview
 } from '../storyline';
+import { keepsThings, thingsBrief } from '../things';
 import type {
   CalendarEvent, CalendarEventKind, Character, Episode, Season, StoryLine, StoryLineKind, StorySeed, StoryStance, Storyline, World
 } from '../types';
@@ -79,6 +80,8 @@ export interface PlanInput {
   season: Season;
   cast: Character[];
   places: string[];
+  /** The things that matter and where they are (see things.ts). */
+  things?: string;
   /** Ended chapters, oldest first. */
   chapters: Episode[];
   facts: string[];
@@ -134,6 +137,7 @@ export function planPrompt(input: PlanInput): string {
     people.length ? `People:\n${people.slice(0, 14).map((c) => personFor(c, player, names)).join('\n')}` : '',
     (world.walkOns ?? []).length ? `Background people: ${(world.walkOns ?? []).slice(0, 30).map(walkOnTag).join('; ')}` : '',
     input.places.length ? `Places: ${input.places.slice(0, 24).join('; ')}` : '',
+    input.things ? `Things that matter:\n${input.things}` : '',
     list('Already true', input.facts.slice(0, 14).map((f) => clip(f, 200))),
     list('Unresolved', input.threads.slice(0, 12).map((t) => clip(t, 200))),
     list('What the author wants this season to work toward', aims),
@@ -250,6 +254,7 @@ async function writePlan(worldId: string, seasonId: string, call: PlanCall): Pro
     user: planPrompt({
       world, season: { ...season, storyline: before }, cast,
       places: places.filter((p) => p.name.trim()).map((p) => (p.summary.trim() ? `${p.name.trim()} (${clip(p.summary, 80)})` : p.name.trim())),
+      things: keepsThings(world, cast, places) ? thingsBrief(cast, places) : '',
       chapters: episodes.filter((e) => e.status === 'ended'),
       facts: [...facts].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.createdAt - a.createdAt).map((f) => f.text),
       threads: threads.filter((t) => t.status === 'open').map((t) => t.text),

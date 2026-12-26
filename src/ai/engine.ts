@@ -95,7 +95,7 @@ import {
 import type { SceneSpeaker } from './sceneReply';
 import { beatsToProse, beatsToTagged, joinContinuation, newcomerName, parseBeats, scenePiecesOf, validBeats } from './beatProtocol';
 import {
-  activeMechanics, applyInventoryChanges, checkDirective, inventoryLine, needsReferee
+  activeMechanics, checkDirective, needsReferee
 } from '../mechanics';
 import { checkFromRuling, ruleMove } from './checks';
 import { adultLooksShape, hasLooks, mergeLooks } from '../looks';
@@ -107,6 +107,7 @@ import { placeMeant, placeOutline, planSceneMove, samePlace } from '../samePlace
 import { freshNote, freshWalk, undoWalkAfter } from '../travel';
 import { planForOutline } from '../storyline';
 import { ownTitle, soFarLines, toldChapters } from '../storySoFar';
+import { keepsThings, saveThings, thingsBrief, thingsElsewhere, thingsLine } from '../things';
 import { reviewPlan, withPlan } from './storyline';
 import { asGuest, changeWalkOns, describedGuests, notInChapter, walkOnsAfterChapter, walkOnTag, type WalkOnFiling } from '../walkOns';
 import { intimateAllowed } from './portrait';
@@ -1692,12 +1693,13 @@ async function maybeRefreshLiveMemory(
       'salience: 1 passing, 2 notable, 3 they will never forget. ' +
       'Skip small talk, what the player told them about themselves (that is knowledge), and anything they did not witness. Omit if nothing is memorable.\n'
     : '';
-  const rulesOn = !!activeMechanics(world);
-  const carried = inventoryLine(playerHere?.inventory);
-  const inventoryRules = rulesOn && playerHere
-    ? 'inventory: only things the player clearly gained, lost, used up, or gave away in these beats. ' +
-      'action is add or remove; name is short (a noun phrase); qty defaults to 1. ' +
-      'When removing, use the exact name from Player carries. Omit if nothing changed hands.\n'
+  const thingRules = keepsThings(world, ctx.characters, ctx.locations)
+    ? 'things: only what changed hands, was put down, picked up, used up or broken in the Newest beats, and anything new there that will matter later (a key, a letter, a weapon, money). ' +
+      'name: as it is under Things when it is listed there, otherwise a short noun phrase. ' +
+      'where: who has it now, by name; or the place it was left, by name, and the spot ("Long Room, under the bar"); or "gone". ' +
+      'note: under 14 words, only for something new (what it is or does) or changed for good ("snapped in two"). ' +
+      'qty: only for things that are counted, how many whoever has them has now. ' +
+      'Not clothes being worn, furniture, or a meal on the table. Omit if nothing changed.\n'
     : '';
   const latestTurn = ctx.turns[ctx.turns.length - 1];
   const suggestRules = playerHere && latestTurn && latestTurn.role !== 'user'
@@ -1710,7 +1712,8 @@ async function maybeRefreshLiveMemory(
   // Every open thread the pass may close or call a repeat, numbered: the newest, oldest first.
   const listedThreads = [...ctx.threads].sort((a, b) => a.createdAt - b.createdAt).slice(-LISTED_THREAD_CAP);
   const canonRules = fileCanonNow
-    ? `facts: 0–${LIVE_CANON_FACT_CAP} durable facts (debts, promises, objects, injuries, who saw what). ` +
+    ? `facts: 0–${LIVE_CANON_FACT_CAP} durable facts (debts, promises, ${thingRules ? '' : 'objects, '}injuries, who saw what). ` +
+      (thingRules ? 'Who has what is kept already. ' : '') +
       'Not weather, not mood, not a plot recap. Do not repeat Known facts.\n' +
       `threads: 0–${LIVE_CANON_THREAD_CAP} NEW open tensions in the world or between people. One already listed, in any wording, is not new. ` +
       'Never whether the player is honest, what they are hiding or denied, what someone suspects of them, or a question they did not answer.\n' +
@@ -1731,6 +1734,13 @@ async function maybeRefreshLiveMemory(
   const loc = resolveScenePlace(ctx.episode, ctx.locations);
   const placeLine = loc?.name.trim() || ctx.episode.location || '(unnamed)';
   const was = storyNow(ctx.episode, worldCalendar(world));
+  // Who has what here, and whatever the new beats name that is somewhere else.
+  const thingList = thingRules && [
+    ...scenePeople.map((c) => [c.name.trim() || 'the player', thingsLine(c.inventory)]),
+    [placeLine, thingsLine(loc?.items)]
+  ].filter(([, list]) => list).map(([who, list]) => `- ${who}: ${list}`)
+    .concat(thingsElsewhere(newest, ctx.characters, ctx.locations, new Set([...scenePeople.map((c) => c.id), loc?.id ?? ''])).map((line) => `- elsewhere: ${line}`))
+    .join('\n');
   // Named in what is new and not in the scene so far: they may have come, or only been talked about.
   const mayHaveCome = namedElsewhere(newest, everyoneMeant(ctx), hereIds(ctx));
   const anyoneListed = inScene.length + walkOnsHere.length + mayHaveCome.length > 0;
@@ -1783,7 +1793,7 @@ async function maybeRefreshLiveMemory(
         'Use "none" for a field that no longer applies. Keep each field under 120 characters.\n' +
         'scene: 3–6 short physical facts now true in this room. Rewrite the whole list: ' +
         'carry forward what still holds, drop what stopped being true. Concrete nouns, no feelings.\n' +
-        inventoryRules +
+        thingRules +
         suggestRules +
         currentRules +
         directionRules +
@@ -1808,7 +1818,7 @@ async function maybeRefreshLiveMemory(
             'and age: how old they are, or about how old ("13", "fifties").\n'
           : '') +
         (numbersAsked ? 'numbers: exact names from In-scene cast who give the player their number, or take the player\'s, in the Newest beats. Omit if none.\n' : '') +
-        'inventory and the outline come only from Newest beats. Recent beats are context.\n' +
+        `${thingRules ? 'things and the outline come' : 'The outline comes'} only from Newest beats. Recent beats are context.\n` +
         'Omit any key that has nothing new.',
       `World: ${world.title}. Episode ${ctx.episode.number}.\n` +
         `Now: ${nowLine}\n` +
@@ -1819,13 +1829,13 @@ async function maybeRefreshLiveMemory(
         (mayHaveCome.length > 0 ? `Elsewhere before the Newest beats: ${mayHaveCome.map((p) => p.name.trim()).join(', ')}\n` : '') +
         (newFaces.length > 0 ? `New: ${newFaces.map((g) => g.name.trim()).join(', ')}\n` : '') +
         `\nAlready established in this scene:\n${priorLedger || '(nothing yet)'}\n\n` +
-        (inventoryRules ? `Player carries: ${carried || '(nothing)'}\n\n` : '') +
+        (thingRules ? `Things:\n${thingList || '(none yet)'}\n\n` : '') +
         (currentRules ? `Outline (★ is the next beat):\n${currentsLiveList(liveCurrentList)}\n\n` : '') +
         (directionRules ? `Directions in force:\n${directionList.map((d, i) => `${i + 1}. ${d.text.trim()}`).join('\n')}\n\n` : '') +
         `Recent beats:\n${digest.slice(-6000)}\n\n` +
         `Newest beats:\n${newest.slice(-4000)}\n\n` +
         `Call keep_scene.`,
-      1000 + (suggestRules ? 200 : 0) + Math.min(4, newFaces.length) * 40,
+      1000 + (suggestRules ? 200 : 0) + (thingRules ? 150 : 0) + Math.min(4, newFaces.length) * 40,
       signal,
       25_000,
       'utility',
@@ -2075,17 +2085,14 @@ async function maybeRefreshLiveMemory(
         ...newThreads.map((t) => db.threads.update(t.id, { knownBy }))
       ]);
     }
-    let packed = 0;
-    if (inventoryRules && playerHere && result.inventory?.length) {
-      const stored = (await db.characters.get(playerHere.id))?.inventory ?? playerHere.inventory;
-      const next = applyInventoryChanges(stored, result.inventory, uid);
-      if (next) {
-        await db.characters.update(playerHere.id, { inventory: next, updatedAt: now });
-        playerHere.inventory = next;
-        packed = 1;
-      }
-    }
-    if (applied > 0 || tiesApplied > 0 || shiftsApplied > 0 || remembered > 0 || packed > 0) {
+    // After a move, so something left at the new place finds it.
+    const handled = !!thingRules && await saveThings(world.id, result.things, {
+      here: new Set([...scenePeople, ...came].map((p) => p.id)),
+      ...(loc ? { placeId: loc.id } : {}),
+      walkOns: [...(ctx.episode.guests ?? []), ...(ctx.walkOns ?? [])]
+    });
+    if (handled) ctx.locations = await db.locations.where('worldId').equals(world.id).toArray();
+    if (applied > 0 || tiesApplied > 0 || shiftsApplied > 0 || remembered > 0 || handled) {
       const refreshed = await db.characters.where('worldId').equals(world.id).toArray();
       ctx.characters = refreshed;
     }
@@ -2947,6 +2954,7 @@ async function outlineChapter(world: World, opened: Season, episodeId: string, o
           places: ctx.locations.map((l) => l.name.trim()).filter(Boolean)
         } : {}),
         around: ctx.walkOns.map(walkOnTag),
+        things: keepsThings(world, ctx.characters, ctx.locations) ? thingsBrief(ctx.characters, ctx.locations, 10) : '',
         authorTargets,
         earlierCurrents: liveCurrents(episode.plotTargets),
         soFar: soFarLines(ctx.priorEpisodes.slice(0, -1), 2400),

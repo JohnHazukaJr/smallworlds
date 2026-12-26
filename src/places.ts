@@ -301,7 +301,7 @@ export function walkOnsMoved(world: Pick<World, 'walkOns'> | undefined, fromId: 
   return world.walkOns.map((w) => (w.placeId === fromId ? { ...w, placeId: toId } : w));
 }
 
-/** Remove a place: its children and its background people move up a level, chapters there lose the link, nearby links drop it. */
+/** Remove a place: its children, its background people and what lies there move up a level, chapters there lose the link, nearby links drop it. */
 export async function removePlace(place: Location): Promise<void> {
   const now = Date.now();
   // One transaction: the place, everything that pointed at it, and its sync tombstone.
@@ -313,6 +313,7 @@ export async function removePlace(place: Location): Promise<void> {
       const patch: Partial<Location> = {};
       if (other.parentId === place.id) patch.parentId = place.parentId ?? null;
       if (other.nearIds?.includes(place.id)) patch.nearIds = other.nearIds.filter((id) => id !== place.id);
+      if (other.id === place.parentId && place.items?.length) patch.items = [...(other.items ?? []), ...place.items];
       if (Object.keys(patch).length) await db.locations.update(other.id, { ...patch, updatedAt: now });
     }
     // Chapters set there keep the place's name as plain text.
@@ -348,6 +349,7 @@ export function mergedPlace(into: Location, from: Location): Partial<Location> {
   if (!into.rules.some((r) => r.trim())) patch.rules = from.rules;
   if (!into.portrait && from.portrait) patch.portrait = from.portrait;
   if (!into.mapAt && from.mapAt) patch.mapAt = from.mapAt;
+  if (from.items?.length) patch.items = [...(into.items ?? []), ...from.items];
   if (into.parentId === from.id) patch.parentId = from.parentId ?? null;
   return { ...patch, aiDraft: marks };
 }

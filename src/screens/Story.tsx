@@ -3512,6 +3512,7 @@ export function Story() {
         season={season}
         episode={episode}
         characters={characters}
+        onUse={(move) => { setJournalOpen(false); setInput((written) => [written.trimEnd(), move].filter(Boolean).join(' ')); openComposer(); }}
       />
 
       {/* display settings */}
