@@ -109,7 +109,10 @@ import { planForOutline } from '../storyline';
 import { ownTitle, soFarLines, toldChapters } from '../storySoFar';
 import { changeLore, loreAfterChapter, loreBrief, type LoreFiling } from '../lore';
 import { keepsThings, saveThings, thingsBrief, thingsElsewhere, thingsLine } from '../things';
+import { draftBackground } from './background';
+import { draftLore } from './lore';
 import { reviewPlan, withPlan } from './storyline';
+import { draftThings } from './things';
 import { asGuest, changeWalkOns, describedGuests, notInChapter, walkOnsAfterChapter, walkOnTag, type WalkOnFiling } from '../walkOns';
 import { intimateAllowed } from './portrait';
 import { sceneNamesMinor } from './ageRead';
@@ -4147,7 +4150,8 @@ export async function askWorldQuestions(
   const result = await createJson<{ questions?: unknown }>(
     world,
     'You help an author start a story. Ask the 2-3 things you most need to know to write the one they have in mind: ' +
-    'who they play, who they want to meet, how they know each other, what they want it to feel like. ' +
+    'who they play, who they want to meet, how they know each other, what they want it to feel like, ' +
+    'and when it is built on a story that already exists, when it takes place and what has changed since. ' +
     'Never ask what the notes already answer. Each question is short and friendly, with a suggested answer that fits the notes. ' +
     'Call return_json with this shape: {"questions":[{"question":"<one line>","suggestion":"<one line, a real choice, not \'it depends\'>"}]}',
     `Title: ${world.title.trim() || '(unset)'}\n` +
@@ -4360,6 +4364,10 @@ export interface WorldPlan {
   locations: PlannedPlace[];
   links: PlannedLink[];
   openingLocationIndex: number;
+  /** Everyone else the author's notes name, a few words each: they become background people. */
+  around?: string[];
+  /** A world to live in: it also gets a lorebook, things that matter, and more faces and places. */
+  big?: boolean;
   /** Only in a plan that starts a world. In its links the protagonist is "you". */
   you?: PlannedYou;
   feel?: StoryStance;
@@ -4367,7 +4375,10 @@ export interface WorldPlan {
 
 /** How many to plan. 'fit': as many as the idea needs, and the protagonist's card with them. */
 export type PlanCounts = { characters: number; locations: number } | 'fit';
-const FIT_MAX = { characters: 6, locations: 4 };
+const FIT_MAX = { characters: 6, locations: 7 };
+/** Places in a story between a few people. */
+const FEW_PLACES = 4;
+const AROUND_MAX = 14;
 
 const planStr = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const planClip = (text: string, max: number) => (text.trim().length <= max ? text.trim() : `${text.trim().slice(0, max - 1).trimEnd()}…`);
@@ -4450,7 +4461,12 @@ export function normalizeWorldPlan(
   const openingLocationIndex = locations.length === 0 || !Number.isFinite(idx)
     ? 0
     : Math.max(0, Math.min(locations.length - 1, Math.floor(idx)));
-  return { characters, locations, links, openingLocationIndex };
+  const around = textList(r.around).map((line) => planClip(line.replace(/\s+/g, ' '), 160))
+    .filter((line) => line && ![...people].some((name) => name !== YOU && line.toLowerCase().startsWith(name))).slice(0, AROUND_MAX);
+  return {
+    characters, locations, links, openingLocationIndex,
+    ...(around.length > 0 ? { around } : {}), ...(/^big\b/i.test(planStr(r.size)) ? { big: true } : {})
+  };
 }
 
 /** The plan as text, for each sheet drafted from it. */
@@ -4467,7 +4483,8 @@ export function worldPlanContext(plan: WorldPlan, premise: string): string {
     premise.trim() ? `Opening premise: ${premise.trim()}` : '',
     people.length ? `People:\n${people.join('\n')}` : '',
     places.length ? `Places:\n${places.join('\n')}` : '',
-    links.length ? `Ties:\n${links.join('\n')}` : ''
+    links.length ? `Ties:\n${links.join('\n')}` : '',
+    plan.around?.length ? `Also around:\n${plan.around.map((p) => `- ${p}`).join('\n')}` : ''
   ].filter(Boolean).join('\n\n');
 }
 
@@ -4511,7 +4528,7 @@ export async function planWorld(
     const raw = await createJson<unknown>(
     world,
     `You plan who is in a story and where it happens, all together, before anyone is written in full.${fit ? '' : ` ${playbookFor(world)}`}\n` +
-    'Call return_json with this shape:\n{' +
+    'Call return_json with this shape:\n{"size":"<small: a few people and the places they share | big: a world with rules, groups, and a past of its own, or one to live in over many chapters>",' +
     (fit
       ? '"feel":"<story: chapters with a through-line | person: mostly about getting to know one person | place: somewhere to live in and wander>",' +
         '"you":{"name":"<the protagonist\'s name if the author gives one, else empty>","age":"<in years>","role":"<what they do>",' +
@@ -4519,18 +4536,19 @@ export async function planWorld(
       : '') +
     '"fromNotes":["<every person the author\'s notes or answers name or describe, other than the protagonist>"],' +
     `"characters":[${PERSON_SHAPE}],` +
+    '"around":["<name: who they are, for everyone else the notes name>"],' +
     '"locations":[{"name":"<name>","description":"<two plain sentences: what it is, and why the story goes there>",' +
     '"inside":"<exact name of a place it sits within, or empty>","people":["<names who live or work here>"]}],' +
     `"links":[${LINK_SHAPE}],` +
     '"openingLocationIndex":<0-based index into locations where the story opens>}\n' +
     (fit
-      ? `${howMany}; and ${known.places.length > 0 ? 0 : 1} to ${nPlaces}${known.places.length > 0 ? ' new' : ''} places. The protagonist is not one of the characters; in links they are "you".\n`
+      ? `${howMany}; and ${known.places.length > 0 ? 0 : 1} to ${FEW_PLACES}${known.places.length > 0 ? ' new' : ''} places, up to ${nPlaces} in a big world. The protagonist is not one of the characters; in links they are "you".\n`
       : `Exactly ${nChars} new character(s) and ${nPlaces} new place(s); empty arrays when 0. No player or protagonist among them.\n`) +
     'Rules:\n' +
     (along > 0
       ? '- The people already in the world are in this story from the start, as they are. Never plan them again; link each of them to "you" and to the new people they know.\n'
       : '') +
-    '- Each person in fromNotes who is not already in the world is one of the new characters, as the notes describe them. Invent only the rest.\n' +
+    '- Each person in fromNotes who is not already in the world is one of the new characters, as the notes describe them, those closest to the protagonist first. Whoever there is no room for, or the notes only mention in passing, goes in around instead. Invent only who is still missing.\n' +
     '- The people differ in temper, humour, and what they care about. Read their lines together: with the names covered, each should be easy to tell apart.\n' +
     `- Every new character knows ${fit ? 'someone else here' : `at least ${Math.max(1, minLinks)} other(s) (new or existing)`}, and at least one is close to the protagonist.\n` +
     '- Every place has someone in it.' +
@@ -4546,7 +4564,7 @@ export async function planWorld(
       : '') +
     (player?.name.trim() ? `The protagonist is ${player.name.trim()}.\n` : '') +
     `Names already taken: ${[...known.people, ...known.avoid].join(', ') || '(none)'}\n\nPlan the opening.` + note,
-    2600,
+    3200,
     call
     );
     const fromNotes = textList((raw as { fromNotes?: unknown } | null)?.fromNotes).map((n) => n.trim()).filter(Boolean);
@@ -4696,10 +4714,10 @@ export async function repitchCast(world: World, creation: WorldCreation, call: C
 }
 
 /** People the author's notes describe who are neither already in the world nor in the plan. Matched by any shared name word; a two-letter word (Jo, Li) speaks for a name only when it has no longer one. */
-export function notesPeopleLeftOut(fromNotes: string[], plan: Pick<WorldPlan, 'characters'>, existing: string[]): string[] {
+export function notesPeopleLeftOut(fromNotes: string[], plan: Pick<WorldPlan, 'characters' | 'around'>, existing: string[]): string[] {
   const words = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}' -]/gu, ' ').split(/\s+/)
     .filter((w) => w.length >= 2 && !NAME_TITLES.has(w));
-  const have = new Set([...existing, ...plan.characters.map((c) => c.name)].flatMap(words));
+  const have = new Set([...existing, ...plan.characters.map((c) => c.name), ...(plan.around ?? [])].flatMap(words));
   return fromNotes.filter((n) => {
     const all = words(n);
     const long = all.filter((w) => w.length >= 3);
@@ -4748,6 +4766,8 @@ export interface FleshOutEverythingOpts {
   signal?: AbortSignal;
   /** What the person started from and told the creator. */
   hints?: WorldSeedHints;
+  /** Only the text, the people and the places: no lorebook, background people, things or season. */
+  bare?: boolean;
 }
 
 /** Four at a time: a whole cast in one round, and few enough for provider rate limits (429s retry once). */
@@ -4935,10 +4955,11 @@ async function onceMoreOnStall<T>(job: () => Promise<T>, signal?: AbortSignal): 
 /**
  * Build whatever is still missing, in the order each part needs the last:
  * bible → premise (rules and your sheet alongside) → one plan for the whole opening →
- * people and places drafted against that plan → the ties it names → opening memory →
+ * people and places drafted against that plan → the ties it names, the opening memory, and
+ * who else is around (a big world also gets its lorebook and the things that matter) →
  * any missing depth → a check for contradictions and loose ends, repaired where the AI
- * wrote the text. Each part is saved as it lands; a failed part is noted and skipped,
- * and pressing again fills only what is missing.
+ * wrote the text → the season, planned from all of it. Each part is saved as it lands; a
+ * failed part is noted and skipped, and pressing again fills only what is missing.
  */
 export async function fleshOutWorldEverything(
   world: World,
@@ -5085,6 +5106,8 @@ export async function fleshOutWorldEverything(
   let linksDone = 0;
   let linksTotal = 0;
   let seeding = false;
+  /** Lorebook, background people, things: what is being written right now. */
+  const writing = new Set<string>();
   const people = plan ? plan.characters.slice(0, charSlots) : [];
   const placePlans = plan ? plan.locations.slice(0, placeSlots) : [];
   const report = () => {
@@ -5093,6 +5116,7 @@ export async function fleshOutWorldEverything(
     if (placesDone < placePlans.length) parts.push(`places ${placesDone}/${placePlans.length}`);
     if (linksTotal > 0 && linksDone < linksTotal) parts.push(`ties ${linksDone}/${linksTotal}`);
     if (seeding) parts.push('opening memory');
+    parts.push(...writing);
     if (parts.length > 0) progress(`Building the world: ${parts.join(' · ')}…`);
   };
 
@@ -5164,6 +5188,29 @@ export async function fleshOutWorldEverything(
   ];
   const placesJob = Promise.all(placeJobs);
 
+  // What there is besides the cast. The lorebook first: who is around and what they carry read it.
+  const extra = async (label: string, job: () => Promise<unknown>) => {
+    writing.add(label);
+    report();
+    await soft(label, async () => { await job(); filled = true; });
+    writing.delete(label);
+    report();
+  };
+  const extrasJob = opts.bare ? Promise.resolve() : (async () => {
+    const big = !!whole?.big;
+    const row = await db.worlds.get(live.id);
+    if (big && !row?.lore?.length) await extra('the lorebook', () => draftLore(live.id, call));
+    await placesJob;
+    await Promise.all([
+      row?.walkOns?.length ? undefined
+        : extra('background people', () => draftBackground(live.id, { ...call, include: whole?.around, size: !whole ? undefined : big ? 'big' : 'small' })),
+      big && !keepsThings(row ?? live, allChars, await db.locations.where('worldId').equals(live.id).toArray())
+        ? extra('the things that matter', () => draftThings(live.id, call)) : undefined
+    ]);
+  })();
+  // Waited for further down; a stop in between is not an error of its own.
+  extrasJob.catch(() => {});
+
   // 5. Ties. The plan's links are saved as written; only people it left unlinked get a call.
   if (plan && plan.links.length > 0) {
     const byName = new Map<string, Character>();
@@ -5209,7 +5256,7 @@ export async function fleshOutWorldEverything(
     const row = (await db.characters.get(npc.id)) ?? npc;
     await db.characters.update(npc.id, { ...withCharacterMarks(row, { relationships }), updatedAt: Date.now() });
   }).finally(() => { linksDone += 1; report(); })));
-  const rest = () => settle(placesJob, linksJob, openingJobs);
+  const rest = () => settle(placesJob, linksJob, openingJobs, extrasJob);
 
   if (createdCharacterIds.length > 0) {
     // The plan lists people by how much the opening needs them. Two begin it, whoever came along first.
@@ -5267,9 +5314,9 @@ export async function fleshOutWorldEverything(
     report();
   });
   try {
-    await Promise.all([memoryJob, placesJob, linksJob]);
+    await Promise.all([memoryJob, placesJob, linksJob, extrasJob]);
   } catch (e) {
-    await settle(memoryJob, placesJob, linksJob);
+    await settle(memoryJob, placesJob, linksJob, extrasJob);
     throw e;
   }
   // Written side by side: a room can be done before the home it is in is saved.
@@ -5338,18 +5385,25 @@ export async function fleshOutWorldEverything(
     checkPassed = true;
   });
 
-  // 9. Its look: palette, typefaces, texture, cover. Read from the finished world, once: a world
-  // that has a look keeps it (Redraft makes a new one). Every world has a derived look meanwhile.
+  // 9. Read from the finished world, once each. The season, so the first chapter has somewhere to
+  // go when it opens. Its look: palette, typefaces, texture, cover: a world that has one keeps it
+  // (Redraft makes a new one), and every world has a derived look meanwhile.
   stopIfCancelled();
-  if (!(await db.worlds.get(live.id))?.look) {
-    progress('Choosing its look…');
-    await soft('the look', async () => {
+  const toPlan = !opts.bare && currentsOn(live) && storyStanceOf(live) === 'longform' && liveSeason.storyline === undefined;
+  const toDress = !(await db.worlds.get(live.id))?.look;
+  if (toPlan || toDress) progress(!toDress ? 'Planning the season…' : toPlan ? 'Planning the season, and choosing its look…' : 'Choosing its look…');
+  await Promise.all([
+    toPlan ? soft('the season', async () => {
+      const { storyline } = await withPlan(live, liveSeason, opts.signal);
+      if (storyline === undefined) throw new AIError('No plan came back for the season.');
+    }) : undefined,
+    toDress ? soft('the look', async () => {
       const fresh = (await db.worlds.get(live.id)) ?? live;
       if (fresh.look) return;
       const look = await suggestWorldLook(fresh, opts.signal);
       await db.worlds.update(live.id, { look, updatedAt: Date.now() });
-    });
-  }
+    }) : undefined
+  ]);
 
   await repairWriteReadyFields(live, liveEpisode);
   // Stamped last, after every write of this press, so they all count as checked.

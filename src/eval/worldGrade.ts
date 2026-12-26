@@ -21,6 +21,10 @@ export interface BuiltWorld {
   locations: Location[];
   facts: number;
   threads: number;
+  /** Things that matter, wherever they are. */
+  things: number;
+  /** What the year brings, on its days. */
+  dates: string[];
   missed: string[];
   repaired: number;
   flagged: string[];
@@ -120,6 +124,22 @@ export function gradeBuild(scenario: WorldBuildScenario, built: BuiltWorld): Eva
     const notes = bibleNotes(world.bible).toLowerCase();
     const found = scenario.offGenre.filter((w) => new RegExp(`\\b${w}`).test(built) && !notes.includes(w));
     add('genre', found.length ? 'warn' : 'pass', found.length ? `off-genre: ${found.join(', ')}` : 'fits');
+  }
+
+  const others = world.walkOns ?? [];
+  const lore = world.lore ?? [];
+  const lines = season.storyline?.lines ?? [];
+  const crowd = `${others.length} background people, ${lore.length} lorebook entries, ${built.things} things`;
+  if (scenario.big !== undefined) {
+    const full = others.length >= 8 && lore.length >= 6 && built.things >= 3;
+    const wrong = scenario.big ? !full : lore.length > 0;
+    add('size', wrong ? 'warn' : 'pass', `${crowd}; meant to be ${scenario.big ? 'big' : 'small'}`);
+  } else add('size', others.length ? 'pass' : 'warn', crowd);
+  const dull = others.filter((w) => !w.brief.trim() || !w.role?.trim());
+  if (others.length) add('background', dull.length ? 'warn' : 'pass', dull.length ? `only a name: ${dull.map((w) => w.name).join(', ')}` : 'each has a role and a line');
+  if ((world.storyStance ?? 'longform') === 'longform') {
+    const steps = lines.reduce((n, l) => n + l.steps.length, 0);
+    add('season', lines.length ? 'pass' : 'fail', lines.length ? `${lines.length} lines, ${steps} steps, ${built.dates.length} dates` : 'no plan for the season');
   }
 
   add('opening-memory', built.facts + built.threads > 0 ? 'pass' : 'warn', `${built.facts} facts, ${built.threads} threads`);

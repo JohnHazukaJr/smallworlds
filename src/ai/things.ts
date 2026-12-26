@@ -35,7 +35,6 @@ const SYSTEM =
   '- The player has what they would really have on them as the story opens: 1 to 4 things. The others have 1 or 2 each, some none. Of things lying about, only the few worth finding: 4 at most in all.\n' +
   '- Where the world gives people one of something each (a wand, a badge, a sword), everyone who should have one does, and no two are alike.\n' +
   '- Ordinary things count: a letter, a key, a photograph, a flask. Leave out clothes, furniture, food, and what anybody always has on them, unless there is something about it.\n' +
-  '- When the world is built on a story that already exists, its own things are where they would be by now, and nobody has one they would not.\n' +
   '- qty: 1, unless it is counted.';
 
 export function thingsPrompt(input: { world: World; premise: string; cast: Character[]; places: Location[]; note?: string; anew?: boolean }): string {

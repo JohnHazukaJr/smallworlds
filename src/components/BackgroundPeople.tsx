@@ -24,7 +24,7 @@ const about = (w: EpisodeGuest) => [w.role?.trim(), w.age?.trim()].filter(Boolea
  * Background people: a shopkeeper, a teacher, the girl two desks over. A few lines each, no full
  * sheet. The story brings them in where they fit, adds the ones it makes up, and they remember.
  */
-export function BackgroundPeople({ world, places, cast, chapter, hasAI, openId, onCast }: {
+export function BackgroundPeople({ world, places, cast, chapter, hasAI, openId, onCast, inside }: {
   world: World;
   places: Location[];
   cast: Character[];
@@ -35,6 +35,8 @@ export function BackgroundPeople({ world, places, cast, chapter, hasAI, openId, 
   openId?: string | null;
   /** They were made one of the main cast: open their sheet. */
   onCast: (characterId: string) => void;
+  /** Part of another page, not a page of its own. */
+  inside?: boolean;
 }) {
   const people = (world.walkOns ?? []).slice().sort((a, b) => a.createdAt - b.createdAt);
   const known = new Set([...people.map((w) => w.id), ...cast.map((c) => c.id)]);
@@ -85,11 +87,18 @@ export function BackgroundPeople({ world, places, cast, chapter, hasAI, openId, 
 
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader
-        title="Background people"
-        description="A shopkeeper, a teacher, the girl two desks over. A few lines each. The story brings them in where they fit, adds the ones it makes up, and they remember what happened with you."
-        actions={!adding && <Button onClick={() => setAdding(true)}>Add someone</Button>}
-      />
+      {inside ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-base font-medium text-fg">Background people</span>
+          {!adding && <Button size="sm" onClick={() => setAdding(true)}>Add someone</Button>}
+        </div>
+      ) : (
+        <PageHeader
+          title="Background people"
+          description="A shopkeeper, a teacher, the girl two desks over. A few lines each. The story brings them in where they fit, adds the ones it makes up, and they remember what happened with you."
+          actions={!adding && <Button onClick={() => setAdding(true)}>Add someone</Button>}
+        />
+      )}
       {adding && <AddSomeone onAdd={add} onCancel={() => setAdding(false)} />}
       {error && <ErrorNote error={error} onDismiss={() => setError('')} />}
       {fresh.length > 0 && (

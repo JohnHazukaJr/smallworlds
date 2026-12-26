@@ -10,17 +10,21 @@ import {
 import { redraftBible, redraftCharacter, redraftOpening, redraftPlace, redraftRules, redraftTies } from '../ai/redraft';
 import { isAutoLogline, isSectionedBible, loglineFrom } from '../ai/worldBible';
 import { AppearanceFields } from '../components/AppearanceFields';
+import { BackgroundPeople } from '../components/BackgroundPeople';
 import { PlayerGoalsEditor } from '../components/BondScores';
 import { CharacterPortraitTools } from '../components/CharacterPortraitTools';
 import { ComesAlong, FromWorldButton } from '../components/FromWorld';
 import { IdeaStep, type IdeaQuestion } from '../components/create/IdeaStep';
 import { MeetCast } from '../components/create/MeetCast';
+import { Lorebook } from '../components/Lorebook';
 import { ReviewPart } from '../components/create/ReviewPart';
 import { AdultSwitch, PovChoice, StoryStyle } from '../components/create/StoryStyle';
 import { PlacePhotoTools } from '../components/PlacePhotoTools';
 import { PlaceSettingFields } from '../components/PlaceSettingFields';
+import { SeasonPlan } from '../components/SeasonPlan';
 import { StartDateFields } from '../components/StoryDateFields';
 import { StoryWeightPicker } from '../components/StoryWeightPicker';
+import { Things } from '../components/Things';
 import { WorldChangeBox } from '../components/WorldChangeBox';
 import { WorldRedraftPanel } from '../components/WorldRedraftPanel';
 import { WorldReveal } from '../components/WorldReveal';
@@ -802,6 +806,8 @@ export function Onboard() {
   );
   const glance = (text: string | undefined, blank: string) =>
     (text ?? '').replace(/^#+.*$/gm, '').replace(/\s+/g, ' ').trim().slice(0, 220) || blank;
+  const others = worldRow?.walkOns?.length ?? 0;
+  const entries = worldRow?.lore?.length ?? 0;
   const nothingBuilt = npcCast.length === 0 && !(worldRow && isSectionedBible(worldRow.bible));
 
   const review = worldId && worldRow && step === 'review' && (
@@ -920,7 +926,10 @@ export function Onboard() {
 
       <ReviewPart
         id="people" title="People" open={openParts.has('people')} onToggle={() => togglePart('people')}
-        summary={npcCast.map((c) => c.name).filter(Boolean).join(', ') || 'Nobody yet. The first chapter needs at least one person.'}
+        summary={[
+          npcCast.map((c) => c.name).filter(Boolean).join(', ') || 'Nobody yet. The first chapter needs at least one person.',
+          others > 0 ? `and ${others} in the background` : ''
+        ].filter(Boolean).join(', ')}
       >
           {npcCast.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -980,6 +989,9 @@ export function Onboard() {
               full editor → Cast
             </button>
           )}
+          <BackgroundPeople
+            inside world={worldRow} places={places} cast={characters} chapter={episode ?? null} hasAI={hasAI} onCast={setExpandedCastId}
+          />
       </ReviewPart>
 
       <ReviewPart
@@ -1081,11 +1093,16 @@ export function Onboard() {
           </div>
         )}
         {turnCount === 0 && <StartDateFields world={worldRow} narrow={narrow} />}
+        {season && (
+          <Field label={`Season ${season.number}`} note="what it asks, and where it is heading">
+            <SeasonPlan world={worldRow} season={season} chapter={episode ?? null} hasAI={hasAI} />
+          </Field>
+        )}
       </ReviewPart>
 
       <ReviewPart
         id="world" title="The world" open={openParts.has('world')} onToggle={() => togglePart('world')}
-        summary={glance(worldRow.bible, 'Where it is and what life is like there.')}
+        summary={`${glance(worldRow.bible, 'Where it is and what life is like there.')}${entries > 0 ? ` · ${entries} in the lorebook` : ''}`}
       >
         <Field label="Title">
           <SheetText value={worldRow.title === UNTITLED ? '' : worldRow.title} onCommit={(t) => patchWorld({ title: t.trim() || UNTITLED })} />
@@ -1102,6 +1119,9 @@ export function Onboard() {
             <RedraftButton worldId={worldId} what="the world" {...redraftProps} run={(opts) => redraftBible(worldId, opts)} />
           </div>
         )}
+        <Field label="Lorebook" note="looked up when it comes up">
+          <Lorebook world={worldRow} hasAI={hasAI} />
+        </Field>
       </ReviewPart>
 
       <ReviewPart
@@ -1188,7 +1208,9 @@ export function Onboard() {
               )}
             </div>
           </div>
-
+          <Field label="Things" note="who has what as it opens">
+            <Things world={worldRow} hasAI={hasAI} />
+          </Field>
       </ReviewPart>
 
       {hasAI && npcCast.length > 0 && (

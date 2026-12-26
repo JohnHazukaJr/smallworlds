@@ -116,6 +116,12 @@ export function tieToYou(plan: WorldPlan, person: PlannedPerson): string {
   return link ? link.note.trim() || link.kind : '';
 }
 
+/** Everyone else the author's notes name, by name, less whoever has a card of their own. */
+export function aroundNames(plan: Pick<WorldPlan, 'around' | 'characters'>): string[] {
+  const names = (plan.around ?? []).map((p) => p.split(/[:,(]| [–—-] /)[0].trim()).filter(Boolean);
+  return names.filter((n) => !plan.characters.some((c) => same(c.name, n)));
+}
+
 /** The approved plan as the build reads it: the protagonist under their own name in the ties. */
 export function planToBuild(plan: WorldPlan): WorldPlan {
   const name = plan.you?.name.trim() || YOU;

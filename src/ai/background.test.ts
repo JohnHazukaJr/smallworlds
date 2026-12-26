@@ -57,6 +57,29 @@ describe('writing background people', () => {
     expect(call.user).toContain('The author asks for: "the rowing club".');
   });
 
+  it('a build says how big the world is, and names whoever the notes named', async () => {
+    call.reply = { people: [{ name: 'Old Tom', role: 'barman' }] };
+    await draftBackground('w', { size: 'big', include: ['Old Tom: the barman'] });
+    expect(call.user).toContain("The author's notes name these people, so each of them is in it, as the notes have them:\n- Old Tom: the barman");
+    expect(call.user).toContain('Write 10 to 14, so that this world is full wherever its main cast goes. Those the author named come first.');
+    await tables.worlds.update('w', { walkOns: [] });
+    await draftBackground('w', { size: 'small', include: ['A', 'B', 'C', 'D', 'E'] });
+    expect(call.user).toContain('Write 5: the faces around a story between a few people.');
+  });
+
+  it('a fresh take replaces only the AI\'s own whom the story has not met', async () => {
+    const one = (id: string, name: string, over = {}) => ({ id, name, role: 'r', brief: '', voice: '', by: 'ai', createdAt: 1, ...over });
+    await tables.worlds.update('w', { walkOns: [
+      one('a', 'Old Tom'), one('b', 'Pru', { by: 'author' }), one('c', 'Coach Dunn', { lastEpisodeId: 'e' }), one('d', 'Mrs Hale')
+    ] });
+    await tables.episodes.add({ id: 'e2', worldId: 'w', number: 1, guests: [{ id: 'd', name: 'Mrs Hale' }] } as never);
+    call.reply = { people: [{ name: 'Old Tom', role: 'harbour pilot' }, { name: 'Pru', role: 'again' }, { name: 'Wen', role: 'cook' }] };
+    await draftBackground('w', { anew: true });
+    expect(call.user).toContain('- Pru (r)');
+    expect(call.user).not.toContain('- Old Tom (r)');
+    expect((await people()).map((w) => [w.name, w.role])).toEqual([['Pru', 'r'], ['Coach Dunn', 'r'], ['Mrs Hale', 'r'], ['Old Tom', 'harbour pilot'], ['Wen', 'cook']]);
+  });
+
   it('says so when nobody new came back', async () => {
     call.reply = { people: [{ name: 'Ada Vey', role: 'barista' }] };
     await expect(draftBackground('w')).rejects.toThrow('Nobody new came back');

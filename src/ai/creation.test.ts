@@ -17,7 +17,7 @@ vi.mock('./models', async (original) => ({
 import { emptyCharacter, emptyLocation, DEFAULT_AI } from '../worldOps';
 import { draftCharacter, draftLocation, fleshOutCharacter, fleshOutLocation, fleshOutNarratorRules, fleshOutPremise, fleshOutRelationships, fleshOutWorldLore, missingDepth, notYetSeen, planWorld, repitch, repitchCast, sceneVoiceFromCharacter } from './engine';
 import type { PlannedPerson, WorldPlan } from './engine';
-import { planLeft, planToBuild, tieToYou, withBrought, withoutPerson, type WorldCreation } from '../castDraft';
+import { aroundNames, planLeft, planToBuild, tieToYou, withBrought, withoutPerson, type WorldCreation } from '../castDraft';
 import { characterIntimacyLine } from './prompts';
 import { authorWords, stockNamed } from './names';
 
@@ -185,6 +185,28 @@ describe('meeting the cast', () => {
     expect(plan.links.map((l) => [l.from, l.to])).toEqual([['Dana Pruitt', 'you'], ['you', 'Dana Pruitt']]);
     expect(tieToYou(plan, plan.characters[0])).toBe('hired you');
     expect(planToBuild(plan).links[0].to).toBe('Sam');
+  });
+
+  it('settles how big the world is, and keeps everyone the notes name who has no card', async () => {
+    const places = Array.from({ length: 9 }, (_, i) => ({ name: `Hall ${'ABCDEFGHI'[i]}`, description: 'A hall.' }));
+    reply({
+      size: 'big', fromNotes: ['Dana Pruitt', 'Neville Longbottom'], characters: [{ name: 'Dana Pruitt', age: '14', description: 'd' }], locations: places,
+      around: ['Neville Longbottom: teaches Herbology', 'Dana Pruitt: again', '']
+    });
+    const plan = await planWorld(world(false), '', 'fit', { characters: [], locations: [] });
+    expect(plan.big).toBe(true);
+    expect(plan.around).toEqual(['Neville Longbottom: teaches Herbology']);
+    expect(plan.locations).toHaveLength(7);
+    // Nobody the notes name is lost, so the plan is not asked for again.
+    expect(streamChat).toHaveBeenCalledTimes(1);
+    expect(aroundNames(plan)).toEqual(['Neville Longbottom']);
+    expect(aroundNames({ ...plan, characters: [...plan.characters, card('Neville Longbottom')] })).toEqual([]);
+    // It is kept while the build is picked up again, and a swap leaves it alone.
+    expect(planLeft(planToBuild(plan), { people: ['Dana Pruitt'], places: [] })).toMatchObject({ big: true, around: plan.around });
+    reply({ size: 'small', characters: [{ name: 'Holt', description: 'd' }] });
+    const small = await planWorld(world(false), '', 'fit', { characters: [], locations: [] });
+    expect(small.big).toBeUndefined();
+    expect(small.around).toBeUndefined();
   });
 
   it('swaps one card for someone new, never the person passed on', async () => {

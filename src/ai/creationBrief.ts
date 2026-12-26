@@ -11,6 +11,7 @@ export function creationBrief(world: Pick<World, 'ai'> | null | undefined): stri
     '- The author\'s idea decides. Use what they wrote as they wrote it, and fill gaps with what is most natural for that idea, not what is most dramatic.',
     '- Write plain facts a scene can use, the way you would tell a friend about a real place or person. No sayings, no poetic images, no summing-up lines.',
     '- Most people are ordinary and most lives are fine: work, school, money, friends, crushes, hobbies. A dark secret, a tragic past, or a feud is there only because the idea calls for it.',
+    '- When the idea is built on a story that already exists, that story happened here, and everyone knows what was public of it. Its places, rules, people and things are as it left them and as the years since would have made them, each person at the age they would be now. New ones fit in beside them. Never retell its plot, and leave out what you are not sure of.',
     '- People fit their place, age, and time. Ethnicity, faith, and identity come up when the author gives them or when they are part of that person\'s daily life. The cast is the people who would really be there, not a cross-section.',
     '- Everyone talks like someone of their age and upbringing. Nobody gets a dialect, an accent, or words from another language because of where the story is set or where their family is from, unless the author gives them one.',
     world?.ai.mature

@@ -469,6 +469,7 @@ async function replaceRoster(
   const built = await fleshOutWorldEverything(world, freshSeason, freshEpisode, {
     targetCharacters: npcs.length,
     targetLocations: places.length,
+    bare: true,
     signal: opts.signal,
     onProgress: opts.onProgress,
     hints: { answers: opts.note?.trim() ? `The author asks for this new draft: ${opts.note.trim()}` : '' }

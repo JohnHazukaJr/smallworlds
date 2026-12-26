@@ -1,6 +1,6 @@
 /**
- * A long-running world in the running app: background people on the Cast screen and in the story,
- * the season's plan, the things that matter, and the lorebook.
+ * A long-running world in the running app: made from an idea, background people on the Cast screen and
+ * in the story, the season's plan, the things that matter, and the lorebook.
  * With stand-ins for the models, so nothing here costs money.
  *
  *   npm run smoke:world        (SMOKE_ONLY, SMOKE_SHOTS and SMOKE_VERBOSE as in smokeKit.mjs)
@@ -408,6 +408,103 @@ async function lore(browser, base, label, device) {
   await at.close();
 }
 
+/** What either model says while a world is made: every step reads its own part of it. */
+const MADE = {
+  // The cards.
+  size: 'big', feel: 'story', you: { name: 'Rowan', age: 17, role: 'new student', description: 'You moved here a week ago.' }, fromNotes: ['Ada Vane', 'Professor Oake'],
+  characters: [{ name: 'Ada Vane', age: 17, role: 'student', description: 'Keeps the boats, and everyone waiting.', line: 'Move over.', want: 'to row', place: 'The Academy' }],
+  around: ['Professor Oake: teaches Herbology'], locations: [{ name: 'The Academy', description: 'A school on a cliff.', people: ['Ada Vane'] }],
+  links: [{ from: 'Ada Vane', to: 'you', kind: 'friend', note: 'you share a desk' }], openingLocationIndex: 0,
+  // The world, its opening and its sheets.
+  title: 'The Tide Cup', line: 'A school on a cliff, and a boat race nobody forgets.', premise: 'Term starts, and the school\'s best boat is gone.', rules: ['Nobody drowns.'],
+  setting: 'A school on a cliff above a fishing village.', laws: 'Magic is taught, and rowing is not.', powers: 'The Head, and the Tide Court below.', life: 'Lessons, then boats.',
+  history: 'The old hall burned down twenty years ago.', tensions: 'The best boat is gone.', tone: 'Warm and wry.',
+  name: 'Ada Vane', role: 'student', age: '17', summary: 'Keeps the boats of The Academy.', backstory: 'Grew up on the quay.', lifeNow: 'Up before the bell.', appearance: 'Tall.',
+  looks: { face: 'long', hair: 'red' }, speechStyle: 'Talks fast.', desires: 'To row.', goal: 'to fit in', anchors: ['Never lies to a friend.', 'Hates waiting.'], exampleLines: ['Move over.'],
+  relationships: [{ targetName: 'Rowan', kind: 'friend', note: 'you share a desk' }], inhabitants: 'Students.', facts: ['Term started today.'], threads: ['Who took the boat?'],
+  // What there is besides.
+  entries: [{ name: 'Tide Court', also: ['the Court'], text: 'It settles quarrels between boats, on the first Monday, in the net loft.' }],
+  people: [
+    { name: 'Professor Oake', role: 'teaches Herbology', age: '61', brief: 'Mud to the knee.', voice: 'Kind.', place: 'The Academy' },
+    { name: 'Mrs Pell', role: 'school cook', age: 'sixties', brief: 'Gives seconds to anyone thin.', voice: 'Brisk.' }
+  ],
+  things: [{ name: 'boathouse key', note: 'on a red string', who: 'Ada Vane' }, { name: 'school scarf', who: 'Rowan' }],
+  problems: [], question: 'Who took the boat?', ending: 'It comes back on the day of the race.',
+  lines: [{ kind: 'main', title: 'The missing boat', about: 'Somebody wants the race called off.', who: ['Ada Vane'], steps: ['An oar washes up under the cliff.'] }],
+  type: 'classic', hue: 200
+};
+
+/** Making a big world: the cards, how big it is, everything written, and all of it there to look over. */
+async function creation(browser, base, label, device) {
+  const at = await open(browser, base, label, device, seed, MADE);
+  const { page, step, shot } = at;
+  const world = (read) => page.evaluate(async (path) => {
+    const { db } = await import('/src/db.ts');
+    const { useApp } = await import('/src/store/app.ts');
+    return path.split('.').reduce((v, k) => v?.[k], await db.worlds.get(useApp.getState().creatingWorldId)) ?? null;
+  }, read);
+  const part = (name) => page.locator('[id^="part-"]').filter({ has: page.getByRole('button', { name: new RegExp(`^${name}`) }) }).first();
+  const openPart = (name) => part(name).locator('> button').click();
+  const size = page.getByRole('switch', { name: 'A big world' });
+  await goTo(page, 'onboard');
+  await step('the cards say who else is in it, and how big a world it is', async () => {
+    await page.getByRole('textbox', { name: 'What\'s the story?' }).fill('A school on a cliff, years after the war in the books. I am new. Ada Vane rows, Professor Oake teaches Herbology.');
+    await page.getByRole('button', { name: 'Build it with me' }).click();
+    await page.getByRole('heading', { name: 'Meet the cast' }).waitFor();
+    await page.getByText('Also in it, as background people: Professor Oake.').waitFor();
+    expect(await size.getAttribute('aria-checked') === 'true', 'the size the model settled on is not shown');
+    await size.scrollIntoViewIfNeeded();
+    await fits(page);
+    await shot('cards');
+    await size.click();
+    await comesTo(() => size.getAttribute('aria-checked'), 'false');
+    await comesTo(() => world('creation.plan.big'), false);
+    await size.click();
+    await comesTo(() => world('creation.plan.big'), true);
+  });
+  await step('everything it needs is written', async () => {
+    await page.getByRole('button', { name: 'Write this world' }).click();
+    await page.getByRole('button', { name: 'Look it over' }).click({ timeout: 30_000 });
+    expect(await page.getByText('did not finish').count() === 0, 'something was missed');
+    await comesTo(() => world('lore.0.name'), 'Tide Court');
+    await comesTo(() => world('walkOns.0.name'), 'Professor Oake');
+    await comesTo(() => world('things'), true);
+    await part('People').getByText('Ada Vane, and 2 in the background').waitFor();
+    await part('The world').getByText('1 in the lorebook').waitFor();
+    await fits(page);
+    await shot('overview');
+  });
+  await step('background people can be looked over where the people are', async () => {
+    await openPart('People');
+    await page.getByRole('region', { name: 'The Academy' }).getByRole('button', { name: /^Professor Oake/ }).click();
+    await page.getByRole('textbox', { name: 'What they are like' }).fill('Mud to the elbow.');
+    await page.getByRole('textbox', { name: 'How they talk' }).focus();
+    await comesTo(() => world('walkOns.0.brief'), 'Mud to the elbow.');
+    await fits(page);
+    await shot('people');
+    await openPart('People');
+  });
+  await step('the lorebook, the season and the things are where they belong', async () => {
+    await openPart('The world');
+    await part('The world').getByRole('button', { name: /^Tide Court/ }).scrollIntoViewIfNeeded();
+    await fits(page);
+    await shot('lorebook');
+    await openPart('The world');
+    await openPart('How it opens');
+    await part('How it opens').getByText('Who took the boat?').scrollIntoViewIfNeeded();
+    expect(await page.getByText('An oar washes up').count() === 0, 'what is ahead was given away');
+    await fits(page);
+    await shot('season');
+    await openPart('How it opens');
+    await openPart('What is already true');
+    await page.getByRole('button', { name: /^school scarf/ }).scrollIntoViewIfNeeded();
+    await page.getByRole('button', { name: /Show 1 you have not come across/ }).waitFor();
+    await fits(page);
+    await shot('things');
+  });
+  await at.close();
+}
+
 await runGroups(Object.fromEntries([
-  ...each('people', people), ...each('story', story), ...each('season', season), ...each('things', things), ...each('lore', lore)
+  ...each('creation', creation), ...each('people', people), ...each('story', story), ...each('season', season), ...each('things', things), ...each('lore', lore)
 ]), { port: 5247 });

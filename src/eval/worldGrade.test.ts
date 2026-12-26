@@ -17,7 +17,7 @@ describe('gradeBuild', () => {
   it('fails when the author\'s words are lost or sections are missing', () => {
     const built: BuiltWorld = {
       world: world('## Setting\nA canal city.'), season, characters: [], locations: [],
-      facts: 0, threads: 0, missed: [], repaired: 0, flagged: []
+      facts: 0, threads: 0, things: 0, dates: [], missed: [], repaired: 0, flagged: []
     };
     const checks = gradeBuild(scenario, built);
     expect(status(checks, 'sections')).toBe('fail');
@@ -28,17 +28,35 @@ describe('gradeBuild', () => {
   it('passes the author check when every kept phrase survives', () => {
     const bible = [scenario.seed, ...BIBLE_SECTIONS.map((d) => `## ${d.title}\nVesk and its ${d.key}.`)].join('\n\n');
     const checks = gradeBuild(scenario, {
-      world: world(bible), season, characters: [], locations: [], facts: 1, threads: 1, missed: [], repaired: 0, flagged: []
+      world: world(bible), season, characters: [], locations: [], facts: 1, threads: 1, things: 0, dates: [], missed: [], repaired: 0, flagged: []
     });
     expect(status(checks, 'author-kept')).toBe('pass');
     expect(status(checks, 'sections')).toBe('pass');
+  });
+
+  it('says when a big world came out small, and when it has no season', () => {
+    const sequel = WORLD_SCENARIOS.find((s) => s.id === 'build-sequel') as WorldBuildScenario;
+    const grade = (over: Partial<World>, plan: Partial<Season>, things: number) => gradeBuild(sequel, {
+      world: { ...world(sequel.seed), ...over }, season: { ...season, ...plan }, characters: [], locations: [],
+      facts: 1, threads: 1, things, dates: [], missed: [], repaired: 0, flagged: []
+    });
+    const bare = grade({}, {}, 0);
+    expect(status(bare, 'size')).toBe('warn');
+    expect(status(bare, 'season')).toBe('fail');
+    const full = grade({
+      walkOns: Array.from({ length: 10 }, (_, i) => ({ id: `${i}`, name: `P${i}`, role: 'pupil', brief: 'Reads.', by: 'ai' as const, createdAt: 1 })),
+      lore: Array.from({ length: 8 }, (_, i) => ({ id: `${i}`, name: `L${i}`, text: 'A thing.' }))
+    }, { storyline: { question: 'q', ending: '', lines: [{ id: 'l', kind: 'main', title: 't', about: '', steps: [{ id: 's', text: 'x', status: 'ahead' }] }] } }, 5);
+    expect(status(full, 'size')).toBe('pass');
+    expect(status(full, 'background')).toBe('pass');
+    expect(status(full, 'season')).toBe('pass');
   });
 });
 
 describe('gradeBuild and the people the notes describe', () => {
   const town = WORLD_SCENARIOS.find((s) => s.id === 'build-town-notes') as WorldBuildScenario;
   const built = (characters: Character[], bible = town.seed): BuiltWorld => ({
-    world: world(bible), season, characters, locations: [], facts: 1, threads: 1, missed: [], repaired: 0, flagged: []
+    world: world(bible), season, characters, locations: [], facts: 1, threads: 1, things: 0, dates: [], missed: [], repaired: 0, flagged: []
   });
   const eli: Character = { ...emptyCharacter('w', { name: 'Eli Navarro' }), id: 'p', isPlayer: true };
 

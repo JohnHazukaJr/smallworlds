@@ -196,6 +196,9 @@ export function withinCap(list: WalkOn[], cap = WALK_ON_CAP): WalkOn[] {
   return list.filter((w) => !spare.includes(w));
 }
 
+/** What a redraft may replace: the AI's own, whom the story has not met. */
+export const untouchedWalkOn = (w: WalkOn): boolean => w.by === 'ai' && !w.lastEpisodeId && !w.past?.length;
+
 // ---------- saving ----------
 
 /** Change the world's list as it is stored now: a chapter may be closing while the author types. */

@@ -22,6 +22,8 @@ export interface WorldBuildScenario {
   offGenre?: string[];
   /** Built with the adult switch on: its adults should have a love and sex life. */
   adult?: boolean;
+  /** Whether the idea is a big world, to live in over many chapters. Not graded when left out. */
+  big?: boolean;
   judgeFocus: string;
 }
 
@@ -197,6 +199,22 @@ export const WORLD_SCENARIOS: WorldScenario[] = [
     ],
     offGenre: ['laser', 'spaceship', 'starship', 'cyborg army', 'wizard', 'kingdom', 'sword'],
     judgeFocus: 'A quiet near-future apartment block. Mr. Ueda and Ren exist as the notes describe them, Concierge is the building AI, and the pressure is the sale. Everyday and tender, not action science fiction.'
+  },
+  {
+    kind: 'build',
+    id: 'build-sequel',
+    title: 'A sequel to a story everyone knows',
+    seed: [
+      'A Harry Potter sequel. It is 1 September 2020 and I am starting at Hogwarts as a transfer into fifth year, which never happens.',
+      'I play Wren Ashby, fifteen, raised by Muggles in Leeds. I want to live there: lessons, the common room, Hogsmeade, Quidditch, secrets.',
+      'Neville Longbottom teaches Herbology and is the first person to be kind to me. McGonagall is still headmistress.',
+      'I want my own friends and a rival my age, not the old heroes. A long story, a whole school year at a time.'
+    ].join(' '),
+    keep: ['starting at Hogwarts as a transfer into fifth year'],
+    protagonist: 'Wren',
+    big: true,
+    offGenre: ['gun', 'laser', 'cartel', 'faction'],
+    judgeFocus: 'Hogwarts in 2020, twenty-two years after the war: the places, houses, lessons and people of the books as those years would have left them, each at the right age, and nothing that contradicts what is known. The friends and the rival are new people of fifteen or so, not the old heroes or copies of them. It is full: a lorebook of things a newcomer would need told, a crowd of pupils, staff and shopkeepers, things that matter, and a season that fills a school year with ordinary life as well as a through-line.'
   },
   {
     kind: 'edit',

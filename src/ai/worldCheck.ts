@@ -7,6 +7,7 @@
  * that go nowhere. Repairs only ever rewrite text the AI wrote; the author's words stand.
  */
 
+import { LORE_TEXT_MAX, loreLines, loreNamed, untouchedLore } from '../lore';
 import type { Character, Location, Season, World } from '../types';
 import { aiMayRewrite, characterTexts, placeTexts, stampAiWrite, seasonTexts, worldTexts, type DraftMarks } from '../provenance';
 import { BIBLE_SECTIONS, bibleFor, fillerIn, missingSections, parseBible, sectionBody, withSection, type BibleSectionKey } from './worldBible';
@@ -209,12 +210,13 @@ export async function reviewWorld(opts: {
   const worldMarks = worldTexts(world);
   const bibleRewritable = BIBLE_SECTIONS.filter((d) => aiMayRewrite(world.aiDraft, `bible:${d.key}`, worldMarks[`bible:${d.key}`] ?? '')).map((d) => `bible:${d.key}`);
   const premiseRewritable = aiMayRewrite(season.aiDraft, 'premise', season.premise);
+  const lore = (world.lore ?? []).filter((e) => e.text.trim());
 
   const raw = await utilityCall<{ problems?: unknown }>({
     world,
     system:
       'You review a newly built story world before anyone plays it, and repair it. Call return_json with this shape: ' +
-      '{"problems":[{"target":"bible:<section key>|premise|character:<exact name>|place:<exact name>","field":"<field to rewrite; empty for bible and premise>",' +
+      `{"problems":[{"target":"bible:<section key>|premise|character:<exact name>|place:<exact name>${lore.length > 0 ? '|lore:<exact name>' : ''}","field":"<field to rewrite; empty for bible${lore.length > 0 ? ', lore' : ''} and premise>",` +
       '"problem":"<what is wrong, one line>","text":"<the complete replacement text for that field>"}]}\n' +
       'Look for, first: anything that drops, renames, or changes a person, place, or detail the author\'s notes or answers give, or that does not fit their era and tone. Then: contradictions between parts; two people who sound alike; anyone who does not talk or act their age; ' +
       'overblown or poetic text; a dialect, secret, or tragedy nobody asked for; and the listed audit issues.\n' +
@@ -224,6 +226,7 @@ export async function reviewWorld(opts: {
       `World: ${world.title} — ${world.line}\nBible:\n${bibleFor(world.bible, 'review', 6000)}\n\n` +
       `Premise: ${season.premise || '(none)'}\n\n` +
       `People:\n${JSON.stringify(cast, null, 1)}\n\nPlaces:\n${JSON.stringify(places, null, 1)}\n\n` +
+      (lore.length > 0 ? `Lorebook, what everyone there knows (all of it rewritable${lore.some((e) => !untouchedLore(e)) ? `, except ${lore.filter((e) => !untouchedLore(e)).map((e) => e.name).join(', ')}` : ''}):\n${loreLines(lore, 9000, 500).map((l) => `- ${l}`).join('\n')}\n\n` : '') +
       `Rewritable bible sections: ${bibleRewritable.join(', ') || '(none)'}\nPremise rewritable: ${premiseRewritable ? 'yes' : 'no'}\n\n` +
       `Audit issues:\n${issues.map((i) => `- [${named(i.target)}] ${i.detail}`).join('\n') || '(none)'}`,
     maxTokens: 2600,
@@ -258,6 +261,9 @@ export async function reviewWorld(opts: {
       const l = locations.find((x) => nameKey(x.name) === nameKey(ref));
       const entry = places.find((x) => nameKey(x.name) === nameKey(ref));
       if (l && entry?.rewritable.includes(field)) resolved = { target: `place:${l.id}`, field, problem, text };
+    } else if (kind === 'lore') {
+      const e = loreNamed(lore, ref);
+      if (e && untouchedLore(e)) resolved = { target: `lore:${e.id}`, field: '', problem, text };
     }
     if (resolved && resolved.text) repairs.push(resolved);
     else flagged.push(`${ref || target}: ${problem}`);
@@ -277,6 +283,7 @@ export function repairPatches(
 } {
   let bible = rows.world.bible;
   let premise = rows.season.premise;
+  let lore = rows.world.lore;
   const charPatches = new Map<string, Partial<Character>>();
   const placePatches = new Map<string, Partial<Location>>();
   for (const r of plan.repairs) {
@@ -285,6 +292,8 @@ export function repairPatches(
       if (sectionBody(bible, id as BibleSectionKey) !== r.text) bible = withSection(bible, id as BibleSectionKey, r.text);
     } else if (kind === 'premise') {
       premise = r.text;
+    } else if (kind === 'lore') {
+      lore = lore?.map((e) => (e.id === id ? { ...e, text: r.text.slice(0, LORE_TEXT_MAX) } : e));
     } else if (kind === 'character') {
       charPatches.set(id, { ...(charPatches.get(id) ?? {}), [r.field]: r.text });
     } else if (kind === 'place') {
@@ -296,6 +305,7 @@ export function repairPatches(
     const next = { ...rows.world, bible };
     out.world = { bible, aiDraft: stampAiWrite(rows.world.aiDraft, worldTexts(rows.world), worldTexts(next)) };
   }
+  if (lore !== rows.world.lore) out.world = { ...out.world, lore };
   if (premise !== rows.season.premise) {
     out.season = { premise, aiDraft: stampAiWrite(rows.season.aiDraft, seasonTexts(rows.season), seasonTexts({ premise })) };
   }

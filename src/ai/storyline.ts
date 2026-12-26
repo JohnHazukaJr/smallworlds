@@ -70,7 +70,6 @@ export function planSystem(stance: StoryStance, opts: { again?: boolean } = {}):
     '- seeds: 2-4 small things to show early that turn out to matter: an object, a habit, a remark. show: exactly what is seen or heard. means: what it turns out to be.',
     opts.again ? '' : '- dates: 4-8 things the year brings while the season runs, on days of the calendar given: a match, a feast, an exam, market day, a birthday. Most are ordinary life; a line may use one.',
     '- Build it from the people, places, secrets and history already written. Somebody or somewhere new only where a step cannot do without, named in that step.',
-    '- When the world is built on a story that already exists, keep to what that story has established by this point in its time and to how its world feels. Never replay its plot.',
     '- Steps are what the world and its people do, never what the player decides, says or feels. The player may change any of it.'
   ].filter(Boolean).join('\n');
 }

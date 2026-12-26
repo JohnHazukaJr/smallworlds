@@ -9,6 +9,10 @@ describe('notesPeopleLeftOut', () => {
     expect(left).toEqual(['Rosa Navarro']);
   });
 
+  it('counts somebody who is only around as there', () => {
+    expect(notesPeopleLeftOut(['Rosa Navarro', 'Dev Okafor'], { ...plan(['Dev Okafor']), around: ['Rosa Navarro: his mother'] }, [])).toEqual([]);
+  });
+
   it('matches a person by any of their names, and ignores a title alone', () => {
     expect(notesPeopleLeftOut(['Mr. Ueda'], plan(['Hiroshi Ueda']), [])).toEqual([]);
     expect(notesPeopleLeftOut(['the Deputy'], plan([]), [])).toEqual([]);

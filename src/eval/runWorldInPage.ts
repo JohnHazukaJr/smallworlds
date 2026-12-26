@@ -14,6 +14,11 @@ import { characterTexts, placeTexts } from '../provenance';
 import { onTokenUsage, streamChat, type TokenUsage } from '../ai/client';
 import { extractJson } from '../ai/utilityCall';
 import type { ProviderConfig } from '../types';
+import { loreLines } from '../lore';
+import { planSoFar } from '../ai/storyline';
+import { keepsThings, thingsBrief } from '../things';
+import { walkOnTag } from '../walkOns';
+import { formatStoryDateLong, worldCalendar } from '../worldOps';
 import { CAST, EVAL_WORLD } from './scenarios';
 import { installProvider, type EvalConfig } from './runInPage';
 import type { EvalCheck } from './grade';
@@ -76,8 +81,13 @@ function renderWorld(built: BuiltWorld): string {
       c.relationships.length ? `Ties: ${c.relationships.map((r) => `${name(r.targetId)} (${r.kind}${r.note ? `: ${r.note}` : ''})`).join('; ')}` : 'Ties: none'
     ].filter(Boolean).join('\n')),
     '## Places',
-    ...locations.map((l) => `### ${l.name}${l.parentId ? ` (inside ${locations.find((p) => p.id === l.parentId)?.name ?? '?'})` : ''}\n${l.summary}\nWho: ${l.inhabitants}${l.hidden ? `\nHidden: ${l.hidden}` : ''}`)
-  ].join('\n\n');
+    ...locations.map((l) => `### ${l.name}${l.parentId ? ` (inside ${locations.find((p) => p.id === l.parentId)?.name ?? '?'})` : ''}\n${l.summary}\nWho: ${l.inhabitants}${l.hidden ? `\nHidden: ${l.hidden}` : ''}`),
+    world.walkOns?.length ? `## Background people\n${world.walkOns.map((w) => `- ${walkOnTag(w)}: ${w.brief}${w.voice ? ` Talks: ${w.voice}` : ''}`).join('\n')}` : '',
+    world.lore?.length ? `## Lorebook\n${loreLines(world.lore, 12_000, 700).map((l) => `- ${l}`).join('\n')}` : '',
+    built.things ? `## Things that matter\n${thingsBrief(characters, locations)}` : '',
+    season.storyline ? `## The season${season.title ? `: ${season.title}` : ''}\n${planSoFar(season.storyline)}` : '',
+    built.dates.length ? `## Its dates\n${built.dates.map((d) => `- ${d}`).join('\n')}` : ''
+  ].filter(Boolean).join('\n\n');
 }
 
 function renderProposal(p: WorldEditProposal): string {
@@ -109,7 +119,7 @@ async function judgeWith(
   const system =
     'You grade AI-built story worlds for a longform interactive fiction app. Be strict: 5 is excellent and rare, 3 is acceptable, 1 is broken. ' +
     'Reply with only JSON: {"scores":{' + dims.map((d) => `"${d}":<1-5>`).join(',') + '},"notes":{' + dims.map((d) => `"${d}":"<one short reason>"`).join(',') + '},"worst":"<the single biggest problem, or none>"}';
-  const user = `Rubric:\n${dims.map((d) => `- ${d}: ${rubric[d]}`).join('\n')}\n\nWhat this scenario must get right: ${focus}\n\n${clip(body, 24_000)}`;
+  const user = `Rubric:\n${dims.map((d) => `- ${d}: ${rubric[d]}`).join('\n')}\n\nWhat this scenario must get right: ${focus}\n\n${clip(body, 60_000)}`;
   const res = await streamChat({
     provider, model: cfg.judgeModel, system, messages: [{ role: 'user', content: user }],
     maxTokens: 1200, temperature: 0, job: 'utility', thinking: false
@@ -133,11 +143,18 @@ async function runBuild(s: WorldBuildScenario): Promise<{ checks: EvalCheck[]; a
   // As the start screen does it: the cards first, then the world written from them.
   const { plan } = await startCast(world, s.answers);
   const result = await buildFromCast(world.id, plan);
+  const made = (await db.worlds.get(world.id))!;
+  const cal = worldCalendar(made);
+  const characters = await db.characters.where('worldId').equals(world.id).toArray();
+  const locations = await db.locations.where('worldId').equals(world.id).toArray();
+  const events = await db.calendarEvents.where('worldId').equals(world.id).sortBy('storyDay');
   const built: BuiltWorld = {
-    world: (await db.worlds.get(world.id))!,
+    world: made,
     season: (await db.seasons.get(season.id))!,
-    characters: await db.characters.where('worldId').equals(world.id).toArray(),
-    locations: await db.locations.where('worldId').equals(world.id).toArray(),
+    characters,
+    locations,
+    things: keepsThings(made, characters, locations) ? [...characters.flatMap((c) => c.inventory), ...locations.flatMap((l) => l.items ?? [])].length : 0,
+    dates: [`Opens ${formatStoryDateLong(cal, 1)}`, ...events.map((e) => `${formatStoryDateLong(cal, e.storyDay)}: ${e.title}`)],
     facts: await db.continuity.where('worldId').equals(world.id).count(),
     threads: await db.threads.where('worldId').equals(world.id).count(),
     missed: result.missed,

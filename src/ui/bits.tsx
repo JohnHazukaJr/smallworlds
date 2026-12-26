@@ -112,10 +112,13 @@ export function Chip({
   );
 }
 
-export function Toggle({ on, onClick, accent = ACCENT, label }: { on: boolean; onClick: () => void; accent?: string; label?: string }) {
+export function Toggle({ on, onClick, accent = ACCENT, label, disabled }: {
+  on: boolean; onClick: () => void; accent?: string; label?: string; disabled?: boolean;
+}) {
   return (
     <button
       type="button"
+      disabled={disabled}
       role="switch"
       aria-checked={on}
       aria-pressed={on}

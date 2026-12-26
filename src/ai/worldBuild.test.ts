@@ -1,0 +1,159 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ProviderConfig, World } from '../types';
+
+vi.mock('../db', async () => (await import('../test/fakeDb')).fakeDbModule());
+
+type Req = { system: string; messages: Array<{ content: string }> };
+const sent = vi.hoisted(() => ({ calls: [] as Array<{ step: string; system: string; user: string }>, failing: new Set<string>() }));
+vi.mock('./client', async (original) => ({
+  ...(await original<typeof import('./client')>()),
+  streamChat: async (req: Req) => {
+    const [step, , answer] = STEPS.find(([, opening]) => req.system.includes(opening)) ?? ['?', '', {}];
+    sent.calls.push({ step, system: req.system, user: req.messages.map((m) => m.content).join('\n') });
+    if (sent.failing.has(step)) throw new Error('No answer.');
+    return { text: JSON.stringify(answer) };
+  }
+}));
+const or = { id: 'or', label: 'OpenRouter', kind: 'openai', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'k' } as ProviderConfig;
+vi.mock('./models', async (original) => ({
+  ...(await original<typeof import('./models')>()),
+  hasWritingModel: () => true,
+  proseModelFor: () => ({ provider: or, model: 'test/writer' }),
+  utilityModelFor: () => ({ provider: or, model: 'test/helper' })
+}));
+
+import type { WorldPlan } from './engine';
+import { fleshOutWorldEverything } from './engine';
+import { BIBLE_SECTIONS } from './worldBible';
+import { resetFakeDb, tables } from '../test/fakeDb';
+import { DEFAULT_AI, emptyCharacter } from '../worldOps';
+
+const SHEET = {
+  name: 'Ada', role: 'student', age: '17', summary: 'Ada keeps the boats.', backstory: 'Grew up by the lake.', lifeNow: 'Rows every morning.', appearance: 'Tall.',
+  looks: { face: 'long', hair: 'red', build: 'tall', skin: 'freckled' },
+  speechStyle: 'Talks fast.', desires: 'To row for the school.', fears: 'Deep water.', traits: 'Loud.', anchors: ['Never lies to a friend.', 'Hates waiting.'],
+  exampleLines: ['Move over.', 'You are late.'], wound: '', secrets: ''
+};
+/** What each step's prompt opens with, and what the stand-in model answers. */
+const STEPS: Array<[step: string, opening: string, answer: unknown]> = [
+  ['sheet', 'You write the sheet of one person', SHEET],
+  ['place', 'You design deep location sheets', { name: 'The Castle', summary: 'A school by a lake.', inhabitants: 'Students.' }],
+  ['ties', 'You design relationship links', { relationships: [{ targetName: 'Ada', kind: 'friend', note: 'share a boat' }] }],
+  ['memory', 'You seed opening continuity', { facts: ['Term starts today.'], threads: ['Who took the boat?'] }],
+  ['depth', 'You finish a story character sheet', SHEET],
+  ['lorebook', 'You write the lorebook', { entries: [{ name: 'The Tide Cup', also: ['the Cup'], text: 'Four houses row for it every spring.' }] }],
+  ['background people', 'You write the background people', { people: [{ name: 'Professor Longbottom', role: 'teaches Herbology', age: 'forties', brief: 'Soil on his sleeves.', voice: 'Kind.', place: 'The Castle' }] }],
+  ['things', 'You decide which things matter', { things: [{ name: 'boathouse key', who: 'Ada', note: 'opens the boathouse', qty: 1 }] }],
+  ['check', 'You review a newly built story world', { problems: [{ target: 'lore:The Tide Cup', field: '', problem: 'There are three houses.', text: 'Three houses row for it every spring.' }] }],
+  ['season', 'You plan a season of a long interactive story', {
+    title: 'The Tide Cup', question: 'Who wins the Cup?', ending: 'The last race.',
+    lines: [{ kind: 'main', title: 'The race', about: 'Three houses want it.', who: ['Ada'], steps: ['A boat is found holed the night before the first race.'] }]
+  }],
+  ['look', 'You are the book designer', { type: 'classic', hue: 200 }]
+];
+
+const plan = (over: Partial<WorldPlan> = {}): WorldPlan => ({
+  you: { name: 'Sam', age: '17', role: 'student', description: 'You are new here.' }, feel: 'longform',
+  characters: [{ name: 'Ada', age: '17', role: 'student', description: 'Ada keeps the boats.', line: 'Move over.', want: 'to row', fromAuthor: '', place: 'The Castle' }],
+  locations: [{ name: 'The Castle', description: 'A school by a lake.', inside: '', people: ['Ada'] }],
+  links: [{ from: 'Ada', to: 'Sam', kind: 'friend', note: 'share a boat' }], openingLocationIndex: 0, ...over
+});
+
+const build = async (approved: WorldPlan, opts: { bare?: boolean } = {}) => {
+  const [world, season, episode] = await Promise.all([tables.worlds.get('w'), tables.seasons.get('s'), tables.episodes.get('e')]);
+  sent.calls = [];
+  return fleshOutWorldEverything(world as never, season as never, episode as never, { approved, ...opts });
+};
+const steps = () => sent.calls.map((c) => c.step);
+const call = (step: string) => sent.calls.find((c) => c.step === step)!;
+const world = async () => (await tables.worlds.get('w')) as unknown as World;
+
+beforeEach(async () => {
+  resetFakeDb();
+  sent.failing.clear();
+  await tables.worlds.add({
+    id: 'w', title: 'The Lake School', line: 'A school by a lake.', activeSeasonId: 's', storyStance: 'longform',
+    bible: BIBLE_SECTIONS.map((d) => `## ${d.title}\n\nThe school stands by the lake, and everybody rows. This is plain text for ${d.title}.`).join('\n\n'),
+    ai: { ...DEFAULT_AI, narratorRules: ['Nobody drowns.'] }
+  } as never);
+  await tables.seasons.add({ id: 's', worldId: 'w', number: 1, title: '', premise: 'Term starts, and a boat is missing.' } as never);
+  await tables.episodes.add({ id: 'e', worldId: 'w', seasonId: 's', number: 1, status: 'active', castIds: [], location: '', locationId: null } as never);
+  const you = emptyCharacter('w', { name: 'Sam', role: 'student', age: '17', isPlayer: true, summary: 'You are new here.' });
+  await tables.characters.add({ ...you, id: 'you', state: { ...you.state, goal: 'to fit in' } } as never);
+});
+
+describe('building a big world', () => {
+  it('has a lorebook, a crowd, things, and a season, each written from what came before it', async () => {
+    const result = await build(plan({ big: true, around: ['Professor Longbottom: teaches Herbology'] }));
+    expect(result.missed).toEqual([]);
+    expect(steps()).not.toContain('?');
+    const w = await world();
+    expect(w.lore).toMatchObject([{ name: 'The Tide Cup', also: ['the Cup'], by: 'ai' }]);
+    expect(w.walkOns).toMatchObject([{ name: 'Professor Longbottom', by: 'ai' }]);
+    expect(w.things).toBe(true);
+    const ada = (await tables.characters.toArray()).find((c) => c.name === 'Ada')!;
+    expect(ada.inventory).toMatchObject([{ name: 'boathouse key', by: 'ai' }]);
+
+    // Everyone reads what was settled first: the notes' people, then the lorebook, then all of it.
+    expect(call('sheet').user).toContain('Also around:\n- Professor Longbottom: teaches Herbology');
+    expect(call('background people').user).toContain("The author's notes name these people");
+    expect(call('background people').user).toContain('Write 10 to 14');
+    const order = steps();
+    expect(order.indexOf('lorebook')).toBeLessThan(order.indexOf('background people'));
+    expect(order.indexOf('lorebook')).toBeLessThan(order.indexOf('things'));
+    expect(order.indexOf('check')).toBeLessThan(order.indexOf('season'));
+    expect(call('season').user).toContain('Professor Longbottom');
+    expect(call('season').user).toContain('boathouse key');
+  });
+
+  it('is checked with its lorebook, which is put right like the rest', async () => {
+    const result = await build(plan({ big: true }));
+    expect(call('check').system).toContain('|lore:<exact name>');
+    expect(call('check').user).toContain('The Tide Cup');
+    expect(result.checked.repaired).toBe(1);
+    expect((await world()).lore?.[0].text).toBe('Three houses row for it every spring.');
+    // The season was planned from the text as it was put right.
+    expect(((await tables.seasons.get('s')) as unknown as { storyline: { question: string } }).storyline.question).toBe('Who wins the Cup?');
+  });
+
+  it('leaves an entry the author wrote as it is, whatever the check says of it', async () => {
+    await tables.worlds.update('w', { lore: [{ id: 'l', name: 'The Tide Cup', text: 'Two houses row for it.' }] });
+    const result = await build(plan({ big: true }));
+    expect(steps()).not.toContain('lorebook');
+    expect(call('check').user).toContain('(all of it rewritable, except The Tide Cup)');
+    expect(result.checked.repaired).toBe(0);
+    expect((await world()).lore?.[0].text).toBe('Two houses row for it.');
+  });
+
+  it('says what did not come, and pressing again writes only that', async () => {
+    sent.failing.add('lorebook').add('season');
+    const first = await build(plan({ big: true }));
+    expect(first.missed).toEqual(['the lorebook', 'the season']);
+    sent.failing.clear();
+    const second = await build(plan({ big: true }));
+    expect(second.missed).toEqual([]);
+    expect(steps().filter((s) => s !== 'memory').sort()).toEqual(['check', 'lorebook', 'season']);
+  });
+});
+
+describe('building a small world', () => {
+  it('gets the few faces around it and a season, and is not made to carry a lorebook or things', async () => {
+    await build(plan());
+    expect(steps()).not.toContain('lorebook');
+    expect(steps()).not.toContain('things');
+    expect(call('background people').user).toContain('Write 4: the faces around a story between a few people.');
+    expect(steps()).toContain('season');
+    expect(call('check').system).not.toContain('lore:');
+  });
+
+  it('is not given a season plan when the story is about a person or a place', async () => {
+    await tables.worlds.update('w', { storyStance: 'intimate' });
+    await build(plan({ feel: 'intimate' }));
+    expect(steps()).not.toContain('season');
+  });
+
+  it('gets only its people and places when that is all that was asked for', async () => {
+    await build(plan({ big: true }), { bare: true });
+    for (const step of ['lorebook', 'background people', 'things', 'season']) expect(steps()).not.toContain(step);
+  });
+});

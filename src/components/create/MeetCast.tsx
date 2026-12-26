@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { repitch, repitchCast, type WorldPlan } from '../../ai/engine';
-import { tieToYou, withoutPerson, type WorldCreation } from '../../castDraft';
+import { aroundNames, tieToYou, withoutPerson, type WorldCreation } from '../../castDraft';
 import { formatUserError } from '../../errors';
 import { db } from '../../db';
 import type { World } from '../../types';
-import { ErrorNote } from '../../ui/bits';
+import { ErrorNote, Toggle } from '../../ui/bits';
 import { Badge, Button, Card, Spin, TextInput } from '../../ui/kit';
 import { refreshCards, saveCreation } from '../../worldCreation';
 import { deleteCharacter } from '../../worldOps';
@@ -119,6 +119,7 @@ export function MeetCast({ world, creation, disabled, onBusy }: {
 
   const you = plan.you;
   const unkept = plan.characters.filter((c) => !c.kept).length;
+  const others = aroundNames(plan);
 
   return (
     <div className="flex flex-col gap-4">
@@ -177,9 +178,23 @@ export function MeetCast({ world, creation, disabled, onBusy }: {
         {working === 'new' && <Working />}
       </Card>
 
+      {others.length > 0 && (
+        <p className="m-0 text-sm text-fg-muted">Also in it, as background people: {others.join(', ')}.</p>
+      )}
       {plan.locations.length > 0 && (
         <p className="m-0 text-sm text-fg-muted">Where it happens: {plan.locations.map((l) => l.name).filter(Boolean).join(', ')}.</p>
       )}
+      <Card className="flex items-start gap-3 p-4">
+        <Toggle on={!!plan.big} disabled={busy} onClick={() => edit({ ...plan, big: !plan.big })} label="A big world" />
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="text-sm font-medium text-fg">A big world</span>
+          <span className="text-sm text-fg-muted">
+            {plan.big
+              ? 'Made to live in for a long time: a lorebook of what everyone there knows, a crowd of background people, and the things that matter.'
+              : 'These people and their everyday places, with a few faces around them. Turn it on for a long story in a world of its own.'}
+          </span>
+        </div>
+      </Card>
 
       <div className="flex flex-wrap items-center gap-2">
         {unkept > 0 && (
