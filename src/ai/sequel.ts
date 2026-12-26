@@ -2,20 +2,27 @@
  * Start a sequel: the next season of this same world, planned from what was played.
  *
  * It reads the season's chapters (their recaps, or a summary when a chapter has none), plans the
- * next season, and proposes changes only where the story changed something: a person's sheet,
- * state or ties, a place, a section of the world notes, a thread now settled. Nothing is written
- * until the person has reviewed the changes (see sequelPatch.ts), and one Undo puts it all back.
+ * next season, and proposes changes only where the story or the time gap changed something: a
+ * person's sheet, state or ties, a place, a section of the world notes, an entry of the lorebook, a
+ * background person, a thread now settled. Nothing is written until the person has reviewed the
+ * changes (see sequelPatch.ts), and one Undo puts it all back.
  * Pictures, voices, names, looks and settings are never the sequel's to change.
  */
+import { yearsGoneBy } from '../ageing';
 import { db } from '../db';
+import { logAppError } from '../errors';
+import { loreFor, loreLines } from '../lore';
+import { placeMeant } from '../samePlace';
 import {
-  bibleChanges, bibleWith, personChanges, personPatch, placeChanges, placePatch, settledThreadIds,
-  threadChanges, type SequelChange
+  agesChange, backgroundChanges, bibleChanges, changedPeople, loreChanges, personChanges, personPatch, placeChanges, placePatch,
+  settledThreadIds, threadChanges, worldPatch, type SequelChange
 } from '../sequelPatch';
 import { earlierSeasons } from '../storySoFar';
 import { LISTED_THREAD_CAP } from '../threadPass';
-import type { BeatDisposition, CarriedBeat, Character, Episode, EpisodeGuest, Location, Season, Turn, World } from '../types';
-import { GAP_EFFECTS, GAP_LABELS } from '../ui/theme';
+import type { BeatDisposition, CarriedBeat, Character, Episode, EpisodeGuest, Location, LoreEntry, Season, Turn, WalkOn, World } from '../types';
+import { GAP_DAYS, GAP_EFFECTS, GAP_LABELS } from '../ui/theme';
+import { walkOnTag } from '../walkOns';
+import { dateNear, formatStoryDateLong, monthNamed, worldCalendar } from '../worldOps';
 import { isContextOverflowError, streamChat } from './client';
 import { openNextSeason } from './engine';
 import { creationBrief } from './creationBrief';
@@ -39,6 +46,9 @@ export interface SequelPlan {
   offscreen: string;
   /** The season just ended in a sentence or two, for the seasons after the next. */
   inShort?: string;
+  /** The day the next season opens on, and where. */
+  openDay: number;
+  placeId?: string;
 }
 
 /** A sequel ready to review. */
@@ -47,9 +57,16 @@ export interface SequelDraft {
   seasonId: string;
   /** Index into GAP_LABELS. */
   gap: number;
+  /** The day the last season ended on. */
+  today: number;
   plan: SequelPlan;
   changes: SequelChange[];
+  /** No answer came for the background people and the lorebook, so they stay as they are. */
+  widerMissed?: boolean;
 }
+
+/** From this gap on the next season may open on a day of its own. Shorter ones say to the day how long it is. */
+export const GAP_WITH_A_DATE = 2;
 
 export type SequelProgress = (label: string) => void;
 
@@ -60,13 +77,15 @@ const CHAPTERS_CAP = 40_000;
 const PEOPLE_BATCH = 3;
 const PLACE_BATCH = 4;
 
-const NO_INVENTING = 'Keep proper nouns, debts, injuries, promises, and who knows what. Do not invent people or places. Secrets stay secrets.';
+const KEEP = 'Keep proper nouns, debts, injuries, promises, and who knows what. Secrets stay secrets.';
+const NO_INVENTING = `${KEEP} Do not invent people or places.`;
 
 const PLAN_SYSTEM =
   'You plan the next season of a long interactive story from what has been played. ' + NO_INVENTING + '\n' +
   'recap: "previously" for the writer, 200-400 words, what happened and where things stand.\n' +
   'inShort: the season just ended in one or two sentences, for somebody who comes back to it years later.\n' +
   'premise: 2-4 sentences: where the story stands when the next season opens after the time gap, ending on an open question. Follow the author\'s note when there is one.\n' +
+  'opens: the day and the place the premise begins on, where the story calls for one: the first day of term, the morning of the trial, the station. month by its name, date as a number, place by its exact name from Places. Leave out what is open.\n' +
   'aims: 2-5 things this season works toward, grown from what is unresolved.\n' +
   'carried: 3-8 events that still matter. weight: raise (drives this season), keep (remembered), soften (distant).\n' +
   'offscreen: what changed for named people during the time gap; empty when no real time passes.\n' +
@@ -93,6 +112,15 @@ const NOTES_SYSTEM =
   'Usually: history (what was played becomes history), tensions (what is going on now), powers (who runs things). ' +
   'Only if the story did it: setting, life (daily life). ' +
   'Only if the story revealed or broke a rule, or clearly turned: laws (how the world works), tone.';
+
+const WIDER_SYSTEM =
+  'You bring the rest of a story world up to its next season: its background people, who have a few lines each and no sheet, and its lorebook, which is what everyone there knows. ' + KEEP + '\n' +
+  'people: only those the story or the time gap changed. Fields: role (what they are here now), brief (who they are in one line, under 35 words), place (where they are usually found, by its exact name from Places). ' +
+  'Write the field\'s full new text. A pupil moves up a year, an apprentice finishes, a shop changes hands. Leave their age alone: it is counted for you. ' +
+  'gone: why, for someone who died, left for good, or finished what they were here for.\n' +
+  'new: the faces a new season brings, 4 at most: who took over from somebody gone, who has just arrived. Only when real time has passed and this is a place people come to and leave. ' +
+  'brief: what you notice first, how they are with people, and something going on in their own life. voice: how they talk, under 10 words.\n' +
+  'entries: lorebook entries that stand differently as the season opens. now: that in one sentence. An entry that is as it was is left out.';
 
 function clip(text: string, max: number): string {
   const t = text.trim();
@@ -172,6 +200,20 @@ export function mentioned(name: string, text: string): boolean {
   return new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text);
 }
 
+/** Background people and lorebook entries for the wider step: everyone, and the entries the season touched or the story has changed before. */
+function widerWorld(world: World, about: string, places: Location[]): { people: string; lore: string } {
+  const line = (w: WalkOn) => {
+    const at = places.find((p) => p.id === w.placeId)?.name.trim();
+    return `- ${walkOnTag(w)}${at ? `, at ${at}` : ''}: ${w.brief.trim()}${w.past?.length ? ` With the player: ${w.past.slice(-3).join(' ')}` : ''}`;
+  };
+  const named = loreFor(world.lore, [about], 24);
+  const changed = (world.lore ?? []).filter((e: LoreEntry) => e.now?.trim() && !named.includes(e));
+  return {
+    people: (world.walkOns ?? []).filter((w) => w.name.trim()).map(line).join('\n'),
+    lore: loreLines([...changed, ...named], 7000, 260).map((l) => `- ${l}`).join('\n')
+  };
+}
+
 /** Read the season and propose the sequel. Writes nothing. */
 export async function draftSequel(
   world: World,
@@ -198,19 +240,24 @@ export async function draftSequel(
   const listed = [...openThreads].sort((a, b) => a.createdAt - b.createdAt).slice(-LISTED_THREAD_CAP);
   const gapLabel = GAP_LABELS[opts.gap] ?? GAP_LABELS[0];
   const note = opts.note?.trim();
+  const cal = worldCalendar(world);
+  const today = cal.currentDay;
+  const placeNames = locations.map((l) => l.name.trim()).filter(Boolean).join('; ');
 
   progress('Planning the next season…');
   const longAgo = earlierSeasons(seasons, season);
   const planRaw = await withOverflowRetry((tight) => writeJson<Record<string, unknown>>(
     world,
     PLAN_SYSTEM + '\nCall return_json with this shape:' +
-      '\n{"recap":"","inShort":"","premise":"","aims":[""],"offscreen":"","carried":[{"text":"","consequence":"","weight":"raise|keep|soften"}],"settled":[{"n":1,"why":""}]}',
+      '\n{"recap":"","inShort":"","premise":"","opens":{"month":"","date":1,"place":""},"aims":[""],"offscreen":"","carried":[{"text":"","consequence":"","weight":"raise|keep|soften"}],"settled":[{"n":1,"why":""}]}',
     `World: ${world.title}\n` +
       `World notes:\n${clip(world.bible, tight ? 1500 : 3000) || '(none)'}\n\n` +
       `This season's premise: ${season.premise?.trim() || '(none)'}\n` +
       (longAgo.length > 0 ? `Long before:\n${longAgo.join('\n')}\n` : '') +
       (season.bible?.recap?.trim() ? `Before this season:\n${clip(season.bible.recap, 1200)}\n\n` : '\n') +
+      `The season ends on ${formatStoryDateLong(cal, today)}. The months are ${cal.months.join(', ')}.\n` +
       `Time gap before the next season: ${gapLabel}. ${GAP_EFFECTS[opts.gap] ?? ''}\n` +
+      (placeNames ? `Places: ${placeNames}\n` : '') +
       (note ? `Author's note for the sequel: ${note}\n` : '') +
       (season.storyline ? `\nThe season's plan, and how far its stories got:\n${planSoFar(season.storyline)}\n` : '') +
       `\nOpen threads:\n${listed.map((t, i) => `${i + 1}. ${t.text}`).join('\n') || '(none)'}\n\n` +
@@ -218,7 +265,14 @@ export async function draftSequel(
     3000,
     signal
   ));
+  const opens = (planRaw.opens && typeof planRaw.opens === 'object' ? planRaw.opens : {}) as { month?: unknown; date?: unknown; place?: unknown };
+  const month = monthNamed(cal, String(opens.month ?? ''));
+  const date = Math.floor(Number(opens.date));
+  const afterGap = today + (GAP_DAYS[opts.gap] ?? 0);
+  const openPlace = placeMeant(String(opens.place ?? ''), locations, { people: characters });
   const plan: SequelPlan = {
+    openDay: opts.gap >= GAP_WITH_A_DATE && month >= 0 && date >= 1 ? dateNear(cal, afterGap, month, date, today + 1) : afterGap,
+    ...(openPlace ? { placeId: openPlace.id } : {}),
     recap: typeof planRaw.recap === 'string' ? planRaw.recap.trim() : '',
     premise: typeof planRaw.premise === 'string' ? planRaw.premise.trim() : '',
     aims: textList(planRaw.aims).slice(0, 5),
@@ -294,9 +348,38 @@ export async function draftSequel(
     signal
   ));
   changes.push(...bibleChanges(world.bible, notes.sections));
+
+  // The rest of the world. A season can open without it, so no answer here does not cost the others.
+  const wider = widerWorld(world, `${brief}\n${chapters}`, locations);
+  let widerMissed = false;
+  if (wider.people || wider.lore) {
+    progress('Bringing the rest of the world along…');
+    const reply = await withOverflowRetry((tight) => writeJson<Record<string, unknown>>(
+      world,
+      WIDER_SYSTEM + '\nCall return_json with this shape:' +
+        '\n{"people":[{"name":"<exact>","changes":[{"field":"role|brief|place","value":"","why":""}],"gone":""}],' +
+        '"new":[{"name":"","role":"","age":"","brief":"","voice":"","place":"","why":""}],"entries":[{"name":"<exact>","now":"","why":""}]}',
+      `${story(tight)}\n\nTime gone by: ${gapLabel}. ${GAP_EFFECTS[opts.gap] ?? ''}\n\nMain cast, who are seen to already: ${cast}\nPlaces: ${placeNames || '(none)'}\n\n` +
+        `Background people:\n${wider.people || '(none)'}\n\nLorebook:\n${wider.lore || '(nothing the season touched)'}`,
+      3000,
+      signal
+    )).catch((e: unknown) => {
+      if ((e as Error).name === 'AbortError') throw e;
+      logAppError(e, 'sequel: background people and lorebook');
+      widerMissed = true;
+      return {} as Record<string, unknown>;
+    });
+    changes.push(...backgroundChanges(world, reply, { cast: characters, places: locations }), ...loreChanges(world.lore, reply.entries));
+  }
+
+  // How much older everyone is, by the calendar.
+  const opened = Math.min(...episodes.map((e) => e.storyDay || today));
+  const leaving = new Set(changes.flatMap((c) => (c.kind === 'gone' ? [c.personId] : c.kind === 'walkOnGone' ? [c.walkOnId] : [])));
+  const ages = agesChange([...characters, ...(world.walkOns ?? [])].filter((p) => !leaving.has(p.id)), yearsGoneBy(cal, opened, plan.openDay));
+  if (ages) changes.push(ages);
   changes.push(...threadChanges(listed, planRaw.settled));
 
-  return { worldId: world.id, seasonId: season.id, gap: opts.gap, plan, changes };
+  return { worldId: world.id, seasonId: season.id, gap: opts.gap, today, plan, changes, ...(widerMissed ? { widerMissed } : {}) };
 }
 
 /**
@@ -309,8 +392,7 @@ export async function applySequel(draft: SequelDraft): Promise<RedraftUndo> {
   if (!world || !season || world.activeSeasonId !== season.id) throw new Error('This season has already moved on.');
   try {
     const now = Date.now();
-    const personIds = new Set(draft.changes.flatMap((c) => ('personId' in c && c.on ? [c.personId] : [])));
-    for (const id of personIds) {
+    for (const id of changedPeople(draft.changes)) {
       const row = await db.characters.get(id);
       const patch = row ? personPatch(row, draft.changes) : null;
       if (patch) await db.characters.update(id, { ...patch, updatedAt: now });
@@ -321,8 +403,11 @@ export async function applySequel(draft: SequelDraft): Promise<RedraftUndo> {
       const patch = row ? placePatch(row, draft.changes) : null;
       if (patch) await db.locations.update(id, { ...patch, updatedAt: now });
     }
-    const bible = bibleWith(world.bible, draft.changes);
-    if (bible !== null) await db.worlds.update(world.id, { bible, updatedAt: now });
+    const around = {
+      cast: await db.characters.where('worldId').equals(world.id).toArray(), places: await db.locations.where('worldId').equals(world.id).toArray(), now
+    };
+    const patch = worldPatch(world, draft.changes, around);
+    if (patch) await db.worlds.update(world.id, { ...patch, updatedAt: now });
     const fresh = (await db.worlds.get(world.id)) ?? world;
     const { plan } = draft;
     await openNextSeason(fresh, season, {

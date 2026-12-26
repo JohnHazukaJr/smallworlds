@@ -3299,12 +3299,16 @@ export interface NextSeasonPlan {
   settledThreadIds: string[];
   /** The season that ends here, in a sentence or two. */
   inShort?: string;
+  /** The day it opens on. Without one, as long after the last as the gap says. */
+  openDay?: number;
+  /** The place it opens at. Without one, where the last season ended. */
+  placeId?: string;
 }
 
 /**
- * Open season N+1 in the same world: its "previously", premise and aims; its first chapter at
- * the place the last one ended, with whoever fits there and has not gone; the calendar moved on
- * by the gap; facts carried, open threads moved (settled ones resolved), memories faded.
+ * Open season N+1 in the same world: its "previously", premise and aims; its first chapter on
+ * the day and at the place the plan says, with whoever fits there and has not gone; facts carried,
+ * open threads moved (settled ones resolved), memories faded.
  * Sheets are not touched here: the sequel applies the reviewed changes first.
  */
 export async function openNextSeason(world: World, season: Season, plan: NextSeasonPlan): Promise<Season> {
@@ -3324,7 +3328,7 @@ export async function openNextSeason(world: World, season: Season, plan: NextSea
   };
 
   const calForSeason = worldCalendar(world);
-  const seasonOpenDay = Math.max(1, calForSeason.currentDay + (GAP_DAYS[plan.gap] ?? 0));
+  const seasonOpenDay = Math.max(calForSeason.currentDay, plan.openDay ?? calForSeason.currentDay + (GAP_DAYS[plan.gap] ?? 0));
 
   const allCharacters = await db.characters.where('worldId').equals(world.id).toArray();
   const playerId = allCharacters.find((c) => c.isPlayer)?.id;
@@ -3332,7 +3336,9 @@ export async function openNextSeason(world: World, season: Season, plan: NextSea
   const lastEp = [...priorEps].sort((a, b) => b.number - a.number)[0];
   const worldPlaces = await db.locations.where('worldId').equals(world.id).toArray();
   const placeById = new Map(worldPlaces.map((l) => [l.id, { id: l.id, name: l.name }]));
-  const { location: openLocation, locationId: openLocationId } = seasonOpenPlaceFromLastEpisode(lastEp, (id) => placeById.get(id));
+  const { location: openLocation, locationId: openLocationId } = seasonOpenPlaceFromLastEpisode(
+    placeById.has(plan.placeId ?? '') ? { location: '', locationId: plan.placeId } : lastEp, (id) => placeById.get(id)
+  );
   const openPlace = openLocationId
     ? worldPlaces.find((l) => l.id === openLocationId)
     : worldPlaces.find((l) => l.name.trim() && l.name.trim().toLowerCase() === openLocation.trim().toLowerCase());

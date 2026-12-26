@@ -132,6 +132,7 @@ export function planPrompt(input: PlanInput): string {
     `World bible:\n${worldWithLore(world, 'memory', 4500, about, 2400) || '(none)'}`,
     `Today is ${input.today}.`,
     season.bible?.recap?.trim() ? `Before this season:\n${clip(season.bible.recap, 1500)}` : '',
+    season.bible?.offscreenChanges?.trim() ? `While time passed:\n${clip(season.bible.offscreenChanges, 800)}` : '',
     `Where the season opens:\n${season.premise.trim() || '(not written)'}`,
     player ? `The player is ${player.name.trim() || 'unnamed'}${player.role.trim() ? `, ${player.role.trim()}` : ''}. ${clip(player.summary, 300)}` : '',
     people.length ? `People:\n${people.slice(0, 14).map((c) => personFor(c, player, names)).join('\n')}` : '',

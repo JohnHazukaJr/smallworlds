@@ -232,7 +232,7 @@ export function partsForDay(cal: ResolvedCalendar, day: number): StoryDateParts 
 }
 
 /** Days in a full calendar year (sum of month lengths). */
-function yearLength(cal: ResolvedCalendar): number {
+export function yearLength(cal: ResolvedCalendar): number {
   return cal.monthLengths.reduce((a, b) => a + b, 0);
 }
 
@@ -280,6 +280,11 @@ export function nextDateFrom(cal: ResolvedCalendar, from: number, monthIndex: nu
   // There is no day before the story's first: a date from before then reads as that one.
   const at = partsForDay(cal, day);
   return day >= from && at.monthIndex === monthIndex && at.dayOfMonth === date ? day : dayFromParts(cal, year + 1, monthIndex, date);
+}
+
+/** The time a date comes round nearest to a day, and never before `from`. */
+export function dateNear(cal: ResolvedCalendar, day: number, monthIndex: number, dayOfMonth: number, from: number): number {
+  return nextDateFrom(cal, Math.max(from, day - Math.floor(yearLength(cal) / 2)), monthIndex, dayOfMonth);
 }
 
 /** Advance absolute day by N calendar months (clamps day-of-month). */

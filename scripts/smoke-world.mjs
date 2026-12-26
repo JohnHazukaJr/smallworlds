@@ -1,6 +1,6 @@
 /**
  * A long-running world in the running app: made from an idea, background people on the Cast screen and
- * in the story, the season's plan, the things that matter, the lorebook, and a change that reaches them all.
+ * in the story, the season's plan, the things that matter, the lorebook, a change that reaches them all, and the next season.
  * With stand-ins for the models, so nothing here costs money.
  *
  *   npm run smoke:world        (SMOKE_ONLY, SMOKE_SHOTS and SMOKE_VERBOSE as in smokeKit.mjs)
@@ -614,7 +614,108 @@ async function creation(browser, base, label, device) {
   await at.close();
 }
 
+/** What either model says when a sequel is planned, read as one answer for all its steps. */
+const NEXT = {
+  recap: 'The school stayed open by one vote.', inShort: 'The year the school was nearly closed.', premise: 'The boats are late, and the new librarian is on the first one.',
+  opens: { month: 'April', date: 9, place: 'The Anchor' }, aims: ['Find out who wrote the letter.'], offscreen: 'Ada turned the city down.',
+  people: [
+    { name: 'Ada Vane', changes: [{ field: 'role', value: 'head of music', why: 'she stayed' }] },
+    { name: 'Dunstan Hale', gone: 'He sold up.' }, { name: 'Pedlar Joan', changes: [{ field: 'role', value: 'landlady', why: 'she bought it' }, { field: 'place', value: 'The Anchor' }] }
+  ],
+  new: [{ name: 'Mr Pike', role: 'librarian', age: '29', brief: 'Shelves by colour.', voice: 'Whispers.', place: 'The Academy', why: 'nobody did it before' }],
+  entries: [{ name: 'Tide Court', now: 'It sits in the chapel since the storm.', why: 'the storm' }]
+};
+
+/** The next season: its day and place, who came and went, everybody a little older, and one Undo. */
+async function sequel(browser, base, label, device) {
+  const at = await open(browser, base, label, device, seed);
+  const { page, step, shot } = at;
+  const sheet = page.locator('aside.sheet-panel');
+  const world = () => page.evaluate(async () => {
+    const { db } = await import('/src/db.ts');
+    const { partsForDay, worldCalendar } = await import('/src/worldOps.ts');
+    const w = (await db.worlds.toArray())[0];
+    const chapter = (await db.episodes.toArray()).find((e) => e.seasonId === w.activeSeasonId && e.status === 'active');
+    if (!chapter) return 'between seasons';
+    const day = partsForDay(worldCalendar(w), chapter.storyDay);
+    return [
+      (w.walkOns ?? []).map((p) => `${p.name}, ${p.role}, ${p.age}`).join(' | '), w.lore?.[0]?.now ?? '', (await db.characters.toArray()).map((c) => `${c.name} ${c.age}`).sort().join(' | '),
+      `${day.dayOfMonth} ${day.monthName}, year ${day.year}, ${chapter.location}`
+    ].join('\n');
+  });
+  await step('a sequel is planned from the whole world', async () => {
+    await page.evaluate(async (next) => {
+      const { db } = await import('/src/db.ts');
+      const w = (await db.worlds.toArray())[0];
+      const e = (await db.episodes.toArray())[0];
+      await db.worlds.update(w.id, { lore: [{ id: 'court', name: 'Tide Court', text: 'It settles quarrels between boats.' }], calendar: { ...w.calendar, currentDay: 300 } });
+      await db.episodes.update(e.id, { storyDay: 1, storyDayEnd: 300, wrap: { recap: 'The Tide Court voted, and the school stayed open.', beats: [], guestEffects: [] } });
+      window.models.kept = next;
+    }, NEXT);
+    await page.getByRole('button', { name: 'More', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: 'Start a sequel…' }).click();
+    await sheet.getByRole('radio', { name: 'A season' }).click();
+    await shot('ask');
+    await sheet.getByRole('button', { name: 'Plan the sequel' }).click();
+    await sheet.getByText('It opens on').waitFor();
+    await sheet.getByText(/9 April, Year 2/).waitFor();
+    expect(await sheet.getByRole('combobox', { name: 'Place' }).evaluate((el) => el.selectedOptions[0].textContent) === 'The Anchor', 'it does not open where the plan says');
+    await sheet.getByRole('combobox', { name: 'Place' }).scrollIntoViewIfNeeded();
+    await fits(page);
+    await shot('opens');
+  });
+  await step('the day is the author\'s to change, and every change is there to untick', async () => {
+    await sheet.getByRole('combobox', { name: 'Day' }).selectOption('12');
+    await sheet.getByText(/12 April, Year 2/).waitFor();
+    for (const text of ['A year older', 'Leaves the story', 'New this season', 'As it stands now']) await sheet.getByText(text).first().waitFor();
+    await sheet.getByRole('checkbox', { name: /^Pedlar Joan · Usually at/ }).uncheck();
+    await sheet.getByRole('heading', { name: 'Background people' }).scrollIntoViewIfNeeded();
+    await fits(page);
+    await shot('changes');
+    await sheet.getByRole('heading', { name: 'Lorebook' }).scrollIntoViewIfNeeded();
+    await shot('lore');
+  });
+  let before = '';
+  await step('the season opens then and there, with everyone as they are now', async () => {
+    before = await world();
+    await sheet.getByRole('button', { name: 'Start season 2' }).click();
+    await comesTo(world, 'Mrs Pell, school cook, sixties | Pedlar Joan, landlady, 45 | Mr Pike, librarian, 29\nIt sits in the chapel since the storm.\nAda Vane 35 | Rowan 31\n12 April, year 2, The Anchor');
+    await fits(page);
+  });
+  await step('the new season opens on a clean page, and the last one is a press away', async () => {
+    // What can be seen, not the book's hidden copy that it measures its pages with.
+    await comesTo(() => page.evaluate(() => {
+      const line = [...document.querySelectorAll('*')].filter((el) => el.children.length === 0 && el.textContent.trim() === 'Season two · Chapter one').some((el) => {
+        const r = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      });
+      return line ? 'its heading is in view' : 'its heading is out of view';
+    }), 'its heading is in view');
+    await page.waitForTimeout(300);
+    expect(await page.getByText('The bell goes.').count() === 0, 'the last season is still on the page');
+    await shot('started');
+    // In the book it comes on the last page of the opening.
+    const book = page.locator('.book-leaf');
+    const next = page.getByRole('button', { name: 'Next page' });
+    for (let turns = 0; turns < 6 && await next.count() && await next.isEnabled(); turns += 1) {
+      await next.click();
+      await page.waitForTimeout(900);
+    }
+    await (await book.count() ? book : page).getByRole('button', { name: 'Show earlier seasons' }).first().click();
+    await page.getByText('The bell goes.').first().waitFor();
+    await comesTo(() => page.getByRole('button', { name: 'Show earlier seasons' }).count(), 0);
+    await shot('older');
+  });
+  await step('one Undo takes the whole season back', async () => {
+    await page.getByRole('button', { name: 'Undo the sequel' }).click();
+    await comesTo(world, before);
+    await comesTo(() => page.getByText('Season two').count(), 0);
+    await page.getByText('The bell goes.').first().waitFor();
+  });
+  await at.close();
+}
+
 await runGroups(Object.fromEntries([
   ...each('creation', creation), ...each('people', people), ...each('story', story), ...each('season', season), ...each('things', things), ...each('lore', lore),
-  ...each('change', change)
+  ...each('change', change), ...each('sequel', sequel)
 ]), { port: 5247 });
