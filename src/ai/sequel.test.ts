@@ -8,7 +8,7 @@ const sent = vi.hoisted(() => ({ calls: [] as Array<{ step: string; system: stri
 /** What each step's prompt opens with. */
 const STEPS: Array<[step: string, opening: string]> = [
   ['plan', 'You plan the next season'], ['people', 'You update character sheets'], ['places', 'You update places'],
-  ['notes', "You update a story world's notes"], ['wider', 'You bring the rest of a story world']
+  ['notes', "You update a story world's notes"], ['wider', 'You bring the rest of a story world'], ['opening', 'You write the opening narrator beat']
 ];
 vi.mock('./client', async (original) => ({
   ...(await original<typeof import('./client')>()),
@@ -26,6 +26,7 @@ vi.mock('./models', async (original) => ({
   utilityModelFor: () => ({ provider: or, model: 'test/helper' })
 }));
 
+import { draftColdOpenNarration } from './engine';
 import { undoRedraft } from './redraft';
 import { applySequel, draftSequel } from './sequel';
 import { resetFakeDb, tables } from '../test/fakeDb';
@@ -170,6 +171,19 @@ describe('the reviewed season is written', () => {
     const after = await Promise.all((['worlds', 'seasons', 'characters', 'episodes'] as const).map((t) => tables[t].toArray()));
     const plain = (all: object[][]) => all.map((rows) => rows.map((r) => ({ ...r, updatedAt: 0 })));
     expect(plain(after)).toEqual(plain(before));
+  });
+
+  it('and its first page knows what came before, and what the place is like', async () => {
+    await tables.locations.update('station', { summary: 'One platform.', currentState: 'The roof leaks.', hidden: 'Somebody died here.' });
+    await applySequel(await draft(2));
+    const w = await world();
+    const first = (await tables.episodes.toArray()).find((e) => e.seasonId === w.activeSeasonId) as unknown as Episode;
+    await draftColdOpenNarration(w, await at<Season>('seasons', w.activeSeasonId!), first);
+    const { user } = call('opening');
+    expect(user).toContain('Before this season:\nThey lost the Cup.');
+    expect(user).toContain('While time passed:\nMira spent the summer on the water.');
+    expect(user).toContain('Opening location: The Station. One platform. The roof leaks.\n');
+    expect(user).not.toContain('Somebody died here');
   });
 
   it('opens where the last one ended when no place was picked', async () => {

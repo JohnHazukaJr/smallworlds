@@ -1322,7 +1322,7 @@ export function Story() {
 
   // The chapter is outlined while its first page is read, so the first reply need not wait for it.
   const toOutline = hasAI && !!world && currentsOn(world) && !!season && episode?.status === 'active' && !episode.currentsAt
-    && !streaming && (episode.number > 1 || turns.length > 0);
+    && !streaming && (episode.number > 1 || season.number > 1 || turns.length > 0);
   useEffect(() => {
     if (toOutline) void draftChapterCurrents(world, season, episode.id);
   }, [toOutline, episode?.id]);

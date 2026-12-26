@@ -179,6 +179,18 @@ describe('a season is planned', () => {
     expect(await running).toBe(1);
   });
 
+  it('a season undone while it is being planned leaves nothing behind', async () => {
+    let finish = () => {};
+    model.held = new Promise((resolve) => { finish = resolve; });
+    const running = planSeason('w', 's');
+    await vi.waitFor(() => expect(asked('plan')).toHaveLength(1));
+    await tables.seasons.delete('s');
+    finish();
+    await running;
+    expect(await tables.calendarEvents.toArray()).toEqual([]);
+    expect(await tables.seasons.toArray()).toEqual([]);
+  });
+
   it('a plan that does not come leaves the chapter outlined as before, and is tried again next chapter', async () => {
     model.fail.add('plan');
     expect(await draftChapterCurrents(world(), season(), 'e')).toBe(1);

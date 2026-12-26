@@ -4935,6 +4935,9 @@ export async function draftColdOpenNarration(
 
   const cal = worldCalendar(world);
   const at = storyNow(episode, cal);
+  const place = episode.locationId ? await db.locations.get(episode.locationId) : undefined;
+  const placeNow = [place?.summary, place?.atmosphere, place?.currentState].map((s) => s?.trim()).filter(Boolean).join(' ');
+  const before = season.bible;
   const { provider, model } = proseModelFor(world);
   const { text } = await streamChat({
     provider, model,
@@ -4945,9 +4948,11 @@ export async function draftColdOpenNarration(
     messages: [{
       role: 'user',
       content:
-        `World: ${world.title} — ${world.line}\nBible:\n${bibleFor(world.bible, 'opening', 2000)}\n\n` +
+        `World: ${world.title} — ${world.line}\nBible:\n${worldWithLore(world, 'opening', 2000, `${season.premise} ${placeNow}`)}\n\n` +
+        (before?.recap?.trim() ? `Before this season:\n${before.recap.trim().slice(0, 1500)}\n\n` : '') +
+        (before?.offscreenChanges?.trim() ? `While time passed:\n${before.offscreenChanges.trim().slice(0, 800)}\n\n` : '') +
         `Premise:\n${season.premise}\n\n` +
-        `Opening location: ${episode.location || '(unnamed)'}\n` +
+        `Opening location: ${episode.location || '(unnamed)'}${placeNow ? `. ${placeNow.slice(0, 900)}` : ''}\n` +
         `${sceneDateContextLine(formatStoryDate(cal, at.day))}\n` +
         `Write the cold open.`
     }],

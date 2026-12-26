@@ -266,12 +266,14 @@ async function writePlan(worldId: string, seasonId: string, call: PlanCall): Pro
     playerName: player?.name ?? '', stance, makeId: uid
   });
   if (!fresh) throw new AIError('No plan came back for the season. Try again.');
-  let saved = fresh;
+  let saved = null as Storyline | null;
   await changeStoryline(seasonId, (current) => {
     const base = call.anew && current ? ownParts(current) : current;
     saved = base ? replanned(base, fresh) : fresh;
     return saved;
   });
+  // The season was undone while it was being planned: nothing of it is left behind.
+  if (!saved) return fresh;
   const title = text(raw.title, 80);
   if (title && !season.title.trim()) {
     const row = await db.seasons.get(seasonId);
