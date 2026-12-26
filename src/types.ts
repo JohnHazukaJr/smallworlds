@@ -117,6 +117,8 @@ export interface World {
   messaging?: MessagingMedium;
   /** Beta: group chats the player started. Their messages are in `messages` under the group's id. */
   chatGroups?: ChatGroup[];
+  /** Background people: everyone worth meeting twice who is not one of the cast (see walkOns.ts). */
+  walkOns?: WalkOn[];
   /** When the build's final check last passed. A press that finds nothing new and nothing edited since skips it. */
   checkedAt?: number;
   /** Fingerprints of the fields the AI wrote. A field whose text no longer matches was edited by a person (see provenance.ts). */
@@ -240,16 +242,31 @@ export interface Season {
   updatedAt?: number;
 }
 
-/** Walk-on NPC for one episode only — not a Cast card. */
+/** A walk-on: someone in a chapter who has no Cast card. The world keeps the ones worth meeting again, under the same id. */
 export interface EpisodeGuest {
   id: string;
   name: string;
-  /** who they are in this scene */
+  /** What they are, in a few words: "barman at the Long Room". */
+  role?: string;
+  /** Who they are in a line: how they look, and the one thing you notice. Empty until the story has shown them. */
   brief: string;
+  /** In words or a number. */
+  age?: string;
   /** optional one-line speech note */
   voice?: string;
-  /** Play: the place they were left at. They are there when the player comes back. */
+  /** Where they are found. Play: the place they were left at. They are there when the player comes back. */
   placeId?: string | null;
+  /** What happened between them and the player in earlier chapters, oldest first. */
+  past?: string[];
+}
+
+/** Someone the world keeps between chapters: a shopkeeper, a classmate, a guard. A few lines, no sheet and no pictures. */
+export interface WalkOn extends EpisodeGuest {
+  /** Who wrote them. A redraft may replace only the AI's own, and only before the story has met them. */
+  by: 'ai' | 'story' | 'author';
+  /** The last chapter they were in. */
+  lastEpisodeId?: string;
+  createdAt: number;
 }
 
 /** A moment in the story: its day (day 1 is the start), and minutes after midnight when the hour is known. */

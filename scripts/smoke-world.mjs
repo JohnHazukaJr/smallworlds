@@ -1,0 +1,160 @@
+/**
+ * A long-running world in the running app: background people on the Cast screen and in the story.
+ * With stand-ins for the models, so nothing here costs money.
+ *
+ *   npm run smoke:world        (SMOKE_ONLY, SMOKE_SHOTS and SMOKE_VERBOSE as in smokeKit.mjs)
+ */
+import { comesTo, each, expect, fits, open, runGroups } from './smokeKit.mjs';
+
+// ---------- what runs in the page ----------
+
+/** A school by the sea: two people in the scene, a village below, and a few background people. */
+async function seed() {
+  const { db, uid } = await import('/src/db.ts');
+  const { createWorld, emptyCharacter, emptyLocation } = await import('/src/worldOps.ts');
+  const { useSettings } = await import('/src/store/settings.ts');
+  const { useApp } = await import('/src/store/app.ts');
+  const { beatsToProse } = await import('/src/ai/beatProtocol.ts');
+
+  useSettings.setState({
+    providers: [{ id: 'router', kind: 'openai', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'smoke' }],
+    proseModel: { providerId: 'router', model: 'moonshotai/kimi-k3.1-pro' }, utilityModel: { providerId: 'router', model: 'anthropic/claude-haiku-5.5' }
+  });
+  const world = await createWorld({ title: 'Smoke Academy', line: 'A school on a cliff.', bible: 'A school on a cliff above a fishing village.', premise: 'The new term begins.' });
+  const episode = await db.episodes.where('worldId').equals(world.id).first();
+  const player = await db.characters.where('worldId').equals(world.id).first();
+  await db.characters.update(player.id, { name: 'Rowan', age: '30' });
+  const ada = emptyCharacter(world.id, { name: 'Ada Vane', role: 'music teacher', age: '34', hue: 200, relationships: [{ targetId: player.id, kind: 'friend', note: '' }] });
+  await db.characters.add(ada);
+  let made = Date.now() - 100_000;
+  const school = emptyLocation(world.id, { name: 'The Academy', summary: 'Grey stone over the sea.', createdAt: made++ });
+  const pub = emptyLocation(world.id, { name: 'The Anchor', summary: 'The village pub.', createdAt: made++ });
+  await db.locations.bulkAdd([school, pub]);
+  const someone = (name, over) => ({ id: uid(), name, brief: '', by: 'ai', createdAt: made++, ...over });
+  const walkOns = [
+    someone('Mrs Pell', { role: 'school cook', age: 'sixties', brief: 'Flour to the elbow. Gives seconds to anyone thin.', placeId: school.id }),
+    someone('Dunstan Hale', { role: 'landlord', age: '50', brief: 'Knows every boat by its engine.', placeId: pub.id, past: ['Poured Rowan a free one.'] }),
+    someone('Pedlar Joan', { role: 'sells ribbon and gossip', age: '44' })
+  ];
+  await db.worlds.update(world.id, { walkOns });
+  await db.episodes.update(episode.id, { castIds: [player.id, ada.id], locationId: school.id, location: school.name, createdAt: made });
+  const beats = [{ role: 'narrator', text: 'The bell goes.' }];
+  await db.turns.bulkAdd([
+    { episodeId: episode.id, worldId: world.id, id: uid(), role: 'user', mode: 'act', text: 'I put my bag down.', createdAt: made++ },
+    { episodeId: episode.id, worldId: world.id, id: uid(), role: 'narrator', mode: null, text: beatsToProse(beats), beats, createdAt: made++ }
+  ]);
+  useApp.setState({ layout: 'write' });
+  useApp.getState().openWorld(world.id);
+  return { worldId: world.id, episodeId: episode.id };
+}
+
+const goTo = (page, screen) => page.evaluate(async (to) => (await import('/src/store/app.ts')).useApp.getState().go(to), screen);
+const setLayout = (page, layout) => page.evaluate(async (to) => (await import('/src/store/app.ts')).useApp.getState().setLayout(to), layout);
+const walkOnNames = (page, worldId) => page.evaluate(async (id) => {
+  const { db } = await import('/src/db.ts');
+  return ((await db.worlds.get(id)).walkOns ?? []).map((w) => w.name).join(', ');
+}, worldId);
+
+// ---------- the groups ----------
+
+/** The Cast screen's list: found by place, added, written by the AI, edited, and made one of the main cast. */
+async function people(browser, base, label, device) {
+  const at = await open(browser, base, label, device, seed);
+  const { page, seeded, step, shot } = at;
+  const names = () => walkOnNames(page, seeded.worldId);
+  await goTo(page, 'cast');
+  await step('the list opens from the cast, by where people are found', async () => {
+    await page.getByRole('button', { name: /^Background people/ }).click();
+    await page.getByRole('heading', { name: 'Background people' }).waitFor();
+    await page.getByRole('region', { name: 'The Anchor' }).getByText('Dunstan Hale').waitFor();
+    await page.getByRole('region', { name: 'Around and about' }).getByText('Pedlar Joan').waitFor();
+    await fits(page);
+    await shot('list');
+  });
+  await step('someone added by hand opens to be filled in', async () => {
+    await page.getByRole('button', { name: 'Add someone' }).click();
+    await page.getByRole('textbox', { name: 'Name' }).fill('Old Wick');
+    await page.getByRole('textbox', { name: 'Who they are here' }).fill('lighthouse keeper');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await page.getByRole('textbox', { name: 'What they are like' }).fill('Talks to the lamp.');
+    await page.getByRole('textbox', { name: 'How they talk' }).fill('Slow.');
+    await page.getByRole('combobox', { name: 'Usually found' }).focus();
+    await page.getByRole('combobox', { name: 'Usually found' }).selectOption({ label: 'The Anchor' });
+    await page.getByRole('region', { name: 'The Anchor' }).getByText('Old Wick').waitFor();
+    await fits(page);
+    await shot('edit');
+    const saved = await page.evaluate(async (id) => {
+      const { db } = await import('/src/db.ts');
+      const w = (await db.worlds.get(id)).walkOns.find((x) => x.name === 'Old Wick');
+      return [w.brief, w.voice, w.by].join('|');
+    }, seeded.worldId);
+    expect(saved === 'Talks to the lamp.|Slow.|author', `not saved: ${saved}`);
+  });
+  await step('the AI writes who is asked for', async () => {
+    await page.evaluate(() => {
+      window.models.kept = { people: [{ name: 'Miss Crake', role: 'Latin teacher', age: '58', brief: 'Chalk on her sleeves.', voice: 'Clipped.', place: 'The Academy' }] };
+    });
+    await page.getByRole('textbox', { name: 'Write some for me' }).fill('two strict teachers');
+    await page.getByRole('button', { name: 'Write them' }).click();
+    await page.getByRole('region', { name: 'The Academy' }).getByText('Miss Crake').waitFor();
+    const sent = await page.evaluate(() => window.models.filed.at(-1));
+    expect(sent.includes('The author asks for: "two strict teachers"'), 'the note was not sent');
+    await page.evaluate(() => { window.models.kept = {}; });
+  });
+  await step('one of them becomes a main character, with what they remember', async () => {
+    await page.getByRole('button', { name: /^Dunstan Hale/ }).click();
+    await page.getByText('Poured Rowan a free one.').waitFor();
+    await page.getByRole('button', { name: 'Make a main character' }).click();
+    await page.getByText('Dunstan Hale is one of the main cast now.').waitFor();
+    await comesTo(names, 'Mrs Pell, Pedlar Joan, Old Wick, Miss Crake');
+    await fits(page);
+    await shot('made-cast');
+  });
+  await step('and one can be taken out, after a question', async () => {
+    await page.getByRole('button', { name: /^Background people/ }).click();
+    await page.getByRole('button', { name: /^Pedlar Joan/ }).click();
+    await page.getByRole('button', { name: 'Remove', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+    await comesTo(names, 'Mrs Pell, Old Wick, Miss Crake');
+  });
+  await at.close();
+}
+
+/** The story: the writer hears who is found here, brings one in, makes somebody up, and both have a card. */
+async function story(browser, base, label, device) {
+  const at = await open(browser, base, label, device, seed);
+  const { page, step, shot, say, asked } = at;
+  await step('those found here are offered to the writer, and one steps in', async () => {
+    await say('I look around the kitchen.', {
+      reply: '@Mrs Pell\n*wipes her hands* "You are too thin."\n@Bram Oake\n"Is there soup?"',
+      kept: { people: [{ name: 'Mrs Pell', now: 'here' }, { name: 'Bram Oake', now: 'here', who: 'groundsman, mud to the knee', age: '61' }] }
+    });
+    await page.getByText('Is there soup?').first().waitFor();
+    const sent = await asked();
+    const here = sent.split('Others found here')[1]?.split('\n\n')[0] ?? '';
+    expect(here.includes('- Mrs Pell (school cook, sixties)'), 'the cook was not offered');
+    expect(!here.includes('Dunstan'), 'the landlord is not at the school');
+    expect(sent.includes('Also there: Dunstan Hale (landlord, 50)'), 'the writer was not told who the pub has');
+    await fits(page);
+    await shot('spoken');
+  });
+  await step('tapping one on the Stage says who they are', async () => {
+    await setLayout(page, 'stage');
+    await comesTo(() => page.evaluate(async () => {
+      const { db } = await import('/src/db.ts');
+      return (await db.episodes.toArray()).flatMap((e) => e.guests ?? []).map((g) => g.brief).join(' | ');
+    }), 'Flour to the elbow. Gives seconds to anyone thin. | groundsman, mud to the knee');
+    await page.getByRole('button', { name: /^Bram Oake\. Open their profile/ }).click();
+    await page.getByText('groundsman, mud to the knee').waitFor();
+    await shot('profile');
+    await page.getByRole('button', { name: 'Open in Cast' }).click();
+    await page.getByRole('region', { name: 'New in this chapter' }).getByText('Bram Oake').waitFor();
+    await fits(page);
+    await shot('new-in-chapter');
+    await page.getByRole('button', { name: 'Keep them' }).click();
+    await page.getByRole('textbox', { name: 'What they are like' }).waitFor();
+  });
+  await at.close();
+}
+
+await runGroups(Object.fromEntries([...each('people', people), ...each('story', story)]), { port: 5247 });

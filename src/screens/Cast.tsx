@@ -1,7 +1,9 @@
 import { plateFill } from '../ui/theme';
 import { lookOf, ThemeScope } from '../ui/worldLook';
+import { BackgroundPeople } from '../components/BackgroundPeople';
 import { WorldChangeBox } from '../components/WorldChangeBox';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { cx } from '../ui/kit';
 import { RedraftButton } from '../ui/kit/RedraftButton';
 import { redraftCharacter, redraftTies } from '../ai/redraft';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -127,6 +129,8 @@ export function Cast() {
   const [fleshError, setFleshError] = useState('');
   const [undoSnapshot, setUndoSnapshot] = useState<Character | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  /** The background people are open in place of a sheet: at one of them, or the list. */
+  const [background, setBackground] = useState<{ id: string | null } | null>(null);
 
   const world = useLiveQuery(
     async () => {
@@ -151,6 +155,10 @@ export function Cast() {
     [world?.id]
   );
   const cast = castRows ?? [];
+  const places = useLiveQuery(
+    async () => (world ? db.locations.where('worldId').equals(world.id).toArray() : []),
+    [world?.id]
+  ) ?? [];
 
   const selected = cast.find((c) => c.id === selectedId)
     ?? (pendingCharacterId ? cast.find((c) => c.id === pendingCharacterId) : undefined)
@@ -168,6 +176,10 @@ export function Cast() {
     if (castRows === undefined) return;
     if (cast.some((c) => c.id === pendingCharacterId)) {
       setSelectedId(pendingCharacterId);
+      setBackground(null);
+    } else if (pendingCharacterId) {
+      // Not one of the cast, so one of the background people.
+      setBackground({ id: pendingCharacterId });
     }
     clearPendingCharacter();
   }, [pendingCharacterId, currentWorldId, world, cast, castRows, clearPendingCharacter]);
@@ -186,6 +198,7 @@ export function Cast() {
 
   const patch = (p: Partial<Character>) => setDraft((d) => (d ? { ...d, ...p } : d));
   const messagesBeta = useSettings((s) => s.messagesBeta === true);
+  const hasAI = useSettings((s) => !!resolveModel(s.proseModel ?? s.utilityModel));
   /** For work that finishes later: lands only if that same card is still open. */
   const patchFor = (id: string, p: Partial<Character>) => setDraft((d) => (d?.id === id ? { ...d, ...p } : d));
 
@@ -239,6 +252,7 @@ export function Cast() {
       });
     }
     setSelectedId(c.id);
+    setBackground(null);
     setCreating(false);
     setAiDesc('');
   };
@@ -270,7 +284,8 @@ export function Cast() {
     );
   }
 
-  const d = draft;
+  const d = background ? null : draft;
+  const walkOnCount = world.walkOns?.length ?? 0;
 
   return (
     <ThemeScope look={lookOf(world)} mode="accent" className="fade-in" style={{
@@ -308,12 +323,12 @@ export function Cast() {
           <button className="btn-ghost" style={{ padding: '5px 11px', fontSize: 'var(--text-xs)', flexShrink: 0 }} onClick={() => setCreating(true)}>+ new</button>
         )}
         {cast.map((c) => {
-          const active = selected?.id === c.id;
+          const active = !background && selected?.id === c.id;
           const inScene = !!c.isPlayer || !!episode?.castIds.includes(c.id);
           return (
             <div
               key={c.id}
-              onClick={() => { setSelectedId(c.id); setTab('profile'); }}
+              onClick={() => { setSelectedId(c.id); setBackground(null); setTab('profile'); }}
               style={{
               display: 'flex', gap: stacked ? 7 : 10, alignItems: 'center', padding: stacked ? '6px 7px' : 9, borderRadius: 12, cursor: 'pointer',
               flexShrink: stacked ? 0 : 1,
@@ -360,6 +375,18 @@ export function Cast() {
             </div>
           );
         })}
+        <button
+          type="button"
+          aria-pressed={!!background}
+          onClick={() => { setBackground({ id: null }); setCreating(false); }}
+          className={cx(
+            'ui-control flex shrink-0 items-center justify-between gap-3 rounded-lg border border-line px-3 py-2 text-left text-sm cursor-pointer',
+            background ? 'bg-surface-2 text-fg font-medium' : 'bg-transparent text-fg-muted hover:text-fg'
+          )}
+        >
+          <span className="whitespace-nowrap">Background people</span>
+          {walkOnCount > 0 && <span className="text-xs text-fg-muted">{walkOnCount}</span>}
+        </button>
       </div>
 
       {/* editor */}
@@ -395,7 +422,14 @@ export function Cast() {
           </div>
         )}
 
-        {!d && !creating && (
+        {background && !creating && (
+          <BackgroundPeople
+            world={world} places={places} cast={cast} chapter={episode ?? null} hasAI={hasAI} openId={background.id}
+            onCast={(id) => { setSelectedId(id); setBackground(null); setTab('profile'); }}
+          />
+        )}
+
+        {!d && !creating && !background && (
           <div style={{ opacity: 0.6 }}>
             <div className="serif" style={{ fontSize: 'var(--text-xl)', fontWeight: 300 }}>No cast yet.</div>
             <button className="btn-primary" style={{ marginTop: 14 }} onClick={() => setCreating(true)}>Create the first character</button>

@@ -1,5 +1,6 @@
 import type { Character, EpisodeGuest, Location, ProviderConfig, World } from '../types';
 import { PORTRAIT_JPEG_QUALITY, PORTRAIT_MAX_PX } from '../ui/image';
+import { walkOnSubject } from '../walkOns';
 import { characterPortraits, faceRefFor, portraitKey } from '../worldOps';
 import { AIError, providerTagFor } from './client';
 import { allLooksText } from '../looks';
@@ -275,7 +276,7 @@ export function prepareChapterPicture(opts: {
   // Pictures are open in every world, so this is the check that holds: nothing sexual with
   // anyone in it who reads as under 18, whoever says so (a card, a walk-on, or the prompt).
   const guests = guestsInPicture(opts.guests ?? [], opts.characters, userPrompt)
-    .map((g) => ({ name: g.name, age: '', appearance: g.brief }));
+    .map(walkOnSubject);
   const people = [...subjects, ...guests];
   const minor = people.some((c) => subjectAgeReading(c).minor) || sceneNamesMinor(userPrompt);
   const youngCard = people.some((c) => subjectAgeReading(c).minor

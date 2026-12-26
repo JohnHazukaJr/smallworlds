@@ -136,7 +136,7 @@ export function speakerCandidates(
       role: c.role,
       importance: characterImportance(c)
     })),
-    ...guests.map((g) => ({ id: g.id, name: g.name.trim(), kind: 'guest' as const }))
+    ...guests.map((g) => ({ id: g.id, name: g.name.trim(), kind: 'guest' as const, ...(g.role ? { role: g.role } : {}) }))
   ].filter((c) => c.name.length > 0);
 }
 

@@ -121,6 +121,25 @@ function readTag(
   return { narration: false, written: head, inline: afterColon };
 }
 
+/** Tags that are format or the player, never somebody new. */
+const NOT_A_NAME = new Set([
+  'player', 'user', 'you', 'me', 'i', 'author', 'system', 'ooc', 'dialogue', 'dialog', 'action', 'thought', 'thoughts', 'plan', 'title'
+]);
+
+/**
+ * The name on a tag that names nobody known, when it can be somebody new: "Pell (third year)" is
+ * Pell. Null for the player, two people at once, or a tag that is not a name.
+ */
+export function newcomerName(written: string, playerNames: readonly string[]): string | null {
+  const name = written.replace(/\s*[([].*$/, '').replace(/[.,;!?]+$/, '').replace(/\s+/g, ' ').trim();
+  const k = labelKey(name);
+  if (name.length < 2 || name.length > 40 || name.split(' ').length > 4) return null;
+  if (!/^(?:\p{Lu}|\p{Lo})/u.test(name) || /[,&/@<>{}"“”]|\s(?:and|und|et|y)\s/iu.test(name)) return null;
+  if (NOT_A_NAME.has(k) || NARRATION_TAGS.has(k)) return null;
+  const player = playerNames.map(labelKey).filter(Boolean);
+  return player.some((p) => p === k || p.split(' ').includes(k)) ? null : name;
+}
+
 function cleanNarration(lines: string[]): string {
   return lines
     .join('\n')
@@ -246,6 +265,8 @@ export function parseBeats(
     answerer?: SceneSpeaker;
     /** Named cast who are not in the room. A tag that names one of them still credits them. */
     offstage?: SceneSpeaker[];
+    /** Somebody new the writer gave a line to, by the name on the tag. Null for a tag that is nobody (see newcomerName). */
+    newcomer?: (written: string) => SceneSpeaker | null;
   } = {}
 ): ParsedBeats | null {
   const source = raw.replace(/\r\n/g, '\n');
@@ -289,8 +310,14 @@ export function parseBeats(
       });
       return;
     }
-    // Someone not in the room (often the player). Keep the words, credit nobody.
     const who = tag.written.trim();
+    // A line makes someone new a person of the story. An action alone does not; mid-stream the line may still come.
+    const made = opts.partial || HAS_QUOTE.test(text) ? opts.newcomer?.(who) : null;
+    if (made) {
+      beats.push(beatFor(made, text));
+      return;
+    }
+    // Nobody the story knows (often the player). Keep the words, credit nobody.
     beats.push({ role: 'narrator', text: who ? `${who}: ${text}` : text, stranger: true });
   };
 

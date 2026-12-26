@@ -14,6 +14,7 @@
     "smoke:texts": "node scripts/smoke-texts.mjs",
     "smoke:places": "node scripts/smoke-places.mjs",
     "smoke:copy": "node scripts/smoke-copy.mjs",
+    "smoke:world": "node scripts/smoke-world.mjs",
     "smoke:built": "node scripts/smoke-built.mjs",
     "eval": "node scripts/eval-npc.mjs",
     "preview": "vite preview",

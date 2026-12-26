@@ -95,7 +95,7 @@ export const sayerOf = (c: Character): Sayer => ({
   talks: joined(c.speechStyle, c.looks?.senses), nature: c.traits, voices: c.voices
 });
 /** Someone without a card, who is only in this chapter. */
-export const walkOnSayer = (g: EpisodeGuest): Sayer => ({ id: g.id, about: joined(g.brief), talks: joined(g.voice) });
+export const walkOnSayer = (g: EpisodeGuest): Sayer => ({ id: g.id, age: g.age, about: joined(g.role, g.brief), talks: joined(g.voice) });
 
 const WOMAN = /\b(she|her|hers|woman|girl|lady|mother|mum|mom|sister|daughter|wife|widow|aunt|grandmother|granny|niece|queen|princess|nun|landlady|waitress|barmaid|hostess|actress)\b/gi;
 const MAN = /\b(he|him|his|man|boy|gentleman|father|dad|brother|son|husband|widower|uncle|grandfather|grandad|nephew|king|prince|monk|landlord|waiter|barman|priest|fisherman|actor)\b/gi;

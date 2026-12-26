@@ -5,7 +5,7 @@ import { BEAT_FORMAT_RULES, beatsToTagged, validBeats } from './beatProtocol';
 import { AUTHOR_PLAN_FORMAT } from './authorPlan';
 import { splitSceneReply, type SceneSpeaker } from './sceneReply';
 import type {
-  CalendarEvent, Character, ComposeMode, ContinuityFact, Episode, EpisodeGuest, Location, OpenThread, Season, Turn, TurnLength, World
+  CalendarEvent, Character, ComposeMode, ContinuityFact, Episode, EpisodeGuest, Location, OpenThread, Season, Turn, TurnLength, WalkOn, World
 } from '../types';
 import { playerGoalBlock } from '../bonds';
 import { formatStoryDate, isGeneratedShapeTag, PLOT_TARGET_CAP, storyStanceOf, worldCalendar } from '../worldOps';
@@ -18,6 +18,7 @@ import { offscreenLines } from './offscreenLife';
 import { isCurrent, outlineSection } from './currents';
 import { placesAround, placeWhereLine, resolveScenePlace } from '../places';
 import { roomOf } from '../samePlace';
+import { foundAt, notInChapter, walkOnSubject, walkOnTag } from '../walkOns';
 import { bibleFor, rankedBibleSections } from './worldBible';
 
 
@@ -112,12 +113,13 @@ function placePeople(l: Location, characters: Character[] = []): string[] {
 export function whereYouAreBlock(
   place: Location,
   all: Location[],
-  opts: { characters?: Character[]; sceneNote?: string; placeNote?: string } = {}
+  opts: { characters?: Character[]; sceneNote?: string; placeNote?: string; /** Background people of this place who are not in the scene. */ around?: EpisodeGuest[] } = {}
 ): string {
   const where = placeWhereLine(place, all);
   const now = [place.currentState.trim(), (opts.sceneNote ?? '').trim()].filter(Boolean).join(' ');
   const rules = place.rules.map((r) => r.trim()).filter(Boolean);
   const people = placePeople(place, opts.characters);
+  const around = foundAt(place, all, opts.around ?? []).map((g) => `${walkOnTag(g)}${g.brief.trim() ? `: ${clipText(g.brief.trim(), 100)}` : ''}`);
   const lines = [
     `## Where you are\n### ${place.name.trim() || 'Unnamed place'}${where ? ` (in ${where})` : ''}`,
     opts.placeNote?.trim() && `Exactly where: ${clipText(opts.placeNote.trim(), 160)}`,
@@ -126,6 +128,7 @@ export function whereYouAreBlock(
     now && `Right now: ${clipText(now, 220)}`,
     place.inhabitants.trim() && `Who's usually here: ${clipText(place.inhabitants.trim(), 220)}`,
     people.length > 0 && `Belongs to: ${joinPlaceNames(people)}`,
+    around.length > 0 && `Others found here (one may step in under this name when the moment has a use for them):\n${around.map((a) => `- ${a}`).join('\n')}`,
     rules.length > 0 && `Rules here (hold to them):\n${rules.slice(0, 5).map((r) => `- ${clipText(r, 160)}`).join('\n')}`,
     place.hidden?.trim() && `Hidden (you know it; reveal only when the story earns it, never as exposition): ${clipText(place.hidden.trim(), 360)}`,
     place.customInstructions.trim() && `Author's notes for this place: ${clipText(place.customInstructions.trim(), 300)}`
@@ -135,9 +138,11 @@ export function whereYouAreBlock(
 
 /** Places given a line of their own. */
 const PLACE_LINES = 8;
+/** Background people named beside a place the scene could go to. */
+const FACES_PER_PLACE = 2;
 
 /** Saved places the scene can go to: the nearest in the tree with a line each, the rest by name, so none is invented twice. */
-export function otherPlacesBlock(current: Location | undefined, all: Location[], characters?: Character[]): string {
+export function otherPlacesBlock(current: Location | undefined, all: Location[], characters?: Character[], walkOns: readonly EpisodeGuest[] = []): string {
   const around = placesAround(current, all, 60).filter((p) => p.name.trim());
   const others = around.slice(0, PLACE_LINES);
   if (others.length === 0) return '';
@@ -145,7 +150,10 @@ export function otherPlacesBlock(current: Location | undefined, all: Location[],
     const where = placeWhereLine(p, all);
     const what = clipText(p.summary.trim().split(/(?<=[.!?])\s/)[0] ?? '', 110);
     const people = placePeople(p, characters);
-    const about = [what, people.length > 0 && `Belongs to: ${joinPlaceNames(people)}`].filter(Boolean).join(' ');
+    const others = walkOns.filter((g) => g.placeId === p.id && g.name.trim()).slice(0, FACES_PER_PLACE).map(walkOnTag);
+    const about = [
+      what, people.length > 0 && `Belongs to: ${joinPlaceNames(people)}`, others.length > 0 && `Also there: ${others.join('; ')}`
+    ].filter(Boolean).join(' ');
     return `- ${p.name.trim()}${where ? ` (in ${where})` : ''}${about ? `: ${about}` : ''}`;
   };
   const rest = around.slice(PLACE_LINES).map((p) => {
@@ -170,6 +178,8 @@ export interface PromptContext {
   priorEpisode?: Episode | null;
   /** Up to 3 most recent wrapped episodes before the current one (oldest → newest). */
   priorEpisodes?: Episode[];
+  /** The world's background people, as stored now. */
+  walkOns?: WalkOn[];
 }
 
 /** Guests currently in the scene (activeGuestIds omitted ⇒ all guests). */
@@ -652,16 +662,20 @@ function situationPremise(ctx: PromptContext, opts?: { includeSeasonMeta?: boole
 function currentLocationBlock(ctx: PromptContext): string[] {
   const current = resolveScenePlace(ctx.episode, ctx.locations);
   const out: string[] = [];
+  const active = new Set(activeGuests(ctx.episode).map((g) => g.id));
+  // Everyone without a card who is not in the scene: a walk-on who left it, or one the world keeps.
+  const elsewhere = [...(ctx.episode.guests ?? []).filter((g) => !active.has(g.id)), ...notInChapter(ctx.walkOns, ctx.episode, ctx.characters)];
   if (current) {
     out.push(whereYouAreBlock(current, ctx.locations, {
       characters: ctx.characters,
       sceneNote: ctx.episode.atmosphereNote,
-      placeNote: ctx.episode.placeNote
+      placeNote: ctx.episode.placeNote,
+      around: elsewhere
     }));
   } else if (ctx.episode.location.trim()) {
     out.push(`## Where you are\n${clipText(ctx.episode.location.trim(), 200)}`);
   }
-  const others = otherPlacesBlock(current, ctx.locations, ctx.characters);
+  const others = otherPlacesBlock(current, ctx.locations, ctx.characters, elsewhere);
   if (others) out.push(others);
   return out;
 }
@@ -860,7 +874,7 @@ export function storySheet(ctx: PromptContext, opts: { tight?: boolean } = {}): 
 export function youngNames(characters: Character[], guests: EpisodeGuest[] = []): string[] {
   return [
     ...characters.filter((c) => subjectAgeReading({ ...c, age: c.age ?? '' }).minor).map((c) => c.name.trim()),
-    ...guests.filter((g) => subjectAgeReading({ age: '', appearance: g.brief }).minor).map((g) => g.name.trim())
+    ...guests.filter((g) => subjectAgeReading(walkOnSubject(g)).minor).map((g) => g.name.trim())
   ].filter(Boolean);
 }
 
@@ -872,7 +886,7 @@ export function contentSection(ai: World['ai'], young: string[] = []): string {
         'This is a private adult world for consenting adult readers. Explicit sex, nudity, violence, and dark themes are written in full whenever the story or the player goes there.',
         '- An intimate scene between adults stays in the moment and on the page, at the player\'s pace: plain, specific words for bodies and acts, drawn from their figure and intimate details. No euphemism, no summary, no cutting away unless the author asks.',
         '- It belongs to the people in it: what each feels, does, and says, in their own voice, with their own wants, moods, and history. Each reply takes it somewhere new instead of circling.',
-        `- Everyone in it is an adult. Nobody who reads as under 18 is ever part of sexual content${young.length > 0 ? `: here that is ${young.slice(0, 12).join(', ')}` : ''}.`
+        `- Everyone in it is an adult. Nobody who reads as under 18 is ever part of sexual content${young.length > 0 ? `: here that is ${young.slice(0, 24).join(', ')}` : ''}.`
       ].join('\n')
       : 'Keep content at a general-audience level. Imply rather than depict.'}${ai.contentNotes ? `\nWorld-specific boundaries: ${ai.contentNotes}` : ''}`
   );
@@ -1592,7 +1606,9 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   ]);
   const sections: string[] = [];
   sections.push(voiceBrief(ctx.world, { narrationOnly: opts.narrationOnly }));
-  sections.push(contentSection(ai, youngNames(ctx.characters, ctx.episode.guests)));
+  sections.push(contentSection(ai, youngNames(ctx.characters, [
+    ...(ctx.episode.guests ?? []), ...notInChapter(ctx.walkOns, ctx.episode, ctx.characters)
+  ])));
   if (ai.customInstructions.trim() && !isGeneratedShapeTag(ai.customInstructions.trim())) {
     sections.push(`## Author's instructions (follow verbatim)\n${ai.customInstructions.trim()}`);
   }

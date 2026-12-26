@@ -4,7 +4,7 @@ import { evaluateCalendarEvents } from './calendarEvents';
 import { pastMidnight, timeOfDay } from './storyClock';
 import { useSettings } from './store/settings';
 import type {
-  Character, Episode, Location, PlotTarget, Season, StoryDirection, StoryStance, StoryTime, World, WorldAISettings, WorldCalendar
+  Character, Episode, EpisodeGuest, Location, PlotTarget, Season, StoryDirection, StoryStance, StoryTime, World, WorldAISettings, WorldCalendar
 } from './types';
 
 /** Max pending plot targets stored on an episode or season. */
@@ -449,8 +449,8 @@ export function pruneCharacterFromEpisodePatches(
 
 /** Hears about each row a removal or a merge changes, so an undo log can record it. */
 export type RowLog = (
-  table: 'characters' | 'locations' | 'episodes',
-  row: Character | Location | Episode,
+  table: 'worlds' | 'characters' | 'locations' | 'episodes',
+  row: World | Character | Location | Episode,
   keys: string[]
 ) => void;
 
@@ -910,6 +910,8 @@ export interface NextEpisodeOpts {
   atmosphereNote?: string | null;
   /** The author's directions still in force: they carry into the next chapter. */
   directions?: StoryDirection[];
+  /** Walk-ons still in the scene when the chapter only turns a page. */
+  guests?: EpisodeGuest[];
 }
 
 /**
@@ -1008,8 +1010,8 @@ export async function nextEpisode(current: Episode, opts: NextEpisodeOpts = {}):
         ...(opts.atmosphereNote !== undefined ? { atmosphereNote: opts.atmosphereNote } : {})
       }),
       castIds: current.castIds,
-      guests: [],
-      // Omit activeGuestIds — empty guests; prompts treat omitted as "all" when guests exist.
+      // No activeGuestIds: left out, everyone in guests is in the scene.
+      guests: opts.guests ?? [],
       wrap: null,
       runningSummary: null,
       runningSummaryAtChars: 0,

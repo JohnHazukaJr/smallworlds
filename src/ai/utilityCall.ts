@@ -432,6 +432,24 @@ export const KEEPER_TOOL: ToolSpec = pickTool(
   }
 );
 
+/** The keeper's form when someone new has just turned up: the row for them also says who they are. */
+export function withNewFaces(tool: ToolSpec): ToolSpec {
+  const properties = tool.parameters.properties as Record<string, { items?: { properties?: Record<string, unknown> } }>;
+  const people = properties.people;
+  const described = {
+    ...people,
+    items: {
+      ...people.items,
+      properties: {
+        ...people.items?.properties,
+        who: { type: 'string', description: 'Only for a name under New: what they are, and the one thing you notice about them.' },
+        age: { type: 'string', description: 'Only for a name under New: their age, or about how old.' }
+      }
+    }
+  };
+  return { ...tool, parameters: { ...tool.parameters, properties: { ...properties, people: described } } };
+}
+
 /** The form with the fields this pass always wants. A small model leaves a field out now and then unless it is required. */
 export function withRequired(tool: ToolSpec, required: string[]): ToolSpec {
   return { ...tool, parameters: { ...tool.parameters, required } };

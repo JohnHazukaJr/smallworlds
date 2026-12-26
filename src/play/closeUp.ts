@@ -3,6 +3,7 @@ import { subjectAgeReading, textLooksSexual } from '../ai/portrait';
 import { activeGuests } from '../ai/prompts';
 import { momentPassage } from '../momentPictures';
 import type { Character, ChapterIllustration, Episode, EpisodeGuest, Turn, World } from '../types';
+import { walkOnSubject } from '../walkOns';
 
 /**
  * Close-ups in Play: when a scene turns intimate, the moment is shown as a picture of its own.
@@ -119,6 +120,8 @@ const someoneYoung = (text: string) => sceneNamesMinor(text) || YOUNG.test(text)
 
 /** A walk-on who is plainly grown up. Who they are comes first: "a broad man with a limp", "a sailor in his fifties". */
 const plainlyGrown = (guest: EpisodeGuest) => {
+  const stated = readAge(guest.age ?? '');
+  if (stated.minor || stated.adult) return !stated.minor;
   const who = guest.brief.split(/[,.;:—]|['’]s\s|\s(?:who|that|with|from|of|and|looking|for)\s/i)[0];
   return !/\b(?:young\w*|girl|boy|lad|lass|daughter|son|teen\w*)\b/i.test(who)
     && (readAge(who).adult || /\b(?:man|woman|lady|gentleman|widow(?:er)?)\b/i.test(who));
@@ -142,7 +145,7 @@ export function whyNoCloseUp({ world, people, others, guests }: CloseScene, told
   const unsaid = ageMissing(people).map((c) => c.name.trim() || 'someone here');
   if (unsaid.length > 1) return `The cards of ${listed(unsaid)} don’t say 18 or over.`;
   if (unsaid.length > 0) return `${unsaid[0]}’s card doesn’t say 18 or over.`;
-  const young = guests.some((g) => subjectAgeReading({ age: '', appearance: g.brief }).minor || someoneYoung(`${g.name}. ${g.brief}`))
+  const young = guests.some((g) => subjectAgeReading(walkOnSubject(g)).minor || someoneYoung([g.name, g.role, g.brief].filter(Boolean).join('. ')))
     || someoneYoung(told)
     || others.some((c) => subjectAgeReading(c).minor && named(c.name, told));
   if (young) return 'Someone here, or spoken of, may be under 18.';

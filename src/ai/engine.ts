@@ -12,7 +12,7 @@ import type {
   CalendarEventKind, CalendarEventPromptPolicy, CalendarEventScale,
   Character, CharacterState, ComposeMode,   Episode, EpisodeGuest, EpisodeWrap, Location,
   CarriedBeat, OpenThread, PlayerGoal, Relationship, ScoreMark, Season,
-  NpcMemory, OffscreenBeat, StoryStance, Turn, TurnBeat, TurnLength, TurnRole, World
+  NpcMemory, OffscreenBeat, StoryStance, Turn, TurnBeat, TurnLength, TurnRole, WalkOn, World
 } from '../types';
 import {
   CALENDAR_EVENT_CAP, defaultVisibilityForKind, isPlayerAgencyMode, worldCalendarEventPrefs
@@ -34,7 +34,7 @@ import {
 } from './currents';
 import { AIError, streamChat, isPromptPackRetryError, type ChatMessage } from './client';
 import { contextWindowFor, imageModelFor, proseModelFor, utilityModelFor } from './models';
-import { ARCHIVIST_TOOL, KEEPER_TOOL, utilityCall, withRequired, type ToolSpec } from './utilityCall';
+import { ARCHIVIST_TOOL, KEEPER_TOOL, utilityCall, withNewFaces, withRequired, type ToolSpec } from './utilityCall';
 import { BIBLE_SECTIONS, bibleFor, bibleNotes, composeBible, isSectionedBible, missingSections, optionalSections, parseBible, type BibleSectionKey } from './worldBible';
 import { characterTexts, placeTexts, seasonTexts, stampAiWrite, stampDrafted, withCharacterMarks, withPlaceMarks, worldTexts } from '../provenance';
 import { auditWorld, repairPatches, reviewWorld } from './worldCheck';
@@ -96,7 +96,7 @@ import {
   type PlaceDraftSheet
 } from './placeDraft';
 import type { SceneSpeaker } from './sceneReply';
-import { beatsToProse, beatsToTagged, joinContinuation, parseBeats, scenePiecesOf, validBeats } from './beatProtocol';
+import { beatsToProse, beatsToTagged, joinContinuation, newcomerName, parseBeats, scenePiecesOf, validBeats } from './beatProtocol';
 import {
   activeMechanics, applyInventoryChanges, checkDirective, inventoryLine, needsReferee
 } from '../mechanics';
@@ -108,6 +108,7 @@ import {
 import { looseName } from '../placeNames';
 import { placeMeant, placeOutline, planSceneMove, samePlace } from '../samePlace';
 import { freshNote, freshWalk, undoWalkAfter } from '../travel';
+import { asGuest, changeWalkOns, describedGuests, notInChapter, walkOnsAfterChapter, walkOnTag, type WalkOnFiling } from '../walkOns';
 import { intimateAllowed } from './portrait';
 import { sceneNamesMinor } from './ageRead';
 import {
@@ -166,14 +167,15 @@ async function withOverflowRetry<T>(
 
 async function loadContext(world: World, season: Season, episode: Episode) {
   await ensurePlacesMigrated(world.id).catch(() => undefined);
-  const [characters, locations, continuity, threads, turns, seasonEpisodes, calendarEvents] = await Promise.all([
+  const [characters, locations, continuity, threads, turns, seasonEpisodes, calendarEvents, stored] = await Promise.all([
     db.characters.where('worldId').equals(world.id).toArray(),
     db.locations.where('worldId').equals(world.id).toArray(),
     db.continuity.where('seasonId').equals(season.id).toArray(),
     db.threads.where('seasonId').equals(season.id).filter((t) => t.status === 'open').toArray(),
     db.turns.where('episodeId').equals(episode.id).sortBy('createdAt'),
     db.episodes.where('seasonId').equals(season.id).sortBy('number'),
-    db.calendarEvents.where('seasonId').equals(season.id).toArray()
+    db.calendarEvents.where('seasonId').equals(season.id).toArray(),
+    db.worlds.get(world.id)
   ]);
   const endedPriors = seasonEpisodes.filter(
     (e) => e.number < episode.number && e.status === 'ended' && !!e.wrap?.recap?.trim()
@@ -183,7 +185,9 @@ async function loadContext(world: World, season: Season, episode: Episode) {
   const priorEpisode = priorEpisodes.at(-1) ?? null;
   return {
     world, season, episode, characters, locations, continuity, threads, turns,
-    calendarEvents, priorEpisode, priorEpisodes
+    calendarEvents, priorEpisode, priorEpisodes,
+    /** Read fresh: a chapter that just closed may have added to them. */
+    walkOns: (stored ?? world).walkOns ?? []
   };
 }
 
@@ -432,10 +436,13 @@ export function writeTurn(opts: WriteOptions): Promise<string> {
 /** Most cards of people who are elsewhere, before they crowd out who is here. */
 const ELSEWHERE_CARDS = 3;
 
-type Room = { characters: Character[]; episode: Episode };
-/** Who a line can mean: the cast still in the story, and this chapter's walk-ons. */
-const everyoneMeant = (ctx: Room): Array<Character | EpisodeGuest> =>
-  [...ctx.characters.filter((c) => !c.isPlayer && !isDeparted(c)), ...(ctx.episode.guests ?? [])];
+type Room = { characters: Character[]; episode: Episode; walkOns?: WalkOn[] };
+/** Who a line can mean: the cast still in the story, this chapter's walk-ons, and the world's other background people. */
+const everyoneMeant = (ctx: Room): Array<Character | EpisodeGuest> => [
+  ...ctx.characters.filter((c) => !c.isPlayer && !isDeparted(c)),
+  ...(ctx.episode.guests ?? []),
+  ...notInChapter(ctx.walkOns, ctx.episode, ctx.characters)
+];
 const hereIds = (ctx: Room) => [...ctx.episode.castIds, ...activeGuests(ctx.episode).map((g) => g.id)];
 const notHere = (ctx: Room) => everyoneMeant(ctx).filter((p) => !hereIds(ctx).includes(p.id));
 const spokeIn = (turn: Turn | undefined, id: string) => !!turn?.beats?.some((b) => b.speakerId === id);
@@ -562,9 +569,19 @@ export function sceneVoiceFromCharacter(
   };
 }
 
+/** A walk-on's card: who they are, how they talk, and what has happened between them and the player. */
+function walkOnVoice(g: EpisodeGuest): SceneVoice {
+  return {
+    id: g.id, name: g.name.trim(), kind: 'guest', brief: g.brief, voice: g.voice,
+    ...(g.role?.trim() ? { role: g.role.trim() } : {}),
+    ...(g.age?.trim() ? { age: g.age.trim() } : {}),
+    ...(g.past?.length ? { memories: g.past } : {})
+  };
+}
+
 /** Someone who is elsewhere: what anybody who knows them could tell. Moods, news and secrets stay theirs. */
 function voiceFromElsewhere(p: Character | EpisodeGuest, room: Character[], cast: Character[]): SceneVoice {
-  if ('brief' in p) return { id: p.id, name: p.name.trim(), kind: 'guest', brief: p.brief, voice: p.voice };
+  if ('brief' in p) return walkOnVoice(p);
   const { id, name, kind, role, pronouns, age, brief, personality, voice, ties, example, mustNotKnow } = sceneVoiceFromCharacter(p, room, '', cast);
   return { id, name, kind, role, pronouns, age, brief, personality, looks: characterLooksLine(p), voice, ties, example, mustNotKnow };
 }
@@ -587,7 +604,7 @@ function roomSceneSpeakers(characters: Character[], guests: EpisodeGuest[]): Sce
     ...guests.flatMap((g) => {
       const name = g.name.trim();
       if (!name) return [];
-      return [{ id: g.id, name, kind: 'guest' as const }];
+      return [{ id: g.id, name, kind: 'guest' as const, ...(g.role?.trim() ? { role: g.role } : {}) }];
     })
   ];
 }
@@ -604,11 +621,7 @@ function orderedRoomVoices(
 ): SceneVoice[] {
   const voices: SceneVoice[] = [
     ...characters.flatMap((c) => (c.name.trim() && !c.isPlayer ? [sceneVoiceFromCharacter(c, tieWith, recallQuery, cast, { habit: unseen.has(c.id) })] : [])),
-    ...guests.flatMap((g) => {
-      const name = g.name.trim();
-      if (!name) return [];
-      return [{ id: g.id, name, kind: 'guest' as const, brief: g.brief, voice: g.voice }];
-    })
+    ...guests.filter((g) => g.name.trim()).map(walkOnVoice)
   ];
   const rank = new Map(firstIds.map((id, index) => [id, index]));
   return voices.sort((a, b) => (rank.get(a.id) ?? firstIds.length) - (rank.get(b.id) ?? firstIds.length));
@@ -838,12 +851,23 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   const placeName = (placeLoc?.name || ctx.episode.location || '').trim();
 
   // "A man named Otto": a walk-on, once the page gives them a line.
+  const background = notInChapter(ctx.walkOns, ctx.episode, ctx.characters);
   const strangerName = injectionReply ? null : namedNewcomer(plainMove, [
     ...ctx.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])]),
-    ...(ctx.episode.guests ?? []).map((g) => g.name)
+    ...[...(ctx.episode.guests ?? []), ...background].map((g) => g.name)
   ]);
-  const stranger: EpisodeGuest | null = strangerName ? { id: uid(), name: strangerName, brief: 'Named on this line.' } : null;
-  const walkOnsAway = [...(ctx.episode.guests ?? []).filter((g) => !activeGuests(ctx.episode).includes(g)), ...(stranger ? [stranger] : [])];
+  const stranger: EpisodeGuest | null = strangerName ? { id: uid(), name: strangerName, brief: '' } : null;
+  const walkOnsAway = [...(ctx.episode.guests ?? []).filter((g) => !activeGuests(ctx.episode).includes(g)), ...(stranger ? [stranger] : []), ...background];
+  // Somebody the writer brings in who is on no list: a walk-on from their first line, under one id while it streams.
+  const madeUp = new Map<string, EpisodeGuest>();
+  const playerNames = ctx.characters.filter((c) => c.isPlayer).flatMap((c) => [c.name, ...(c.aliases ?? [])]);
+  const newcomer = (written: string): SceneSpeaker | null => {
+    const name = injectionReply ? null : newcomerName(written, playerNames);
+    if (!name) return null;
+    const guest = madeUp.get(name.toLowerCase()) ?? { id: uid(), name, brief: '' };
+    madeUp.set(name.toLowerCase(), guest);
+    return { id: guest.id, name: guest.name, kind: 'guest' };
+  };
   // Who the move is about that is not here, and who was only a voice in the last reply. The writer
   // learns who they are; saying a name brings nobody in.
   const lastReply = ctx.turns.filter((t) => t.role !== 'user').at(-1);
@@ -936,7 +960,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   const answerer = picked[0] ? roomSpeakers.find((speaker) => speaker.id === picked[0].id) : undefined;
   const present = [
     ...inScene.map((c) => ({ name: c.name, role: c.role })),
-    ...sceneGuests().map((g) => ({ name: g.name, role: g.brief }))
+    ...sceneGuests().map((g) => ({ name: g.name, role: g.role?.trim() || g.brief }))
   ];
   const replyLength: TurnLength = opts.length;
   const spokenMove = injectionReply ? parseDeliveryTone(moveText) : null;
@@ -1038,7 +1062,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
      */
     const render = (raw: string, partial: boolean): { prose: string; beats?: TurnBeat[] } => {
       const { scene } = splitAuthorReply(raw, partial);
-      const parsed = parseBeats(scene, roomSpeakers, { partial, carry, answerer, offstage: offstageSpeakers });
+      const parsed = parseBeats(scene, roomSpeakers, { partial, carry, answerer, offstage: offstageSpeakers, newcomer });
       return parsed ?? { prose: scene.trim() };
     };
     const show = (part: { prose: string; beats?: TurnBeat[] }) => {
@@ -1218,7 +1242,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
 
   // Keep whoever walked in in the room.
   const arrived = joined(beats).filter((c) => walkedIn(c.id, beats));
-  const walkOns = walkOnsAway.filter((g) => beats?.some((b) => b.speakerId === g.id));
+  const walkOns = [...walkOnsAway, ...madeUp.values()].filter((g) => beats?.some((b) => b.speakerId === g.id));
   const walkOnsHere = walkOns.filter((g) => walkedIn(g.id, beats));
   if (arrived.length > 0 || walkOns.length > 0) {
     const scene: Partial<Episode> = { castIds: [...ctx.episode.castIds, ...arrived.map((c) => c.id)] };
@@ -1228,7 +1252,9 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     }
     await guardStorage(() => db.episodes.update(ctx.episode.id, { ...scene, updatedAt: Date.now() }));
     ctx.episode = { ...ctx.episode, ...scene };
-    const newHere = [...arrived, ...walkOnsHere].map((p) => p.name.trim());
+    // Background people come and go on the page; only someone the player brought up is worth a word.
+    const passing = new Set([...background, ...madeUp.values()].map((g) => g.id));
+    const newHere = [...arrived, ...walkOnsHere.filter((g) => !passing.has(g.id))].map((p) => p.name.trim());
     if (newHere.length > 0) opts.onNotice?.(hereNow(newHere));
   }
   if (planned) opts.onPlan?.(planned);
@@ -1341,7 +1367,7 @@ async function regenerateBeatInner(opts: {
   const tieRoom = withPlayer(inScene, ctx.characters);
   const voices: SceneVoice[] = characterReroll
     ? guest
-      ? [{ id: guest.id, name: guest.name, kind: 'guest', brief: guest.brief, voice: guest.voice }]
+      ? [walkOnVoice(guest)]
       : [sceneVoiceFromCharacter(speaking!, tieRoom, opts.turn.text, ctx.characters)]
     : orderedRoomVoices(
       inScene, guestsHere, [], tieRoom, opts.turn.text, ctx.characters,
@@ -1360,7 +1386,7 @@ async function regenerateBeatInner(opts: {
     : [];
   const present = [
     ...inScene.map((c) => ({ name: c.name, role: c.role })),
-    ...guestsHere.map((g) => ({ name: g.name, role: g.brief }))
+    ...guestsHere.map((g) => ({ name: g.name, role: g.role?.trim() || g.brief }))
   ];
   const meta: StreamMeta = characterReroll
     ? guest
@@ -1708,6 +1734,8 @@ async function maybeRefreshLiveMemory(
   // Named in what is new and not in the scene so far: they may have come, or only been talked about.
   const mayHaveCome = namedElsewhere(newest, everyoneMeant(ctx), hereIds(ctx));
   const anyoneListed = inScene.length + walkOnsHere.length + mayHaveCome.length > 0;
+  // Walk-ons the story has only just shown: nobody has written down who they are yet.
+  const newFaces = guests.filter((g) => g.name.trim() && !g.brief.trim() && !g.role?.trim());
   const nowLine = `${storyMoment(world, { day: was.day })}${was.clock == null ? '' : `, ${clockField(was.clock)}`}`;
   const placeList = placeOutline(ctx.locations, ctx.characters, loc);
 
@@ -1775,6 +1803,10 @@ async function maybeRefreshLiveMemory(
             'now: "here" when they are with the player in person, "phone" when they are only a voice or a message, "away" when they are anywhere else or only talked about. ' +
             'Whoever was here and does nothing is still here. Whoever leaves, or is left behind when the player goes somewhere, is away. Whoever the player finds there is here.\n'
           : '') +
+        (newFaces.length > 0
+          ? 'For each name under New, their row in people also has who: what they are and the one thing you notice about them, under 16 words, only as the story shows them ("ferryman on the night boat, two fingers short"); ' +
+            'and age: how old they are, or about how old ("13", "fifties").\n'
+          : '') +
         (numbersAsked ? 'numbers: exact names from In-scene cast who give the player their number, or take the player\'s, in the Newest beats. Omit if none.\n' : '') +
         'inventory and the outline come only from Newest beats. Recent beats are context.\n' +
         'Omit any key that has nothing new.',
@@ -1785,6 +1817,7 @@ async function maybeRefreshLiveMemory(
         `In-scene cast (current state):\n${castLines || '(nobody on stage)'}\n` +
         (walkOnsHere.length > 0 ? `Also in the scene: ${walkOnsHere.map((g) => g.name.trim()).join(', ')}\n` : '') +
         (mayHaveCome.length > 0 ? `Elsewhere before the Newest beats: ${mayHaveCome.map((p) => p.name.trim()).join(', ')}\n` : '') +
+        (newFaces.length > 0 ? `New: ${newFaces.map((g) => g.name.trim()).join(', ')}\n` : '') +
         `\nAlready established in this scene:\n${priorLedger || '(nothing yet)'}\n\n` +
         (inventoryRules ? `Player carries: ${carried || '(nothing)'}\n\n` : '') +
         (currentRules ? `Outline (★ is the next beat):\n${currentsLiveList(liveCurrentList)}\n\n` : '') +
@@ -1792,11 +1825,11 @@ async function maybeRefreshLiveMemory(
         `Recent beats:\n${digest.slice(-6000)}\n\n` +
         `Newest beats:\n${newest.slice(-4000)}\n\n` +
         `Call keep_scene.`,
-      1000 + (suggestRules ? 200 : 0),
+      1000 + (suggestRules ? 200 : 0) + Math.min(4, newFaces.length) * 40,
       signal,
       25_000,
       'utility',
-      withRequired(KEEPER_TOOL, ['time', 'scene', ...(anyoneListed ? ['people'] : []), ...(suggestRules ? ['suggestions'] : [])])
+      withRequired(newFaces.length > 0 ? withNewFaces(KEEPER_TOOL) : KEEPER_TOOL, ['time', 'scene', ...(anyoneListed ? ['people'] : []), ...(suggestRules ? ['suggestions'] : [])])
     );
     const archivistCall = fileCanonNow
       ? utilityJson<unknown>(
@@ -1976,12 +2009,18 @@ async function maybeRefreshLiveMemory(
     }
     // Whoever walked out is no longer in the scene, and whoever came is. On a move the new place sorts out who is there.
     const { gone, came, onPhone, there: company } = whoMoved(result.people, [...inScene, ...walkOnsHere], mayHaveCome);
+    const stored = (await db.episodes.get(ctx.episode.id)) ?? ctx.episode;
+    // One of the world's background people who came in without a line joins the chapter as a walk-on.
+    const joining = came.filter((p): p is EpisodeGuest => 'brief' in p && !stored.guests?.some((g) => g.id === p.id));
+    const chapterGuests = [...(stored.guests ?? []), ...joining];
+    const described = newFaces.length > 0 ? describedGuests(chapterGuests, result.people) : null;
+    if (joining.length > 0 || described) epPatch.guests = described ?? chapterGuests;
+    if (joining.length > 0) epPatch.activeGuestIds = activeGuests(stored).map((g) => g.id);
     if (!moving && (gone.length > 0 || came.length > 0)) {
-      const stored = (await db.episodes.get(ctx.episode.id)) ?? ctx.episode;
-      const walkOnIds = new Set(guests.map((g) => g.id));
+      const walkOnIds = new Set(chapterGuests.map((g) => g.id));
       const there = [...new Set([...hereIds({ ...ctx, episode: stored }), ...came.map((p) => p.id)])].filter((id) => !gone.some((p) => p.id === id));
       epPatch.castIds = there.filter((id) => !walkOnIds.has(id));
-      if (guests.length > 0) epPatch.activeGuestIds = there.filter((id) => walkOnIds.has(id));
+      if (chapterGuests.length > 0) epPatch.activeGuestIds = there.filter((id) => walkOnIds.has(id));
     }
     // A voice on the phone heard what the player said, too.
     const line = ctx.turns.filter((t) => t.role === 'user').at(-1);
@@ -2023,7 +2062,8 @@ async function maybeRefreshLiveMemory(
     // The clock follows the page, and the reply says when it left off.
     const at = await storyPasses(world.id, ctx.episode.id, (t) => storyMovesOn(t, result, newest));
     if (at && latestTurn && latestTurn.role !== 'user') await db.turns.update(latestTurn.id, { at });
-    if (!moving && came.length > 0) onNotice?.(hereNow(came.map((p) => p.name.trim())));
+    const arrivals = came.filter((p) => !joining.some((g) => g.id === p.id));
+    if (!moving && arrivals.length > 0) onNotice?.(hereNow(arrivals.map((p) => p.name.trim())));
     if (!moving && gone.length > 0) onNotice?.(`${gone.map((p) => p.name.trim()).join(' and ')} ${gone.length > 1 ? 'aren’t' : 'isn’t'} here any more.`);
     if (chapterRules && result.chapterDone) turn.onChapterDone?.();
     if (moving) await applySceneMove(world, ctx, moving, result.people?.length ? company.map((p) => p.id) : undefined);
@@ -2591,6 +2631,9 @@ export async function commitSoftEpisodeWrap(
 
   let wrap = episode.wrap!;
   let atmosphereNote: string | undefined;
+  const locations = await db.locations.where('worldId').equals(world.id).toArray();
+  const walkOns = guests.filter((g) => g.name.trim());
+  const playerName = characters.find((c) => c.isPlayer)?.name.trim() || 'the player';
   const inScene = characters.filter((c) => episode.castIds.includes(c.id) && !c.isPlayer);
   const inSceneNames = new Set(inScene.map((c) => c.name.trim().toLowerCase()).filter(Boolean));
   // People elsewhere take their turn alongside the continuity pass. The two write
@@ -2610,35 +2653,51 @@ export async function commitSoftEpisodeWrap(
         condition?: string;
       }>;
       place?: { name?: string; currentState?: string; atmosphere?: string };
+      walkOns?: unknown;
     }>(
       world,
       'You are a continuity editor filing the end of a chapter. Call return_json with this shape: ' +
       '{"facts":["..."],"threads":["..."],"staleFacts":["..."],' +
       '"characterUpdates":[{"name":"<exact name of someone present>","goal":"","emotion":"","location":"","condition":""}],' +
-      '"place":{"name":"<place>","currentState":"<how the room is left>","atmosphere":"<weather now, or empty>"}}. ' +
+      '"place":{"name":"<place>","currentState":"<how the room is left>","atmosphere":"<weather now, or empty>"}' +
+      (walkOns.length > 0
+        ? ',"walkOns":[{"name":"<exact name from Walk-ons>","role":"<what they are, a few words>","brief":"<looks, and the one thing you notice about them>",' +
+          '"age":"<how old, or about how old>","voice":"<how they talk, a few words>","place":"<the saved place they belong to, or empty>",' +
+          `"happened":"<what passed between them and ${playerName}, one line, or empty>","again":true}]`
+        : '') +
+      '}. ' +
       `At most ${SOFT_WRAP_FACT_CAP} durable facts, ${SOFT_WRAP_FACT_CAP} stale facts, and ${SOFT_WRAP_THREAD_CAP} unresolved threads. ` +
       'Facts must still be true in the next chapter (revelations, injuries, promises, debts). ' +
       'staleFacts: known facts this chapter made false, in their existing wording. Omit if none. ' +
       'characterUpdates: only named people who are present; omit empties. ' +
       'place.currentState: lasting physical condition of the place as left; omit if nothing changed. ' +
       'place.atmosphere: the weather or time of day the next chapter should open on; omit if unchanged. ' +
+      (walkOns.length > 0
+        ? 'walkOns: one row for every name under Walk-ons, only from what the chapter shows. again: false for someone nameless or just passing, who has no reason to turn up again. '
+        : '') +
       'Do not invent people, relationships, or calendar hits.',
       `World: ${world.title}. Chapter ${episode.number}.\n` +
       `Place: ${episode.location || '(unnamed)'}\n` +
       `Time before the next chapter: ${gapPhrase(gapDays)}.\n` +
-      `Present: ${inScene.map((c) => c.name).join(', ') || '(none)'}\n\n` +
+      `Present: ${inScene.map((c) => c.name).join(', ') || '(none)'}\n` +
+      (walkOns.length > 0
+        ? `Walk-ons: ${walkOns.map(walkOnTag).join('; ')}\nSaved places: ${locations.map((l) => l.name.trim()).filter(Boolean).slice(0, 40).join(', ') || '(none)'}\n`
+        : '') + '\n' +
       (summary ? `Mid-chapter summary (context only):\n${summary}\n\n` : '') +
       `Recap:\n${recap}\n\nChapter material, ending included:\n${source}`,
-      1400,
+      1400 + Math.min(6, walkOns.length) * 130,
       undefined,
       45_000,
       'wrap'
     );
     const capped = capSoftWrapExtract(result, inSceneNames);
     atmosphereNote = capped.place?.atmosphere?.trim() || undefined;
+    await keepWalkOns(world, episode, characters, locations, rowList<WalkOnFiling>(result.walkOns));
     await fileSoftWrapContinuity(world, season, episode, capped);
   } catch (e) {
     logAppError(e, 'soft wrap continuity');
+    // Whoever the story has already described is not lost with the filing.
+    await keepWalkOns(world, episode, characters, locations, walkOns.map((g) => ({ name: g.name }))).catch(() => undefined);
   }
 
   const beats = await offscreen;
@@ -2648,6 +2707,17 @@ export async function commitSoftEpisodeWrap(
   }
 
   return atmosphereNote ? { wrap, atmosphereNote } : { wrap };
+}
+
+/** The world remembers a closing chapter's walk-ons: what passed with those it knew, and whoever may turn up again. */
+async function keepWalkOns(world: World, episode: Episode, characters: Character[], locations: Location[], rows: WalkOnFiling[]): Promise<void> {
+  if (!episode.guests?.length) return;
+  await changeWalkOns(world.id, (list) => walkOnsAfterChapter(list, episode.guests ?? [], rows, {
+    episodeId: episode.id,
+    cast: characters,
+    placeId: (name) => (name ? samePlace(name, locations, { people: characters })?.id : undefined),
+    now: Date.now()
+  }));
 }
 
 /**
@@ -2742,7 +2812,16 @@ export async function turnChapterOver(
     }
     const after = (await db.episodes.get(episodeId)) ?? current;
     const carried = pendingPlotTargets(after.plotTargets);
+    // A page turn leaves whoever is there where they are, the walk-ons too, as the world now knows them.
+    const known = opts.automatic && after.guests?.length ? (await db.worlds.get(world.id))?.walkOns ?? [] : [];
+    const stillHere = opts.automatic
+      ? activeGuests(after).map((g) => {
+        const kept = known.find((w) => w.id === g.id);
+        return kept ? { ...asGuest(kept), placeId: g.placeId ?? kept.placeId } : g;
+      })
+      : [];
     const next = await nextEpisode(after, {
+      ...(stillHere.length > 0 ? { guests: stillHere } : {}),
       ...(atmosphereNote ? { atmosphereNote } : {}),
       ...(carried.length > 0 ? { plotTargets: carried } : {}),
       ...(after.directions?.length ? { directions: after.directions } : {}),

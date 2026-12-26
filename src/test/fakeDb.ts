@@ -56,7 +56,7 @@ export class FakeTable {
 
 const NAMES = [
   'worlds', 'seasons', 'episodes', 'turns', 'characters', 'locations', 'continuity', 'threads', 'calendarEvents',
-  'messages', 'messagePhotos', 'tombstones', 'checkpoints', 'portraits'
+  'messages', 'messagePhotos', 'tombstones', 'checkpoints', 'portraits', 'sceneArt'
 ] as const;
 
 export const tables = Object.fromEntries(NAMES.map((n) => [n, new FakeTable()])) as Record<typeof NAMES[number], FakeTable>;

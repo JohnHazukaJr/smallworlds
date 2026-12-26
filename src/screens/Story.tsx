@@ -284,16 +284,16 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
     return [{ text: turn.text, kind: 'direction' }];
   }
   if (turn.role === 'character') {
-    const who = turn.characterId
-      ? characters.find((c) => c.id === turn.characterId)
-      : undefined;
+    // A walk-on made one of the cast keeps their id, so their old lines are the cast member's too.
+    const id = turn.characterId ?? turn.guestId;
+    const who = id ? characters.find((c) => c.id === id) : undefined;
     const guest = turn.guestId
       ? guests.find((g) => g.id === turn.guestId)
       : undefined;
     return [{
       text: turn.text,
       speaker: who?.name ?? guest?.name ?? resolveSpeakerName(turn, characters, guests),
-      hue: who?.hue ?? (guest ? guestHue(guest.id) : 200),
+      hue: who?.hue ?? (turn.guestId ? guestHue(turn.guestId) : 200),
       ...(who ? { speakerId: who.id } : {}),
       ...lineFace(who, turn.text, face),
       kind: 'speak',
@@ -326,12 +326,12 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
     const text = piece.text.trim();
     if (!text) continue;
     if (piece.role === 'character' && piece.speakerId) {
-      const who = piece.kind === 'guest' ? undefined : characters.find((c) => c.id === piece.speakerId);
-      const guest = piece.kind === 'guest' ? guests.find((g) => g.id === piece.speakerId) : undefined;
+      const who = characters.find((c) => c.id === piece.speakerId);
+      const guest = who ? undefined : guests.find((g) => g.id === piece.speakerId);
       blocks.push({
         text,
         speaker: who?.name ?? guest?.name ?? piece.name ?? 'Someone',
-        hue: who?.hue ?? (guest ? guestHue(guest.id) : 200),
+        hue: who?.hue ?? guestHue(piece.speakerId),
         ...(who ? { speakerId: who.id } : {}),
         ...lineFace(who, text, face),
         kind: 'speak',
@@ -2286,7 +2286,7 @@ export function Story() {
         character: c
         };
       }),
-      ...stageGuests.map((g) => ({ id: g.id, name: g.name.trim() || 'Someone', hue: guestHue(g.id) }))
+      ...stageGuests.map((g) => ({ id: g.id, name: g.name.trim() || 'Someone', hue: guestHue(g.id), walkOn: g }))
     ];
     const stageTurns = new Map(chapterEntries.map((entry) => [entry.turn.id, entry]));
     const stageTools = (line: StageLine, { onPicked, above }: { onPicked: () => void; above?: boolean }) => {

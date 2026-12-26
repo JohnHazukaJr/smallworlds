@@ -28,7 +28,7 @@ export interface LiveMemoryResult {
   place?: { name?: string; currentState?: string; atmosphere?: string };
   movedTo?: MovedTo | null;
   /** Where everyone in the scene, and everyone the newest beats name, is at the end of them. */
-  people?: Array<{ name?: string; now?: string }>;
+  people?: Array<{ name?: string; now?: string; /** Someone new: what they are, and how old. */ who?: unknown; age?: unknown }>;
   /** In-scene people who swapped phone numbers with the player in the newest beats (Messages). */
   numbers?: string[];
   knowledge?: Array<{ name?: string; nowKnows?: string }>;

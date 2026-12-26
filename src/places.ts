@@ -8,7 +8,7 @@
 
 import { db, guardStorage } from './db';
 import { tombstoneFor } from './worldRows';
-import type { Episode, Location } from './types';
+import type { Episode, Location, WalkOn, World } from './types';
 import { emptyLocation, type RowLog } from './worldOps';
 import { artId } from './play/artRows';
 
@@ -295,11 +295,19 @@ export async function patchPlace(id: string, patch: Partial<Location>): Promise<
   if (Object.keys(rest).length) await db.locations.update(id, { ...rest, updatedAt: Date.now() });
 }
 
-/** Remove a place: its children move up a level, chapters there lose the link, nearby links drop it. */
+/** Background people usually at one place, now usually at another. Null when nobody was. */
+export function walkOnsMoved(world: Pick<World, 'walkOns'> | undefined, fromId: string, toId: string | null): WalkOn[] | null {
+  if (!world?.walkOns?.some((w) => w.placeId === fromId)) return null;
+  return world.walkOns.map((w) => (w.placeId === fromId ? { ...w, placeId: toId } : w));
+}
+
+/** Remove a place: its children and its background people move up a level, chapters there lose the link, nearby links drop it. */
 export async function removePlace(place: Location): Promise<void> {
   const now = Date.now();
   // One transaction: the place, everything that pointed at it, and its sync tombstone.
-  await guardStorage(() => db.transaction('rw', db.locations, db.episodes, db.tombstones, async () => {
+  await guardStorage(() => db.transaction('rw', db.worlds, db.locations, db.episodes, db.tombstones, async () => {
+    const walkOns = walkOnsMoved(await db.worlds.get(place.worldId), place.id, place.parentId ?? null);
+    if (walkOns) await db.worlds.update(place.worldId, { walkOns, updatedAt: now });
     for (const other of await db.locations.where('worldId').equals(place.worldId).toArray()) {
       if (other.id === place.id) continue;
       const patch: Partial<Location> = {};
@@ -346,7 +354,7 @@ export function mergedPlace(into: Location, from: Location): Partial<Location> {
 
 /**
  * Two cards of one place become one: whatever pointed at `from` points at `into`, and `from` goes.
- * Runs in the caller's transaction (places, chapters, people), which also keeps the tombstone.
+ * Runs in the caller's transaction (the world, places, chapters, people), which also keeps the tombstone.
  */
 export async function mergePlaceRows(from: Location, into: Location, log: RowLog): Promise<void> {
   const updatedAt = Date.now();
@@ -374,6 +382,12 @@ export async function mergePlaceRows(from: Location, into: Location, log: RowLog
     if (Object.keys(patch).length === 0) continue;
     log('episodes', ep, Object.keys(patch));
     await db.episodes.update(ep.id, { ...patch, updatedAt });
+  }
+  const world = await db.worlds.get(from.worldId);
+  const walkOns = walkOnsMoved(world, from.id, into.id);
+  if (world && walkOns) {
+    log('worlds', world, ['walkOns']);
+    await db.worlds.update(world.id, { walkOns, updatedAt });
   }
   for (const person of await db.characters.where('worldId').equals(from.worldId).toArray()) {
     if (!from.name.trim() || (person.state?.location ?? '').trim() !== from.name.trim()) continue;

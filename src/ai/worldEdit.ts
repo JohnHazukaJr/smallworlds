@@ -21,7 +21,7 @@ import { emptyCharacter, emptyLocation, removeCharacterRows } from '../worldOps'
 import { creationBrief } from './creationBrief';
 import { intimateAllowed } from './portrait';
 import { plainName } from '../placeNames';
-import { copyPlaceArt, mergePlaceRows, patchPlace, wouldCreateLoop } from '../places';
+import { copyPlaceArt, mergePlaceRows, patchPlace, walkOnsMoved, wouldCreateLoop } from '../places';
 import { placeMeant, planNewPlace, samePlace } from '../samePlace';
 import { normalizeRelationships } from '../relationships';
 import { BIBLE_SECTIONS, bibleFor, bibleNotes, composeBible, parseBible, sectionBody, sectionTitle, withNotes, withSection, type BibleSectionKey } from './worldBible';
@@ -748,6 +748,12 @@ export async function applyWorldEdit(opts: {
         if (Object.keys(patch).length === 0) continue;
         log.patched('locations', other.id, other as unknown as Record<string, unknown>, Object.keys(patch));
         await db.locations.update(other.id, { ...patch, updatedAt: now });
+      }
+      const holder = await db.worlds.get(snap.world.id);
+      const walkOns = walkOnsMoved(holder, row.id, row.parentId ?? null);
+      if (holder && walkOns) {
+        log.patched('worlds', holder.id, holder as unknown as Record<string, unknown>, ['walkOns']);
+        await db.worlds.update(holder.id, { walkOns, updatedAt: now });
       }
       for (const ep of await db.episodes.where('worldId').equals(snap.world.id).toArray()) {
         if (ep.locationId !== row.id) continue;

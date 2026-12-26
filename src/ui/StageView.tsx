@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from 'react-dom';
 import { parseSpeakSegments } from '../ai/dialogueFormat';
 import { CharacterProfile } from '../components/CharacterProfile';
-import type { Character } from '../types';
+import { WalkOnCard } from '../components/WalkOnCard';
+import type { Character, EpisodeGuest } from '../types';
 import { Sheet } from './bits';
 import { Face } from './Face';
 import { LivingClip } from './LivingClip';
@@ -39,6 +40,8 @@ export interface StagePerson {
   clipId?: string | null;
   mood?: string;
   character?: Character;
+  /** A background person: they have a few lines instead of a card. */
+  walkOn?: EpisodeGuest;
 }
 
 const LEAVE_MS = 520;
@@ -360,9 +363,19 @@ export function ProfileSheet({ id, onClose, narrow, people, cast, onEditPerson }
   onClose: () => void;
 } & Pick<StageProps, 'narrow' | 'people' | 'cast' | 'onEditPerson'>) {
   const profile = id ? cast.find((c) => c.id === id) : undefined;
-  const here = profile && people.find((p) => p.id === profile.id);
+  const here = id ? people.find((p) => p.id === id) : undefined;
   return (
-    <Sheet open={!!profile} onClose={onClose} narrow={narrow} width={640}>
+    <Sheet open={!!profile || !!here?.walkOn} onClose={onClose} narrow={narrow} width={640}>
+      {!profile && here?.walkOn && (
+        <div className="flex flex-col gap-3 p-4">
+          <div className="flex items-center gap-3">
+            <Face hue={here.hue} size={48} name={here.name} />
+            <h2 className="m-0 min-w-0 flex-1 truncate text-lg text-fg">{here.name}</h2>
+          </div>
+          <WalkOnCard g={here.walkOn} />
+          <div><Button size="sm" onClick={() => onEditPerson(here.id)}>Open in Cast</Button></div>
+        </div>
+      )}
       {profile && (
         <div className="flex flex-col gap-3 p-4">
           <div className="flex items-center gap-3">
