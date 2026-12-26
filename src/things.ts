@@ -77,7 +77,32 @@ export function makesWay(t: { item: InventoryItem; holderId: string }, playerId:
   return t.item.by === 'ai' && !(begun && t.holderId === playerId);
 }
 
-const where = (w: Whereabouts) => (w.with ? `${w.with} has it` : [`at ${w.at}`, w.item.spot?.trim()].filter(Boolean).join(', '));
+export const whereItIs = (w: Whereabouts) => (w.with ? (w.with === 'you' ? 'you have it' : `${w.with} has it`) : [`at ${w.at}`, w.item.spot?.trim()].filter(Boolean).join(', '));
+
+/** "Ada's wand": whose, and what. */
+const OWNED = /^([\p{L}\s-]{1,40})['’]s?\s+(\S.*)$/u;
+
+/** Every thing under a name no other has: "Ada’s wand", where Rowan has one too. */
+export function thingsByName(people: readonly HasThings[], places: readonly Spot[]): Array<Whereabouts & { holderId: string; called: string }> {
+  const all = everyThing(people, places).filter((w) => w.item.name.trim());
+  return all.map((w) => {
+    const name = w.item.name.trim();
+    const twin = all.some((x) => x !== w && thingKey(x.item.name) === thingKey(name));
+    return { ...w, called: !twin ? name : w.with === 'you' ? `your ${name}` : `${w.with ?? w.at}’s ${name}` };
+  });
+}
+
+/** The thing somebody means by a name from that list, or by its own where only one is called that. */
+export function thingCalled<T extends Whereabouts & { called: string }>(all: readonly T[], name: string): T | undefined {
+  const key = thingKey(name);
+  if (!key) return undefined;
+  const named = (said: string) => all.filter((w) => thingKey(w.item.name) === thingKey(said));
+  const found = all.find((w) => thingKey(w.called) === key) ?? (named(name).length === 1 ? named(name)[0] : undefined);
+  if (found) return found;
+  // "Ben's pen", of Ben Hollis.
+  const [, owner = '', rest = ''] = OWNED.exec(flat(name)) ?? [];
+  return findPerson(named(rest).map((thing) => ({ name: thing.with ?? thing.at ?? '', thing })), owner)?.thing;
+}
 
 /** Things a text names that are not here: somebody elsewhere has them, or they were left somewhere. */
 export function thingsElsewhere(text: string, people: readonly HasThings[], places: readonly Spot[], hereIds: ReadonlySet<string>, limit = 3): string[] {
@@ -86,13 +111,13 @@ export function thingsElsewhere(text: string, people: readonly HasThings[], plac
     .filter((w) => !hereIds.has(w.holderId))
     .filter((w) => { const words = nameWords(w.item.name); return words.length > 0 && words.every((x) => said.has(x)); })
     .slice(0, limit)
-    .map((w) => `${w.item.name.trim()}${w.item.note?.trim() ? ` (${clip(w.item.note.trim(), 90)})` : ''}: ${where(w)}`);
+    .map((w) => `${w.item.name.trim()}${w.item.note?.trim() ? ` (${clip(w.item.note.trim(), 90)})` : ''}: ${whereItIs(w)}`);
 }
 
 /** Every thing that matters and where it is, for planning ahead. */
 export function thingsBrief(people: readonly HasThings[], places: readonly Spot[], limit = 14): string {
   return everyThing(people, places).slice(0, limit)
-    .map((w) => `- ${w.item.name.trim()}${w.item.note?.trim() ? ` (${clip(w.item.note.trim(), 90)})` : ''}: ${where(w)}`).join('\n');
+    .map((w) => `- ${w.item.name.trim()}${w.item.note?.trim() ? ` (${clip(w.item.note.trim(), 90)})` : ''}: ${whereItIs(w)}`).join('\n');
 }
 
 // ---------- what the story did with them ----------
@@ -114,7 +139,7 @@ export interface ThingsAround {
 const GONE = /^(?:it(?:'s| is) )?(?:gone|used up|destroyed|lost|spent|eaten|drunk|burn(?:ed|t)|nobody|no one|none|nowhere)\b/i;
 
 /** Where a row says a thing is: with somebody, at a place, or gone. Null when it can't be told. */
-function whereNow(text: unknown, around: ThingsAround): { id: string; spot?: string; /** Only "here": in the scene, whoever holds it. */ about?: boolean } | 'gone' | null {
+export function whereNow(text: unknown, around: ThingsAround): { id: string; spot?: string; /** Only "here": in the scene, whoever holds it. */ about?: boolean } | 'gone' | null {
   const said = flat(text).replace(/[.]+$/, '');
   const { people, place, places } = around;
   if (!said) return null;
@@ -149,7 +174,7 @@ function noted(old: string | undefined, added: string): string | undefined {
 }
 
 /** Room for one more: what nobody described goes first, oldest first. */
-function withinCap(items: InventoryItem[]): InventoryItem[] {
+export function withinCap(items: InventoryItem[]): InventoryItem[] {
   if (items.length <= THINGS_CAP) return items;
   const spare = items.slice(0, -1).find((i) => !i.note?.trim()) ?? items[0];
   return withinCap(items.filter((i) => i !== spare));
@@ -160,9 +185,7 @@ function withinCap(items: InventoryItem[]): InventoryItem[] {
  * could be two things there says nothing: better a thing left where it was than the wrong one moved.
  */
 export function settleThings(rows: readonly ThingRow[] | undefined, around: ThingsAround, makeId: () => string = uid): Map<string, InventoryItem[]> | null {
-  const lists = new Map<string, InventoryItem[]>([
-    ...around.people.map((c) => [c.id, c.inventory ?? []] as const), ...around.places.map((p) => [p.id, p.items ?? []] as const)
-  ]);
+  const lists = thingLists(around.people, around.places);
   const before = new Map(lists);
   const put = (id: string, items: InventoryItem[]) => lists.set(id, items);
   const nameOf = (id: string) => around.people.find((c) => c.id === id)?.name.trim().split(/\s+/)[0] ?? '';
@@ -176,7 +199,7 @@ export function settleThings(rows: readonly ThingRow[] | undefined, around: Thin
     const same = near.filter(({ item }) => thingKey(item.name) === key);
     if (same.length > 0) return pick(same);
     // "Ada's wand", where Rowan has one too.
-    const [, owner = '', rest = ''] = /^([\p{L}\s-]{1,40})['’]s?\s+(\S.*)$/u.exec(name) ?? [];
+    const [, owner = '', rest = ''] = OWNED.exec(name) ?? [];
     const theirs = findPerson(around.people, owner)?.id;
     const own = theirs ? near.filter(({ id, item }) => id === theirs && couldBe(nameWords(rest), nameWords(item.name))) : [];
     if (own.length > 0) return pick(own);
@@ -290,7 +313,7 @@ export async function addDrafted(
   return guardStorage(() => db.transaction('rw', [db.worlds, ...both()], async () => {
     const people = await db.characters.where('worldId').equals(worldId).toArray();
     const places = await db.locations.where('worldId').equals(worldId).toArray();
-    const lists = new Map<string, InventoryItem[]>([...people.map((c) => [c.id, c.inventory ?? []] as const), ...places.map((p) => [p.id, p.items ?? []] as const)]);
+    const lists = thingLists(people, places);
     const before = new Map(lists);
     const added: InventoryItem[] = [];
     for (const { holderId, thing } of drafts) {
@@ -308,24 +331,33 @@ export async function addDrafted(
   }));
 }
 
-/** The author's change to one thing: what it is, who has it now (`to`), or null for gone. */
+/** What each person and place keeps, by whose it is. */
+export const thingLists = (people: ReadonlyArray<Pick<Character, 'id' | 'inventory'>>, places: ReadonlyArray<Pick<Location, 'id' | 'items'>>): Map<string, InventoryItem[]> =>
+  new Map([...people.map((c) => [c.id, c.inventory ?? []] as const), ...places.map((p) => [p.id, p.items ?? []] as const)]);
+
+/**
+ * The lists the author's change to one thing leaves different: what it is, who has it now (`to`),
+ * or null for gone. From then on it is theirs. A thing that moves leaves its spot behind, unless
+ * the change says where it lies now.
+ */
+export function thingChanged(lists: ReadonlyMap<string, InventoryItem[]>, id: string, edit: Partial<InventoryItem> | null, to?: string): Map<string, InventoryItem[]> {
+  const changed = new Map<string, InventoryItem[]>();
+  const [holderId, items] = [...lists].find(([, list]) => list.some((i) => i.id === id)) ?? [];
+  // Handed to somebody who is not there by now, it stays where it is.
+  if (!holderId || !items || (edit && to && !lists.has(to))) return changed;
+  const { by: _by, ...old } = items.find((i) => i.id === id)!;
+  if (edit && (!to || to === holderId)) return changed.set(holderId, items.map((i) => (i.id === id ? { ...old, ...edit, id } : i)));
+  changed.set(holderId, items.filter((i) => i.id !== id));
+  const { spot: _spot, ...moved } = old;
+  if (edit && to) changed.set(to, withinCap([...lists.get(to)!, { ...moved, ...edit, id }]));
+  return changed;
+}
+
+/** The author's change to one thing (see thingChanged). */
 export async function changeThing(worldId: string, id: string, edit: Partial<InventoryItem> | null, to?: string): Promise<void> {
   await guardStorage(() => db.transaction('rw', both(), async () => {
     const people = await db.characters.where('worldId').equals(worldId).toArray();
     const places = await db.locations.where('worldId').equals(worldId).toArray();
-    const lists = new Map<string, InventoryItem[]>([...people.map((c) => [c.id, c.inventory ?? []] as const), ...places.map((p) => [p.id, p.items ?? []] as const)]);
-    const from = [...lists].find(([, items]) => items.some((i) => i.id === id));
-    if (!from) return;
-    const [holderId, items] = from;
-    const { by: _by, ...old } = items.find((i) => i.id === id)!;
-    const next: InventoryItem = { ...old, ...edit, id };
-    const changed = new Map<string, InventoryItem[]>();
-    if (edit && (!to || to === holderId)) changed.set(holderId, items.map((i) => (i.id === id ? next : i)));
-    else {
-      changed.set(holderId, items.filter((i) => i.id !== id));
-      const { spot: _spot, ...moved } = next;
-      if (edit && to && lists.has(to)) changed.set(to, withinCap([...lists.get(to)!, moved]));
-    }
-    await save(changed, new Set(people.map((c) => c.id)));
+    await save(thingChanged(thingLists(people, places), id, edit, to), new Set(people.map((c) => c.id)));
   }));
 }

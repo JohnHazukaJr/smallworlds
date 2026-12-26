@@ -12,11 +12,30 @@ import { Button } from '../ui/kit';
 
 /** Tag for whose text a change replaces. */
 function originTag(c: WorldChange): string | null {
-  if (c.kind === 'new-character' || c.kind === 'new-place') return 'new';
-  if (c.kind === 'remove-character' || c.kind === 'remove-place') return 'removes';
+  if (c.kind.startsWith('new-')) return 'new';
+  if (c.kind.startsWith('remove-')) return 'removes';
   if (c.origin === 'play') return 'happened in play';
   if (c.origin === 'author') return 'your text';
   return null;
+}
+
+/** What a removal takes with it. */
+function removal(c: WorldChange): string | null {
+  switch (c.kind) {
+    case 'remove-character':
+    case 'remove-place': return `Deletes ${c.name} and every link to them. Undo brings them back.`;
+    case 'remove-background': return `${c.name} no longer turns up. Undo brings them back.`;
+    case 'remove-lore': return `The story no longer looks up ${c.name}. Undo brings it back.`;
+    case 'remove-thing': return `Nobody has ${c.name} any more. Undo brings it back.`;
+    default: return null;
+  }
+}
+
+/** A change in brief. What is still to come in the season stays out of sight until the author asks to see it. */
+function inBrief(c: WorldChange): string {
+  if (c.kind === 'plan') return `Rewords ${c.parts?.length === 1 ? 'one line' : `${c.parts?.length} lines`} of what is still to come.`;
+  if (c.kind === 'replan') return `What is ahead is planned again when you apply this: ${c.after}`;
+  return c.before && c.after.length > 220 ? `${c.after.slice(0, 220)}…` : c.after;
 }
 
 const muted = { fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)' } as const;
@@ -57,23 +76,15 @@ function ChangeRow(props: {
             </label>
           )}
         </div>
-      ) : c.kind === 'remove-character' || c.kind === 'remove-place' ? (
-        <div style={{ ...muted, paddingLeft: 26 }}>Deletes {c.name} and every link to them. Undo brings them back.</div>
+      ) : removal(c) ? (
+        <div style={{ ...muted, paddingLeft: 26 }}>{removal(c)}</div>
       ) : (
         <div style={{ paddingLeft: 26, display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {open || !c.before ? (
-            <>
-              {c.before && <div style={{ ...muted, textDecoration: 'line-through', whiteSpace: 'pre-wrap' }}>{c.before}</div>}
-              <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{c.after}</div>
-            </>
-          ) : (
-            <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
-              {c.after.length > 220 ? `${c.after.slice(0, 220)}…` : c.after}
-            </div>
-          )}
+          {open && c.before && <div style={{ ...muted, textDecoration: 'line-through', whiteSpace: 'pre-wrap' }}>{c.before}</div>}
+          <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{open ? c.after : inBrief(c)}</div>
           {c.before && (
             <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', alignSelf: 'flex-start', padding: 0 }} onClick={() => setOpen(!open)}>
-              {open ? 'hide before' : 'show before and after'}
+              {c.kind === 'plan' ? (open ? 'hide it' : 'show it (may spoil)') : open ? 'hide before' : 'show before and after'}
             </button>
           )}
         </div>
@@ -235,7 +246,7 @@ export function WorldChangeBox(props: {
             />
           ))}
           {proposal.dropped.length > 0 && (
-            <div style={muted}>Left out, because they did not match anything in the world: {proposal.dropped.join('; ')}</div>
+            <div style={muted}>These could not be used: {proposal.dropped.join('; ')}</div>
           )}
           {!quick && (
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>

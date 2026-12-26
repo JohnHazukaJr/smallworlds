@@ -1,6 +1,6 @@
 /**
  * A long-running world in the running app: made from an idea, background people on the Cast screen and
- * in the story, the season's plan, the things that matter, and the lorebook.
+ * in the story, the season's plan, the things that matter, the lorebook, and a change that reaches them all.
  * With stand-ins for the models, so nothing here costs money.
  *
  *   npm run smoke:world        (SMOKE_ONLY, SMOKE_SHOTS and SMOKE_VERBOSE as in smokeKit.mjs)
@@ -408,6 +408,79 @@ async function lore(browser, base, label, device) {
   await at.close();
 }
 
+/** "Suggest a change" reaches the lorebook, background people, things and the season's plan, and Undo takes it all back. */
+async function change(browser, base, label, device) {
+  const at = await open(browser, base, label, device, seed, PLANNED);
+  const { page, step, shot } = at;
+  const sheet = page.locator('aside.sheet-panel');
+  /** The world as these parts have it, in a line each. */
+  const parts = () => page.evaluate(async () => {
+    const { db } = await import('/src/db.ts');
+    const [w, s] = [(await db.worlds.toArray())[0], (await db.seasons.toArray()).at(-1)];
+    const things = [...await db.characters.toArray(), ...await db.locations.toArray()].flatMap((h) => (h.inventory ?? h.items ?? []).map((i) => `${i.name}: ${h.name}`));
+    return [
+      (w.lore ?? []).map((e) => `${e.name}: ${e.text}`).join(' | '), (w.walkOns ?? []).map((p) => `${p.name}, ${p.role}`).join(' | '), things.join(' | '),
+      s.storyline?.lines[0].steps[0].text
+    ].join('\n');
+  });
+  const before = 'Tide Court: It settles quarrels between boats.\nMrs Pell, school cook | Dunstan Hale, landlord | Pedlar Joan, sells ribbon and gossip\nledger: Ada Vane\nA letter from the governors is read out at breakfast.';
+  await step('a change is asked for in plain words, and the AI sees every part', async () => {
+    await comesTo(() => page.evaluate(async () => {
+      const { db } = await import('/src/db.ts');
+      return (await db.episodes.toArray())[0].plotTargets?.length ?? 0;
+    }), 1);
+    await page.evaluate(async () => {
+      const { db } = await import('/src/db.ts');
+      const world = (await db.worlds.toArray())[0];
+      const ada = (await db.characters.toArray()).find((c) => c.name === 'Ada Vane');
+      await db.worlds.update(world.id, { things: true, lore: [{ id: 'court', name: 'Tide Court', text: 'It settles quarrels between boats.', by: 'ai' }] });
+      await db.characters.update(ada.id, { inventory: [{ id: 'ledger', name: 'ledger', qty: 1 }] });
+      window.models.kept = { reply: 'The court gets its new name everywhere, and Mrs Pell sits on it.', changes: [
+        { target: 'lore:Tide Court', field: 'name', text: 'Sea Court', why: 'its new name' }, { target: 'lore:Tide Court', text: 'It settles quarrels at sea.', why: 'what it does now' },
+        { target: 'background:Mrs Pell', field: 'role', text: 'cook, and judge at the Sea Court', why: 'she sits on it' },
+        { target: 'new-background', name: 'Corin', role: 'clerk of the court', age: '19', text: 'Ink on both cuffs.', inside: 'The Anchor', why: 'it needs a clerk' },
+        { target: 'thing:ledger', field: 'where', text: 'The Anchor, under the slip', why: 'the court took it' },
+        { target: 'plan:5', text: 'A letter from the Sea Court is read out at breakfast.', why: 'its new name' }, { target: 'remove-background:Pedlar Joan', text: '', why: 'she is not needed' }
+      ] };
+    });
+    await page.getByRole('button', { name: 'More', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: 'Edit world' }).click();
+    await sheet.getByRole('button', { name: 'Context', exact: true }).click();
+    await sheet.getByPlaceholder(/Magic should cost/).fill('The Tide Court is called the Sea Court now, and Mrs Pell sits on it.');
+    await sheet.getByRole('button', { name: 'Suggest changes' }).click();
+    await sheet.getByText('Lorebook · Tide Court, its name').waitFor();
+    const sent = await page.evaluate(() => window.models.filed.at(-1));
+    for (const part of ['- Mrs Pell (school cook, sixties), at The Academy:', '- Tide Court: It settles', '- ledger: Ada Vane has it', '5. Ahead: A letter from the governors', '"Tide Court" appears in:']) {
+      expect(sent.includes(part), `the AI was not told: ${part}`);
+    }
+    await sheet.getByText('Lorebook · Tide Court, its name').scrollIntoViewIfNeeded();
+    await fits(page);
+    await shot('list');
+  });
+  await step('what is still to come in the season is not given away', async () => {
+    await sheet.getByText('Rewords one line of what is still to come.').waitFor();
+    expect(await sheet.getByText('A letter from the Sea Court').count() === 0, 'the plan was laid out');
+    await sheet.getByRole('button', { name: 'show it (may spoil)' }).click();
+    await sheet.getByText('A letter from the Sea Court').waitFor();
+    await sheet.getByText('Remove Pedlar Joan').scrollIntoViewIfNeeded();
+    await fits(page);
+    await shot('plan');
+  });
+  await step('the ticked ones are made at once, and a removal only when it is ticked', async () => {
+    await sheet.getByRole('button', { name: 'Apply 6 changes' }).click();
+    await sheet.getByText('Applied 6 changes.').waitFor();
+    await comesTo(parts, 'Sea Court: It settles quarrels at sea.\nMrs Pell, cook, and judge at the Sea Court | Dunstan Hale, landlord | Pedlar Joan, sells ribbon and gossip | Corin, clerk of the court\n' +
+      'ledger: The Anchor\nA letter from the Sea Court is read out at breakfast.');
+  });
+  await step('and Undo takes them all back', async () => {
+    await sheet.getByRole('button', { name: 'undo', exact: true }).first().click();
+    await sheet.getByText('Undone.').waitFor();
+    await comesTo(parts, before);
+    await fits(page);
+  });
+  await at.close();
+}
+
 /** What either model says while a world is made: every step reads its own part of it. */
 const MADE = {
   // The cards.
@@ -542,5 +615,6 @@ async function creation(browser, base, label, device) {
 }
 
 await runGroups(Object.fromEntries([
-  ...each('creation', creation), ...each('people', people), ...each('story', story), ...each('season', season), ...each('things', things), ...each('lore', lore)
+  ...each('creation', creation), ...each('people', people), ...each('story', story), ...each('season', season), ...each('things', things), ...each('lore', lore),
+  ...each('change', change)
 ]), { port: 5247 });

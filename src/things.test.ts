@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { keepsThings, settleThings, THINGS_CAP, thingsBrief, thingsElsewhere, thingsLine, type ThingRow, type ThingsAround } from './things';
+import {
+  keepsThings, settleThings, thingCalled, thingChanged, THINGS_CAP, thingLists, thingsBrief, thingsByName, thingsElsewhere, thingsLine, type ThingRow, type ThingsAround
+} from './things';
 import type { InventoryItem } from './types';
 import { emptyCharacter, emptyLocation } from './worldOps';
 
@@ -97,6 +99,31 @@ describe('what a pass says about things', () => {
   it('is nothing when nothing changed', () => {
     expect(settleThings([], around)).toBeNull();
     expect(settleThings([{ name: 'x', where: '' }, { where: 'Ada' }], around)).toBeNull();
+  });
+});
+
+describe('the author changes a thing', () => {
+  const pens = { ...ada, inventory: [thing('p1', 'pen'), thing('k', 'north key')] };
+  const all = thingsByName([rowan, pens, { ...mira, inventory: [thing('p2', 'pen')] }], [tower]);
+
+  it('two of one name are told apart by whose they are', () => {
+    expect(all.map((t) => t.called)).toEqual(['ash wand', 'silver coin', 'Ada Vane’s pen', 'north key', 'Mira Holt’s pen', 'tin box']);
+    expect(thingCalled(all, "Mira's pen")?.item.id).toBe('p2');
+    expect(thingCalled(all, 'Ada Vane’s pen')?.item.id).toBe('p1');
+    expect(thingCalled(all, 'the north key')?.item.id).toBe('k');
+    expect(thingCalled(all, 'pen')).toBeUndefined();
+  });
+
+  it('is theirs from then on, and moves without its old spot', () => {
+    const lists = thingLists([rowan], [hall, { ...tower, items: [thing('t6', 'tin box', { spot: 'under the stair', by: 'ai' })] }]);
+    expect(thingChanged(lists, 't6', { note: 'dented' })).toEqual(new Map([['tower', [thing('t6', 'tin box', { spot: 'under the stair', note: 'dented' })]]]));
+    expect(thingChanged(lists, 't6', {}, 'hall').get('hall')?.at(-1)).toEqual(thing('t6', 'tin box'));
+    expect(thingChanged(lists, 't6', { spot: 'by the door' }, 'hall').get('hall')?.at(-1)).toEqual(thing('t6', 'tin box', { spot: 'by the door' }));
+    expect(thingChanged(lists, 't6', null).get('tower')).toEqual([]);
+  });
+
+  it('stays where it is when whoever it goes to is not there', () => {
+    expect(thingChanged(thingLists([rowan], [tower]), 't6', {}, 'nobody').size).toBe(0);
   });
 });
 

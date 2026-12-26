@@ -177,6 +177,59 @@ export function planForOutline(plan: Storyline, chapterNumber: (episodeId: strin
   ].filter(Boolean).join('\n');
 }
 
+/** One text of the plan. `id` says which, for as long as the plan stands. */
+export interface PlanPart { id: string; title: string; text: string }
+
+/** Every text of what is still to come, in the order it reads. What has happened is not among them. */
+export function planParts(plan: Storyline): PlanPart[] {
+  return [
+    { id: 'question', title: 'The season asks', text: plan.question },
+    { id: 'ending', title: 'It is heading for', text: plan.ending },
+    ...plan.lines.filter((l) => ahead(l).length > 0).flatMap((l) => [
+      { id: `title:${l.id}`, title: LINE_WORD[l.kind], text: l.title },
+      { id: `about:${l.id}`, title: 'What it is about', text: l.about },
+      ...ahead(l).map((s) => ({ id: s.id, title: 'Ahead', text: s.text }))
+    ]),
+    ...numberedSeeds(plan).flatMap(({ seed }) => [
+      ...(seed.status === 'ahead' ? [{ id: `show:${seed.id}`, title: 'To show early', text: seed.show }] : []),
+      { id: `means:${seed.id}`, title: `What it means${seed.status === 'shown' ? ` that they saw "${clip(seed.show, 120)}"` : ''}`, text: seed.means }
+    ])
+  ].filter((p) => p.text.trim());
+}
+
+/** The plan with one of those texts in the author's words. */
+export function withPart(plan: Storyline, id: string, text: string): Storyline {
+  if (id === 'question' || id === 'ending') return sayOf(id, text)(plan);
+  const [what, of] = id.includes(':') ? id.split(':') : ['step', id];
+  return {
+    ...plan,
+    lines: plan.lines.map((l) => {
+      if (l.id === of && (what === 'title' || what === 'about')) return { ...l, [what]: text };
+      return what === 'step' && l.steps.some((s) => s.id === of) ? { ...l, steps: l.steps.map((s) => (s.id === of ? { ...s, text, by: 'author' as const } : s)) } : l;
+    }),
+    ...(plan.seeds && (what === 'show' || what === 'means') ? { seeds: plan.seeds.map((s) => (s.id === of ? { ...s, [what]: text } : s)) } : {})
+  };
+}
+
+/**
+ * The plan with a change taken back: `was` before it, `made` just after. When the story has gone on
+ * since, what happened stays, and what is ahead is as it was.
+ */
+export function takenBack(now: Storyline, was: Storyline, made: Storyline): Storyline {
+  if (JSON.stringify(now) === JSON.stringify(made)) return was;
+  const steps = (plan: Storyline) => plan.lines.flatMap((l) => l.steps);
+  const over = new Set(steps(now).filter((s) => s.status !== 'ahead').map((s) => s.id));
+  const own = new Set(steps(was).filter((s) => s.by).map((s) => s.id));
+  const changed = new Set(steps(made).filter((s) => s.by && !own.has(s.id)).map((s) => s.id));
+  const back = replanned(
+    { ...now, lines: now.lines.map((l) => ({ ...l, steps: l.steps.map((s) => { const { by, ...rest } = s; return by && !changed.has(s.id) ? s : rest; }) })) },
+    { ...was, lines: was.lines.map((l) => ({ ...l, steps: l.steps.filter((s) => !over.has(s.id)) })) }
+  );
+  const said = (field: 'question' | 'ending') => (now[field] === made[field] ? was[field] : now[field]);
+  const { own: _own, ...rest } = back;
+  return { ...rest, question: said('question'), ending: said('ending'), ...(was.own ? { own: was.own } : {}) };
+}
+
 /** Change the plan as it is stored now: a chapter may be closing while the author edits. */
 export async function changeStoryline(seasonId: string, change: (plan: Storyline | undefined, season: Season) => Storyline | null): Promise<void> {
   await guardStorage(() => db.transaction('rw', db.seasons, async () => {

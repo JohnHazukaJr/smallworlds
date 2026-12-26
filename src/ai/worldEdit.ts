@@ -10,8 +10,10 @@
  */
 
 import { clearTombstones, db, recordTombstones, uid } from '../db';
+import { entriesBack, entryChanges, withoutAdded } from '../listUndo';
+import { changeStoryline, takenBack } from '../storyline';
 import type {
-  Character, ContinuityFact, Episode, Location, Relationship, Season, World, WorldEdit, WorldEditUndo
+  Character, ContinuityFact, Episode, Location, Relationship, Season, Storyline, World, WorldEdit, WorldEditUndo
 } from '../types';
 import {
   CHARACTER_TEXT_FIELDS, LIST_FIELDS, PLACE_TEXT_FIELDS, characterTexts, originOf, placeTexts, stampAuthorWrite,
@@ -30,10 +32,14 @@ import { rowList } from './modelShape';
 import { utilityCall } from './utilityCall';
 import { findPerson } from './nameMatch';
 import { draftCharacter, draftLocation, fleshOutRelationships, seedBlankResidentLocations } from './engine';
+import { redraftSeason } from './redraft';
+import { applyParts, loreAfter, partChange, partCurrent, partListing, partRules, partTerms, partTexts, planWords } from './worldEditParts';
 
 export type WorldChangeKind =
   | 'world' | 'notes' | 'bible' | 'premise' | 'rules' | 'character' | 'place'
-  | 'new-character' | 'new-place' | 'remove-character' | 'remove-place' | 'merge-place' | 'move-place' | 'link' | 'fact';
+  | 'new-character' | 'new-place' | 'remove-character' | 'remove-place' | 'merge-place' | 'move-place' | 'link' | 'fact'
+  // Beside the people and places (see worldEditParts.ts). plan: lines of the season's plan reworded. replan: what is ahead planned again.
+  | 'background' | 'new-background' | 'remove-background' | 'lore' | 'new-lore' | 'remove-lore' | 'thing' | 'new-thing' | 'remove-thing' | 'plan' | 'replan';
 
 export interface WorldChange {
   id: string;
@@ -62,7 +68,14 @@ export interface WorldChange {
   toName?: string;
   /** fact: the fact kept, with a new one saying what changed since. */
   forward?: string;
+  /** new-background, new-thing: what was said of them, by field. */
+  said?: Record<string, string>;
+  /** plan: the lines that change. */
+  parts?: Array<{ id: string; before: string; after: string }>;
 }
+
+/** A change as it is read, before it has its place in the list. */
+export type Proposed = Omit<WorldChange, 'id' | 'ticked'>;
 
 export interface WorldEditProposal {
   request: string;
@@ -144,11 +157,8 @@ export function findByName<T extends { name: string }>(rows: T[], name: string):
 
 const clip = (text: string, max: number) => (text.trim().length <= max ? text.trim() : `${text.trim().slice(0, max - 1).trimEnd()}…`);
 
-/**
- * Where the names in a request already appear, so a change carries through: renaming a
- * faction reaches every sheet that names it.
- */
-export function findMentions(request: string, snap: Pick<WorldSnapshot, 'world' | 'season' | 'characters' | 'locations'>): string[] {
+/** The names in a request that this world knows, and whatever it puts in quotes. */
+export function mentionTerms(request: string, snap: Pick<WorldSnapshot, 'world' | 'season' | 'characters' | 'locations'>): string[] {
   const lower = request.toLowerCase();
   const terms = new Set<string>();
   for (const c of snap.characters) {
@@ -159,26 +169,36 @@ export function findMentions(request: string, snap: Pick<WorldSnapshot, 'world' 
   }
   for (const l of snap.locations) if (l.name.trim() && lower.includes(l.name.trim().toLowerCase())) terms.add(l.name.trim());
   for (const n of worldNames(snap.world.bible)) if (lower.includes(n.toLowerCase())) terms.add(n);
+  for (const t of partTerms(request, snap)) terms.add(t);
   for (const m of request.matchAll(/["“]([^"”]{3,60})["”]/g)) terms.add(m[1].trim());
+  return [...terms].slice(0, 12);
+}
 
-  const sources: Array<{ where: string; text: string; own?: string }> = [];
+/**
+ * Where the names in a request already appear, so a change carries through: renaming a
+ * faction reaches every sheet that names it.
+ */
+export function findMentions(request: string, snap: Pick<WorldSnapshot, 'world' | 'season' | 'characters' | 'locations'>): string[] {
+
+  const sources: Array<{ where: string; text: string }> = [];
   sources.push({ where: 'notes', text: bibleNotes(snap.world.bible) });
   for (const def of BIBLE_SECTIONS) sources.push({ where: `bible:${def.key}`, text: sectionBody(snap.world.bible, def.key) });
   sources.push({ where: 'premise', text: snap.season.premise });
   for (const c of snap.characters) {
     for (const [field, text] of Object.entries(characterTexts(c))) {
-      if (field !== 'name') sources.push({ where: `character:${c.name} (${field})`, text, own: c.name });
+      if (field !== 'name') sources.push({ where: `character:${c.name} (${field})`, text });
     }
   }
   for (const l of snap.locations) {
     for (const [field, text] of Object.entries(placeTexts(l))) {
-      if (field !== 'name') sources.push({ where: `place:${l.name} (${field})`, text, own: l.name });
+      if (field !== 'name') sources.push({ where: `place:${l.name} (${field})`, text });
     }
   }
+  sources.push(...partTexts(snap));
   const out: string[] = [];
-  for (const term of [...terms].slice(0, 12)) {
+  for (const term of mentionTerms(request, snap)) {
     const t = term.toLowerCase();
-    const hits = sources.filter((s) => s.text.toLowerCase().includes(t)).map((s) => s.where).slice(0, 10);
+    const hits = sources.filter((s) => s.text.toLowerCase().includes(t)).map((s) => s.where).slice(0, CHANGES_CAP);
     if (hits.length) out.push(`"${term}" appears in: ${hits.join(', ')}`);
   }
   return out;
@@ -211,11 +231,15 @@ function placeSheet(l: Location, snap: WorldSnapshot): Record<string, unknown> {
   };
 }
 
-const EDIT_SHAPE =
+/** Most changes one proposal makes. */
+const CHANGES_CAP = 24;
+
+const editShape = (parts: string[]) =>
   '{"reply":"<one or two plain sentences: what you will change>",' +
-  '"changes":[{"target":"title|line|premise|rules|notes|bible:<section key>|character:<exact name>|place:<exact name>|new-character|new-place|remove-character:<exact name>|remove-place:<exact name>|merge-place:<exact name> -> <exact name of the one to keep>|link:<from name> -> <to name>",' +
-  '"field":"<for character or place: the field to change>","text":"<the complete new text. rules: one per line. new-character/new-place: a 2-3 sentence brief. link: kind: one-line note>",' +
-  '"name":"<new-character or new-place: the name>","inside":"<new-place: the place it sits inside, or empty>","why":"<a few words>"}],' +
+  '"changes":[{"target":"title|line|premise|rules|notes|bible:<section key>|character:<exact name>|place:<exact name>|new-character|new-place|remove-character:<exact name>|remove-place:<exact name>|merge-place:<exact name> -> <exact name of the one to keep>|link:<from name> -> <to name>|' +
+  `${parts.join('|')}",` +
+  '"field":"<the field to change, of a target that has fields>","text":"<the complete new text. rules: one per line. new-character/new-place: a 2-3 sentence brief. link: kind: one-line note>",' +
+  '"name":"<of anything new: its name>","inside":"<new-place: the place it sits inside, or empty>","role":"<new-background>","age":"<new-background>","why":"<a few words>"}],' +
   '"conflicts":[{"fact":"<exact text of an established fact this contradicts>","retcon":"<that fact rewritten as if it had always been so>","forward":"<a new fact that keeps the old one and says what changed since>","why":"<a few words>"}]}';
 
 /** Ask for a change. With `previous`, the person is refining a proposal they already saw. */
@@ -237,7 +261,9 @@ export async function proposeWorldEdit(opts: {
   const wt = worldTexts(world);
   const authorBible = BIBLE_SECTIONS.filter((d) => originOf(world.aiDraft, `bible:${d.key}`, wt[`bible:${d.key}`] ?? '') === 'author').map((d) => d.key);
   const facts = snap.facts.slice().sort((a, b) => b.createdAt - a.createdAt).slice(0, 50);
-  const mentions = findMentions(`${opts.request} ${opts.previous?.request ?? ''}`, snap);
+  const request = opts.previous ? `${opts.previous.request} — ${opts.request}` : opts.request;
+  const mentions = findMentions(request, snap);
+  const parts = partRules(snap);
   const previous = opts.previous
     ? `\n\nYour previous proposal for "${opts.previous.request}":\n` +
       opts.previous.changes.map((c) => `- ${c.label}: ${clip(c.after || '(remove)', 200)}`).join('\n') +
@@ -246,7 +272,7 @@ export async function proposeWorldEdit(opts: {
   const raw = await utilityCall<unknown>({
     world,
     system:
-      'You edit a story world at its author\'s request. Call return_json with this shape:\n' + EDIT_SHAPE + '\n' +
+      'You edit a story world at its author\'s request. Call return_json with this shape:\n' + editShape(parts.targets) + '\n' +
       'Rules:\n' +
       '- Make what is asked, and every change it forces elsewhere: a renamed group is renamed wherever it appears; a new law shows in the people and places it touches. Use "Where names appear" to find them.\n' +
       '- Before you answer, go through every person and place once and ask: does this change alter what they want, fear, hide, or do? ' +
@@ -261,6 +287,7 @@ export async function proposeWorldEdit(opts: {
       '- "notes" is the author\'s own notes at the top of the bible; change them only when the request is about something they say.\n' +
       '- Bible section keys: ' + BIBLE_SECTIONS.map((d) => `${d.key} (${d.title})`).join(', ') + '.\n' +
       '- Character fields: ' + CHARACTER_TEXT_FIELDS.filter((f) => f !== 'name' && (f !== 'intimacy' || world.ai.mature)).join(', ') + (world.ai.mature ? ' (intimacy is the love and sex life of someone aged 18 or over, and of nobody else)' : '') + '. Place fields: ' + PLACE_TEXT_FIELDS.filter((f) => f !== 'name').join(', ') + '.\n' +
+      parts.rules +
       (snap.played
         ? '- The story has been played. Established facts are what happened. If the request contradicts one, list it under conflicts with both versions: ' +
           '"retcon" rewrites the fact as if it had always been so; "forward" keeps it true and adds what changed since. The author chooses. ' +
@@ -275,20 +302,18 @@ export async function proposeWorldEdit(opts: {
       `Premise: ${season.premise || '(none)'}\n\n` +
       `People:\n${JSON.stringify(snap.characters.filter((c) => c.name.trim()).map((c) => sheetFor(c, snap)), null, 1)}\n\n` +
       `Places:\n${JSON.stringify(snap.locations.filter((l) => l.name.trim()).map((l) => placeSheet(l, snap)), null, 1)}\n\n` +
+      partListing(snap, mentionTerms(request, snap)) +
       (snap.played ? `Established facts (newest first):\n${facts.map((f) => `- ${f.text}`).join('\n') || '(none)'}\n\n` : '') +
       `Where names appear:\n${mentions.join('\n') || '(nothing matched)'}\n\n` +
       `The author's request: ${opts.previous ? opts.previous.request : opts.request}${previous}`,
-    maxTokens: 4000,
+    maxTokens: 5000,
     signal: opts.signal,
     timeoutMs: 150_000,
     job: 'utility',
     create: 'write'
   });
-  const request = opts.previous ? `${opts.previous.request} — ${opts.request}` : opts.request;
   return normalizeWorldEdit(raw, snap, request);
 }
-
-type Proposed = Omit<WorldChange, 'id' | 'ticked'>;
 
 /** Two cards of one place become one. Null when one lies deep inside the other, or they are the same card. */
 export function mergeChange(from: Location, into: Location, all: Location[], why = ''): Proposed | null {
@@ -320,21 +345,25 @@ export function normalizeWorldEdit(raw: unknown, snap: WorldSnapshot, request: s
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
   const changes: WorldChange[] = [];
+  /** Numbered lines of the season's plan, read together at the end. */
+  const planRows: Array<{ ref: string; text: string; why: string }> = [];
   const dropped: string[] = [];
   const { world, season } = snap;
   const wt = worldTexts(world);
+  const isNew = (c: Proposed) => c.kind.startsWith('new-');
   const push = (c: Proposed) => {
-    if (c.kind !== 'new-character' && c.kind !== 'new-place' && !c.kind.startsWith('remove') && c.before.trim() === c.after.trim()) return;
-    // One change per field: a later one for the same field replaces the earlier.
+    if (!isNew(c) && !c.kind.startsWith('remove') && c.before.trim() === c.after.trim()) return;
+    // One change per field: a later one for the same field replaces the earlier. So does somebody or something new said twice.
     const keyOf = (x: Proposed) =>
-      `${x.kind}|${x.targetId ?? ''}|${x.field ?? x.section ?? ''}|${(x.fromName ?? '').toLowerCase()}|${(x.toName ?? '').toLowerCase()}`;
+      `${x.kind}|${x.targetId ?? ''}|${x.field ?? x.section ?? ''}|${(x.fromName ?? '').toLowerCase()}|${(x.toName ?? '').toLowerCase()}|${isNew(x) ? x.name?.toLowerCase() ?? '' : ''}`;
     const key = keyOf(c);
-    const at = changes.findIndex((x) => keyOf(x) === key);
+    const at = isNew(c) && !c.name ? -1 : changes.findIndex((x) => keyOf(x) === key);
     const row: WorldChange = { ...c, id: `c${changes.length + 1}-${Math.random().toString(36).slice(2, 7)}`, ticked: !c.kind.startsWith('remove') };
-    if (at >= 0 && c.kind !== 'new-character' && c.kind !== 'new-place') changes[at] = { ...row, id: changes[at].id };
+    if (at >= 0) changes[at] = { ...row, id: changes[at].id };
     else changes.push(row);
   };
-  const rows = rowList<Record<string, unknown>>(r.changes, 'text').slice(0, 24);
+  const rows = rowList<Record<string, unknown>>(r.changes, 'text').slice(0, CHANGES_CAP);
+  const terms = mentionTerms(request, snap);
   /** A new person is written as "new-character", or as "character:new-character". */
   const isNewRef = (ref: string) => /^new(?:[- ]?(?:character|person))?$/i.test(ref.trim());
   const newNames = rows
@@ -344,6 +373,7 @@ export function normalizeWorldEdit(raw: unknown, snap: WorldSnapshot, request: s
     })
     .map((row) => str(row.name))
     .filter(Boolean);
+  const newPlaces = rows.filter((row) => str(row.target).toLowerCase() === 'new-place').map((row) => str(row.name)).filter(Boolean);
   /** A person to tie to: someone here, or someone this proposal adds. */
   const person = (name: string): { id?: string; name: string } | undefined => {
     const hit = findByName(snap.characters, name);
@@ -367,8 +397,16 @@ export function normalizeWorldEdit(raw: unknown, snap: WorldSnapshot, request: s
     const field = str(row.field);
     if (/^character:/i.test(target) && isNewRef(target.slice(10))) target = 'new-character';
     const [head, ...restParts] = target.split(':');
-    const kind = head.trim().toLowerCase();
     const ref = restParts.join(':').trim();
+    let kind = head.trim().toLowerCase();
+    // Somebody with no sheet, written as if they had one.
+    if (/^(?:remove-)?character$/.test(kind) && !findByName(snap.characters, ref) && findByName(world.walkOns ?? [], ref)) kind = kind.replace('character', 'background');
+    const part = partChange({
+      kind, ref, field, text, why, name: str(row.name), inside: str(row.inside), role: str(row.role), age: typeof row.age === 'number' ? String(row.age) : str(row.age)
+    }, snap, terms, { people: newNames, places: newPlaces });
+    if (typeof part === 'string') { dropped.push(part); continue; }
+    if (part) { push(part); continue; }
+    if (kind === 'plan') { planRows.push({ ref, text, why }); continue; }
     // A tie written as a field on someone's sheet: "relationships" = "Name: kind: note".
     if (kind === 'character' && /^(relationships?|ties?|links?)$/i.test(field)) {
       const from = person(ref);
@@ -445,6 +483,8 @@ export function normalizeWorldEdit(raw: unknown, snap: WorldSnapshot, request: s
       dropped.push(target || '(no target)');
     }
   }
+  const reworded = planWords(planRows, season);
+  if (reworded) push(reworded);
   for (const row of rowList<Record<string, unknown>>(r.conflicts, 'fact').slice(0, 8)) {
     const fact = matchFact(str(row.fact), snap.facts);
     const retcon = str(row.retcon);
@@ -508,7 +548,33 @@ class UndoLog {
   deleted(table: WorldEditUndo['table'], id: string, row: Record<string, unknown>) {
     this.entries.push({ table, id, kind: 'deleted', row: structuredClone(row) });
   }
+  /** Whatever is different about a row now. */
+  changed(table: WorldEditUndo['table'], was: Record<string, unknown> & { id: string }, now: Record<string, unknown>) {
+    const fields = [...new Set([...Object.keys(was), ...Object.keys(now)])].filter((f) => f !== 'updatedAt' && JSON.stringify(was[f]) !== JSON.stringify(now[f]));
+    if (fields.length) this.patched(table, was.id, was, fields);
+  }
+  /** The season's plan goes back by what is ahead in it, never over what has happened since. */
+  planned(seasonId: string, was: Storyline, made: Storyline) {
+    this.patched('seasons', seasonId, {}, []);
+    const entry = this.entries.find((e) => e.table === 'seasons' && e.id === seasonId && e.kind === 'patched')!;
+    entry.plan = { was: entry.plan?.was ?? structuredClone(was), made: structuredClone(made) };
+  }
+  /** Keeps of a list the story adds to only the entries that changed. Call it once the rows are written. */
+  async settle() {
+    for (const entry of this.entries.filter((e) => e.kind === 'patched')) {
+      const lists = STORY_LISTS.filter((f) => f in entry.fields!);
+      const row = lists.length ? (await db.table(entry.table).get(entry.id)) as Record<string, Array<{ id: string }> | undefined> | undefined : undefined;
+      if (!row) continue;
+      for (const f of lists) {
+        entry.entries = { ...entry.entries, [f]: entryChanges((entry.fields![f] as Array<{ id: string }> | null) ?? [], row[f] ?? []) };
+        delete entry.fields![f];
+      }
+    }
+  }
 }
+
+/** Lists of entries with ids that the story itself adds to: undoing a change weeks later must not take those out. */
+const STORY_LISTS = ['lore', 'walkOns', 'inventory', 'items', 'guests'];
 
 function asList(text: string): string[] {
   return text.split('\n').map((x) => x.replace(/^\s*[-•*]\s*/, '').trim()).filter(Boolean);
@@ -558,7 +624,7 @@ export async function applyWorldEdit(opts: {
       case 'move-place': return [c.targetId, ...(c.intoId ? [c.intoId] : [])].every((id) => snap.locations.some((x) => x.id === id));
       // An end with no id is a person this same proposal adds.
       case 'link': return (!c.fromId || snap.characters.some((x) => x.id === c.fromId)) && (!c.toId || snap.characters.some((x) => x.id === c.toId));
-      default: return true;
+      default: return partCurrent(c, snap) ?? true;
     }
   };
   const live = picked.filter((c) => {
@@ -573,7 +639,7 @@ export async function applyWorldEdit(opts: {
     if (c.kind === 'notes') return { ...w, bible: withNotes(w.bible, c.after) };
     if (c.kind === 'world') return { ...w, [c.field!]: c.after };
     return w;
-  }, snap.world);
+  }, { ...snap.world, lore: loreAfter(snap.world.lore, live) });
   const context = [
     `The author asked: ${opts.proposal.request}`,
     `People: ${snap.characters.map((c) => `${c.name}${c.role ? ` (${c.role})` : ''}`).join(', ')}`,
@@ -813,10 +879,24 @@ export async function applyWorldEdit(opts: {
       const relationships = normalizeRelationships(row.relationships, castIds, row.id);
       if (JSON.stringify(relationships) !== JSON.stringify(row.relationships)) await db.characters.update(id, { relationships });
     }
+
+    // Last, once everybody and everywhere new is there: the lorebook, background people, things, the plan's words.
+    await applyParts(live, {
+      worldId: snap.world.id, seasonId: snap.season.id, now,
+      patched: (table, row, fields) => log.patched(table, row.id, row as unknown as Record<string, unknown>, fields),
+      planned: (id, was, made) => log.planned(id, was, made),
+      skip: (c, why) => { skipped.push(`${c.label} (${why})`); notDone.add(c.id); }
+    });
+    await log.settle();
   });
   if (tombstones.length > 0) await recordTombstones(tombstones.map((t) => ({ ...t, payload: { id: t.id } })));
   for (const row of newPlaces) await seedBlankResidentLocations(row.residentIds, row.name);
   for (const [from] of merged) await copyPlaceArt(from, mergedInto(from));
+  const replan = live.find((c) => c.kind === 'replan');
+  if (replan) {
+    opts.onProgress?.('Planning the season again…');
+    await planAgain(snap, replan.after, log, opts.signal);
+  }
 
   for (const c of live) {
     if (notDone.has(c.id)) continue;
@@ -832,6 +912,34 @@ export async function applyWorldEdit(opts: {
   return { edit, skipped };
 }
 
+/**
+ * What is ahead of the season planned again, with what the author asked. The rest is saved by now, so
+ * when no plan comes back the wish is kept instead, and the season is planned before its next chapter.
+ */
+async function planAgain(snap: WorldSnapshot, note: string, log: UndoLog, signal?: AbortSignal): Promise<void> {
+  const { id } = snap.season;
+  const rows = async () => ({
+    season: (await db.seasons.get(id))!,
+    episodes: await db.episodes.where('worldId').equals(snap.world.id).toArray(),
+    dates: (await db.calendarEvents.where('worldId').equals(snap.world.id).toArray()).filter((e) => e.seasonId === id)
+  });
+  const was = await rows();
+  try {
+    await redraftSeason(snap.world.id, id, { note, signal });
+  } catch {
+    const now = (await db.seasons.get(id))?.storyline;
+    // The plan came back and only the outline of the chapter in play did not: that chapter keeps the one it has.
+    if (JSON.stringify(now) === JSON.stringify(was.season.storyline)) await changeStoryline(id, (plan) => (plan ? { ...plan, off: note } : null));
+  }
+  const now = await rows();
+  const row = (x: object) => x as unknown as Record<string, unknown> & { id: string };
+  if (was.season.storyline && now.season.storyline) log.planned(id, was.season.storyline, now.season.storyline);
+  log.changed('seasons', row({ ...was.season, storyline: null }), row({ ...now.season, storyline: null }));
+  for (const e of was.episodes) log.changed('episodes', row(e), row(now.episodes.find((x) => x.id === e.id) ?? e));
+  for (const e of was.dates) if (!now.dates.some((x) => x.id === e.id)) log.deleted('calendarEvents', e.id, row(e));
+  for (const e of now.dates) if (!was.dates.some((x) => x.id === e.id)) log.created('calendarEvents', e.id);
+}
+
 /** The most recent change set still in force. Only it can be undone, so undo never skips over a later change. */
 export async function latestWorldEdit(worldId: string): Promise<WorldEdit | undefined> {
   const rows = await db.worldEdits.where('worldId').equals(worldId).toArray();
@@ -845,14 +953,16 @@ export async function undoWorldEdit(editId: string): Promise<void> {
   const latest = await latestWorldEdit(edit.worldId);
   if (latest?.id !== edit.id) throw new Error('Undo the newer change first.');
   const now = Date.now();
-  const created: Array<{ table: 'characters' | 'locations' | 'continuity'; id: string }> = [];
+  const created: Array<{ table: 'characters' | 'locations' | 'continuity' | 'calendarEvents'; id: string }> = [];
   const restored: string[] = [];
-  await db.transaction('rw', [db.worlds, db.seasons, db.characters, db.locations, db.continuity, db.episodes, db.worldEdits], async () => {
+  await db.transaction('rw', [db.worlds, db.seasons, db.characters, db.locations, db.continuity, db.episodes, db.calendarEvents, db.worldEdits], async () => {
     const table = (name: WorldEditUndo['table']) => db.table(name);
     for (const entry of [...edit.undo].reverse()) {
       if (entry.kind === 'created') {
         await table(entry.table).delete(entry.id);
-        if (entry.table === 'characters' || entry.table === 'locations' || entry.table === 'continuity') created.push({ table: entry.table, id: entry.id });
+        if (entry.table === 'characters' || entry.table === 'locations' || entry.table === 'continuity' || entry.table === 'calendarEvents') {
+          created.push({ table: entry.table, id: entry.id });
+        }
       } else if (entry.kind === 'deleted' && entry.row) {
         await table(entry.table).put({ ...entry.row, updatedAt: now });
         restored.push(`${entry.table}:${entry.id}`);
@@ -861,15 +971,38 @@ export async function undoWorldEdit(editId: string): Promise<void> {
         if (!exists) continue;
         const fields: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(entry.fields)) fields[k] = v === null ? undefined : v;
+        // A season played without a plan since then stays without one.
+        if (entry.plan && exists.storyline) fields.storyline = takenBack(exists.storyline, entry.plan.was, entry.plan.made);
         // A place's old name goes back everywhere the new one spread to.
         if (entry.table === 'locations') await patchPlace(entry.id, fields as Partial<Location>);
         else await table(entry.table).update(entry.id, { ...fields, updatedAt: now });
       }
     }
+    await listsBack(edit, now);
     await db.worldEdits.update(edit.id, { undoneAt: now, updatedAt: now });
   });
   if (created.length > 0) {
     await recordTombstones(created.map((c) => ({ table: c.table, id: c.id, worldId: edit.worldId, payload: { id: c.id } })));
   }
   if (restored.length > 0) await clearTombstones(restored);
+}
+
+/** The entries a change touched in lists the story adds to, as they were. */
+async function listsBack(edit: WorldEdit, now: number): Promise<void> {
+  const lists = edit.undo.flatMap((e) => Object.entries(e.entries ?? {}).map(([field, changes]) => ({ table: db.table(e.table), id: e.id, field, changes })));
+  type Entries = Array<{ id: string }>;
+  const write = async (l: typeof lists[number], change: (list: Entries) => Entries) => {
+    const row = await l.table.get(l.id);
+    if (!row) return;
+    const next = change(row[l.field] ?? []);
+    await l.table.update(l.id, { [l.field]: next.length ? next : undefined, updatedAt: now });
+  };
+  // What the change added goes first, so that a thing it moved is never in two places.
+  for (const l of lists) await write(l, (list) => withoutAdded(list, l.changes));
+  const held = new Set<string>();
+  if (lists.some((l) => l.field === 'inventory' || l.field === 'items')) {
+    for (const c of await db.characters.where('worldId').equals(edit.worldId).toArray()) for (const i of c.inventory ?? []) held.add(i.id);
+    for (const p of await db.locations.where('worldId').equals(edit.worldId).toArray()) for (const i of p.items ?? []) held.add(i.id);
+  }
+  for (const l of lists) await write(l, (list) => entriesBack(list, l.changes, held));
 }

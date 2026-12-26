@@ -159,13 +159,15 @@ export async function addLore(worldId: string, name: string): Promise<string | n
 
 export type LoreEdit = Partial<Pick<LoreEntry, 'name' | 'also' | 'text' | 'now'>>;
 
-/** The author's edit. From then on the entry is theirs. */
+/** The lorebook with the author's edit to one entry. From then on the entry is theirs. */
+export const loreEdited = (list: readonly LoreEntry[], id: string, edit: LoreEdit): LoreEntry[] => list.map((e) => {
+  if (e.id !== id) return e;
+  const { by: _by, also, now, ...kept } = { ...e, ...edit };
+  return { ...kept, ...(also?.length ? { also } : {}), ...(now?.trim() ? { now } : {}) };
+});
+
 export async function editLore(worldId: string, id: string, edit: LoreEdit): Promise<void> {
-  await changeLore(worldId, (list) => list.map((e) => {
-    if (e.id !== id) return e;
-    const { by: _by, also, now, ...kept } = { ...e, ...edit };
-    return { ...kept, ...(also?.length ? { also } : {}), ...(now?.trim() ? { now } : {}) };
-  }));
+  await changeLore(worldId, (list) => loreEdited(list, id, edit));
 }
 
 export async function removeLore(worldId: string, id: string): Promise<void> {

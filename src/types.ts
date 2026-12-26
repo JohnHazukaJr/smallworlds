@@ -1242,14 +1242,26 @@ export interface PlayOptions {
   closeUps?: boolean;
 }
 
+/** One entry of a list as a change found it and as it left it. Without `was` the change added it, without `made` it took it out. */
+export interface EntryChange {
+  was?: { id: string };
+  /** Where in the list it was. */
+  at?: number;
+  made?: { id: string };
+}
+
 /** One row an applied change touched, and how to put it back. */
 export interface WorldEditUndo {
-  table: 'worlds' | 'seasons' | 'characters' | 'locations' | 'continuity' | 'episodes';
+  table: 'worlds' | 'seasons' | 'characters' | 'locations' | 'continuity' | 'episodes' | 'calendarEvents';
   id: string;
   /** patched: restore these fields. created: delete the row. deleted: put the row back. */
   kind: 'patched' | 'created' | 'deleted';
   /** Field values before the change (patched). */
   fields?: Record<string, unknown>;
+  /** Lists the story adds to as it goes, by field: only the entries that changed, so what came since stays (patched). */
+  entries?: Record<string, EntryChange[]>;
+  /** The season's plan before the change and after it (patched). */
+  plan?: { was: Storyline; made: Storyline };
   /** The whole row before it was deleted (deleted). */
   row?: Record<string, unknown>;
 }

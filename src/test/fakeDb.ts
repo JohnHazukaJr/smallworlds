@@ -56,7 +56,7 @@ export class FakeTable {
 
 const NAMES = [
   'worlds', 'seasons', 'episodes', 'turns', 'characters', 'locations', 'continuity', 'threads', 'calendarEvents',
-  'messages', 'messagePhotos', 'tombstones', 'checkpoints', 'portraits', 'sceneArt', 'avatarClips'
+  'messages', 'messagePhotos', 'tombstones', 'checkpoints', 'portraits', 'sceneArt', 'avatarClips', 'worldEdits'
 ] as const;
 
 export const tables = Object.fromEntries(NAMES.map((n) => [n, new FakeTable()])) as Record<typeof NAMES[number], FakeTable>;
@@ -69,10 +69,11 @@ export function resetFakeDb(): void {
 export function fakeDbModule() {
   const transaction = async (...args: unknown[]) => (args[args.length - 1] as () => Promise<unknown>)();
   return {
-    db: { ...tables, transaction },
+    db: { ...tables, transaction, table: (name: typeof NAMES[number]) => tables[name] },
     uid: () => crypto.randomUUID(),
     guardStorage: <T>(work: () => Promise<T>) => work(),
     recordTombstones: async () => undefined,
+    clearTombstones: async () => undefined,
     tombstoneAndDeleteTurns: async (turns: Row[]) => tables.turns.bulkDelete(turns.map((t) => t.id))
   };
 }

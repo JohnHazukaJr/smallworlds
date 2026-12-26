@@ -90,6 +90,9 @@ export interface WalkOnDraft {
 
 const text = (v: unknown, max: number) => clip(typeof v === 'string' || typeof v === 'number' ? String(v) : '', max);
 
+/** How long each line of theirs may be. */
+export const WALK_ON_MAX = { name: 60, role: 90, age: 40, brief: 220, voice: 140 } as const;
+
 /** What the AI sent as people the world can keep: named, new here, and at a place that exists. */
 export function walkOnsFrom(
   rows: WalkOnDraft[],
@@ -97,13 +100,13 @@ export function walkOnsFrom(
 ): WalkOn[] {
   const out: WalkOn[] = [];
   for (const row of rows) {
-    const name = text(row.name, 60);
-    const role = text(row.role, 90);
-    const brief = text(row.brief, 220);
+    const name = text(row.name, WALK_ON_MAX.name);
+    const role = text(row.role, WALK_ON_MAX.role);
+    const brief = text(row.brief, WALK_ON_MAX.brief);
     if (!name || !(role || brief)) continue;
     if (findPerson(opts.taken, name) || out.some((w) => key(w.name) === key(name))) continue;
-    const age = text(row.age, 40);
-    const voice = text(row.voice, 140);
+    const age = text(row.age, WALK_ON_MAX.age);
+    const voice = text(row.voice, WALK_ON_MAX.voice);
     const placeId = opts.placeId(text(row.place, 80));
     out.push({
       id: (opts.makeId ?? uid)(), name, brief, by: opts.by, createdAt: opts.now + out.length,
@@ -157,8 +160,8 @@ export function walkOnsAfterChapter(
     const row = findPerson(named, g.name);
     const happened = text(row?.happened, 200);
     const filled = {
-      role: g.role?.trim() || text(row?.role, 90), brief: g.brief.trim() || text(row?.brief, 220),
-      age: g.age?.trim() || text(row?.age, 40), voice: g.voice?.trim() || text(row?.voice, 140)
+      role: g.role?.trim() || text(row?.role, WALK_ON_MAX.role), brief: g.brief.trim() || text(row?.brief, WALK_ON_MAX.brief),
+      age: g.age?.trim() || text(row?.age, WALK_ON_MAX.age), voice: g.voice?.trim() || text(row?.voice, WALK_ON_MAX.voice)
     };
     const known = next.find((w) => w.id === g.id) ?? next.find((w) => key(w.name) === key(g.name));
     if (known) {
@@ -231,7 +234,7 @@ export async function editWalkOn(worldId: string, id: string, edit: WalkOnEdit):
     ? { guests: e.guests.map((g) => (g.id === id ? { ...g, ...shown } : g)) } : null));
 }
 
-const withoutGuest = (e: Episode, id: string): Partial<Episode> => ({
+export const withoutGuest = (e: Pick<Episode, 'guests' | 'activeGuestIds'>, id: string): Partial<Episode> => ({
   guests: (e.guests ?? []).filter((g) => g.id !== id),
   ...(e.activeGuestIds ? { activeGuestIds: e.activeGuestIds.filter((x) => x !== id) } : {})
 });
