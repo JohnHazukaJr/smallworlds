@@ -11,7 +11,7 @@ import { db, guardStorage, uid } from './db';
 import { activeMechanics } from './mechanics';
 import { samePlace } from './samePlace';
 import type { Character, InventoryItem, Location, World } from './types';
-import { wordsIn } from './words';
+import { clip, wordsIn } from './words';
 
 /** Most one person or place keeps. */
 export const THINGS_CAP = 24;
@@ -20,7 +20,6 @@ const NOTE_MAX = 160;
 const SPOT_MAX = 60;
 
 const flat = (text: unknown) => (typeof text === 'string' || typeof text === 'number' ? String(text) : '').replace(/\s+/g, ' ').trim();
-const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 const count = (n: unknown): number | undefined => {
   const v = Math.round(Number(n));
   return n != null && Number.isFinite(v) && v >= 1 ? Math.min(99, v) : undefined;

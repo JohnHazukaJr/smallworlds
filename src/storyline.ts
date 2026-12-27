@@ -10,6 +10,7 @@
  */
 import { db, guardStorage, uid } from './db';
 import type { Season, StoryLine, StorySeed, StoryStep, Storyline } from './types';
+import { clip } from './words';
 
 /** Lines one season holds at most, the finished ones aside. */
 export const LINES_CAP = 6;
@@ -147,7 +148,6 @@ export function replanned(plan: Storyline, fresh: Storyline): Storyline {
   };
 }
 
-const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 export const LINE_WORD: Record<StoryLine['kind'], string> = { main: 'Main line', side: 'Side line', personal: 'Personal line' };
 
 /** The plan for whoever outlines a chapter: each line, what last happened in it, and what is next. */

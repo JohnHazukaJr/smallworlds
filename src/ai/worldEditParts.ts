@@ -10,6 +10,7 @@ import { planParts, withPart } from '../storyline';
 import { keepsThings, thingCalled, thingChanged, thingLists, thingsByName, whereItIs, whereNow, withinCap as roomForThings } from '../things';
 import type { Episode, InventoryItem, Location, LoreEntry, Season, Storyline, WalkOn, World } from '../types';
 import { WALK_ON_MAX, walkOnsFrom, walkOnTag, withinCap, withoutGuest } from '../walkOns';
+import { clip } from '../words';
 import { findPerson } from './nameMatch';
 import type { Proposed, WorldChange, WorldSnapshot } from './worldEdit';
 
@@ -20,7 +21,6 @@ const LORE_SHOWN = 14_000;
 const PEOPLE_SHOWN = 8_000;
 
 const flat = (text: string | undefined) => (text ?? '').replace(/\s+/g, ' ').trim();
-const clip = (text: string | undefined, max: number) => { const t = flat(text); return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t; };
 const placeOf = (snap: Snap, id: string | null | undefined) => snap.locations.find((p) => p.id === id)?.name.trim() ?? '';
 const thingsOf = (snap: Snap) => (keepsThings(snap.world, snap.characters, snap.locations) ? thingsByName(snap.characters, snap.locations) : []);
 

@@ -5,9 +5,9 @@
  * so chapter two reads the same at chapter forty as it did the day it ended.
  */
 import type { Episode, Season } from './types';
+import { clip } from './words';
 
 const flat = (text: string | undefined) => (text ?? '').replace(/\s+/g, ' ').trim();
-const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 
 /** What happened in a chapter, in a line. One that closed before lines were kept gives the start of its recap. */
 export function lineOf(ep: Pick<Episode, 'wrap'>): string {

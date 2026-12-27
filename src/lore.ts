@@ -8,7 +8,7 @@
  */
 import { db, guardStorage, uid } from './db';
 import type { LoreEntry } from './types';
-import { wordsIn } from './words';
+import { clip, wordsIn } from './words';
 
 /** Most a world keeps. */
 export const LORE_CAP = 150;
@@ -20,7 +20,6 @@ const ALSO_CAP = 6;
 const FROM_A_CHAPTER = 2;
 
 const flat = (text: unknown) => (typeof text === 'string' ? text : '').replace(/\s+/g, ' ').trim();
-const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 
 // ---------- what comes up ----------
 

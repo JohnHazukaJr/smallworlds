@@ -17,6 +17,7 @@ import { LORE_NOW_MAX, loreNamed } from './lore';
 import { placeMeant } from './samePlace';
 import type { Character, CharacterState, Location, LoreEntry, OpenThread, Relationship, WalkOn, World } from './types';
 import { WALK_ON_MAX, walkOnsFrom, walkOnTag, withinCap, type WalkOnDraft } from './walkOns';
+import { clip } from './words';
 
 export const SEQUEL_SHEET_FIELDS = ['role', 'summary', 'backstory', 'lifeNow', 'traits', 'desires', 'fears', 'flaws', 'secrets', 'mustNotKnow'] as const;
 export const SEQUEL_STATE_FIELDS = ['goal', 'emotion', 'location', 'condition'] as const;
@@ -169,7 +170,7 @@ export function backgroundChanges(
   const walkOns = world.walkOns ?? [];
   const out: SequelChange[] = [];
   const placeOf = (name: string) => placeMeant(name, around.places, { people: around.cast });
-  const short = (v: unknown, max: number) => { const t = clean(v).replace(/\s+/g, ' '); return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t; };
+  const short = (v: unknown, max: number) => clip(clean(v), max);
   for (const row of rowList<Record<string, unknown>>(reply.people)) {
     const w = findPerson(walkOns, clean(row.name));
     if (!w || out.some((c) => 'walkOnId' in c && c.walkOnId === w.id)) continue;
@@ -213,7 +214,7 @@ export function loreChanges(lore: readonly LoreEntry[] | undefined, reply: unkno
   const out: SequelChange[] = [];
   for (const row of rowList<Record<string, unknown>>(reply, 'now')) {
     const entry = loreNamed(lore, clean(row.name));
-    const after = clean(row.now).replace(/\s+/g, ' ').slice(0, LORE_NOW_MAX);
+    const after = clip(clean(row.now), LORE_NOW_MAX);
     if (!entry || !after || same(entry.now ?? '', after) || same(entry.text, after) || out.some((c) => c.kind === 'lore' && c.entryId === entry.id)) continue;
     out.push({ id: `lore:${entry.id}`, kind: 'lore', entryId: entry.id, label: entry.name.trim(), fieldLabel: 'As it stands now', before: clean(entry.now), after, reason: clean(row.why), on: true });
   }

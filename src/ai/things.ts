@@ -7,6 +7,7 @@ import { db } from '../db';
 import { samePlace } from '../samePlace';
 import { addDrafted, makesWay, thingsBrief } from '../things';
 import type { Character, InventoryItem, Location, World } from '../types';
+import { clip } from '../words';
 import { AIError } from './client';
 import { creationBrief } from './creationBrief';
 import { rowList } from './modelShape';
@@ -31,7 +32,7 @@ const SYSTEM =
   '{"things":[{"name":"","note":"","who":"","place":"","spot":"","qty":1}]}\n' +
   '- name: a short noun phrase in lower case ("ash wand", "boathouse key").\n' +
   '- note: under 16 words. What it is or does, and what it is to whoever has it.\n' +
-  '- who: the one who has it, by exact name from Main cast. Or, for something lying somewhere, place: by exact name from Places, and spot: where exactly ("under the stair").\n' +
+  '- who: the one who has it, on them or in their bag, by exact name from Main cast. Or, for something lying somewhere, place: by exact name from Places, and spot: where exactly ("under the stair").\n' +
   '- The player has what they would really have on them as the story opens: 1 to 4 things. The others have 1 or 2 each, some none. Of things lying about, only the few worth finding: 4 at most in all.\n' +
   '- Where the world gives people one of something each (a wand, a badge, a sword), everyone who should have one does, and no two are alike.\n' +
   '- Ordinary things count: a letter, a key, a photograph, a flask. Leave out clothes, furniture, food, and what anybody always has on them, unless there is something about it.\n' +
@@ -52,9 +53,9 @@ export function thingsPrompt(input: {
     `World bible:\n${worldWithLore(world, 'character', 3000, input.note ?? '', 1500) || '(none)'}`,
     `Where the story opens:\n${input.premise.trim() || '(not written)'}`,
     `Main cast:\n${cast.filter((c) => c.name.trim()).map((c) => line(c.name, [
-      [c.isPlayer ? 'the player' : '', c.role.trim()].filter(Boolean).join(', '), (c.summary ?? '').trim().slice(0, 160)
+      [c.isPlayer ? 'the player' : '', c.role.trim()].filter(Boolean).join(', '), clip(c.summary, 160)
     ].filter(Boolean).join('. '))).join('\n') || '(none)'}`,
-    `Places:\n${places.filter((p) => p.name.trim()).map((p) => line(p.name, (p.summary ?? '').slice(0, 120))).join('\n') || '(none)'}`,
+    `Places:\n${places.filter((p) => p.name.trim()).map((p) => line(p.name, clip(p.summary, 120))).join('\n') || '(none)'}`,
     there ? `Things already there (write none of them again):\n${there}` : '',
     note && !goes
       ? `The author asks for: "${note}". Write the things that asks for and no others.`
@@ -63,7 +64,7 @@ export function thingsPrompt(input: {
   ].filter(Boolean).join('\n\n');
 }
 
-const text = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max).trim() : '');
+const text = (v: unknown, max: number) => clip(typeof v === 'string' ? v : '', max);
 
 /** Write things into the world and save them. Gives back the ones added. */
 export async function draftThings(worldId: string, call: ThingsCall = {}): Promise<InventoryItem[]> {

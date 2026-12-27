@@ -11,6 +11,7 @@ import { db, guardStorage, uid } from './db';
 import { placeAncestors } from './places';
 import { roomOf } from './samePlace';
 import type { Character, Episode, EpisodeGuest, Location, WalkOn, World } from './types';
+import { clip } from './words';
 import { emptyCharacter } from './worldOps';
 
 /** Most a world keeps. Past it, the ones met once and longest ago go first. */
@@ -20,10 +21,6 @@ const PAST_LINES = 5;
 /** Named beside a place: more than this and the writer hands out lines to use them up. */
 const FOUND_HERE = 6;
 
-const clip = (text: string | undefined, max: number): string => {
-  const flat = (text ?? '').replace(/\s+/g, ' ').trim();
-  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
-};
 const key = (name: string) => name.trim().toLowerCase();
 
 // ---------- how old they are ----------
@@ -90,8 +87,8 @@ export interface WalkOnDraft {
 
 const text = (v: unknown, max: number) => clip(typeof v === 'string' || typeof v === 'number' ? String(v) : '', max);
 
-/** How long each line of theirs may be. */
-export const WALK_ON_MAX = { name: 60, role: 90, age: 40, brief: 220, voice: 140 } as const;
+/** How long each line of theirs may be. Models asked for 35 words write up to 45. */
+export const WALK_ON_MAX = { name: 60, role: 90, age: 40, brief: 300, voice: 140 } as const;
 
 /** What the AI sent as people the world can keep: named, new here, and at a place that exists. */
 export function walkOnsFrom(

@@ -5,6 +5,7 @@
 import { db } from '../db';
 import { addDraftedLore, alsoFrom, changeLore, LORE_NAME_MAX, LORE_TEXT_MAX, loreBrief, untouchedLore } from '../lore';
 import type { Character, Location, LoreEntry, World } from '../types';
+import { clip } from '../words';
 import { AIError } from './client';
 import { creationBrief } from './creationBrief';
 import { rowList, textList } from './modelShape';
@@ -61,7 +62,7 @@ export function lorePrompt(input: {
   ].filter(Boolean).join('\n\n');
 }
 
-const text = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max).trim() : '');
+const text = (v: unknown, max: number) => clip(typeof v === 'string' ? v : '', max);
 
 type Draft = Pick<LoreEntry, 'name' | 'also' | 'text'>;
 
