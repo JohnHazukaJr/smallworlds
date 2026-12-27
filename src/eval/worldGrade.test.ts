@@ -3,7 +3,7 @@ import type { Character, Location, Season, World } from '../types';
 import { emptyCharacter, emptyLocation } from '../worldOps';
 import { BIBLE_SECTIONS } from '../ai/worldBible';
 import type { WorldChange, WorldEditProposal } from '../ai/worldEdit';
-import { gradeBuild, gradeEdit, type BuiltWorld } from './worldGrade';
+import { gradeBuild, gradeEdit, stepsActedBy, type BuiltWorld } from './worldGrade';
 import { WORLD_SCENARIOS, type WorldBuildScenario, type WorldEditScenario } from './worldScenarios';
 
 const status = (checks: Array<{ id: string; status: string }>, id: string) => checks.find((c) => c.id === id)?.status;
@@ -34,10 +34,19 @@ describe('gradeBuild', () => {
     expect(status(checks, 'sections')).toBe('pass');
   });
 
+  it('counts the steps of a season that act for the player', () => {
+    const mine = ['Wren passes the review.', 'After Wren asks about the door, Rudge boards it shut.', 'Neville waits until Wren Ashby finally owns up.', 'The player will win.'];
+    const theirs = [
+      'Tamsin puts Wren on the reserve list.', 'Neville hands Wren her notes, as Wren’s essays go missing.', 'McGonagall leaves Wren as she found her.', 'Iris wrens nobody.', 'Bea shows Wren the map.'
+    ];
+    expect(stepsActedBy([...theirs, ...mine], 'Wren Ashby')).toEqual(mine);
+    expect(stepsActedBy(mine, '')).toEqual([]);
+  });
+
   it('says when a big world came out small, and when it has no season', () => {
     const sequel = WORLD_SCENARIOS.find((s) => s.id === 'build-sequel') as WorldBuildScenario;
-    const grade = (over: Partial<World>, plan: Partial<Season>, things: number) => gradeBuild(sequel, {
-      world: { ...world(sequel.seed), ...over }, season: { ...season, ...plan }, characters: [], locations: [],
+    const grade = (over: Partial<World>, plan: Partial<Season>, things: number, places = 0) => gradeBuild(sequel, {
+      world: { ...world(sequel.seed), ...over }, season: { ...season, ...plan }, characters: [], locations: Array.from({ length: places }, (_, i) => emptyLocation('w', { name: `Room ${i}` })),
       facts: 1, threads: 1, things, dates: [], missed: [], repaired: 0, flagged: []
     });
     const bare = grade({}, {}, 0);
@@ -46,7 +55,7 @@ describe('gradeBuild', () => {
     const full = grade({
       walkOns: Array.from({ length: 10 }, (_, i) => ({ id: `${i}`, name: `P${i}`, role: 'pupil', brief: 'Reads.', by: 'ai' as const, createdAt: 1 })),
       lore: Array.from({ length: 8 }, (_, i) => ({ id: `${i}`, name: `L${i}`, text: 'A thing.' }))
-    }, { storyline: { question: 'q', ending: '', lines: [{ id: 'l', kind: 'main', title: 't', about: '', steps: [{ id: 's', text: 'x', status: 'ahead' }] }] } }, 5);
+    }, { storyline: { question: 'q', ending: '', lines: [{ id: 'l', kind: 'main', title: 't', about: '', steps: [{ id: 's', text: 'x', status: 'ahead' }] }] } }, 5, 10);
     expect(status(full, 'size')).toBe('pass');
     expect(status(full, 'background')).toBe('pass');
     expect(status(full, 'season')).toBe('pass');

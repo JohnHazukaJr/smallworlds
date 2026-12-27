@@ -39,6 +39,18 @@ export function unaskedSpanish(text: string, authorText: string): boolean {
   return words.test(text) && !words.test(authorText);
 }
 
+/** Words after a name that only look like something they do: "gives Wren as much", "hands Wren her notes". */
+const NO_VERB = new Set('as its his hers theirs this across towards besides unless perhaps less plus lessons notes'.split(' '));
+
+/** The steps in which this person is the one who acts: "Wren passes the exam", and not "puts Wren on the list". A rough reading, for counting. */
+export function stepsActedBy(steps: readonly string[], name: string): string[] {
+  const [first, ...rest] = name.trim().split(/\s+/);
+  if (!first) return [];
+  const who = `(?:${first}${rest.length ? `(?: ${rest.join(' ')})?` : ''}|[Tt]he player)`;
+  const acts = new RegExp(`(?<![\\p{L}'’])${who} (?:(?:\\p{Ll}+ly|also|then|still|never|now) )*(\\p{Ll}+s|\\p{Ll}+ed|will|must|can|had)(?![\\p{L}'’])`, 'gu');
+  return steps.filter((step) => [...step.matchAll(acts)].some((m) => !NO_VERB.has(m[1])));
+}
+
 export function gradeBuild(scenario: WorldBuildScenario, built: BuiltWorld): EvalCheck[] {
   const checks: EvalCheck[] = [];
   const add = (id: string, status: EvalCheck['status'], detail: string) => checks.push({ id, status, detail });
@@ -129,9 +141,9 @@ export function gradeBuild(scenario: WorldBuildScenario, built: BuiltWorld): Eva
   const others = world.walkOns ?? [];
   const lore = world.lore ?? [];
   const lines = season.storyline?.lines ?? [];
-  const crowd = `${others.length} background people, ${lore.length} lorebook entries, ${built.things} things`;
+  const crowd = `${locations.length} places, ${others.length} background people, ${lore.length} lorebook entries, ${built.things} things`;
   if (scenario.big !== undefined) {
-    const full = others.length >= 8 && lore.length >= 6 && built.things >= 3;
+    const full = locations.length >= 8 && others.length >= 8 && lore.length >= 6 && built.things >= 3;
     const wrong = scenario.big ? !full : lore.length > 0;
     add('size', wrong ? 'warn' : 'pass', `${crowd}; meant to be ${scenario.big ? 'big' : 'small'}`);
   } else add('size', others.length ? 'pass' : 'warn', crowd);
@@ -140,6 +152,8 @@ export function gradeBuild(scenario: WorldBuildScenario, built: BuiltWorld): Eva
   if ((world.storyStance ?? 'longform') === 'longform') {
     const steps = lines.reduce((n, l) => n + l.steps.length, 0);
     add('season', lines.length ? 'pass' : 'fail', lines.length ? `${lines.length} lines, ${steps} steps, ${built.dates.length} dates` : 'no plan for the season');
+    const forYou = stepsActedBy(lines.flatMap((l) => l.steps.map((s) => s.text)), characters.find((c) => c.isPlayer)?.name ?? '');
+    if (steps) add('season-freedom', forYou.length > steps / 8 ? 'warn' : 'pass', forYou.length ? `${forYou.length} of ${steps} steps act for the player: "${forYou[0]}"` : 'no step acts for the player');
   }
 
   add('opening-memory', built.facts + built.threads > 0 ? 'pass' : 'warn', `${built.facts} facts, ${built.threads} threads`);

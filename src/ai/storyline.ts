@@ -16,6 +16,7 @@ import type {
   CalendarEvent, CalendarEventKind, Character, Episode, Season, StoryLine, StoryLineKind, StorySeed, StoryStance, Storyline, World
 } from '../types';
 import { walkOnTag } from '../walkOns';
+import { clip } from '../words';
 import { formatStoryDateLong, monthNamed, nextDateFrom, storyStanceOf, worldCalendar } from '../worldOps';
 import { isDeparted } from './characterWeight';
 import { AIError } from './client';
@@ -27,11 +28,6 @@ import { worldWithLore } from './worldBible';
 
 const PLAN_TIMEOUT_MS = 120_000;
 const REVIEW_TIMEOUT_MS = 45_000;
-
-const clip = (text: string | undefined, max: number): string => {
-  const flat = (text ?? '').replace(/\s+/g, ' ').trim();
-  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
-};
 
 // ---------- the prompt ----------
 
@@ -62,15 +58,16 @@ export function planSystem(stance: StoryStance, opts: { again?: boolean } = {}):
         'Keep each line that is still alive under its exact title, with only its steps still ahead. Leave out a line the story has finished with. Add one where the story has opened it. Steps marked as the author\'s stay word for word.'
       : '- title: the season\'s title, as a book would have.',
     '- question: what the season is about, as one plain question its last chapter answers. As big or as small as the idea: who killed the harbour master, whether the school stays open, whether two friends move in together.',
-    '- ending: how it comes to a head if nobody changes its course, and what is different afterwards. Leave open what the player does there.',
+    '- ending: where it comes to a head if nobody changes its course: who faces whom, over what, and what each of them stands to lose. How it goes is played, not planned.',
     `- lines: ${linesRule(stance)}`,
     '- title: a few words. about: one sentence, who wants what and what is in the way.',
-    '- steps: in order. Each is something that happens and cannot be taken back: someone finds out, arrives, leaves, owns up, breaks a promise, loses something. Each comes about because of the one before, or against it. One step fills a chapter or two. Never a mood or a theme.',
+    '- steps: in order, each under 25 words. Somebody other than the player does something, or something happens, and it cannot be taken back: someone finds out, arrives, leaves, owns up, breaks a promise, calls a vote. Each comes about because of the one before, or against it, and fills a chapter or two. Never a mood or a theme.',
+    '- The player is free. A step may put something in front of them (an exam, an offer, an accusation, a place on the team) and stops there: whether they pass, accept, win, tell or forgive comes out in play. ' +
+      'So the player is never the one who acts in a step, and no step needs them to have done something first.',
     '- Everyone acts for reasons they could defend, those in the player\'s way too. What happens in one line makes something in another easier or harder.',
     '- seeds: 2-4 small things to show early that turn out to matter: an object, a habit, a remark. show: exactly what is seen or heard. means: what it turns out to be.',
     opts.again ? '' : '- dates: 4-8 things the year brings while the season runs, on days of the calendar given: a match, a feast, an exam, market day, a birthday. Most are ordinary life; a line may use one.',
-    '- Build it from the people, places, secrets and history already written. Somebody or somewhere new only where a step cannot do without, named in that step.',
-    '- Steps are what the world and its people do, never what the player decides, says or feels. The player may change any of it.'
+    '- Build it from the people, places, secrets and history already written. Somebody or somewhere new only where a step cannot do without, named in that step.'
   ].filter(Boolean).join('\n');
 }
 
@@ -159,7 +156,7 @@ export function cleanPlan(raw: unknown, opts: { names: string[]; playerName: str
   const known = new Map(opts.names.map((n) => [n.trim().toLowerCase(), n.trim()]));
   const player = opts.playerName.trim().toLowerCase();
   const lines = rowList<Record<string, unknown>>(r.lines, 'about').flatMap((row): StoryLine[] => {
-    const steps = textList(row.steps).map((s) => clip(s, 320)).filter((s) => s.length > 8).slice(0, STEPS_CAP);
+    const steps = textList(row.steps).map((s) => clip(s, 300)).filter((s) => s.length > 8).slice(0, STEPS_CAP);
     const title = text(row.title ?? row.name, 80);
     if (!title || steps.length === 0) return [];
     const said = KINDS.find((k) => k === String(row.kind ?? '').trim().toLowerCase()) ?? 'side';
