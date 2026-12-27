@@ -17,6 +17,7 @@ import { ComesAlong, FromWorldButton } from '../components/FromWorld';
 import { IdeaStep, type IdeaQuestion } from '../components/create/IdeaStep';
 import { MeetCast } from '../components/create/MeetCast';
 import { Lorebook } from '../components/Lorebook';
+import { MorePlaces } from '../components/MorePlaces';
 import { ReviewPart } from '../components/create/ReviewPart';
 import { AdultSwitch, PovChoice, StoryStyle } from '../components/create/StoryStyle';
 import { PlacePhotoTools } from '../components/PlacePhotoTools';
@@ -30,7 +31,7 @@ import { WorldRedraftPanel } from '../components/WorldRedraftPanel';
 import { WorldReveal } from '../components/WorldReveal';
 import { db, deleteWorld, safeWrite } from '../db';
 import { formatUserError } from '../errors';
-import { patchPlace as writePlacePatch, placeWhereLine, removePlace, setScenePlace } from '../places';
+import { patchPlace as writePlacePatch, placeTree, placeWhereLine, removePlace, setScenePlace } from '../places';
 import { premiseMarks, rulesMarks, withCharacterMarks, withPlaceMarks } from '../provenance';
 import { useApp } from '../store/app';
 import { resolveModel, useSettings } from '../store/settings';
@@ -151,8 +152,9 @@ export function Onboard() {
   ) ?? [];
   const player = characters.find((c) => c.isPlayer);
   const npcCast = characters.filter((c) => !c.isPlayer);
+  // A place, then what is in it.
   const places = useLiveQuery(
-    async () => (worldId ? db.locations.where('worldId').equals(worldId).toArray() : []),
+    async () => (worldId ? placeTree(await db.locations.where('worldId').equals(worldId).toArray()).map((row) => row.place) : []),
     [worldId]
   ) ?? [];
   const episode = useLiveQuery(
@@ -1072,6 +1074,15 @@ export function Onboard() {
             )}
             <FromWorldButton small quiet into={worldId} disabled={!!busy} />
           </div>
+          {hasAI && worldId && (
+            <MorePlaces
+              worldId={worldId} any={places.length > 0}
+              onAdded={async (added) => {
+                await linkFirstPlace(added[0].id);
+                for (const p of added) await seedBlankResidentLocations(p.residentIds, p.name);
+              }}
+            />
+          )}
           {places.length > 0 && (
             <button className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }} onClick={() => openFullEditor('locations')}>
               full editor → Places

@@ -190,7 +190,7 @@ export function MeetCast({ world, creation, disabled, onBusy }: {
           <span className="text-sm font-medium text-fg">A big world</span>
           <span className="text-sm text-fg-muted">
             {plan.big
-              ? 'Made to live in for a long time: a lorebook of what everyone there knows, a crowd of background people, and the things that matter.'
+              ? 'Made to live in for a long time: a dozen places, a crowd of background people, a lorebook of what everyone there knows, and the things that matter.'
               : 'These people and their everyday places, with a few faces around them. Turn it on for a long story in a world of its own.'}
           </span>
         </div>

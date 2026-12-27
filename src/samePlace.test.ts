@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isRoomName, kindFrom, readName, roomKey } from './placeNames';
+import { isRoomName, kindFrom, otherNames, readName, roomKey } from './placeNames';
 import { buildingAt, placeMeant, placeOutline, planNewPlace, planSceneMove, roomOf, roomsByHome, samePlace, standsAs } from './samePlace';
 import type { Location } from './types';
 import { emptyCharacter, emptyLocation } from './worldOps';
@@ -106,6 +106,28 @@ describe('the same place under another name', () => {
     expect(samePlace('Kitchen', known, { people, inside: 'The Nest' })?.id).toBe('kitchen');
     expect(placeOutline(known, people, hook)).toContain('- The Hook Tavern (also called Old Tom’s)');
     expect(placeOutline(known, people, hook)).toContain('- Ada’s flat (Ada Vane; also called The Nest)');
+  });
+
+  it('knows the places of a school by what everybody calls them', () => {
+    const school = place('school', 'Hillcrest Academy of Music and Drama', { aliases: ['Hillcrest', 'the castle'], summary: 'A boarding school on a cliff.' });
+    const grounds = [
+      school, place('shed', 'Hillcrest boat shed', { parentId: 'school' }), place('library', 'Library', { parentId: 'school' }),
+      place('hall', 'Great Hall', { parentId: 'school' }), place('three', 'Greenhouse Three', { parentId: 'school' }),
+      place('skerry', 'Skerry', { summary: 'A small fishing village under the cliff.' }), place('fenns', 'Fenn’s', { parentId: 'skerry', summary: 'A sweet shop with a bell.' })
+    ];
+    const at = (name: string) => samePlace(name, grounds, { people, here: grounds[4] })?.id;
+    expect(['Hillcrest', 'the castle', 'Hillcrest library', 'Hillcrest’s library', 'Hillcrest Great Hall', 'the boat shed', 'Greenhouse 3', 'Skerry village', 'Fenn’s sweet shop'].map(at))
+      .toEqual(['school', 'school', 'library', 'library', 'hall', 'shed', 'three', 'skerry', 'fenns']);
+    expect(['Skerry harbour', 'Skerry Inn', 'Greenhouse 4', 'Hillcrest chapel', 'Fenn’s bakery'].map(at)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    // Known to be one of them, its first word will do, also when a place inside it has that name.
+    const unnamed = grounds.map((p) => (p === school ? { ...school, aliases: [] } : p));
+    expect(placeMeant('Hillcrest', unnamed, { people })?.id).toBe('school');
+    expect(samePlace('Hillcrest', unnamed, { people })).toBeUndefined();
+  });
+
+  it('keeps the other names a card is given, unless they are somewhere else\'s or could be anywhere', () => {
+    expect(otherNames(['the Castle', 'castle', 'Hillcrest', 'home', 'the kitchen', '', 'The Lamp'], 'Hillcrest Academy', ['The Lamp'])).toEqual(['the Castle', 'Hillcrest']);
+    expect(otherNames(['the common room'], 'Hillcrest common room', [])).toEqual(['the common room']);
   });
 
   it('keeps the bedrooms of a shared home apart, and its kitchen one', () => {

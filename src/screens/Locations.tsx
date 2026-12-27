@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { draftLocation, fleshOutLocation, seedBlankResidentLocations } from '../ai/engine';
 import { withPlaceMarks } from '../provenance';
 import { FromWorldButton } from '../components/FromWorld';
+import { MorePlaces } from '../components/MorePlaces';
 import { PlacePhotoTools } from '../components/PlacePhotoTools';
 import { PlaceRooms } from '../components/PlaceRooms';
 import { PlaceRulesEditor, PlaceSettingFields } from '../components/PlaceSettingFields';
@@ -440,6 +441,15 @@ export function Locations() {
               />
               {aiBusy && <Spinner label="drafting the place" />}
             </div>
+            <MorePlaces
+              worldId={world.id} any={places.length > 0}
+              onAdded={async (added) => {
+                if (episode && !episode.locationId) await setScenePlace(episode.id, added[0].id);
+                for (const p of added) await seedBlankResidentLocations(p.residentIds, p.name);
+                setSelectedId(added[0].id);
+                setCreating(false);
+              }}
+            />
           </div>
         )}
 

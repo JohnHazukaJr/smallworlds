@@ -133,6 +133,13 @@ function buildingNamed(of: string, all: readonly Location[], around: Around, off
   return named ?? theirPlace(of, all, people, (p) => isHome(p) !== office) ?? theirPlace(of, all, people, () => true);
 }
 
+/** A name without that of the place it is in, for comparing. Empty when it does not start with that. */
+function less(name: string, home: Location): string {
+  const plain = plainName(name);
+  const its = names(home).flatMap((n) => [`${plainName(n)} `, `${plainName(n)}'s `]).find((start) => plain.startsWith(start));
+  return its ? looseName(plain.slice(its.length)) : '';
+}
+
 /** Several live there, so a bedroom in it is somebody's. */
 const isShared = (home: Location, people: readonly Person[]) =>
   (home.residentIds?.length ?? 0) > 1 || whose(readName(home.name).of, people).length > 1;
@@ -186,6 +193,10 @@ export function samePlace(name: string, all: readonly Location[], around: Around
   if (exact.length > 0) return best(exact);
   const loose = all.filter((p) => looseName(name).length > 2 && names(p).some((n) => looseName(n) === looseName(name)));
   if (loose.length > 0) return best(loose);
+  // "Hillcrest library" is the library at Hillcrest, and "the boat shed" the one saved as the Hillcrest boat shed.
+  const ofHome = all.filter((p) => placeAncestors(p, [...all]).some((home) =>
+    names(p).some((n) => looseName(n) === less(name, home) || less(n, home) === looseName(name))));
+  if (ofHome.length > 0) return best(ofHome);
 
   const isTheirs = !!said.of && !said.words && (isHomeKind(said.kind) || !said.kind);
   if (isTheirs || (plain === 'home' && !said.of)) {
@@ -194,11 +205,15 @@ export function samePlace(name: string, all: readonly Location[], around: Around
   }
   const called = /^\s*the\s/i.test(name);
   const alike = all.filter((p) => names(p).map(readName).some((its) => {
-    if (its.kind === 'room' || !(its.words || its.of) || looseName(its.words) !== looseName(said.words) || !sameOwner(its.of, said.of, people)) return false;
-    // Mill Lane is not Mill Street. "The Hook" is the Hook Tavern, but Saltmere is no inn.
-    if (isOpenKind(said.kind)) return false;
-    if (!said.kind) return isVenueKind(its.kind) && (called || !!said.of);
+    if (its.kind === 'room' || !(its.words || its.of) || !sameOwner(its.of, said.of, people)) return false;
     const kind = its.kind || kindFrom(p.tagline || p.summary);
+    // "Fenn's sweet shop" is Fenn's, when that is a shop.
+    if (looseName(its.words) !== looseName(said.words)) {
+      return !its.kind && isVenueKind(kind) && kind === said.kind && (!its.words || said.words.startsWith(`${its.words} `));
+    }
+    // A village called Skerry is Skerry village, but Mill Lane is not Mill Street. "The Hook" is the Hook Tavern, but Saltmere is no inn.
+    if (isOpenKind(said.kind)) return said.kind === 'area' && !its.kind && kind === 'area';
+    if (!said.kind) return isVenueKind(its.kind) && (called || !!said.of);
     return kind ? kindsAgree(kind, said.kind) : isVenueKind(said.kind) && !holds(p, all);
   }));
   if (alike.length > 0) return alike.every((p) => kindsAgree(kindOf(p), kindOf(alike[0]))) ? best(alike) : undefined;
@@ -223,7 +238,12 @@ export function placeMeant(name: string, all: readonly Location[], around: Aroun
   if (said.kind === 'room' || said.of) return undefined;
   if (!said.words) return said.kind === 'home' ? undefined : only(others.filter((p) => kindOf(p) === said.kind));
   const words = plainName(name).split(' ');
-  return only(others.filter((p) => names(p).some((n) => words.every((w) => plainName(n).split(' ').includes(w)))));
+  const having = others.filter((p) => {
+    const its = new Set(names(p).flatMap((n) => plainName(n).split(' ')));
+    return words.every((w) => its.has(w));
+  });
+  // The school, and not the boathouse in it that has its name.
+  return only(having) ?? only(having.filter((p) => !placeAncestors(p, [...all]).some((a) => having.includes(a))));
 }
 
 // ---------- where a new one belongs ----------

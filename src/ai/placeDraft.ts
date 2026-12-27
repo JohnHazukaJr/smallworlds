@@ -10,6 +10,8 @@ export interface PlaceCastPerson {
 
 export interface PlaceDraftModel {
   name?: string;
+  /** Other names people use for it. */
+  also?: string[];
   tagline?: string;
   summary?: string;
   atmosphere?: string;

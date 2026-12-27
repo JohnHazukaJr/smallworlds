@@ -49,6 +49,7 @@ const STEPS: Array<[step: string, opening: string, answer: unknown]> = [
   ['memory', 'You seed opening continuity', { facts: ['Term starts today.'], threads: ['Who took the boat?'] }],
   ['depth', 'You finish a story character sheet', SHEET],
   ['lorebook', 'You write the lorebook', { entries: [{ name: 'The Tide Cup', also: ['the Cup'], text: 'Four houses row for it every spring.' }] }],
+  ['map', 'You fill in the map', { places: [{ name: 'Boathouse', inside: '', summary: 'Six boats and five oars.', inhabitants: 'Rowers.' }] }],
   ['background people', 'You write the background people', { people: [{ name: 'Professor Longbottom', role: 'teaches Herbology', age: 'forties', brief: 'Soil on his sleeves.', voice: 'Kind.', place: 'The Castle' }] }],
   ['things', 'You decide which things matter', { things: [{ name: 'boathouse key', who: 'Ada', note: 'opens the boathouse', qty: 1 }] }],
   ['check', 'You review a newly built story world', { problems: [{ target: 'lore:The Tide Cup', field: '', problem: 'There are three houses.', text: 'Three houses row for it every spring.' }] }],
@@ -100,6 +101,8 @@ describe('building a big world', () => {
     expect(w.things).toBe(true);
     const ada = (await tables.characters.toArray()).find((c) => c.name === 'Ada')!;
     expect(ada.inventory).toMatchObject([{ name: 'boathouse key', by: 'ai' }]);
+    expect((await tables.locations.toArray()).map((p) => p.name).sort()).toEqual(['Boathouse', 'The Castle']);
+    expect(result.locationIds).toHaveLength(2);
 
     // Everyone reads what was settled first: the notes' people, then the lorebook, then all of it.
     expect(call('sheet').user).toContain('Also around:\n- Professor Longbottom: teaches Herbology');
@@ -108,6 +111,8 @@ describe('building a big world', () => {
     const order = steps();
     expect(order.indexOf('lorebook')).toBeLessThan(order.indexOf('background people'));
     expect(order.indexOf('lorebook')).toBeLessThan(order.indexOf('things'));
+    expect(call('map').user).toContain('- The Castle');
+    expect(call('background people').user).toContain('- Boathouse: Six boats and five oars.');
     expect(order.indexOf('check')).toBeLessThan(order.indexOf('season'));
     expect(call('season').user).toContain('Professor Longbottom');
     expect(call('season').user).toContain('boathouse key');
@@ -144,9 +149,10 @@ describe('building a big world', () => {
 });
 
 describe('building a small world', () => {
-  it('gets the few faces around it and a season, and is not made to carry a lorebook or things', async () => {
+  it('gets the few faces around it and a season, and is not made to carry a lorebook, a whole map or things', async () => {
     await build(plan());
     expect(steps()).not.toContain('lorebook');
+    expect(steps()).not.toContain('map');
     expect(steps()).not.toContain('things');
     expect(call('background people').user).toContain('Write 4: the faces around a story between a few people.');
     expect(steps()).toContain('season');
@@ -161,7 +167,7 @@ describe('building a small world', () => {
 
   it('gets only its people and places when that is all that was asked for', async () => {
     await build(plan({ big: true }), { bare: true });
-    for (const step of ['lorebook', 'background people', 'things', 'season']) expect(steps()).not.toContain(step);
+    for (const step of ['lorebook', 'map', 'background people', 'things', 'season']) expect(steps()).not.toContain(step);
   });
 });
 

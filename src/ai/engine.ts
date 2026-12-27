@@ -103,6 +103,7 @@ import {
   announceSceneMove, ensurePlacesMigrated, resolveScenePlace, setScenePlace, wouldCreateLoop
 } from '../places';
 import { looseName } from '../placeNames';
+import { otherNames } from '../placeNames';
 import { placeMeant, placeOutline, planSceneMove, samePlace } from '../samePlace';
 import { freshNote, freshWalk, undoWalkAfter } from '../travel';
 import { planForOutline } from '../storyline';
@@ -111,6 +112,7 @@ import { changeLore, loreAfterChapter, loreBrief, type LoreFiling } from '../lor
 import { keepsThings, saveThings, thingsBrief, thingsElsewhere, thingsLine } from '../things';
 import { draftBackground } from './background';
 import { draftLore } from './lore';
+import { draftPlaces } from './morePlaces';
 import { reviewPlan, withPlan } from './storyline';
 import { draftThings } from './things';
 import { asGuest, changeWalkOns, describedGuests, notInChapter, walkOnsAfterChapter, walkOnTag, type WalkOnFiling } from '../walkOns';
@@ -3587,7 +3589,8 @@ export interface PlaceFillContext {
 }
 
 const PLACE_SHEET_SHAPE =
-  '{"name": string, "inside": "<exact name of an existing place this one sits within, or empty>", ' +
+  '{"name": string, "also": [<0-2 other names people use for it, only if they do: "Hillcrest", "the castle">], ' +
+  '"inside": "<exact name of an existing place this one sits within, or empty>", ' +
   '"summary": "<what the place is and what is in it, 2-4 sentences of prose>", ' +
   '"atmosphere": "<sensory detail — sight, sound, smell, feel — the writer leans on>", ' +
   '"currentState": "<its condition right now, one sentence>", ' +
@@ -3676,7 +3679,8 @@ export async function draftLocation(
     name: '', tagline: '', summary: '', atmosphere: '', features: '', history: '',
     inhabitants: '', rules: [], secrets: '', currentState: '', hidden: ''
   }, result, { authorText: description, cast, allowed, areas, places });
-  return partialFromSheet(applied, places);
+  const aliases = otherNames(textList(result.also), applied.name, places.map((p) => p.name));
+  return { ...partialFromSheet(applied, places), ...(aliases.length > 0 ? { aliases } : {}) };
 }
 
 /** Set a resident's current location when it is still blank. Does not move anyone already placed. */
@@ -4119,6 +4123,8 @@ export async function fleshOutLocation(
   }), places);
   // Filling in never moves a place the author already put somewhere.
   if (location.parentId) delete filled.parentId;
+  const aliases = location.aliases?.length ? [] : otherNames(textList(result.also), location.name, places.map((p) => p.name));
+  if (aliases.length > 0) filled.aliases = aliases;
   return filled;
 }
 
@@ -4991,7 +4997,7 @@ async function onceMoreOnStall<T>(job: () => Promise<T>, signal?: AbortSignal): 
  * Build whatever is still missing, in the order each part needs the last:
  * bible → premise (rules and your sheet alongside) → one plan for the whole opening →
  * people and places drafted against that plan → the ties it names, the opening memory, and
- * who else is around (a big world also gets its lorebook and the things that matter) →
+ * who else is around (a big world also gets its lorebook, the rest of its map, and the things that matter) →
  * any missing depth → a check for contradictions and loose ends, repaired where the AI
  * wrote the text → the season, planned from all of it. Each part is saved as it lands; a
  * failed part is noted and skipped, and pressing again fills only what is missing.
@@ -5171,6 +5177,7 @@ export async function fleshOutWorldEverything(
     const l = emptyLocation(live.id, { ...draft, updatedAt: Date.now() });
     if (p.name) l.name = p.name;
     if (!l.name.trim()) l.name = p.description.slice(0, 40);
+    if (l.aliases) l.aliases = otherNames(l.aliases, l.name, []);
     l.aiDraft = stampDrafted(undefined, placeTexts(l));
     await db.locations.add(l);
     placeIds[index] = l.id;
@@ -5223,7 +5230,7 @@ export async function fleshOutWorldEverything(
   ];
   const placesJob = Promise.all(placeJobs);
 
-  // What there is besides the cast. The lorebook first: who is around and what they carry read it.
+  // What there is besides the cast. The lorebook and the map first: who is around and what they carry read them.
   const extra = async (label: string, job: () => Promise<unknown>) => {
     writing.add(label);
     report();
@@ -5231,16 +5238,23 @@ export async function fleshOutWorldEverything(
     writing.delete(label);
     report();
   };
+  const morePlaceIds: string[] = [];
   const extrasJob = opts.bare ? Promise.resolve() : (async () => {
     const big = !!whole?.big;
     const row = await db.worlds.get(live.id);
-    if (big && !row?.lore?.length) await extra('the lorebook', () => draftLore(live.id, call));
-    await placesJob;
+    const placesNow = () => db.locations.where('worldId').equals(live.id).toArray();
+    await Promise.all([
+      big && !row?.lore?.length ? extra('the lorebook', () => draftLore(live.id, call)) : undefined,
+      placesJob.then(async () => {
+        // More places than the plan has: it was written on an earlier press.
+        if (!big || (await placesNow()).length > (whole?.locations.length ?? 0)) return;
+        await extra('the rest of the map', async () => { morePlaceIds.push(...(await draftPlaces(live.id, { ...call, whole: true })).map((p) => p.id)); });
+      })
+    ]);
     await Promise.all([
       row?.walkOns?.length ? undefined
         : extra('background people', () => draftBackground(live.id, { ...call, include: whole?.around, size: !whole ? undefined : big ? 'big' : 'small' })),
-      big && !keepsThings(row ?? live, allChars, await db.locations.where('worldId').equals(live.id).toArray())
-        ? extra('the things that matter', () => draftThings(live.id, call)) : undefined
+      big && !keepsThings(row ?? live, allChars, await placesNow()) ? extra('the things that matter', () => draftThings(live.id, call)) : undefined
     ]);
   })();
   // Waited for further down; a stop in between is not an error of its own.
@@ -5360,7 +5374,7 @@ export async function fleshOutWorldEverything(
     const within = p.inside && placeIds[i] ? placeMeant(p.inside, all.filter((l) => l.id !== placeIds[i])) : undefined;
     if (within && !wouldCreateLoop(placeIds[i], within.id, all)) await db.locations.update(placeIds[i], { parentId: within.id, updatedAt: Date.now() });
   }
-  const createdLocationIds = placeIds.filter(Boolean);
+  const createdLocationIds = [...placeIds.filter(Boolean), ...morePlaceIds];
   if (!liveEpisode.locationId) {
     existingPlaces = await db.locations.where('worldId').equals(live.id).toArray();
     if (existingPlaces.length > 0) liveEpisode = await linkEpisodeOpening(liveEpisode, existingPlaces[0]);

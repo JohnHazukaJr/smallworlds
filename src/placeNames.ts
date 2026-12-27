@@ -70,11 +70,13 @@ export const plainName = kept((name: string): string =>
     .split(/\s+/).filter(Boolean).map((w) => SPELLINGS[w] ?? w).join(' ')
     .replace(/^(?:the|a|an)\s+(?=.)/, ''));
 
-/** For comparing: "The Miller's Docks", "Millers dock" and "miller docks" are one. */
+const NUMBERS = new Map('one two three four five six seven eight nine ten eleven twelve'.split(' ').map((w, i) => [w, String(i + 1)]));
+
+/** For comparing: "The Miller's Docks", "Millers dock" and "miller docks" are one. So are Greenhouse Three and Greenhouse 3. */
 export const looseName = kept((name: string): string =>
   plainName(name).split(' ').map((w) => {
     const bare = w.replace(/'s?$/, '').replace(/'/g, '');
-    return bare.length > 3 && /[^s]s$/.test(bare) ? bare.slice(0, -1) : bare;
+    return NUMBERS.get(bare) ?? (bare.length > 3 && /[^s]s$/.test(bare) ? bare.slice(0, -1) : bare);
   }).join(''));
 
 const isRoomWord = (w: string) => ROOMS.has(w) || (/.room$/.test(w) && !/^(?:mush|b|g|brideg)room$/.test(w) && !KIND_OF.has(w));
@@ -127,6 +129,17 @@ export const readName = kept((name: string): Readonly<NameSaid> => {
 
 /** A room, whoever's it is: "Kitchen", "Ada's kitchen". */
 export const isRoomName = (name: string): boolean => readName(name).kind === 'room';
+
+/** Other names somebody gives a place, as its card can keep them: not its own, nor another place's, nor one that could be anywhere. */
+export function otherNames(given: readonly string[], name: string, taken: readonly string[]): string[] {
+  const known = new Set([name, ...taken].map(looseName));
+  return given.map((n) => n.replace(/\s+/g, ' ').trim()).filter((n) => {
+    const said = readName(n);
+    if (!n || n.length > 40 || known.has(looseName(n)) || (said.kind === 'home' && !said.words && !said.of) || (said.kind === 'room' && !isRoomName(name))) return false;
+    known.add(looseName(n));
+    return true;
+  }).slice(0, 3);
+}
 
 /** What only says where it lies: "over the bakery", "in the old town". */
 const WHERE = /\b(?:over|above|behind|below|under|beside|near|by|opposite|off|on|at|in|of|from|to|outside|overlooking|along|across|facing) the \w+(?: \w+)?/gi;

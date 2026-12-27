@@ -496,6 +496,10 @@ const MADE = {
   looks: { face: 'long', hair: 'red' }, speechStyle: 'Talks fast.', desires: 'To row.', goal: 'to fit in', anchors: ['Never lies to a friend.', 'Hates waiting.'], exampleLines: ['Move over.'],
   relationships: [{ targetName: 'Rowan', kind: 'friend', note: 'you share a desk' }], inhabitants: 'Students.', facts: ['Term started today.'], threads: ['Who took the boat?'],
   // What there is besides.
+  places: [
+    { name: 'Boat shed', also: ['the shed'], inside: 'The Academy', summary: 'Six boats and five oars. The rowers hide here from the rain.', atmosphere: 'Tar and wet rope.', inhabitants: 'Rowers, before breakfast.' },
+    { name: 'Skerry', inside: '', summary: 'The village under the cliff. Everybody goes there on Saturdays.', atmosphere: 'Gulls and frying fish.', inhabitants: 'Boat families.' }
+  ],
   entries: [{ name: 'Tide Court', also: ['the Court'], text: 'It settles quarrels between boats, on the first Monday, in the net loft.' }],
   people: [
     { name: 'Professor Oake', role: 'teaches Herbology', age: '61', brief: 'Mud to the knee.', voice: 'Kind.', place: 'The Academy' },
@@ -557,6 +561,21 @@ async function creation(browser, base, label, device) {
     await fits(page);
     await shot('people');
     await openPart('People');
+  });
+  await step('the rest of the map is there, and more of it for the asking', async () => {
+    await part('Places').getByText('Skerry, The Academy, Boat shed').waitFor();
+    await openPart('Places');
+    await page.evaluate(() => { window.models.kept = { places: [{ name: 'Net loft', inside: 'Skerry', summary: 'Where the Tide Court sits. Nets hang from every beam.', atmosphere: 'Salt.', inhabitants: 'Old men mending.' }] }; });
+    await page.getByRole('textbox', { name: 'Write several for me' }).fill('where the court sits');
+    await part('Places').getByRole('button', { name: 'Write them' }).click();
+    await page.getByText('Added Net loft.').waitFor();
+    const sent = await page.evaluate(() => window.models.filed.at(-1));
+    expect(sent.includes('The author asks for: "where the court sits"') && sent.includes('- Boat shed (in The Academy): Six boats'), 'the call was not told what is there');
+    await part('Places').getByText('in Skerry').waitFor();
+    await page.getByRole('textbox', { name: 'Write several for me' }).scrollIntoViewIfNeeded();
+    await fits(page);
+    await shot('places');
+    await openPart('Places');
   });
   await step('the lorebook, the season and the things are where they belong', async () => {
     await openPart('The world');
