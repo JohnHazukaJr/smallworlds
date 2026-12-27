@@ -82,6 +82,14 @@ describe('writing background people', () => {
     expect((await people()).map((w) => [w.name, w.role])).toEqual([['Pru', 'r'], ['Coach Dunn', 'r'], ['Mrs Hale', 'r'], ['Old Tom', 'harbour pilot'], ['Wen', 'cook']]);
   });
 
+  it('knows where the player comes from, and that somebody is still there', async () => {
+    await tables.characters.add({ ...emptyCharacter('w', { name: 'Sam', role: 'deckhand', isPlayer: true, summary: 'You are new here.', backstory: 'You grew up inland, with your grandmother Pearl.' }), id: 'you' } as never);
+    call.reply = { people: [{ name: 'Pearl', role: 'Sam’s grandmother', age: '74', brief: 'Writes every Sunday.' }] };
+    await draftBackground('w');
+    expect(call.user).toContain('- Sam: the player, deckhand. You are new here. You grew up inland, with your grandmother Pearl.');
+    expect(call.system).toContain("somebody from the player's home or life before this");
+  });
+
   it('says so when nobody new came back', async () => {
     call.reply = { people: [{ name: 'Ada Vey', role: 'barista' }] };
     await expect(draftBackground('w')).rejects.toThrow('Nobody new came back');

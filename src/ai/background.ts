@@ -6,6 +6,7 @@ import { db } from '../db';
 import { samePlace } from '../samePlace';
 import type { Character, Location, WalkOn, World } from '../types';
 import { changeWalkOns, untouchedWalkOn, walkOnTag, walkOnsFrom, withinCap, type WalkOnDraft } from '../walkOns';
+import { clip } from '../words';
 import { AIError } from './client';
 import { creationBrief } from './creationBrief';
 import { rowList } from './modelShape';
@@ -33,7 +34,7 @@ const SYSTEM =
   'The main cast is already written; these people never stand in for them or share their job. Each one can hold a scene for a minute, and be somebody when they turn up again weeks later.\n' +
   'Call return_json with this shape:\n' +
   '{"people":[{"name":"","role":"","age":"","brief":"","voice":"","place":""}]}\n' +
-  '- Pick the people who would really be there: those the main cast would need, work or study with, live beside, or have to get past. Different places, ages and tempers.\n' +
+  '- Pick the people who would really be there: those the main cast would need, work or study with, live beside, or have to get past; and somebody from the player\'s home or life before this, if there is any and nobody has them yet, even when it takes a letter to reach them. Different places, ages and tempers.\n' +
   '- name: what people call them. No name close to one already in use.\n' +
   '- role: what they are here, in a few words ("barman at the Long Room").\n' +
   '- age: a number or a plain word ("13", "sixties"). Always.\n' +
@@ -68,8 +69,10 @@ export function backgroundPrompt(input: {
     `World: ${world.title}${world.line.trim() ? ` — ${world.line.trim()}` : ''}`,
     `World bible:\n${worldWithLore(world, 'character', 3000, input.note ?? '', 1500) || '(none)'}`,
     `Where the story opens:\n${input.premise.trim() || '(not written)'}`,
-    `Main cast:\n${cast.filter((c) => c.name.trim()).map((c) => line(c.name, [c.isPlayer ? 'the player' : '', c.role].filter(Boolean).join(', '))).join('\n') || '(none)'}`,
-    `Places:\n${places.filter((p) => p.name.trim()).map((p) => line(p.name, (p.summary ?? '').slice(0, 140))).join('\n') || '(none)'}`,
+    `Main cast:\n${cast.filter((c) => c.name.trim()).map((c) => line(c.name, (c.isPlayer
+      ? [`the player${c.role.trim() ? `, ${c.role.trim()}` : ''}.`, clip(c.summary, 200), clip(c.backstory, 300)] : [c.role.trim()]
+    ).filter(Boolean).join(' '))).join('\n') || '(none)'}`,
+    `Places:\n${places.filter((p) => p.name.trim()).map((p) => line(p.name, clip(p.summary, 140))).join('\n') || '(none)'}`,
     there.length > 0 ? `Background people already there:\n${there.map((w) => `- ${walkOnTag(w)}`).join('\n')}` : '',
     include.length > 0 ? `The author's notes name these people, so each of them is in it, as the notes have them:\n${include.map((p) => `- ${p}`).join('\n')}` : '',
     howMany(there.length, (input.note ?? '').trim().slice(0, 600), include.length, input.size, replaced.length)
