@@ -26,7 +26,8 @@ import { stancePlaybook } from './storyStance';
 import { utilityCall } from './utilityCall';
 import { worldWithLore } from './worldBible';
 
-const PLAN_TIMEOUT_MS = 120_000;
+/** Kimi thinks over a season for up to three minutes. */
+const PLAN_TIMEOUT_MS = 160_000;
 const REVIEW_TIMEOUT_MS = 45_000;
 
 // ---------- the prompt ----------
@@ -40,15 +41,17 @@ function linesRule(stance: StoryStance): string {
     case 'sandbox':
       return 'two to four small side and personal lines, 3-4 steps each: people here with something going on that the player may come across, help with, or leave alone. No main line and nothing that must happen. Leave ending empty.';
     default:
-      return 'one main line; one or two side lines; and a personal line for one to three of the people closest to the player: what they want, what stands in their way, and how things between them and the player could change. The main line has 5-7 steps, the others 3-4.';
+      return 'one main line; one or two side lines; and a personal line for one to three of the people closest to the player: what they want, what stands in their way, and how things between them and the player could change. ' +
+        'The main line is what people read this kind of story for: something going on here that the player can look into, get caught up in, or take a side in. Whether the player does well is never the main line. It has 5-7 steps, the others 3-4.';
   }
 }
 
-const LINE_SHAPE = '{"kind":"main|side|personal","title":"","about":"","who":["<exact names>"],"steps":["",""]}';
+/** Names and steps are text, not lists: in lists inside lists GLM lost its place half the time, and the rest of the season with it. */
+const LINE_SHAPE = '{"kind":"main|side|personal","title":"","about":"","who":"<exact names>","steps":"<one step per line>"}';
 
 export function planSystem(stance: StoryStance, opts: { again?: boolean } = {}): string {
   return [
-    'You plan a season of a long interactive story: the chapters ahead, played over weeks. The player lives in it and decides what they do. ' +
+    'You plan a season of a long interactive story: many chapters, covering as much time as the author wants a season to (a school year, a summer), or as this story needs. The player lives in it and decides what they do. ' +
       'You plan what the world and its people do around them, so the story has somewhere to go. ' + stancePlaybook(stance),
     'Call return_json with this shape:',
     `{${opts.again ? '' : '"title":"",'}"question":"","ending":"","lines":[${LINE_SHAPE}],"seeds":[{"show":"","means":""}]` +
@@ -61,13 +64,13 @@ export function planSystem(stance: StoryStance, opts: { again?: boolean } = {}):
     '- ending: where it comes to a head if nobody changes its course: who faces whom, over what, and what each of them stands to lose. How it goes is played, not planned.',
     `- lines: ${linesRule(stance)}`,
     '- title: a few words. about: one sentence, who wants what and what is in the way.',
-    '- steps: in order, each under 25 words. Somebody other than the player does something, or something happens, and it cannot be taken back: someone finds out, arrives, leaves, owns up, breaks a promise, calls a vote. Each comes about because of the one before, or against it, and fills a chapter or two. Never a mood or a theme.',
+    '- steps: in order, each under 25 words. Somebody other than the player does something, or something happens, and it cannot be taken back: someone finds out, arrives, leaves, owns up, breaks a promise, changes sides. People there would be talking about it that night: a review, a notice or a new rule is not a step, and neither is a mood or a theme. Each comes about because of the one before, or against it, and fills a chapter or two.',
     '- The player is free. A step may put something in front of them (an exam, an offer, an accusation, a place on the team) and stops there: whether they pass, accept, win, tell or forgive comes out in play. ' +
       'So the player is never the one who acts in a step, and no step needs them to have done something first. ' +
       'Their past is theirs too: it is what is written here about them, and nothing that comes out later says they did, had, knew or met anything else.',
     '- Everyone acts for reasons they could defend, those in the player\'s way too. What happens in one line makes something in another easier or harder.',
     '- seeds: 2-4 small things to show early that turn out to matter: an object, a habit, a remark. show: exactly what is seen or heard. means: what it turns out to be.',
-    opts.again ? '' : '- dates: 4-8 things the year brings while the season runs, on days of the calendar given: a match, a feast, an exam, market day, a birthday. Most are ordinary life; a line may use one.',
+    opts.again ? '' : '- dates: 6-10 things the season brings, from its first weeks to its last, on days of the calendar given: a match, a feast, an exam, market day, a birthday. Most are ordinary life; a line may use one.',
     '- Build it from the people, places, secrets and history already written. Somebody or somewhere new only where a step cannot do without, named in that step.'
   ].filter(Boolean).join('\n');
 }
@@ -150,18 +153,23 @@ export function planPrompt(input: PlanInput): string {
 
 const KINDS: StoryLineKind[] = ['main', 'side', 'personal'];
 const text = (v: unknown, max: number) => clip(typeof v === 'string' || typeof v === 'number' ? String(v) : '', max);
+/** A list written as text, or sent as a list all the same. */
+const items = (v: unknown, between: RegExp) =>
+  textList(v).flatMap((t) => t.split(between)).map((t) => t.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim());
 
 /** The model's plan as one the season can hold. Null when there is nothing to go on. */
 export function cleanPlan(raw: unknown, opts: { names: string[]; playerName: string; stance: StoryStance; makeId: () => string }): Storyline | null {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const known = new Map(opts.names.map((n) => [n.trim().toLowerCase(), n.trim()]));
   const player = opts.playerName.trim().toLowerCase();
-  const lines = rowList<Record<string, unknown>>(r.lines, 'about').flatMap((row): StoryLine[] => {
-    const steps = textList(row.steps).map((s) => clip(s, 300)).filter((s) => s.length > 8).slice(0, STEPS_CAP);
+  // A model that lost its place writes the rest of the lines under headings of its own.
+  const strays = Object.entries(r).flatMap(([key, v]) => (Array.isArray(v) && !['lines', 'seeds', 'dates'].includes(key) ? v : []));
+  const lines = [...rowList<Record<string, unknown>>(r.lines, 'about'), ...rowList<Record<string, unknown>>(strays, 'about')].flatMap((row): StoryLine[] => {
+    const steps = items(row.steps, /\n+/).map((s) => clip(s, 300)).filter((s) => s.length > 8).slice(0, STEPS_CAP);
     const title = text(row.title ?? row.name, 80);
     if (!title || steps.length === 0) return [];
     const said = KINDS.find((k) => k === String(row.kind ?? '').trim().toLowerCase()) ?? 'side';
-    const who = textList(row.who).flatMap((n) => known.get(n.trim().toLowerCase()) ?? []).filter((n) => n.toLowerCase() !== player).slice(0, 5);
+    const who = items(row.who, /[,;\n]+/).flatMap((n) => known.get(n.toLowerCase()) ?? []).filter((n) => n.toLowerCase() !== player).slice(0, 5);
     return [{
       id: opts.makeId(), title, about: text(row.about, 400), kind: said === 'main' && opts.stance !== 'longform' ? 'side' : said,
       ...(who.length ? { who } : {}),
@@ -183,6 +191,7 @@ export function cleanPlan(raw: unknown, opts: { names: string[]; playerName: str
   return { question: text(r.question, 300), ending: text(r.ending, 600), lines, ...(seeds.length ? { seeds } : {}) };
 }
 
+const DATES_CAP = 10;
 const DATE_KINDS: CalendarEventKind[] = ['holiday', 'festival', 'ceremony', 'gathering', 'sport', 'disaster', 'personal', 'mundane', 'custom'];
 
 /** The dated part of the plan, on real days of this world's calendar, each the next time that date comes round. */
@@ -198,7 +207,7 @@ export function planDates(raw: unknown, world: World, season: Season, today: num
     const day = nextDateFrom(cal, today, monthIndex, date);
     const kind = DATE_KINDS.find((k) => k === String(row.kind ?? '').trim().toLowerCase()) ?? 'gathering';
     return [emptyCalendarEvent(world.id, season.id, { title, summary: text(row.what, 240), kind, storyDay: day, source: 'ai-seed' }, { currentDay: today })];
-  }).slice(0, 8);
+  }).slice(0, DATES_CAP);
 }
 
 // ---------- the calls ----------
@@ -244,7 +253,7 @@ async function writePlan(worldId: string, seasonId: string, call: PlanCall): Pro
   const before = call.anew && season.storyline ? ownParts(season.storyline) : season.storyline ?? undefined;
   const again = !!before && (before.lines.some((l) => told(l).length > 0) || episodes.some((e) => e.wrap?.recap?.trim()));
   const player = cast.find((c) => c.isPlayer);
-  const raw = await utilityCall<Record<string, unknown>>({
+  const ask = () => utilityCall<Record<string, unknown>>({
     world,
     system: `${planSystem(stance, { again })}\n\n${creationBrief(world, { ahead: true })}`,
     user: planPrompt({
@@ -259,10 +268,21 @@ async function writePlan(worldId: string, seasonId: string, call: PlanCall): Pro
     }),
     maxTokens: 3200, signal: call.signal, timeoutMs: PLAN_TIMEOUT_MS, create: 'write'
   });
-  const fresh = cleanPlan(raw, {
+  const read = (answer: unknown) => cleanPlan(answer, {
     names: [...cast.map((c) => c.name), ...(world.walkOns ?? []).map((w) => w.name)].filter((n) => n.trim()),
     playerName: player?.name ?? '', stance, makeId: uid
   });
+  let raw = await ask();
+  let fresh = read(raw);
+  // An answer that broke off early is asked for once more; what there is of it is kept if that fails.
+  if (!again && (!fresh || fresh.lines.length < 2 || (!fresh.seeds && rowList(raw.dates, 'title').length === 0))) {
+    const second = await ask().catch((e) => {
+      if ((e as Error).name === 'AbortError') throw e;
+      return null;
+    });
+    const better = second && read(second);
+    if (second && better && better.lines.length >= (fresh?.lines.length ?? 0)) [raw, fresh] = [second, better];
+  }
   if (!fresh) throw new AIError('No plan came back for the season. Try again.');
   let saved = null as Storyline | null;
   await changeStoryline(seasonId, (current) => {

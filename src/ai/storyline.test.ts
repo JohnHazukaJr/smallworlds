@@ -105,6 +105,20 @@ describe('reading a plan', () => {
     expect(clean(three)!.lines.map((l) => l.kind)).toEqual(['main', 'side']);
   });
 
+  it('names and steps come as text, a step to a line, and a list is read the same', () => {
+    expect(planSystem('longform')).toContain('"steps":"<one step per line>"');
+    const asText = { ...drafted, lines: [{ kind: 'main', title: 'The vote', about: '', who: 'ROSE, Sam; Old Tom', steps: '1. A letter is read out at breakfast.\n\n- An inspector moves in.\n3 boats are missing.' }] };
+    const [line] = clean(asText)!.lines;
+    expect(line.who).toEqual(['Rose', 'Old Tom']);
+    expect(line.steps.map((s) => s.text)).toEqual(['A letter is read out at breakfast.', 'An inspector moves in.', '3 boats are missing.']);
+    expect(clean(drafted)!.lines[0].steps.map((s) => s.text)).toEqual(drafted.lines[1].steps);
+  });
+
+  it('lines written under a heading of the model\'s own are not lost', () => {
+    const { lines: [side, main], ...rest } = drafted;
+    expect(clean({ ...rest, lines: [main], personal: [side] })!.lines.map((l) => l.title)).toEqual(['The vote', 'The tower room']);
+  });
+
   it('a wandering or an intimate world has none', () => {
     expect(clean(drafted, 'wander')!.lines.map((l) => l.kind)).toEqual(['side', 'side']);
     expect(planSystem('wander')).toContain('No main line');
@@ -156,6 +170,13 @@ describe('a season is planned', () => {
     expect((await tables.calendarEvents.toArray()).map((e) => (e as unknown as CalendarEvent).title)).toEqual(['Halloween feast', 'Summer exams']);
     // A background person can drive a beat.
     expect(((await tables.episodes.get('e')) as unknown as Episode).plotTargets![0].who).toEqual(['Rose', 'Old Tom']);
+  });
+
+  it('one that broke off early is asked for once more, and what there is of it kept', async () => {
+    const [side] = drafted.lines;
+    model.plan = { question: 'Who lives there?', lines: [side] };
+    expect((await planSeason('w', 's')).lines.map((l) => l.title)).toEqual(['The tower room']);
+    expect(asked('plan')).toHaveLength(2);
   });
 
   it('two callers share one draft', async () => {
