@@ -18,10 +18,10 @@ import { findPerson } from './nameMatch';
 import { utilityCall } from './utilityCall';
 import { worldWithLore } from './worldBible';
 
-const MOST_AT_ONCE = 10;
+const MOST_AT_ONCE = 12;
 const TIMEOUT_MS = 120_000;
 /** About how many places a big world opens with, the ones its story starts from included. */
-const WHOLE_MAP = 12;
+const WHOLE_MAP = 16;
 
 export interface PlacesCall {
   /** What the author asks for: "the shops in the village", "somewhere to hide". */
@@ -42,11 +42,11 @@ const SYSTEM =
   '- atmosphere: one sentence: what you see, hear and smell.\n' +
   '- inhabitants: who is usually there, and when.\n' +
   '- people: whoever of the Main cast lives or works there, by exact name. Most often nobody.\n' +
-  '- hidden: one sentence, only where there is something to find. Otherwise empty.';
+  '- hidden: what somebody who went looking could find out there, one sentence. Most places have nothing: empty.';
 
 function howMany(there: number, note: string, whole: boolean): string {
   if (note) return `The author asks for: "${note}". Write the places that asks for, ${MOST_AT_ONCE} at most.`;
-  if (whole) return `Write about ${Math.max(4, WHOLE_MAP - there)}: with the ones already there, this is the whole map as the story opens.`;
+  if (whole) return `Write about ${Math.max(4, WHOLE_MAP - there)}: with the ones already there, this is the whole map as the story opens. Where it is still open which of several places the player will belong to, all of them are on it.`;
   return there > 0 ? 'Write 4 more, unlike the ones already there.' : 'Write the 4 or 5 this world needs first.';
 }
 
@@ -111,7 +111,7 @@ export async function draftPlaces(worldId: string, call: PlacesCall = {}): Promi
     world,
     system: `${SYSTEM}\n\n${creationBrief(world)}`,
     user: placesPrompt({ world, premise: season?.premise ?? '', cast, places, note: call.note, whole: call.whole }),
-    maxTokens: 2800,
+    maxTokens: 3400,
     signal: call.signal,
     timeoutMs: TIMEOUT_MS,
     create: 'write'

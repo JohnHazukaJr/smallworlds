@@ -52,7 +52,7 @@ describe('the rest of the map', () => {
     // The AI's words, so Redraft may replace them.
     expect(Object.keys(added[1].aiDraft ?? {}).sort()).toEqual(['atmosphere', 'inhabitants', 'name', 'summary']);
     expect(call.create).toBe('write');
-    for (const part of ['Term starts in the rain.', '- Ada Vey: music teacher', 'Background people: Mrs Oake (librarian)', '- Hillcrest Academy: A boarding school on a cliff.', 'Write about 11: with the ones already there']) {
+    for (const part of ['Term starts in the rain.', '- Ada Vey: music teacher', 'Background people: Mrs Oake (librarian)', '- Hillcrest Academy: A boarding school on a cliff.', 'Write about 15: with the ones already there']) {
       expect(call.user).toContain(part);
     }
     expect(call.system).toContain('## How to write it');

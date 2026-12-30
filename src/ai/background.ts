@@ -34,7 +34,7 @@ const SYSTEM =
   'The main cast is already written; these people never stand in for them or share their job. Each one can hold a scene for a minute, and be somebody when they turn up again weeks later.\n' +
   'Call return_json with this shape:\n' +
   '{"people":[{"name":"","role":"","age":"","brief":"","voice":"","place":""}]}\n' +
-  '- Pick the people who would really be there: first those this world is known for, then those the main cast would need, work or study with, live beside, or have to get past; and somebody from the player\'s home or life before this, if there is any and nobody has them yet, even when it takes a letter to reach them. Different places, ages and tempers.\n' +
+  '- Pick the people who would really be there: first those this world is known for, then those the main cast would need, work or study with, live beside, or have to get past. About half are people the player would be among every day: the same year, the same street, the same shift. And somebody from the player\'s home or life before this, if there is any and nobody has them yet, even when it takes a letter to reach them. Different places, ages and tempers.\n' +
   '- name: what people call them. No name close to one already in use.\n' +
   '- role: what they are here, in a few words ("barman at the Long Room").\n' +
   '- age: a number or a plain word ("13", "sixties"). Always.\n' +
