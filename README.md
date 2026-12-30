@@ -43,8 +43,8 @@ always accepts a free-typed model ID, so new models work the day they launch.
 
 Set the defaults under Settings → Models (each world can choose its own):
 
-- **Writing model** — writes the story. Recommended on OpenRouter: `moonshotai/kimi-k3.1-pro`, or
-  `z-ai/glm-5.3` to save money.
+- **Writing model** — writes the story. Recommended on OpenRouter: `moonshotai/kimi-k3.1-pro`,
+  `z-ai/glm-5.3` to save money, or `anthropic/claude-sonnet-5.6` for less explicit worlds.
 - **Helper model** — memory, chapter outlines, checks and drafts. Recommended:
   `anthropic/claude-haiku-5.5`, or `deepseek/deepseek-v4.1-flash` to save money.
 - **Picture model** — portraits, places, moments and Play. Recommended: `openai/gpt-image-2.5-sunburst`.
@@ -67,7 +67,9 @@ Set the defaults under Settings → Models (each world can choose its own):
 - **Places** — places can sit inside each other (a town, a street, a room). Each has what it is,
   its feel, its condition right now, who's usually there, optional rules, and hidden history the
   writer reveals only when earned. The scene follows you: walk somewhere and the chapter moves
-  there (with undo), or pick a place from the Story header.
+  there (with undo), or pick a place from the Story header. *Write several for me* adds a few at
+  once: the village shops, the rooms of a school. A place can have other names, so the story never
+  makes a second one.
 - **Cast** — deep NPC sheets: identity, voice with example lines, psychology, secrets (including
   *must-not-know-yet* plot walls), typed relationships, hard behaviour anchors, free-form AI
   directives, and a current-state snapshot that evolves with the story. Only in-scene characters get
