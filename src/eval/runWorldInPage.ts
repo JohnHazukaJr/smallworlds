@@ -66,6 +66,10 @@ export interface WorldRunResult {
 
 const clip = (t: string, n: number) => (t.length <= n ? t : `${t.slice(0, n - 1)}…`);
 
+/** The season's plan as it stands before anything is played: planSoFar speaks of a season under way. */
+const planAhead = (plan: NonNullable<BuiltWorld['season']['storyline']>) => 'Planned for the writer; the player never sees it.\n' + planSoFar(plan)
+  .replace('The season asked:', 'The season asks:').replace('It was heading for:', 'Heading for, if nobody changes it:').replaceAll('  Was ahead: ', '  Ahead: ');
+
 function renderWorld(built: BuiltWorld): string {
   const { world, season, characters, locations } = built;
   const name = (id: string) => characters.find((c) => c.id === id)?.name ?? '?';
@@ -85,7 +89,7 @@ function renderWorld(built: BuiltWorld): string {
     world.walkOns?.length ? `## Background people\n${world.walkOns.map((w) => `- ${walkOnTag(w)}: ${w.brief}${w.voice ? ` Talks: ${w.voice}` : ''}`).join('\n')}` : '',
     world.lore?.length ? `## Lorebook\n${loreLines(world.lore, 12_000, 700).map((l) => `- ${l}`).join('\n')}` : '',
     built.things ? `## Things that matter\n${thingsBrief(characters, locations)}` : '',
-    season.storyline ? `## The season${season.title ? `: ${season.title}` : ''}\n${planSoFar(season.storyline)}` : '',
+    season.storyline ? `## The season${season.title ? `: ${season.title}` : ''}\n${planAhead(season.storyline)}` : '',
     built.dates.length ? `## Its dates\n${built.dates.map((d) => `- ${d}`).join('\n')}` : ''
   ].filter(Boolean).join('\n\n');
 }

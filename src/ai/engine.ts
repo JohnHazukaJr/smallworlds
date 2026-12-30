@@ -35,6 +35,7 @@ import { ARCHIVIST_TOOL, KEEPER_TOOL, utilityCall, withNewFaces, withRequired, t
 import { BIBLE_SECTIONS, bibleFor, bibleNotes, composeBible, isSectionedBible, missingSections, optionalSections, parseBible, worldWithLore, type BibleSectionKey } from './worldBible';
 import { characterTexts, placeTexts, seasonTexts, stampAiWrite, stampDrafted, withCharacterMarks, withPlaceMarks, worldTexts } from '../provenance';
 import { auditWorld, repairPatches, reviewWorld } from './worldCheck';
+import { clip } from '../words';
 import { suggestWorldLook } from './worldLook';
 import { promptCharBudget } from './contextBudget';
 import { proseCompletionTokens } from './modelProfile';
@@ -3548,9 +3549,9 @@ export async function fillCharacterDepth(world: World, characterIds: string[]): 
         'Stay consistent with the sheet.',
         `World: ${world.title} — ${world.line}\n${bibleFor(world.bible, 'character', 1600)}\n\n` +
         `Character: ${character.name} — ${character.role}. Age: ${character.age || 'unknown'}.\n` +
-        `Appearance: ${character.appearance}\nSummary: ${character.summary.slice(0, 500)}\n` +
-        `Traits: ${character.traits.slice(0, 200)}\nWants: ${character.desires.slice(0, 200)}\n` +
-        `Speech: ${character.speechStyle.slice(0, 200)}`,
+        `Appearance: ${character.appearance}\nSummary: ${clip(character.summary, 500)}\n` +
+        `Traits: ${clip(character.traits, 200)}\nWants: ${clip(character.desires, 200)}\n` +
+        `Speech: ${clip(character.speechStyle, 200)}`,
         1100
       );
       const fresh = await db.characters.get(character.id);
@@ -3755,8 +3756,8 @@ function castRosterEntry(c: Character, summaryLen = 200) {
     label: c.isPlayer
       ? `player protagonist (${(c.role.match(/first|second|third/)?.[0] ?? 'second')} person in story — do not confuse with Subject)`
       : 'npc',
-    summary: c.summary.slice(0, summaryLen),
-    traits: c.traits.slice(0, 120),
+    summary: clip(c.summary, summaryLen),
+    traits: clip(c.traits, 120),
     says: c.exampleLines.find((l) => l.trim())?.trim().slice(0, 160) ?? ''
   };
 }
@@ -3967,17 +3968,17 @@ export async function fleshOutRelationships(
     name: character.name,
     role: character.role,
     age: character.age,
-    appearance: character.appearance.slice(0, 280),
-    mannerisms: character.mannerisms.slice(0, 200),
-    summary: character.summary.slice(0, 500),
-    backstory: character.backstory.slice(0, 600),
-    traits: character.traits.slice(0, 280),
-    desires: character.desires.slice(0, 280),
-    fears: character.fears.slice(0, 280),
-    flaws: character.flaws.slice(0, 280),
-    secrets: character.secrets.slice(0, 280),
+    appearance: clip(character.appearance, 280),
+    mannerisms: clip(character.mannerisms, 200),
+    summary: clip(character.summary, 500),
+    backstory: clip(character.backstory, 600),
+    traits: clip(character.traits, 280),
+    desires: clip(character.desires, 280),
+    fears: clip(character.fears, 280),
+    flaws: clip(character.flaws, 280),
+    secrets: clip(character.secrets, 280),
     anchors: character.anchors.slice(0, 8),
-    speechStyle: character.speechStyle.slice(0, 200),
+    speechStyle: clip(character.speechStyle, 200),
     existingRelationships: existing
   };
 
@@ -4058,8 +4059,8 @@ export async function draftPlayerGoals(
       `At most ${PLAYER_GOAL_CAP} aims. Each text is one concrete aim, not a scene want. ` +
       'Each goal has three or four rising marks between 0 and 100. ' +
       'A mark\'s text is one sentence about what is now true. No digits in that sentence.',
-    `Player: ${player.name || 'the protagonist'}. Who they are: ${player.summary.slice(0, 400)}. ` +
-      `What they want: ${player.desires.slice(0, 240)}. ` +
+    `Player: ${player.name || 'the protagonist'}. Who they are: ${clip(player.summary, 400)}. ` +
+      `What they want: ${clip(player.desires, 240)}. ` +
       `Cast: ${names.join(', ') || '(none yet)'}.`
   );
   const incoming: PlayerGoal[] = rowList<NonNullable<typeof result.goals>[number]>(result.goals).slice(0, PLAYER_GOAL_CAP).map((goal) => ({
@@ -4880,8 +4881,8 @@ export async function seedOpeningMemory(
       name: c.name,
       role: c.role,
       isPlayer: !!c.isPlayer,
-      summary: c.summary.slice(0, 160),
-      goal: c.state.goal.slice(0, 80)
+      summary: clip(c.summary, 160),
+      goal: clip(c.state.goal, 80)
     }));
 
   const result = await createJson<{ facts: string[]; threads: string[] }>(
