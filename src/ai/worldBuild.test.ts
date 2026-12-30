@@ -55,7 +55,11 @@ const STEPS: Array<[step: string, opening: string, answer: unknown]> = [
   ['check', 'You review a newly built story world', { problems: [{ target: 'lore:The Tide Cup', field: '', problem: 'There are three houses.', text: 'Three houses row for it every spring.' }] }],
   ['season', 'You plan a season of a long interactive story', {
     title: 'The Tide Cup', question: 'Who wins the Cup?', ending: 'The last race.',
-    lines: [{ kind: 'main', title: 'The race', about: 'Three houses want it.', who: ['Ada'], steps: ['A boat is found holed the night before the first race.'] }]
+    lines: [
+      { kind: 'main', title: 'The race', about: 'Three houses want it.', who: 'Ada', steps: 'A boat is found holed the night before the first race.\nThe race is rowed a boat short.' },
+      { kind: 'personal', title: 'Ada', about: 'She wants a seat in the boat.', who: 'Ada', steps: 'Ada is dropped from the crew.' }
+    ],
+    seeds: [{ show: 'A wet oar in the hall.', means: 'Somebody rows at night.' }]
   }],
   ['look', 'You are the book designer', { type: 'classic', hue: 200 }]
 ];
@@ -76,9 +80,7 @@ const steps = () => sent.calls.map((c) => c.step);
 const call = (step: string) => sent.calls.find((c) => c.step === step)!;
 const world = async () => (await tables.worlds.get('w')) as unknown as World;
 
-beforeEach(async () => {
-  resetFakeDb();
-  sent.failing.clear();
+const startWorld = async () => {
   await tables.worlds.add({
     id: 'w', title: 'The Lake School', line: 'A school by a lake.', activeSeasonId: 's', storyStance: 'longform',
     bible: BIBLE_SECTIONS.map((d) => `## ${d.title}\n\nThe school stands by the lake, and everybody rows. This is plain text for ${d.title}.`).join('\n\n'),
@@ -88,6 +90,12 @@ beforeEach(async () => {
   await tables.episodes.add({ id: 'e', worldId: 'w', seasonId: 's', number: 1, status: 'active', castIds: [], location: '', locationId: null } as never);
   const you = emptyCharacter('w', { name: 'Sam', role: 'student', age: '17', isPlayer: true, summary: 'You are new here.' });
   await tables.characters.add({ ...you, id: 'you', state: { ...you.state, goal: 'to fit in' } } as never);
+};
+
+beforeEach(async () => {
+  resetFakeDb();
+  sent.failing.clear();
+  await startWorld();
 });
 
 describe('building a big world', () => {
@@ -126,6 +134,33 @@ describe('building a big world', () => {
     expect((await world()).lore?.[0].text).toBe('Three houses row for it every spring.');
     // The season was planned from the text as it was put right.
     expect(((await tables.seasons.get('s')) as unknown as { storyline: { question: string } }).storyline.question).toBe('Who wins the Cup?');
+  });
+
+  it('is read again, as mended, only when the first read found several mistakes', async () => {
+    await build(plan({ big: true }));
+    expect(steps().filter((s) => s === 'check')).toHaveLength(1);
+
+    resetFakeDb();
+    await startWorld();
+    const check = STEPS.find(([step]) => step === 'check')!;
+    const before = check[2];
+    check[2] = { problems: [
+      ...(before as { problems: unknown[] }).problems,
+      { target: 'background:Professor Longbottom', field: '', problem: 'He washes.', text: 'Clean sleeves.' },
+      { target: 'place:Boathouse', field: 'summary', problem: 'Seven boats.', text: 'Seven boats and five oars.' }
+    ] };
+    try {
+      const result = await build(plan({ big: true }));
+      const [first, second, ...more] = sent.calls.filter((c) => c.step === 'check').map((c) => c.user);
+      expect(more).toEqual([]);
+      expect(first).toContain('Soil on his sleeves.');
+      expect(second).toContain('Clean sleeves.');
+      expect(second).toContain('Seven boats and five oars.');
+      expect(result.checked.repaired).toBe(6);
+      expect(result.missed).toEqual([]);
+    } finally {
+      check[2] = before;
+    }
   });
 
   it('leaves an entry the author wrote as it is, whatever the check says of it', async () => {

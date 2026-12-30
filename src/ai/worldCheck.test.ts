@@ -1,10 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Character, Location, Season, World } from '../types';
 import { emptyCharacter, emptyLocation } from '../worldOps';
-import { originOf, stampDrafted, characterTexts } from '../provenance';
+import { originOf, stampDrafted, characterTexts, withCharacterMarks } from '../provenance';
 import { BIBLE_SECTIONS, sectionBody } from './worldBible';
-import { auditWorld, repairPatches, worldNames } from './worldCheck';
+import { auditWorld, repairPatches, reviewWorld, worldNames } from './worldCheck';
 import { normalizeWorldPlan, worldPlanContext } from './engine';
+
+const check = vi.hoisted(() => ({ user: '', problems: [] as unknown[] }));
+vi.mock('./utilityCall', async (original) => ({
+  ...(await original<typeof import('./utilityCall')>()),
+  utilityCall: async ({ user }: { user: string }) => {
+    check.user = user;
+    return { problems: check.problems };
+  }
+}));
 
 const fullBible = BIBLE_SECTIONS.map((d) => `## ${d.title}\nIn Saltmere the Harbour Guild and the Registry shape the ${d.key}.`).join('\n\n');
 
@@ -53,6 +62,53 @@ describe('auditWorld', () => {
 describe('worldNames', () => {
   it('collects names used mid-sentence', () => {
     expect(worldNames('Ships come in. The Harbour Guild owns Saltmere.')).toEqual(expect.arrayContaining(['Harbour', 'Guild', 'Saltmere']));
+  });
+});
+
+describe('reviewWorld', () => {
+  const drafted = (c: Character): Character => ({ ...c, ...withCharacterMarks(undefined, c) });
+  const long = `He talks at length. ${'And then about the boats. '.repeat(20)}He never says goodbye.`;
+  const ben = drafted(person('b', 'Ben Hollis', { speechStyle: long, relationships: [{ targetId: 'a', kind: 'friend', note: 'He has known you for years.' }] }));
+  const ada = person('a', 'Ada Vey', { backstory: `Page one. ${'x'.repeat(1700)} The last page.` });
+  const world = {
+    id: 'w', title: 'T', line: 'L', bible: fullBible, ai: { narratorRules: [] }, aiDraft: {}, calendar: { currentDay: 1, system: '' },
+    walkOns: [{ id: 'colm', name: 'Colm', role: 'porter', age: 'sixties', brief: 'Has liked you for years.', by: 'ai', createdAt: 1 }],
+    lore: [{ id: 'cup', name: 'The Tide Cup', text: 'Four houses row for it.', by: 'ai' }]
+  } as unknown as World;
+  const season = { id: 's', premise: '' } as unknown as Season;
+  const review = (problems: unknown[]) => {
+    check.problems = problems;
+    return reviewWorld({ world, season, characters: [ben, drafted(ada)], locations: [], issues: [] });
+  };
+
+  it('is shown every text whole, and may not rewrite one too long to show', async () => {
+    const plan = await review([{ target: 'character:Ada Vey', field: 'backstory', problem: 'It breaks off.', text: 'Shorter.' }]);
+    expect(check.user).toContain('He never says goodbye.');
+    expect(check.user).not.toContain('The last page.');
+    expect(plan.repairs).toEqual([]);
+    expect(plan.flagged).toEqual(['Ada Vey: It breaks off.']);
+  });
+
+  it('mends what is written between two people, with or without its kind', async () => {
+    const row = (text: string) => ({ target: 'character:ben hollis', field: 'tie:Ada Vey', problem: 'They have not met.', text });
+    const tie = async (text: string) => {
+      const plan = await review([row(text)]);
+      const [out] = repairPatches(plan, { world, season, characters: [ben, ada], locations: [] }).characters;
+      expect(out.id).toBe('b');
+      return out.patch.relationships?.[0];
+    };
+    expect(await tie('stranger: He has heard the name.')).toMatchObject({ targetId: 'a', kind: 'stranger', note: 'He has heard the name.' });
+    expect(await tie('He has heard the name.')).toMatchObject({ targetId: 'a', kind: 'friend', note: 'He has heard the name.' });
+  });
+
+  it('takes a line of a list back without the name it was shown with', async () => {
+    const plan = await review([
+      { target: 'background:Colm', field: '', problem: 'Nobody has met him.', text: 'Colm (porter, sixties): Slow to warm to new people.' },
+      { target: 'lore:The Tide Cup', field: '', problem: 'There are three.', text: 'Three houses: Reed, Oar and Tide row for it.' }
+    ]);
+    expect(plan.repairs.map((r) => [r.target, r.text])).toEqual([
+      ['background:colm', 'Slow to warm to new people.'], ['lore:cup', 'Three houses: Reed, Oar and Tide row for it.']
+    ]);
   });
 });
 

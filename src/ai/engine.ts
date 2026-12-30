@@ -4807,6 +4807,8 @@ export interface FleshOutEverythingOpts {
 
 /** Four at a time: a whole cast in one round, and few enough for provider rate limits (429s retry once). */
 const CREATE_PARALLEL = 4;
+/** Mistakes the final check has to find in one read before it reads the world again. */
+const READ_AGAIN_AT = 3;
 
 /**
  * Which opening sections still need a model call.
@@ -5393,13 +5395,16 @@ export async function fleshOutWorldEverything(
   let checkPassed = unchanged;
   if (!unchanged) progress('Checking the world for contradictions…');
   if (!unchanged) await soft('the final check', async () => {
-    const fresh = {
+    const read = async () => ({
       world: (await db.worlds.get(live.id)) ?? live,
       season: (await db.seasons.get(season.id)) ?? liveSeason,
       characters: await db.characters.where('worldId').equals(live.id).toArray(),
       locations: await db.locations.where('worldId').equals(live.id).toArray()
-    };
-    let issues = auditWorld({ bible: fresh.world.bible, premise: fresh.season.premise, characters: fresh.characters, locations: fresh.locations });
+    });
+    const audit = (w: Awaited<ReturnType<typeof read>>) =>
+      auditWorld({ bible: w.world.bible, premise: w.season.premise, characters: w.characters, locations: w.locations });
+    let fresh = await read();
+    let issues = audit(fresh);
     // People tied to nobody are fixed with a links call; the review handles the rest.
     const isolated = issues
       .filter((i) => i.kind === 'isolated')
@@ -5417,20 +5422,31 @@ export async function fleshOutWorldEverything(
           if (isAbortError(e)) throw e;
         }
       });
-      issues = auditWorld({ bible: fresh.world.bible, premise: fresh.season.premise, characters: fresh.characters, locations: fresh.locations });
+      issues = audit(fresh);
     }
-    const review = await reviewWorld({ ...fresh, issues, signal: opts.signal });
-    const patches = repairPatches(review, fresh);
-    const now = Date.now();
-    await db.transaction('rw', db.worlds, db.seasons, db.characters, db.locations, async () => {
-      if (patches.world) await db.worlds.update(fresh.world.id, { ...patches.world, updatedAt: now });
-      if (patches.season) await db.seasons.update(fresh.season.id, { ...patches.season, updatedAt: now });
-      for (const p of patches.characters) await db.characters.update(p.id, { ...p.patch, updatedAt: now });
-      for (const p of patches.locations) await db.locations.update(p.id, { ...p.patch, updatedAt: now });
+    const mend = async () => {
+      const review = await reviewWorld({ ...fresh, issues, signal: opts.signal });
+      const patches = repairPatches(review, fresh);
+      const now = Date.now();
+      await db.transaction('rw', db.worlds, db.seasons, db.characters, db.locations, async () => {
+        if (patches.world) await db.worlds.update(fresh.world.id, { ...patches.world, updatedAt: now });
+        if (patches.season) await db.seasons.update(fresh.season.id, { ...patches.season, updatedAt: now });
+        for (const p of patches.characters) await db.characters.update(p.id, { ...p.patch, updatedAt: now });
+        for (const p of patches.locations) await db.locations.update(p.id, { ...p.patch, updatedAt: now });
+      });
+      checked.repaired += review.repairs.length;
+      checked.flagged = [...new Set([...checked.flagged, ...review.flagged])];
+      checkPassed = true;
+      return review.repairs.length;
+    };
+    // One read finds about half of what is wrong. Where it found several mistakes there are more.
+    if ((await mend()) < READ_AGAIN_AT) return;
+    fresh = await read();
+    issues = audit(fresh);
+    await mend().catch((e) => {
+      if (isAbortError(e)) throw e;
+      logAppError(e, 'world check, second read');
     });
-    checked.repaired = review.repairs.length;
-    checked.flagged = review.flagged;
-    checkPassed = true;
   });
 
   // 9. Read from the finished world, once each. The season, so the first chapter has somewhere to

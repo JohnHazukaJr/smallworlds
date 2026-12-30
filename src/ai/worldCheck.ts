@@ -9,7 +9,7 @@
 
 import { LORE_TEXT_MAX, loreLines, loreNamed, untouchedLore } from '../lore';
 import type { Character, Location, Season, World } from '../types';
-import { aiMayRewrite, characterTexts, placeTexts, stampAiWrite, seasonTexts, worldTexts, type DraftMarks } from '../provenance';
+import { aiMayRewrite, characterTexts, placeTexts, stampAiWrite, seasonTexts, tieIsDrafted, withCharacterMarks, worldTexts, type DraftMarks } from '../provenance';
 import { BIBLE_SECTIONS, bibleFor, fillerIn, missingSections, parseBible, sectionBody, withSection, type BibleSectionKey } from './worldBible';
 import { untouchedWalkOn, walkOnTag, WALK_ON_MAX } from '../walkOns';
 import { clip } from '../words';
@@ -158,6 +158,10 @@ export function auditWorld(input: WorldAuditInput): WorldIssue[] {
 /** Fields a repair may rewrite. Names, ages, and pronouns are left to the person. */
 const REPAIR_CHARACTER_FIELDS = ['role', 'summary', 'backstory', 'desires', 'secrets', 'traits', 'fears', 'flaws', 'speechStyle', 'mannerisms'] as const;
 const REPAIR_PLACE_FIELDS = ['summary', 'atmosphere', 'inhabitants', 'hidden', 'currentState'] as const;
+/** The check is shown every text whole: one cut short reads as a mistake, and a mended one would lose the rest. Longer than this is an author's own page. */
+const WHOLE_TEXT = 1600;
+/** A repair of what is between two people names the other one: "tie:Ada Vey". */
+const TIE = 'tie:';
 
 export interface WorldRepair {
   target: string;
@@ -195,22 +199,28 @@ export async function reviewWorld(opts: {
     return target;
   };
   const drafted = (marks: DraftMarks | undefined, texts: Record<string, string>, fields: readonly string[]) =>
-    fields.filter((f) => aiMayRewrite(marks, f, texts[f] ?? ''));
+    fields.filter((f) => (texts[f] ?? '').length <= WHOLE_TEXT && aiMayRewrite(marks, f, texts[f] ?? ''));
+  /** A sheet as the check reads it: what is written on it, and nothing for what is not. */
+  const written = (texts: Record<string, string>, fields: readonly string[]) =>
+    Object.fromEntries(fields.flatMap((f) => ((texts[f] ?? '').trim() ? [[f, clip(texts[f], WHOLE_TEXT)]] : [])));
   const cast = characters.filter((c) => c.name.trim()).map((c) => {
     const t = characterTexts(c);
+    const ties = c.relationships.filter((r) => byId.has(r.targetId));
     return {
-      name: c.name, isPlayer: !!c.isPlayer, role: c.role,
-      summary: c.summary.slice(0, 420), backstory: c.backstory.slice(0, 360), desires: c.desires.slice(0, 200),
-      secrets: c.secrets.slice(0, 200), age: c.age, speechStyle: c.speechStyle.slice(0, 160), says: c.exampleLines.filter(Boolean).slice(0, 2),
-      ties: c.relationships.map((r) => `${byId.get(r.targetId)?.name ?? '?'} (${r.kind})`).join(', '),
+      name: c.name, isPlayer: !!c.isPlayer, age: c.age,
+      ...written(t, REPAIR_CHARACTER_FIELDS), says: c.exampleLines.filter(Boolean).slice(0, 2),
+      ties: Object.fromEntries(ties.map((r) => [byId.get(r.targetId)!.name, [r.kind, r.note].filter((x) => x.trim()).join(': ')])),
       // Who the player is was approved on their card. The rest of their sheet is the AI's.
-      rewritable: drafted(c.aiDraft, t, REPAIR_CHARACTER_FIELDS).filter((f) => !c.isPlayer || (f !== 'role' && f !== 'summary'))
+      rewritable: [
+        ...drafted(c.aiDraft, t, REPAIR_CHARACTER_FIELDS).filter((f) => !c.isPlayer || (f !== 'role' && f !== 'summary')),
+        ...ties.filter((r) => tieIsDrafted(c, r)).map((r) => `${TIE}${byId.get(r.targetId)!.name}`)
+      ]
     };
   });
-  const places = locations.filter((l) => l.name.trim()).map((l) => ({
-    name: l.name, summary: l.summary.slice(0, 360), inhabitants: l.inhabitants.slice(0, 160),
-    rewritable: drafted(l.aiDraft, placeTexts(l), REPAIR_PLACE_FIELDS)
-  }));
+  const places = locations.filter((l) => l.name.trim()).map((l) => {
+    const t = placeTexts(l);
+    return { name: l.name, ...written(t, REPAIR_PLACE_FIELDS), rewritable: drafted(l.aiDraft, t, REPAIR_PLACE_FIELDS) };
+  });
   const worldMarks = worldTexts(world);
   const bibleRewritable = BIBLE_SECTIONS.filter((d) => aiMayRewrite(world.aiDraft, `bible:${d.key}`, worldMarks[`bible:${d.key}`] ?? '')).map((d) => `bible:${d.key}`);
   const premiseRewritable = aiMayRewrite(season.aiDraft, 'premise', season.premise);
@@ -225,17 +235,17 @@ export async function reviewWorld(opts: {
     world,
     system:
       'You review a newly built story world before anyone plays it, and repair it. Call return_json with this shape: ' +
-      `{"problems":[{"target":"line|bible:<section key>|premise|character:<exact name>|place:<exact name>${lore.length > 0 ? '|lore:<exact name>' : ''}${others.length > 0 ? '|background:<exact name>' : ''}","field":"<field to rewrite for a character or place, else empty>",` +
+      `{"problems":[{"target":"line|bible:<section key>|premise|character:<exact name>|place:<exact name>${lore.length > 0 ? '|lore:<exact name>' : ''}${others.length > 0 ? '|background:<exact name>' : ''}","field":"<field to rewrite for a character or place, as it stands in rewritable; else empty>",` +
       '"problem":"<what is wrong, one line>","text":"<the complete replacement text for that field>"}]}\n' +
       'Look for, first: anything that drops, renames, or changes a person, place, or detail the author\'s notes or answers give, or that does not fit their era and tone. Then: contradictions between parts, above all about the day it opens on, the protagonist\'s past, and who has met whom by then; two people who sound alike; anyone who does not talk or act their age; ' +
-      'overblown or poetic text; a dialect, secret, or tragedy nobody asked for; and the listed audit issues.\n' +
+      'overblown or poetic text; a dialect nobody asked for, or a dark past this idea has no place for; and the listed audit issues.\n' +
       `Rules: at most ${most} problems, worst first. Only targets and fields listed as rewritable. When one mistake is repeated in several places, mend every one. A replacement keeps every concrete fact that is not the problem, ` +
-      'fits everything else, and is about as long as the original. Report nothing when the world is sound.\n\n' + creationBrief(world),
+      'fits everything else, and is about as long as the original. A tie is given as "kind: note", and so is what replaces it. Report nothing when the world is sound.\n\n' + creationBrief(world),
     user:
-      `World: ${world.title} — ${world.line}\nBible:\n${bibleFor(world.bible, 'review', 6000)}\n\n` +
+      `World: ${world.title} — ${world.line}\nBible:\n${bibleFor(world.bible, 'review', 12_000)}\n\n` +
       `${startIsPicked(cal) ? `It opens on ${formatStoryDateLong(cal, cal.currentDay)}. ` : ''}Premise: ${season.premise || '(none)'}\n\n` +
       `People:\n${JSON.stringify(cast, null, 1)}\n\nPlaces:\n${JSON.stringify(places, null, 1)}\n\n` +
-      (lore.length > 0 ? `Lorebook, what everyone there knows (all of it rewritable${lore.some((e) => !untouchedLore(e)) ? `, except ${lore.filter((e) => !untouchedLore(e)).map((e) => e.name).join(', ')}` : ''}):\n${loreLines(lore, 9000, 500).map((l) => `- ${l}`).join('\n')}\n\n` : '') +
+      (lore.length > 0 ? `Lorebook, what everyone there knows (all of it rewritable${lore.some((e) => !untouchedLore(e)) ? `, except ${lore.filter((e) => !untouchedLore(e)).map((e) => e.name).join(', ')}` : ''}):\n${loreLines(lore, 14_000, LORE_TEXT_MAX).map((l) => `- ${l}`).join('\n')}\n\n` : '') +
       (others.length > 0 ? `Background people (all rewritable):\n${others.map((w) => `- ${walkOnTag(w)}: ${w.brief}`).join('\n')}\n\n` : '') +
       `Logline rewritable: ${lineRewritable ? 'yes' : 'no'}\nRewritable bible sections: ${bibleRewritable.join(', ') || '(none)'}\nPremise rewritable: ${premiseRewritable ? 'yes' : 'no'}\n\n` +
       `Audit issues:\n${issues.map((i) => `- [${named(i.target)}] ${i.detail}`).join('\n') || '(none)'}`,
@@ -249,6 +259,11 @@ export async function reviewWorld(opts: {
   const repairs: WorldRepair[] = [];
   const flagged: string[] = [];
   const nameKey = (n: string) => n.trim().toLowerCase();
+  /** What replaces a line of a list, when it came back with the name the line starts with. */
+  const lineText = (text: string, name: string) => {
+    const head = text.slice(0, text.indexOf(': ') + 1);
+    return nameKey(head.replace(/\s*(?:\(.*\))?:$/s, '')) === nameKey(name) ? text.slice(head.length).trim() : text;
+  };
   for (const row of rowList<Record<string, unknown>>(raw?.problems, 'problem').slice(0, most)) {
     const target = typeof row.target === 'string' ? row.target.trim() : '';
     const field = typeof row.field === 'string' ? row.field.trim() : '';
@@ -267,23 +282,30 @@ export async function reviewWorld(opts: {
       if (lineRewritable) resolved = { target: 'line', field: '', problem, text };
     } else if (kind === 'background') {
       const w = others.find((x) => nameKey(x.name) === nameKey(ref));
-      if (w) resolved = { target: `background:${w.id}`, field: '', problem, text };
+      if (w) resolved = { target: `background:${w.id}`, field: '', problem, text: lineText(text, w.name) };
     } else if (kind === 'character') {
       const c = characters.find((x) => nameKey(x.name) === nameKey(ref));
-      const entry = cast.find((x) => nameKey(x.name) === nameKey(ref));
-      if (c && entry?.rewritable.includes(field)) resolved = { target: `character:${c.id}`, field, problem, text };
+      const may = cast.find((x) => nameKey(x.name) === nameKey(ref))?.rewritable.find((f) => nameKey(f) === nameKey(field));
+      const to = may?.startsWith(TIE) ? c?.relationships.find((r) => byId.get(r.targetId)?.name === may.slice(TIE.length)) : undefined;
+      if (c && may) resolved = { target: `character:${c.id}`, field: to ? `${TIE}${to.targetId}` : may, problem, text };
     } else if (kind === 'place') {
       const l = locations.find((x) => nameKey(x.name) === nameKey(ref));
       const entry = places.find((x) => nameKey(x.name) === nameKey(ref));
       if (l && entry?.rewritable.includes(field)) resolved = { target: `place:${l.id}`, field, problem, text };
     } else if (kind === 'lore') {
       const e = loreNamed(lore, ref);
-      if (e && untouchedLore(e)) resolved = { target: `lore:${e.id}`, field: '', problem, text };
+      if (e && untouchedLore(e)) resolved = { target: `lore:${e.id}`, field: '', problem, text: lineText(text, e.name) };
     }
     if (resolved && resolved.text) repairs.push(resolved);
     else flagged.push(`${ref || target}: ${problem}`);
   }
   return { repairs, flagged };
+}
+
+/** "friend: you share a desk" as a tie. A note that came without its kind keeps the kind there was. */
+function tieFrom(text: string, kind: string): { kind: string; note: string } {
+  const said = text.match(/^([^:.!?]{2,30}):\s+(\S.*)$/s);
+  return said && said[1].trim().split(/\s+/).length <= 3 ? { kind: said[1].trim(), note: said[2].trim() } : { kind, note: text.trim() };
 }
 
 /** Patches for each row a repair plan touches, with draft marks stamped. Pure: the caller saves. */
@@ -316,7 +338,11 @@ export function repairPatches(
     } else if (kind === 'lore') {
       lore = lore?.map((e) => (e.id === id ? { ...e, text: clip(r.text, LORE_TEXT_MAX) } : e));
     } else if (kind === 'character') {
-      charPatches.set(id, { ...(charPatches.get(id) ?? {}), [r.field]: r.text });
+      const patch = charPatches.get(id) ?? {};
+      const ties = patch.relationships ?? rows.characters.find((c) => c.id === id)?.relationships ?? [];
+      charPatches.set(id, r.field.startsWith(TIE)
+        ? { ...patch, relationships: ties.map((t) => (t.targetId === r.field.slice(TIE.length) ? { ...t, ...tieFrom(r.text, t.kind) } : t)) }
+        : { ...patch, [r.field]: r.text });
     } else if (kind === 'place') {
       placePatches.set(id, { ...(placePatches.get(id) ?? {}), [r.field]: r.text });
     }
@@ -334,7 +360,7 @@ export function repairPatches(
   for (const [id, patch] of charPatches) {
     const c = rows.characters.find((x) => x.id === id);
     if (!c) continue;
-    out.characters.push({ id, patch: { ...patch, aiDraft: stampAiWrite(c.aiDraft, characterTexts(c), characterTexts({ ...c, ...patch })) } });
+    out.characters.push({ id, patch: withCharacterMarks(c, patch) });
   }
   for (const [id, patch] of placePatches) {
     const l = rows.locations.find((x) => x.id === id);
