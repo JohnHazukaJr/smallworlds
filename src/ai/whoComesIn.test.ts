@@ -179,6 +179,28 @@ describe('going somewhere', () => {
     expect([e.locationId, e.castIds]).toEqual(['cafe', ['p', 'mara']]);
   });
 
+  it('asks where the scene is after every reply, and the same place again is no move', async () => {
+    const start = (await now()).locationId;
+    const e = await say('I look out of the window.', '@Mara\n"Rain."', {}, { movedTo: { place: (await now()).location } });
+    expect(e.locationId).toBe(start);
+    expect(model.asked.required).toContain('movedTo');
+    expect(model.asked.system).toContain('movedTo: where the scene is at the end of the Newest beats. Always give it.');
+  });
+
+  it('asks only about a move while the chapter has no place', async () => {
+    await tables.episodes.update('e', { location: '', locationId: null } as never);
+    await say('I look out of the window.');
+    expect(model.asked.required).not.toContain('movedTo');
+    expect(model.asked.system).toContain('movedTo: only when the Newest beats take the scene somewhere');
+  });
+
+  it('a place that was never saved is not made by naming it again', async () => {
+    await tables.episodes.update('e', { location: 'The Night Boat', locationId: null } as never);
+    const places = await tables.locations.count();
+    const e = await say('I look out of the window.', '@Mara\n"Rain."', {}, { movedTo: { newPlace: 'the Night Boat' } });
+    expect([e.location, e.locationId ?? null, await tables.locations.count()]).toEqual(['The Night Boat', null, places]);
+  });
+
   it('the writer knows who belongs to a place, and what they are to the player', async () => {
     await say('I look out of the window.');
     expect(model.prompt).toContain('- Harbour Café: Belongs to: Ada (barista; to Rowan: best friend)');

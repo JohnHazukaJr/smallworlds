@@ -1743,6 +1743,11 @@ async function maybeRefreshLiveMemory(
   const was = storyNow(ctx.episode, worldCalendar(world));
   // Who has what here, and whatever the new beats name that is somewhere else.
   const thingList = thingRules && [
+  // Asked for only when the scene had moved, a small model left it out four times in five, and the
+  // story went on somewhere the page was not. Where it is now, every time, it gets right.
+  const placeRule = placeLine === '(unnamed)'
+    ? 'movedTo: only when the Newest beats take the scene somewhere (the player walked, rode, or was taken there). '
+    : 'movedTo: where the scene is at the end of the Newest beats. Always give it. When they are still in the same place, only talk about going, or step briefly aside, it is Place itself. ';
     ...scenePeople.map((c) => [c.name.trim() || 'the player', thingsLine(c.inventory)]),
     [placeLine, thingsLine(loc?.items)]
   ].filter(([, list]) => list).map(([who, list]) => `- ${who}: ${list}`)
@@ -1805,12 +1810,11 @@ async function maybeRefreshLiveMemory(
         currentRules +
         directionRules +
         chapterRules +
-        'movedTo: only when the Newest beats end with the scene in a different place than Place (the player walked, rode, or was taken there). ' +
+        placeRule +
         'A room in the list is a place too: from a home into its listed kitchen is a move. ' +
         'Either place: its exact name, when it is one of Saved places, whatever the story calls it ("home", "her flat", "the bar"). Whose it is and what it is must fit. ' +
         'Or newPlace: a short name for a place that is not in the list yet, such as somebody else\'s home. ' +
-        'inside: the home or building a room is in, or the saved place around a new one. ' +
-        'Omit when they are still in the same place, only talk about going, or step briefly aside.\n' +
+        'inside: the home or building a room is in, or the saved place around a new one.\n' +
         'time: what the story\'s clock says at the end of the Newest beats, as 24-hour "HH:MM". Always give it. It runs on from Now: talk takes minutes, a meal an hour, a night\'s sleep until morning. ' +
         'A memory, a dream, a plan, or a time someone only mentions does not move it.' +
         (was.clock == null ? ' Now has no hour yet: take it from the light, the meals, and what people are doing.' : '') + '\n' +
@@ -1846,7 +1850,7 @@ async function maybeRefreshLiveMemory(
       signal,
       25_000,
       'utility',
-      withRequired(newFaces.length > 0 ? withNewFaces(KEEPER_TOOL) : KEEPER_TOOL, ['time', 'scene', ...(anyoneListed ? ['people'] : []), ...(suggestRules ? ['suggestions'] : [])])
+      withRequired(newFaces.length > 0 ? withNewFaces(KEEPER_TOOL) : KEEPER_TOOL, ['time', 'scene', ...(placeLine === '(unnamed)' ? [] : ['movedTo']), ...(anyoneListed ? ['people'] : []), ...(suggestRules ? ['suggestions'] : [])])
     );
     const archivistCall = fileCanonNow
       ? utilityJson<unknown>(
@@ -1898,7 +1902,7 @@ async function maybeRefreshLiveMemory(
     const tiesApplied = await applyLiveRelationshipUpdates(scenePeople, result.ties ?? [], ctx.characters.map((c) => c.id));
     // Fresh: a place made while the pass was running is not made twice.
     ctx.locations = await db.locations.where('worldId').equals(world.id).toArray();
-    const moving = planSceneMove(result.movedTo, resolveScenePlace(ctx.episode, ctx.locations), ctx.locations, ctx.characters);
+    const moving = planSceneMove(result.movedTo, resolveScenePlace(ctx.episode, ctx.locations), ctx.locations, ctx.characters, ctx.episode.location);
     let shiftsApplied = 0;
     if (askShifts && canonFiled) {
       const changes = applyTrackedShifts({

@@ -319,12 +319,15 @@ function roomIn(name: string, all: readonly Location[]): { room: string; inside:
 
 /** The scene's next place: a saved one, or a new one and where that belongs. Null when it did not move. */
 export function planSceneMove(
-  moved: MovedTo | null | undefined, here: Location | undefined, all: readonly Location[], people: readonly Person[] = []
+  moved: MovedTo | null | undefined, here: Location | undefined, all: readonly Location[], people: readonly Person[] = [],
+  /** What the chapter calls its place, for one that was never saved. */
+  called = ''
 ): { kind: 'saved'; place: Location } | ({ kind: 'new' } & NewPlace) | null {
   const [place, newPlace, within] = [moved?.place, moved?.newPlace, moved?.inside].map((text) => {
     const clean = (text ?? '').trim().replace(/[.]+$/, '');
     return /^(?:none|null|same|unchanged)$/i.test(clean) ? '' : clean;
   });
+  if (!here && called.trim() && [place, newPlace].some((name) => plainName(name) === plainName(called))) return null;
   const go = (to: Location) => (to.id === here?.id ? null : { kind: 'saved' as const, place: to });
   const saved = place ? placeMeant(place, all, { here, people, inside: within }) : undefined;
   if (saved && !newPlace) return go(saved);

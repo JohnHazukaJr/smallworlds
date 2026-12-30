@@ -311,7 +311,7 @@ export const LIVE_MEMORY_TOOL: ToolSpec = {
       },
       movedTo: {
         type: ['object', 'null'],
-        description: 'Only when the scene itself has now moved to a different place.',
+        description: 'Where the scene is at the end of the newest beats: the same place when it has not moved.',
         properties: {
           place: { type: 'string', description: 'Exact name of a saved place from the list' },
           newPlace: { type: 'string', description: 'Short name of a place not on the list' },
