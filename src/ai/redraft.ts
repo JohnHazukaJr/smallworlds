@@ -24,7 +24,7 @@ import { BIBLE_SECTIONS, sectionBody, withSection, type BibleSectionKey } from '
 import { draftBackground } from './background';
 import { currentsOn } from './currents';
 import {
-  draftChapterCurrents, fleshOutCharacter, fleshOutLocation, fleshOutNarratorRules, fleshOutPremise, fleshOutRelationships,
+  draftChapterCurrents, fleshOutCharacter, fleshOutLocation, fleshOutNarratorRules, fleshOutPremise, fleshOutRelationships, opensAt,
   fleshOutWorldEverything, fleshOutWorldLore, lorePatch, runLimited, seedOpeningMemory, type CreateCall
 } from './engine';
 import { draftLore } from './lore';
@@ -219,7 +219,10 @@ export async function redraftOpening(worldId: string, seasonId: string, opts: Re
   const world = await worldRow(worldId);
   const season = await db.seasons.get(seasonId);
   if (!season || originOf(season.aiDraft, 'premise', season.premise) === 'author') return false;
-  const premise = await fleshOutPremise(world, { ...season, premise: '' }, callOf(opts));
+  const [first] = await db.episodes.where('seasonId').equals(seasonId).sortBy('number');
+  // The chapter's place follows the story: once it has begun, this is no longer where it opened.
+  const begun = !first || (await db.turns.where('episodeId').equals(first.id).count()) > 0;
+  const premise = await fleshOutPremise(world, { ...season, premise: '' }, { ...callOf(opts), context: begun ? '' : opensAt(first.location) });
   if (!premise.trim()) return false;
   // Typed over while it was drafting: the author's text stands.
   const fresh = (await db.seasons.get(seasonId)) ?? season;

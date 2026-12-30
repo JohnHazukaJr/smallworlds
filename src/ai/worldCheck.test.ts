@@ -175,6 +175,8 @@ describe('normalizeWorldPlan', () => {
     expect(plan.links.map((l) => `${l.from}>${l.to}`)).toEqual(['Ada Vey>Ben Hollis', 'Ben Hollis>Rowan']);
     expect(plan.openingLocationIndex).toBe(0);
     expect(worldPlanContext(plan, 'The ship is late.')).toContain('Ada Vey → Ben Hollis: rival, The crane tax.');
+    // Whoever writes the opening is told the place the first chapter is set in.
+    expect(worldPlanContext(plan, '')).toContain('The story opens at Long Room: its first scene is there.');
   });
 });
 

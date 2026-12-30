@@ -25,6 +25,7 @@ vi.mock('./models', async (original) => ({
 import type { WorldPlan } from './engine';
 import { fleshOutWorldEverything } from './engine';
 import { REDRAFT_PARTS, redraftableParts, redraftWorld } from './redraft';
+import { seasonTexts, stampDrafted } from '../provenance';
 import { BIBLE_SECTIONS } from './worldBible';
 import { resetFakeDb, tables } from '../test/fakeDb';
 import { DEFAULT_AI, emptyCharacter } from '../worldOps';
@@ -212,6 +213,19 @@ describe('redrafting a big world', () => {
     sent.calls = [];
     return redraftWorld('w', parts, { note });
   };
+
+  it('a new opening begins where the first chapter does, until the story has moved on from there', async () => {
+    await build(plan());
+    const premise = 'Rain on the quay.';
+    const again = async () => {
+      await tables.seasons.update('s', { premise, aiDraft: stampDrafted(undefined, seasonTexts({ premise } as never)) } as never);
+      await redraft(['opening']);
+      return call('premise').user;
+    };
+    expect(await again()).toContain('The story opens at The Castle: its first scene is there.');
+    await tables.turns.add({ id: 't', worldId: 'w', episodeId: 'e', role: 'player', text: 'I go down to the boats.', createdAt: 1 } as never);
+    expect(await again()).not.toContain('The story opens at');
+  });
 
   it('writes its lorebook, crowd, things and season again, in the order they read each other', async () => {
     await build(plan({ big: true }));

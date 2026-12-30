@@ -4516,6 +4516,11 @@ export function worldPlanContext(plan: WorldPlan, premise: string): string {
     `- ${c.name}${c.age || c.role ? ` (${[c.age, c.role].filter(Boolean).join(', ')})` : ''}: ${c.description}` +
     `${c.line ? ` Says things like: "${c.line}"` : ''}${c.place ? ` Usually at: ${c.place}.` : ''}`
   );
+/** Where the first scene is, for whoever writes the opening: the chapter's place is already set. */
+export function opensAt(place: string | undefined): string {
+  return place?.trim() ? `The story opens at ${place.trim()}: its first scene is there.` : '';
+}
+
   const places = plan.locations.map((l) =>
     `- ${l.name}${l.inside ? ` (inside ${l.inside})` : ''}: ${l.description}${l.people.length ? ` People: ${l.people.join(', ')}.` : ''}`
   );
@@ -4525,7 +4530,8 @@ export function worldPlanContext(plan: WorldPlan, premise: string): string {
     people.length ? `People:\n${people.join('\n')}` : '',
     places.length ? `Places:\n${places.join('\n')}` : '',
     links.length ? `Ties:\n${links.join('\n')}` : '',
-    plan.around?.length ? `Also around:\n${plan.around.map((p) => `- ${p}`).join('\n')}` : ''
+    plan.around?.length ? `Also around:\n${plan.around.map((p) => `- ${p}`).join('\n')}` : '',
+    opensAt(plan.locations[plan.openingLocationIndex]?.name)
   ].filter(Boolean).join('\n\n');
 }
 
