@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildOpenAIChatBody, forgetMandatoryReasoning, streamChat, type StreamRequest } from './client';
+import { classifyError } from '../errors';
 
 const request = (over: Partial<StreamRequest> = {}): StreamRequest => ({
   provider: { id: 'or', kind: 'openai', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'k' },
@@ -47,6 +48,12 @@ describe('a model that thinks aloud when told not to think', () => {
 });
 
 describe('a model that must think', () => {
+  it('Sonnet 5.6 is asked to think as little as it can from the first request, with room for it', () => {
+    const { reasoning, max_tokens } = buildOpenAIChatBody(request({ model: 'anthropic/claude-sonnet-5.6' }));
+    expect({ reasoning, max_tokens }).toEqual({ reasoning: { effort: 'minimal' }, max_tokens: 1600 });
+    expect(buildOpenAIChatBody(request({ model: 'anthropic/claude-haiku-5.5' })).reasoning).toEqual({ enabled: false });
+  });
+
   it('is asked again by every request it refused, however many were under way', async () => {
     const sent: unknown[] = [];
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
@@ -60,5 +67,19 @@ describe('a model that must think', () => {
     // From then on it is known.
     await streamChat(request({ model: 'some/thinker' }));
     expect(sent[4]).toEqual({ effort: 'minimal' });
+  });
+});
+
+describe('a model that will not write something', () => {
+  it('is not asked the same again, and the player is told so', async () => {
+    const declined = () => new Response(
+      `data: ${JSON.stringify({ choices: [{ delta: { content: '' }, finish_reason: 'content_filter' }] })}\n\ndata: [DONE]\n\n`,
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
+    );
+    const asked = vi.fn(async () => declined());
+    vi.stubGlobal('fetch', asked);
+    const e = await streamChat(request()).catch((x: unknown) => x);
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(classifyError(e).userMessage).toMatch(/declined to write this/);
   });
 });

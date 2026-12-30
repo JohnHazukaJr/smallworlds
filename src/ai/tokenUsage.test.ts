@@ -70,7 +70,8 @@ describe('Claude on Anthropic\'s own API', () => {
     expect(anthropicThinkingOff('claude-haiku-5-5')).toEqual({ thinking: { type: 'disabled' } });
     expect(anthropicThinkingOff('claude-sonnet-5')).toEqual({ thinking: { type: 'disabled' } });
     expect(anthropicThinkingOff('claude-sonnet-5-5')).toEqual({ thinking: { type: 'between_tools' } });
-    expect(anthropicThinkingOff('claude-opus-5-5')).toEqual({ output_config: { effort: 'low' } });
+    for (const always of ['claude-opus-5-5', 'claude-opus-5-6', 'claude-sonnet-5-6']) expect(anthropicThinkingOff(always)).toEqual({ output_config: { effort: 'low' } });
+    expect(anthropicThinkingOff('claude-sonnet-5-20260401')).toEqual({ thinking: { type: 'disabled' } });
     expect(anthropicThinkingOff('claude-haiku-4-5')).toEqual({});
   });
 

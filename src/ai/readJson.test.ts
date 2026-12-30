@@ -18,6 +18,7 @@ vi.mock('./models', () => ({
   utilityModelFor: () => ({ provider: or, model: 'test/helper' })
 }));
 
+import { AIError } from './client';
 import { readJson } from './readJson';
 import { extractJson, utilityCall } from './utilityCall';
 
@@ -89,6 +90,13 @@ describe('utilityCall when building a world', () => {
 
   it('has the writing model write, and the helper step in when it answers in words', async () => {
     replies('I can\'t help with that.', '{"a":1}');
+    expect(await call()).toEqual({ a: 1 });
+    expect(asked()).toEqual(['test/writer', 'test/helper']);
+  });
+
+  it('does not ask a model that declined again: the helper steps in', async () => {
+    streamChat.mockRejectedValueOnce(new AIError('The model declined to write this. Put it another way, or pick another model in Settings.'));
+    replies('{"a":1}');
     expect(await call()).toEqual({ a: 1 });
     expect(asked()).toEqual(['test/writer', 'test/helper']);
   });

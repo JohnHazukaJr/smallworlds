@@ -1,6 +1,6 @@
 import type { ProviderConfig, World } from '../types';
 import { sceneNamesMinor } from './ageRead';
-import { AIError, streamChat, type ChatJob, type ToolSpec } from './client';
+import { AIError, isDeclined, streamChat, type ChatJob, type ToolSpec } from './client';
 import { modelProfile, paddedMaxTokens, thinkingOnForJob } from './modelProfile';
 import { hasWritingModel, proseModelFor, utilityModelFor } from './models';
 import { textLooksSexual } from './portrait';
@@ -107,8 +107,9 @@ export function isRetryableUtilityFail(e: unknown, hosted = false): boolean {
   if ((e as Error)?.name === 'AbortError') return false;
   if (e instanceof AIError && e.status != null) return false;
   const msg = (e instanceof Error ? e.message : String(e)).toLowerCase();
-  if (hosted && (msg.includes('empty response') || msg.includes('empty reply'))) return false;
+  if (hosted && (isDeclined(e) || msg.includes('empty response') || msg.includes('empty reply'))) return false;
   return (
+    isDeclined(e) ||
     msg.includes('did not return json') ||
     msg.includes('malformed json') ||
     msg.includes('empty response') ||
@@ -213,7 +214,7 @@ export async function utilityCall<T>(opts: {
     if (!isRetryableUtilityFail(e, hosted)) throw e;
     failed = e;
   }
-  const declined = saidNoJson(failed);
+  const declined = saidNoJson(failed) || isDeclined(failed);
   // Sexual text with a minor in it is never taken to a second model, however the first one failed.
   const maySecond = !!second && !(textLooksSexual(opts.user) && sceneNamesMinor(opts.user));
   // Words instead of an answer usually means the model won't: asking it again is a wasted call.

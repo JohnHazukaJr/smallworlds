@@ -160,7 +160,7 @@ export function Settings() {
           </select>
         </div>
         <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--ink-muted)', marginTop: 10 }}>
-          Z.ai in the browser may fail CORS — use OpenRouter’s <span className="mono">z-ai/glm-5.2</span> or sign in
+          Z.ai in the browser may fail CORS — use OpenRouter’s <span className="mono">z-ai/glm-5.3</span> or sign in
           so the cloud relay can reach Z.ai. Custom still covers BigModel China
           (<span className="mono">open.bigmodel.cn/api/paas/v4</span>).
         </div>

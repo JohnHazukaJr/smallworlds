@@ -203,7 +203,7 @@ function isOpenRouter(provider: ProviderConfig): boolean {
  * tokens at all. Seeded with families known to refuse; others are learned on first refusal.
  */
 const mandatoryReasoning = new Set<string>();
-const MANDATORY_REASONING = /(?:^|\/)(?:glm-5|gemini-)/i;
+const MANDATORY_REASONING = /(?:^|\/)~?(?:glm-5|gemini-|claude-sonnet-(?:5\.[6-9]|latest))/i;
 
 /**
  * Told not to think, Kimi K3.1 does it in the answer: asked how someone texts, it sent notes to itself
@@ -267,14 +267,14 @@ function cachedSystemBlock(text: string) {
  * Unasked thinking slows every call and spends the reply's token budget, which can leave a
  * short reply empty. Each family turns it off differently:
  * - Sonnet 5.5 rejects `disabled`; `between_tools` is its off switch.
- * - Opus 5.5 and Fable cannot turn it off; low effort keeps it short.
+ * - Sonnet from 5.6, Opus from 5.5 and Fable cannot turn it off; low effort keeps it short.
  * - Haiku 5.x, Sonnet 5, and Opus 5 accept `disabled` at their default effort.
  * Older models think only when asked, and get nothing. Exported for tests.
  */
 export function anthropicThinkingOff(model: string): Record<string, unknown> {
   const m = model.toLowerCase();
   if (/sonnet[-_.]?5[-_.]5/.test(m)) return { thinking: { type: 'between_tools' } };
-  if (/opus[-_.]?5[-_.]5|fable|mythos/.test(m)) return { output_config: { effort: 'low' } };
+  if (/(?:sonnet|opus)[-_.]?5[-_.](?:[5-9]|\d\d)(?!\d)|fable|mythos/.test(m)) return { output_config: { effort: 'low' } };
   if (/haiku[-_.]?5|sonnet[-_.]?5|opus[-_.]?5/.test(m)) return { thinking: { type: 'disabled' } };
   return {};
 }
@@ -487,6 +487,20 @@ async function streamChatOnce(req: StreamRequest): Promise<StreamResult> {
   return result;
 }
 
+const DECLINED = 'The model declined to write this. Put it another way, or pick another model in Settings.';
+
+/** The model, or its host, would not write this. Asking it the same again is a wasted call. */
+export function isDeclined(e: unknown): boolean {
+  return e instanceof AIError && e.message === DECLINED;
+}
+
+function throwIfDeclined(r: StreamResult): void {
+  if (!resultEmpty(r) || !/^(?:refusal|content_filter)$/i.test(r.finishReason ?? '')) return;
+  const err = new AIError(DECLINED);
+  err.userFacing = true;
+  throw err;
+}
+
 function resultEmpty(r: StreamResult): boolean {
   return !r.text.trim() && !(r.toolCalls && r.toolCalls.length > 0);
 }
@@ -519,6 +533,7 @@ export async function streamChat(req: StreamRequest): Promise<StreamResult> {
 
   const retryEmpty = async (first: StreamResult): Promise<StreamResult> => {
     if (!resultEmpty(first)) return first;
+    throwIfDeclined(first);
     if (req.signal?.aborted) throwEmptyResponse(emptyStopHint(first));
     // Each hosted attempt is billed. One empty reply is reported, not paid for again.
     if (isHostedProvider(req.provider)) throwEmptyResponse(emptyStopHint(first));
@@ -791,6 +806,7 @@ async function streamAnthropic(req: StreamRequest): Promise<StreamResult> {
     'anthropic-dangerous-direct-browser-access': 'true'
   };
   if (cacheSystem) headers['anthropic-beta'] = PROMPT_CACHE_BETA;
+  const off = anthropicThinkingOff(req.model);
   const res = await providerFetch(`${req.provider.baseUrl.replace(/\/$/, '')}/messages`, {
     method: 'POST',
     signal: req.signal,
@@ -798,10 +814,10 @@ async function streamAnthropic(req: StreamRequest): Promise<StreamResult> {
     body: JSON.stringify(withTemperature({
       model: req.model,
       stream: true,
-      max_tokens: req.maxTokens,
+      max_tokens: req.maxTokens + (off.output_config ? quietThoughts(req.maxTokens) : 0),
       system: cacheSystem ? [cachedSystemBlock(req.system)] : req.system,
       messages: cacheSystem ? withTranscriptCacheMark(req.messages) : req.messages,
-      ...anthropicThinkingOff(req.model)
+      ...off
     }, req.model, req.temperature))
   });
   if (!res.ok) await throwHttpError(res, req.provider);

@@ -44,11 +44,12 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     kind: 'openai',
     baseUrl: 'https://openrouter.ai/api/v1',
     keyUrl: 'https://openrouter.ai/keys',
-    // Writers: the best-rated for roleplay and creative writing (EQ-Bench, 2026-12) at
-    // or under $10/M output on OpenRouter, in the 2026-12 bake-off. Then older picks.
+    // Writers: the best-rated for roleplay and creative writing (EQ-Bench and AI Roleplay
+    // Bench, 2026-12) at or under $10/M output on OpenRouter. Then older picks.
     suggestedModels: [
       'moonshotai/kimi-k3.1-pro',
       'z-ai/glm-5.3',
+      'anthropic/claude-sonnet-5.6',
       'x-ai/grok-4.7',
       'openai/gpt-6.2-sol',
       'qwen/qwen3.8-27b',
@@ -73,7 +74,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
       'x-ai/grok-imagine-image-2.0',
       'openai/gpt-image-2'
     ],
-    note: 'One key, hundreds of models. Writing: moonshotai/kimi-k3.1-pro, or z-ai/glm-5.3 to save money. Helper: anthropic/claude-haiku-5.5, or deepseek/deepseek-v4.1-flash to save money. Image models are a separate OpenRouter catalog — fetch list on the image picker, not the writing one.'
+    note: 'One key, hundreds of models. Writing: moonshotai/kimi-k3.1-pro, z-ai/glm-5.3 to save money, or anthropic/claude-sonnet-5.6 for less explicit worlds. Helper: anthropic/claude-haiku-5.5, or deepseek/deepseek-v4.1-flash to save money. Image models are a separate OpenRouter catalog — fetch list on the image picker, not the writing one.'
   },
   {
     id: 'zai',
@@ -91,7 +92,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     kind: 'anthropic',
     baseUrl: 'https://api.anthropic.com/v1',
     keyUrl: 'https://console.anthropic.com/settings/keys',
-    suggestedModels: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2', 'claude-haiku-5-5'],
+    suggestedModels: ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-fable-5-2', 'claude-haiku-5-5'],
     suggestedUtilityModels: ['claude-haiku-5-5'],
     note: 'Direct Claude access. Fine prose, but no explicit sexual content: for adult worlds pick another writer. API billing is separate from a Claude Pro subscription.'
   },
