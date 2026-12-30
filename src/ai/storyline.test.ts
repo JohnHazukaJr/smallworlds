@@ -275,6 +275,9 @@ describe('a season is planned', () => {
   });
 });
 
+/** What the review answers when these steps happened. */
+const said = (...happened: number[]) => ({ steps: happened.map((n) => ({ n, step: '', happened: 'yes' })), holds: 'yes' });
+
 describe('a chapter closes', () => {
   beforeEach(async () => {
     await planSeason('w', 's');
@@ -282,10 +285,11 @@ describe('a chapter closes', () => {
   });
 
   it('what happened is told, and only what is left goes to the next outline', async () => {
-    model.review = { told: [1] };
+    model.review = said(1);
     const turned = await turnChapterOver(world(), season(), 'e', { automatic: true });
     const [review] = asked('review');
     expect(review.user).toContain('1. [The vote] A letter is read out at breakfast.');
+    expect(review.user).toMatch(/Seeds:\nA\. /);
     expect(review.user).toContain('They talked, and the letter was read out.');
     expect(review.user).toContain('The doors open.');
     expect((await live()).lines[0].steps.map((s) => [s.status, s.episodeId])).toEqual([['told', 'e'], ['ahead', undefined]]);
@@ -296,7 +300,7 @@ describe('a chapter closes', () => {
   });
 
   it('when the player took the story elsewhere, what is ahead is planned again before the next chapter', async () => {
-    model.review = { told: [1], off: 'The player sent the inspector home.' };
+    model.review = { ...said(1), holds: 'no', off: 'The player sent the inspector home.' };
     const turned = await turnChapterOver(world(), season(), 'e', { automatic: true });
     model.plan = { question: 'Who sent him?', ending: '', lines: [{ kind: 'main', title: 'The vote', about: 'He is gone.', steps: ['A second letter arrives, unsigned.'] }] };
     await draftChapterCurrents(world(), season(), turned!.next.id);
@@ -316,14 +320,26 @@ describe('a chapter closes', () => {
   });
 
   it('says so once when the season\'s main line has been told', async () => {
-    model.review = { told: [1, 2] };
+    model.review = said(1, 2);
     const notices: string[] = [];
     const turned = await turnChapterOver(world(), season(), 'e', { automatic: true, onNotice: (n) => notices.push(n) });
     expect(turned!.seasonTold).toBe(true);
     expect(notices).toEqual([`Chapter 1 closes here; the story goes on in chapter 2. ${SEASON_TOLD_NOTE}`]);
-    model.review = { told: [1] };
+    model.review = said(1);
     const later = await turnChapterOver(world(), season(), turned!.next.id, { automatic: true, onNotice: (n) => notices.push(n) });
     expect(later!.seasonTold).toBe(false);
+  });
+
+  it('takes a verdict on every step and seed: what is only on its way has not happened, and a plan that holds is left alone', async () => {
+    model.review = {
+      steps: [{ n: 1, step: 'the letter', happened: 'no' }, { n: '2', step: 'the inspector', happened: 'Yes' }], impossible: [3],
+      seeds: [{ n: 'A', seed: 'the glove', seen: 'yes' }], holds: 'yes', off: 'They talked about the letter, but the plan still holds.'
+    };
+    await turnChapterOver(world(), season(), 'e', { automatic: true });
+    const now = await live();
+    expect(now.lines.flatMap((l) => l.steps.map((s) => s.status)).slice(0, 3)).toEqual(['dropped', 'told', 'dropped']);
+    expect(now.seeds?.[0].status).toBe('shown');
+    expect(now.off).toBeUndefined();
   });
 
   it('a review that fails changes nothing, and the page still turns', async () => {
@@ -342,13 +358,13 @@ describe('a chapter closes', () => {
 
 describe('the prompt', () => {
   it('leaves out what the world does not have', () => {
-    const text = planPrompt({ world: world({ walkOns: [] }), season: season({ premise: '' }), cast: [], places: [], chapters: [], facts: [], threads: [], today: 'Monday' });
-    expect(text).not.toMatch(/undefined|People:|Background people|Places:|Already true|Unresolved|The plan so far|The author asks/);
-    expect(text).toContain('(not written)');
-  });
-});
     const daily = 'The first Hogsmeade weekend is Saturday 17 October.';
     const lived = planPrompt({
       world: world({ bible: `## Setting\nA school on a loch.\n\n## Daily life\n${daily}` }), season: season(), cast: [], places: [], chapters: [], facts: [], threads: [], today: 'Monday'
     });
     expect(lived).toContain(daily);
+    const text = planPrompt({ world: world({ walkOns: [] }), season: season({ premise: '' }), cast: [], places: [], chapters: [], facts: [], threads: [], today: 'Monday' });
+    expect(text).not.toMatch(/undefined|People:|Background people|Places:|Already true|Unresolved|The plan so far|The author asks/);
+    expect(text).toContain('(not written)');
+  });
+});

@@ -214,7 +214,7 @@ async function season(browser, base, label, device) {
   await step('a chapter that ends says what came of it', async () => {
     await journal.getByRole('button', { name: 'Done' }).click();
     await page.evaluate(() => {
-      window.models.kept = { ...window.models.kept, told: [1], title: 'Porridge and Bad News', line: 'Ada reads the letter out, and nobody finishes breakfast.' };
+      window.models.kept = { ...window.models.kept, steps: [{ n: 1, happened: 'yes' }], title: 'Porridge and Bad News', line: 'Ada reads the letter out, and nobody finishes breakfast.' };
     });
     await page.getByRole('button', { name: 'More', exact: true }).first().click();
     await page.getByRole('menuitem', { name: 'End chapter' }).click();

@@ -356,12 +356,29 @@ function ownParts(plan: Storyline): Storyline {
 
 const REVIEW_SYSTEM =
   'A chapter of a long interactive story has just ended. You keep its season\'s plan true to what was played. Judge by what the chapter shows, never by what was meant to happen. Call return_json with this shape:\n' +
-  '{"told":[<step numbers>],"dropped":[<step numbers>],"shown":[<seed numbers>],"paid":[<seed numbers>],"off":""}\n' +
-  'told: the step has happened, in this form or one close to it.\n' +
-  'dropped: it can no longer happen, because of something that did.\n' +
-  'shown: the reader saw or heard it. paid: what it means has come out.\n' +
-  'off: one sentence on what changed, only when what was done in the story means the steps still ahead no longer make sense. ' +
-  'Leave it empty when the plan still holds, and when the story has simply not got there yet: being slow, or busy with other things, is not off.';
+  '{"steps":[{"n":<step number>,"step":"<the step, in a few words>","happened":"yes|no"}],"seeds":[{"n":"<seed letter>","seed":"<the seed, in a few words>","seen":"yes|no|explained"}],"impossible":[<step numbers>],"holds":"yes|no","off":""}\n' +
+  'steps: one for every step ahead, in order. yes: it took place on these pages, in this form or one close to it. no: not yet, also when it was only talked about, hoped for or is on its way.\n' +
+  'seeds: one for every seed, in order. yes: these pages show this very thing. no: they do not, also when only the person or the thing it belongs to appears. explained: what it means has come out.\n' +
+  'impossible: steps that can no longer happen, because of something these pages show. Usually none.\n' +
+  'holds: no only when what was done in the story means the steps still ahead no longer make sense. When the story has simply not got there yet, being slow or busy with other things, the plan holds. off: when it does not hold, one sentence on what changed.';
+
+/** Seeds go by letter in the review: with two lists of numbers a small model mixes them up. */
+const seedLetter = (n: number) => String.fromCharCode(64 + n);
+
+/**
+ * The review's verdicts as the numbers they are about. It gives one for every step and seed, after
+ * saying which it is: asked only for those that happened, small models name what is still to come.
+ */
+function verdicts(raw: Record<string, unknown>): PlanReview {
+  const say = (v: unknown) => String(v ?? '').trim().toLowerCase();
+  const steps = rowList<Record<string, unknown>>(raw.steps).filter((r) => say(r.happened).startsWith('yes'));
+  const seeds = rowList<Record<string, unknown>>(raw.seeds).map((r) => ({ n: say(r.n).charCodeAt(0) - 96, seen: say(r.seen) }));
+  return {
+    told: steps.map((r) => r.n), dropped: raw.impossible,
+    shown: seeds.filter((s) => s.seen.startsWith('yes')).map((s) => s.n), paid: seeds.filter((s) => s.seen.startsWith('explained')).map((s) => s.n),
+    off: say(raw.holds).startsWith('yes') ? '' : raw.off
+  };
+}
 
 /**
  * At a chapter's close: which steps happened, and whether what lies ahead still fits. True when
@@ -375,19 +392,19 @@ export async function reviewPlan(world: World, season: Season, episode: Episode,
     const steps = numberedSteps(plan);
     const seeds = numberedSeeds(plan);
     if (steps.length === 0 && seeds.length === 0) return false;
-    const raw = await utilityCall<PlanReview>({
+    const raw = await utilityCall<Record<string, unknown>>({
       world,
       system: REVIEW_SYSTEM,
       user: [
         `The season asks: ${plan.question}`,
         `Steps ahead:\n${steps.map(({ n, line, step }) => `${n}. [${line.title}] ${clip(step.text, 260)}`).join('\n') || '(none)'}`,
-        seeds.length ? `Seeds:\n${seeds.map(({ n, seed }) => `${n}. ${clip(seed.show, 160)} It means: ${clip(seed.means, 200)}`).join('\n')}` : '',
+        seeds.length ? `Seeds:\n${seeds.map(({ n, seed }) => `${seedLetter(n)}. ${clip(seed.show, 160)} It means: ${clip(seed.means, 200)}`).join('\n')}` : '',
         `The chapter, in short:\n${chapter.recap}`,
         `The chapter's pages, ending included:\n${chapter.source}`
       ].filter(Boolean).join('\n\n'),
-      maxTokens: 500, timeoutMs: REVIEW_TIMEOUT_MS, job: 'wrap'
+      maxTokens: 400 + 45 * (steps.length + seeds.length), timeoutMs: REVIEW_TIMEOUT_MS, job: 'wrap'
     });
-    const marks = reviewMarks(plan, raw);
+    const marks = reviewMarks(plan, verdicts(raw));
     let ended = false;
     await changeStoryline(season.id, (current) => {
       if (!current) return null;
