@@ -15,7 +15,7 @@ import { untouchedWalkOn, walkOnTag, WALK_ON_MAX } from '../walkOns';
 import { clip } from '../words';
 import { formatStoryDateLong, startIsPicked, worldCalendar } from '../worldOps';
 import { creationBrief } from './creationBrief';
-import { showsShortName } from './nameMatch';
+import { givenName, showsShortName } from './nameMatch';
 import { utilityCall } from './utilityCall';
 import { rowList } from './modelShape';
 
@@ -58,7 +58,7 @@ export function worldNames(bible: string): string[] {
 }
 
 function firstName(name: string): string {
-  return name.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+  return givenName(name).toLowerCase();
 }
 
 function surname(name: string): string {
@@ -138,9 +138,9 @@ export function auditWorld(input: WorldAuditInput): WorldIssue[] {
   const names = [
     ...worldNames(input.bible),
     ...input.locations.map((l) => l.name.trim()),
-    ...input.characters.map((c) => c.name.trim().split(/\s+/)[0])
+    ...input.characters.map((c) => givenName(c.name))
   ].filter((n) => n.length >= 3).map((n) => n.toLowerCase());
-  const firstNames = input.characters.map((c) => c.name.trim().split(/\s+/)[0]);
+  const firstNames = input.characters.map((c) => givenName(c.name));
   for (const c of npcs) {
     const own = new Set(c.name.toLowerCase().split(/\s+/));
     const text = [c.role, c.summary, c.backstory, c.desires, c.secrets, c.state?.goal ?? ''].join(' ');

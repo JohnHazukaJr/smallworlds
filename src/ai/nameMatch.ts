@@ -19,6 +19,27 @@ const COMMON_LABELS = new Set([
   'where', 'while', 'still', 'never', 'every'
 ]);
 
+/** What comes with a name and says nothing about who it is: "Deputy Wade Hollis", "Mother Sallow", "Professor Sethi". */
+const TITLES = new Set([
+  'the', 'and', 'old', 'young', 'mr', 'ms', 'mrs', 'miss', 'mister', 'master', 'mistress', 'dr', 'doctor', 'nurse', 'prof', 'professor',
+  'headmaster', 'headmistress', 'coach', 'st', 'saint', 'mother', 'father', 'sister', 'brother', 'aunt', 'auntie', 'uncle', 'grandma', 'grandpa',
+  'granny', 'deputy', 'sheriff', 'officer', 'constable', 'inspector', 'detective', 'sergeant', 'lieutenant', 'captain', 'colonel', 'commander',
+  'admiral', 'mayor', 'reverend', 'lady', 'lord', 'sir', 'dame', 'madam', 'madame', 'baroness', 'duchess', 'countess', 'emperor', 'empress'
+]);
+/** Ranks that are first names too: Prince Edric, but also Duke Callahan. */
+const RANKS = new Set(['king', 'queen', 'prince', 'princess', 'duke', 'baron', 'count', 'major', 'general', 'judge', 'chief', 'prefect']);
+
+export function isTitle(word: string, ranks = false): boolean {
+  const w = word.trim().toLowerCase().replace(/\.$/, '');
+  return TITLES.has(w) || (ranks && RANKS.has(w));
+}
+
+/** What someone goes by for short: their first name, or the name after a title ("Madam Rosmerta" is Rosmerta). "The Grey Lady" stays whole. */
+export function givenName(name: string): string {
+  const words = name.trim().split(/\s+/);
+  return /^the$/i.test(words[0]) ? words.join(' ') : words.find((w) => !isTitle(w)) ?? words.join(' ');
+}
+
 /** A name that is also an ordinary word. "will you" is not the person Will. */
 export function isCommonLabel(label: string): boolean {
   return COMMON_LABELS.has(label.trim().toLowerCase());

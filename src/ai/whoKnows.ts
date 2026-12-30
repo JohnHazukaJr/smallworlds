@@ -11,7 +11,7 @@ import { agoPhrase, aheadPhrase, sincePhrase } from '../storyClock';
 import type { CalendarEvent, Character, ContinuityFact, Episode, OpenThread, StoryTime, Turn, World } from '../types';
 import { escapeRe } from './escapeRe';
 import { speakLeaksMustNotKnow } from './knowledgeWall';
-import { findPerson } from './nameMatch';
+import { findPerson, givenName } from './nameMatch';
 import { selectFactsPinnedFirst } from './prompts';
 import { bibleFor, hiddenTruth, keptSentences, notAboutPlayer } from './worldBible';
 
@@ -182,9 +182,9 @@ export function inTheOpen(text: string): string {
 }
 
 /** What someone is called: their full or first name, or a nickname. */
-const called = (c: Named) => [c.name.trim(), c.name.trim().split(/\s+/)[0], ...(c.aliases ?? [])]
+const called = (c: Named) => [c.name.trim(), givenName(c.name), ...(c.aliases ?? [])]
   .map((n) => n.trim())
-  .filter((n) => n.length > 1 && n.toLowerCase() !== 'the');
+  .filter((n) => n.length > 1);
 /** Whether a line names someone, written as a name: "will" is not Will. */
 const names = (c: Named, text: string) =>
   called(c).some((n) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(n)}(?![\\p{L}\\p{N}])`, 'u').test(text));

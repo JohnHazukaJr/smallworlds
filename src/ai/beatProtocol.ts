@@ -13,6 +13,7 @@
  */
 
 import type { TurnBeat } from '../types';
+import { isTitle } from './nameMatch';
 import { splitSceneReply, type ScenePiece, type SceneSpeaker } from './sceneReply';
 
 const NARRATION_TAGS = new Set(['narration', 'narrator', 'narrate', 'scene']);
@@ -59,10 +60,10 @@ interface Tag {
   inline: string;
 }
 
-/** First, last, or leading part of one person's name: "@Ada" for Ada Vell. Ambiguous means nobody. */
-function looseSpeaker(head: string, speakers: SceneSpeaker[]): SceneSpeaker | undefined {
+/** Everyone with this in their name: "@Ada" for Ada Vell, "@Professor" for every one of them. */
+function sharing(head: string, speakers: SceneSpeaker[]): SceneSpeaker[] {
   const key = labelKey(head);
-  if (key.length < 2) return undefined;
+  if (key.length < 2) return [];
   const hits = speakers.filter((speaker) =>
     [speaker.name, ...(speaker.aliases ?? [])].some((label) => {
       const full = labelKey(label);
@@ -71,8 +72,23 @@ function looseSpeaker(head: string, speakers: SceneSpeaker[]): SceneSpeaker | un
       return key.length >= 3 && full.startsWith(key) && full.charAt(key.length) === ' ';
     })
   );
-  const unique = [...new Map(hits.map((speaker) => [speaker.id, speaker])).values()];
-  return unique.length === 1 ? unique[0] : undefined;
+  return [...new Map(hits.map((speaker) => [speaker.id, speaker])).values()];
+}
+
+/** First, last, or leading part of one person's name. Ambiguous means nobody. */
+function looseSpeaker(head: string, speakers: SceneSpeaker[]): SceneSpeaker | undefined {
+  const hits = sharing(head, speakers);
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
+/** A tag several people share ("@Professor"): whichever of them the reply has just named. */
+function lastNamed(head: string, speakers: SceneSpeaker[], beats: readonly TurnBeat[]): SceneSpeaker | undefined {
+  const page = beats.map((beat) => beat.text).join('\n').toLowerCase();
+  const named = sharing(head, speakers)
+    .map((speaker) => ({ speaker, at: page.lastIndexOf(speaker.name.trim().toLowerCase()) }))
+    .filter((hit) => hit.at >= 0)
+    .sort((a, b) => b.at - a.at);
+  return named[0]?.speaker;
 }
 
 /** Markdown left on a name: "@**Ada**" reads as "@Ada". */
@@ -80,6 +96,9 @@ function unwrapName(raw: string): string {
   const wrapped = /^([*_]{1,3})([^*_]+)\1(.*)$/.exec(raw);
   return wrapped ? `${wrapped[2]}${wrapped[3]}` : raw;
 }
+
+/** Two to four words with a capital each, up to the end of the tag or to the line itself: "Madam Pince", "Professor Sethi *nods*". */
+const WHOLE_NAME = /^(?:\p{Lu}[\p{L}\p{N}'’-]*\.?\s+){1,3}\p{Lu}[\p{L}\p{N}'’-]*(?=\s*$|\s+[*"“([])/u;
 
 function readTag(
   body: string,
@@ -110,6 +129,15 @@ function readTag(
   }
   const loose = looseSpeaker(head, speakers) ?? looseSpeaker(head, offstage);
   if (loose) return { narration: false, speaker: loose, written: head, inline: afterColon };
+  // A whole name nobody has as it stands. "Professor Vell" and "Ada Marsh" are still Ada Vell; "Madam Pince" is not Madam Rosmerta.
+  const whole = WHOLE_NAME.exec(colon >= 0 ? head : raw)?.[0];
+  if (whole) {
+    const [first, ...others] = whole.split(/\s+/);
+    const known = isTitle(first, true) ? others.join(' ') : first;
+    const speaker = looseSpeaker(known, speakers) ?? looseSpeaker(known, offstage);
+    const rest = raw.slice(whole.length).replace(/^\s*[([][^)\]]*[)\]]?/, '').trim();
+    return { narration: false, ...(speaker ? { speaker } : {}), written: whole, inline: colon >= 0 ? afterColon : rest };
+  }
   // "@Ada *nods* ..." where Ada is only part of the name.
   const lead = /^([\p{L}\p{N}'’-]+)\s+(.*)$/u.exec(raw);
   const leadSpeaker = lead && colon < 0
@@ -311,6 +339,11 @@ export function parseBeats(
       return;
     }
     const who = tag.written.trim();
+    const near = who ? lastNamed(who, [...speakers, ...offstage], beats) : undefined;
+    if (near) {
+      beats.push(beatFor(near, text));
+      return;
+    }
     // A line makes someone new a person of the story. An action alone does not; mid-stream the line may still come.
     const made = opts.partial || HAS_QUOTE.test(text) ? opts.newcomer?.(who) : null;
     if (made) {

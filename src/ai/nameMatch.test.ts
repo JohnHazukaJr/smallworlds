@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { findPerson } from './nameMatch';
+import { findPerson, givenName } from './nameMatch';
 
 const people = [
   { id: 'a', name: 'Ada Vey', aliases: ['the Registrar'] },
   { id: 'b', name: 'Ben Hale' },
   { id: 'c', name: 'Ben Ostrow' }
 ];
+
+describe('givenName', () => {
+  it('is the first name, or the name after a title others have too', () => {
+    expect(['Ada Vey', 'Madam Rosmerta', 'Prof. Neville Longbottom', 'Old Tom', 'Duke Callahan', 'The Grey Lady', 'Mother', 'maisie bell'].map(givenName))
+      .toEqual(['Ada', 'Rosmerta', 'Neville', 'Tom', 'Duke', 'The Grey Lady', 'Mother', 'maisie']);
+  });
+});
 
 describe('findPerson', () => {
   it('matches a full name, an alias, or a first name only one person has', () => {

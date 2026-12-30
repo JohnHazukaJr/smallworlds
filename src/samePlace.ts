@@ -2,6 +2,7 @@ import { placeAncestors, placesAround, placeTree } from './places';
 import {
   isHomeKind, isOpenKind, isOwnRoom, isRoomName, isVenueKind, kindFrom, kindsAgree, looseName, plainName, readName, roomKey, type NameSaid
 } from './placeNames';
+import { givenName } from './ai/nameMatch';
 import { underRoof } from './play/sky';
 import type { Character, Location } from './types';
 
@@ -292,7 +293,7 @@ export function planNewPlace(name: string, all: readonly Location[], around: Aro
   }
   const owners = whose(readName(around.inside ?? '').of || said.of, people);
   const theirs = owners.length === 1 ? people.find((c) => c.id === owners[0]) : undefined;
-  const home = around.inside?.trim() || (theirs && !office ? `${theirs.name.trim().split(/\s+/)[0]}’s home` : '');
+  const home = around.inside?.trim() || (theirs && !office ? `${givenName(theirs.name)}’s home` : '');
   if (home) return { name: room, parentId: null, home: { name: capital(home), parentId: outside(around.here, all), residentIds: owners } };
   return { name: capital(name), parentId: office ? outside(around.here, all) : around.here?.id ?? outside(undefined, all) };
 }

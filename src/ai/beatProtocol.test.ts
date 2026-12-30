@@ -159,6 +159,33 @@ describe('NPC lines are never filed as narration', () => {
     expect(parsed.beats.some((beat) => beat.role === 'character')).toBe(false);
   });
 
+  it('takes a whole name for one person: a title is nobody, and another surname is still them', () => {
+    const away: SceneSpeaker[] = [{ id: 'r', name: 'Madam Rosmerta', kind: 'guest' }, { id: 'e', name: 'Prince Edric', kind: 'guest' }];
+    const read = (raw: string) => parseBeats(raw, cast, {
+      offstage: away, newcomer: (written) => ({ id: 'new', name: written, kind: 'guest' })
+    })!.beats.map((b) => [b.name, b.text]);
+    const said = '*takes the card* "Due back on the seventeenth."';
+    expect(read(`@Madam Pince\n${said}`)).toEqual([['Madam Pince', said]]);
+    expect(read(`@Madam Pince ${said}`)).toEqual([['Madam Pince', said]]);
+    expect(read(`@Madam Pince (librarian): ${said}`)).toEqual([['Madam Pince', said]]);
+    expect(read(`@Prince Aldric\n${said}`)).toEqual([['Prince Aldric', said]]);
+    expect(read(`@Madam\n${said}`)).toEqual([['Madam Rosmerta', said]]);
+    expect(read(`@Professor Vell\n${said}`)).toEqual([['Ada Vell', said]]);
+    expect(read(`@Ada Marsh\n${said}`)).toEqual([['Ada Vell', said]]);
+    expect(read(`@Ada ${said}`)).toEqual([['Ada Vell', said]]);
+  });
+
+  it('gives a title several people share to the one the page has just named', () => {
+    const staff: SceneSpeaker[] = [{ id: 'm', name: 'Professor McGonagall', kind: 'guest' }, { id: 's', name: 'Professor Sethi', kind: 'guest' }];
+    const made: string[] = [];
+    const read = (raw: string) => parseBeats(raw, cast, {
+      offstage: staff, newcomer: (written) => { made.push(written); return { id: 'new', name: written, kind: 'guest' }; }
+    })!.beats.filter((b) => b.role === 'character').map((b) => b.name);
+    expect(read('@narration\nProfessor Sethi looks up. Professor McGonagall steps forward.\n@Professor\n"Ashby, Wren."')).toEqual(['Professor McGonagall']);
+    expect(made).toEqual([]);
+    expect(read('@narration\nA door opens.\n@Professor\n"Ashby, Wren."')).toEqual(['Professor']);
+  });
+
   it('credits saved all-narration turns when they are shown', () => {
     const beats: TurnBeat[] = [{ role: 'narrator', text: 'Rain. "Read it again," Ada Vell says.' }];
     const pieces = scenePiecesOf({ text: beatsToProse(beats), beats }, cast);

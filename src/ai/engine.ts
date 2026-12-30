@@ -46,7 +46,7 @@ import { authorWords, stockNamed } from './names';
 import { stancePlaybook } from './storyStance';
 import { narrationNeedsContinue, normalizePlayText, normalizeSpeakText } from './dialogueFormat';
 import { clearMustNotKnowClause, redactWallLeak, speakLeaksMustNotKnow } from './knowledgeWall';
-import { findPerson } from './nameMatch';
+import { findPerson, givenName, isTitle } from './nameMatch';
 import {
   activeGuests,
   buildSceneReply,
@@ -525,7 +525,7 @@ export function notYetSeen(people: Character[], turns: Turn[], episodeId: string
   const pages = ` ${turns.filter((t) => t.episodeId === episodeId && t.role !== 'user').map((t) => t.text).join(' ').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
   const spoke = new Set(turns.filter((t) => t.episodeId === episodeId).map((t) => t.characterId));
   return new Set(people.filter((c) => {
-    const first = c.name.trim().split(/\s+/)[0]?.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() ?? '';
+    const first = givenName(c.name).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     return !spoke.has(c.id) && !(first && pages.includes(` ${first} `));
   }).map((c) => c.id));
 }
@@ -4752,7 +4752,7 @@ export async function repitchCast(world: World, creation: WorldCreation, call: C
 /** People the author's notes describe who are neither already in the world nor in the plan. Matched by any shared name word; a two-letter word (Jo, Li) speaks for a name only when it has no longer one. */
 export function notesPeopleLeftOut(fromNotes: string[], plan: Pick<WorldPlan, 'characters' | 'around'>, existing: string[]): string[] {
   const words = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}' -]/gu, ' ').split(/\s+/)
-    .filter((w) => w.length >= 2 && !NAME_TITLES.has(w));
+    .filter((w) => w.length >= 2 && !isTitle(w));
   const have = new Set([...existing, ...plan.characters.map((c) => c.name), ...(plan.around ?? [])].flatMap(words));
   return fromNotes.filter((n) => {
     const all = words(n);
@@ -4761,9 +4761,6 @@ export function notesPeopleLeftOut(fromNotes: string[], plan: Pick<WorldPlan, 'c
     return own.length > 0 && !own.some((w) => have.has(w));
   });
 }
-
-/** Titles that come with a name in notes ("Deputy Wade Hollis", "Mother Sallow") and say nothing about who it is. */
-const NAME_TITLES = new Set(['the', 'old', 'mr', 'ms', 'dr', 'st', 'mrs', 'mr.', 'mrs.', 'miss', 'mister', 'mother', 'father', 'aunt', 'uncle', 'deputy', 'sheriff', 'doctor', 'dr.', 'sister', 'brother', 'grandma', 'grandpa', 'officer', 'captain', 'lady', 'lord', 'sir', 'madam']);
 
 /** A planned person as the brief their sheet is drafted from. */
 function plannedBrief(p: PlannedPerson): string {

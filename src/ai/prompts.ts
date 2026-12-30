@@ -22,6 +22,7 @@ import { earlierSeasons, lineOf, ownTitle, recalledChapter, soFarLines, toldChap
 import { placesAround, placeWhereLine, resolveScenePlace } from '../places';
 import { roomOf } from '../samePlace';
 import { foundAt, notInChapter, walkOnSubject, walkOnTag } from '../walkOns';
+import { isTitle } from './nameMatch';
 import { bibleFor, rankedBibleSections } from './worldBible';
 
 
@@ -1368,7 +1369,7 @@ function cardTags(voices: SceneVoice[]): Map<string, string> {
   const out = new Map<string, string>();
   for (const voice of voices) {
     const first = voice.name.trim().split(/\s+/)[0] ?? '';
-    if (first.length >= 2 && firsts.get(first.toLowerCase()) === 1 && !/^the$/i.test(first)) out.set(voice.id, first);
+    if (first.length >= 2 && firsts.get(first.toLowerCase()) === 1 && !isTitle(first)) out.set(voice.id, first);
   }
   return out;
 }
