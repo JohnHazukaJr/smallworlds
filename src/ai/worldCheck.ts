@@ -11,6 +11,9 @@ import { LORE_TEXT_MAX, loreLines, loreNamed, untouchedLore } from '../lore';
 import type { Character, Location, Season, World } from '../types';
 import { aiMayRewrite, characterTexts, placeTexts, stampAiWrite, seasonTexts, worldTexts, type DraftMarks } from '../provenance';
 import { BIBLE_SECTIONS, bibleFor, fillerIn, missingSections, parseBible, sectionBody, withSection, type BibleSectionKey } from './worldBible';
+import { untouchedWalkOn, walkOnTag, WALK_ON_MAX } from '../walkOns';
+import { clip } from '../words';
+import { formatStoryDateLong, startIsPicked, worldCalendar } from '../worldOps';
 import { creationBrief } from './creationBrief';
 import { showsShortName } from './nameMatch';
 import { utilityCall } from './utilityCall';
@@ -21,7 +24,7 @@ export type WorldIssueKind =
 
 export interface WorldIssue {
   kind: WorldIssueKind;
-  /** "bible:laws", "premise", "character:<id>", "place:<id>". */
+  /** "bible:laws", "premise", "line", "character:<id>", "place:<id>", "background:<id>". */
   target: string;
   /** Plain words, for the model and for the person. */
   detail: string;
@@ -200,7 +203,8 @@ export async function reviewWorld(opts: {
       summary: c.summary.slice(0, 420), backstory: c.backstory.slice(0, 360), desires: c.desires.slice(0, 200),
       secrets: c.secrets.slice(0, 200), age: c.age, speechStyle: c.speechStyle.slice(0, 160), says: c.exampleLines.filter(Boolean).slice(0, 2),
       ties: c.relationships.map((r) => `${byId.get(r.targetId)?.name ?? '?'} (${r.kind})`).join(', '),
-      rewritable: c.isPlayer ? [] : drafted(c.aiDraft, t, REPAIR_CHARACTER_FIELDS)
+      // Who the player is was approved on their card. The rest of their sheet is the AI's.
+      rewritable: drafted(c.aiDraft, t, REPAIR_CHARACTER_FIELDS).filter((f) => !c.isPlayer || (f !== 'role' && f !== 'summary'))
     };
   });
   const places = locations.filter((l) => l.name.trim()).map((l) => ({
@@ -210,26 +214,32 @@ export async function reviewWorld(opts: {
   const worldMarks = worldTexts(world);
   const bibleRewritable = BIBLE_SECTIONS.filter((d) => aiMayRewrite(world.aiDraft, `bible:${d.key}`, worldMarks[`bible:${d.key}`] ?? '')).map((d) => `bible:${d.key}`);
   const premiseRewritable = aiMayRewrite(season.aiDraft, 'premise', season.premise);
+  const lineRewritable = !!world.line.trim() && aiMayRewrite(world.aiDraft, 'line', world.line);
   const lore = (world.lore ?? []).filter((e) => e.text.trim());
+  const others = (world.walkOns ?? []).filter((w) => w.brief.trim() && untouchedWalkOn(w));
+  const cal = worldCalendar(world);
+  /** A big world has more to get wrong. */
+  const most = lore.length > 0 ? 14 : 8;
 
   const raw = await utilityCall<{ problems?: unknown }>({
     world,
     system:
       'You review a newly built story world before anyone plays it, and repair it. Call return_json with this shape: ' +
-      `{"problems":[{"target":"bible:<section key>|premise|character:<exact name>|place:<exact name>${lore.length > 0 ? '|lore:<exact name>' : ''}","field":"<field to rewrite; empty for bible${lore.length > 0 ? ', lore' : ''} and premise>",` +
+      `{"problems":[{"target":"line|bible:<section key>|premise|character:<exact name>|place:<exact name>${lore.length > 0 ? '|lore:<exact name>' : ''}${others.length > 0 ? '|background:<exact name>' : ''}","field":"<field to rewrite for a character or place, else empty>",` +
       '"problem":"<what is wrong, one line>","text":"<the complete replacement text for that field>"}]}\n' +
-      'Look for, first: anything that drops, renames, or changes a person, place, or detail the author\'s notes or answers give, or that does not fit their era and tone. Then: contradictions between parts; two people who sound alike; anyone who does not talk or act their age; ' +
+      'Look for, first: anything that drops, renames, or changes a person, place, or detail the author\'s notes or answers give, or that does not fit their era and tone. Then: contradictions between parts, above all about the day it opens on, the protagonist\'s past, and who has met whom by then; two people who sound alike; anyone who does not talk or act their age; ' +
       'overblown or poetic text; a dialect, secret, or tragedy nobody asked for; and the listed audit issues.\n' +
-      'Rules: at most 8 problems, worst first. Only targets and fields listed as rewritable. A replacement keeps every concrete fact that is not the problem, ' +
+      `Rules: at most ${most} problems, worst first. Only targets and fields listed as rewritable. When one mistake is repeated in several places, mend every one. A replacement keeps every concrete fact that is not the problem, ` +
       'fits everything else, and is about as long as the original. Report nothing when the world is sound.\n\n' + creationBrief(world),
     user:
       `World: ${world.title} — ${world.line}\nBible:\n${bibleFor(world.bible, 'review', 6000)}\n\n` +
-      `Premise: ${season.premise || '(none)'}\n\n` +
+      `${startIsPicked(cal) ? `It opens on ${formatStoryDateLong(cal, cal.currentDay)}. ` : ''}Premise: ${season.premise || '(none)'}\n\n` +
       `People:\n${JSON.stringify(cast, null, 1)}\n\nPlaces:\n${JSON.stringify(places, null, 1)}\n\n` +
       (lore.length > 0 ? `Lorebook, what everyone there knows (all of it rewritable${lore.some((e) => !untouchedLore(e)) ? `, except ${lore.filter((e) => !untouchedLore(e)).map((e) => e.name).join(', ')}` : ''}):\n${loreLines(lore, 9000, 500).map((l) => `- ${l}`).join('\n')}\n\n` : '') +
-      `Rewritable bible sections: ${bibleRewritable.join(', ') || '(none)'}\nPremise rewritable: ${premiseRewritable ? 'yes' : 'no'}\n\n` +
+      (others.length > 0 ? `Background people (all rewritable):\n${others.map((w) => `- ${walkOnTag(w)}: ${w.brief}`).join('\n')}\n\n` : '') +
+      `Logline rewritable: ${lineRewritable ? 'yes' : 'no'}\nRewritable bible sections: ${bibleRewritable.join(', ') || '(none)'}\nPremise rewritable: ${premiseRewritable ? 'yes' : 'no'}\n\n` +
       `Audit issues:\n${issues.map((i) => `- [${named(i.target)}] ${i.detail}`).join('\n') || '(none)'}`,
-    maxTokens: 2600,
+    maxTokens: most > 8 ? 4400 : 2600,
     signal: opts.signal,
     timeoutMs: opts.timeoutMs ?? 120_000,
     job: 'utility',
@@ -239,7 +249,7 @@ export async function reviewWorld(opts: {
   const repairs: WorldRepair[] = [];
   const flagged: string[] = [];
   const nameKey = (n: string) => n.trim().toLowerCase();
-  for (const row of rowList<Record<string, unknown>>(raw?.problems, 'problem').slice(0, 8)) {
+  for (const row of rowList<Record<string, unknown>>(raw?.problems, 'problem').slice(0, most)) {
     const target = typeof row.target === 'string' ? row.target.trim() : '';
     const field = typeof row.field === 'string' ? row.field.trim() : '';
     const problem = typeof row.problem === 'string' ? row.problem.trim() : '';
@@ -253,6 +263,11 @@ export async function reviewWorld(opts: {
       if (key && bibleRewritable.includes(`bible:${key}`)) resolved = { target: `bible:${key}`, field: '', problem, text };
     } else if (kind === 'premise') {
       if (premiseRewritable) resolved = { target: 'premise', field: '', problem, text };
+    } else if (kind === 'line') {
+      if (lineRewritable) resolved = { target: 'line', field: '', problem, text };
+    } else if (kind === 'background') {
+      const w = others.find((x) => nameKey(x.name) === nameKey(ref));
+      if (w) resolved = { target: `background:${w.id}`, field: '', problem, text };
     } else if (kind === 'character') {
       const c = characters.find((x) => nameKey(x.name) === nameKey(ref));
       const entry = cast.find((x) => nameKey(x.name) === nameKey(ref));
@@ -284,6 +299,8 @@ export function repairPatches(
   let bible = rows.world.bible;
   let premise = rows.season.premise;
   let lore = rows.world.lore;
+  let line = rows.world.line;
+  let walkOns = rows.world.walkOns;
   const charPatches = new Map<string, Partial<Character>>();
   const placePatches = new Map<string, Partial<Location>>();
   for (const r of plan.repairs) {
@@ -292,8 +309,12 @@ export function repairPatches(
       if (sectionBody(bible, id as BibleSectionKey) !== r.text) bible = withSection(bible, id as BibleSectionKey, r.text);
     } else if (kind === 'premise') {
       premise = r.text;
+    } else if (kind === 'line') {
+      line = r.text;
+    } else if (kind === 'background') {
+      walkOns = walkOns?.map((w) => (w.id === id ? { ...w, brief: clip(r.text, WALK_ON_MAX.brief) } : w));
     } else if (kind === 'lore') {
-      lore = lore?.map((e) => (e.id === id ? { ...e, text: r.text.slice(0, LORE_TEXT_MAX) } : e));
+      lore = lore?.map((e) => (e.id === id ? { ...e, text: clip(r.text, LORE_TEXT_MAX) } : e));
     } else if (kind === 'character') {
       charPatches.set(id, { ...(charPatches.get(id) ?? {}), [r.field]: r.text });
     } else if (kind === 'place') {
@@ -301,11 +322,12 @@ export function repairPatches(
     }
   }
   const out: ReturnType<typeof repairPatches> = { characters: [], locations: [] };
-  if (bible !== rows.world.bible) {
-    const next = { ...rows.world, bible };
-    out.world = { bible, aiDraft: stampAiWrite(rows.world.aiDraft, worldTexts(rows.world), worldTexts(next)) };
+  if (bible !== rows.world.bible || line !== rows.world.line) {
+    const next = { ...rows.world, bible, line };
+    out.world = { bible, line, aiDraft: stampAiWrite(rows.world.aiDraft, worldTexts(rows.world), worldTexts(next)) };
   }
   if (lore !== rows.world.lore) out.world = { ...out.world, lore };
+  if (walkOns !== rows.world.walkOns) out.world = { ...out.world, walkOns };
   if (premise !== rows.season.premise) {
     out.season = { premise, aiDraft: stampAiWrite(rows.season.aiDraft, seasonTexts(rows.season), seasonTexts({ premise })) };
   }

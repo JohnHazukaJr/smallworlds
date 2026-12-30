@@ -77,6 +77,24 @@ describe('repairPatches', () => {
     expect(out.characters[0].patch.secrets).toBe('Forged the page.');
     expect(originOf(out.characters[0].patch.aiDraft, 'secrets', 'Forged the page.')).toBe('drafted');
   });
+
+  it('mends the logline and a background person too', () => {
+    const world = {
+      id: 'w', title: 'T', line: 'You arrive a month late.', bible: fullBible, ai: { narratorRules: [] }, aiDraft: {},
+      walkOns: [{ id: 'colm', name: 'Colm', brief: 'Took a fortnight to like you.', by: 'ai', createdAt: 1 }]
+    } as unknown as World;
+    const season = { id: 's', premise: '' } as unknown as Season;
+    const out = repairPatches({
+      repairs: [
+        { target: 'line', field: '', problem: 'not late', text: 'You arrive today.' },
+        { target: 'background:colm', field: '', problem: 'not met', text: 'Slow to warm to new people.' }
+      ],
+      flagged: []
+    }, { world, season, characters: [], locations: [] });
+    expect(out.world?.line).toBe('You arrive today.');
+    expect(out.world?.walkOns?.[0].brief).toBe('Slow to warm to new people.');
+    expect(out.world?.bible).toBe(fullBible);
+  });
 });
 
 describe('normalizeWorldPlan', () => {
