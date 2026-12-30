@@ -211,8 +211,11 @@ const MANDATORY_REASONING = /(?:^|\/)(?:glm-5|gemini-)/i;
  * itself, for a few seconds more. Story replies hardly ever do it, and stay as they are.
  */
 const THINKS_ALOUD = /(?:^|\/)~?(?:kimi-k3\.1|kimi-pro-latest)/i;
-/** Room for the little that is thought at the lowest effort. */
-const QUIET_THOUGHTS = 1000;
+/**
+ * Room for what is thought at the lowest effort. It grows with the task: planning a world, Kimi thought
+ * for three quarters of the limit one time in three, and its answer was cut off.
+ */
+const quietThoughts = (maxTokens: number) => Math.max(1000, Math.round(maxTokens * 0.8));
 
 export function openRouterReasoningOff(model: string, story = false): Record<string, unknown> {
   return mandatoryReasoning.has(model) || MANDATORY_REASONING.test(model) || (!story && THINKS_ALOUD.test(model))
@@ -419,7 +422,7 @@ export function buildOpenAIChatBody(req: StreamRequest): Record<string, unknown>
   };
   const off = !thinking && isOpenRouter(req.provider) ? openRouterReasoningOff(req.model, (req.job ?? 'prose') === 'prose' && !req.aside) : null;
   // Whoever asks leaves this room already for the models known to reason.
-  const maxTokens = req.maxTokens + (off?.effort && !profile.reasoningCapable ? QUIET_THOUGHTS : 0);
+  const maxTokens = req.maxTokens + (off?.effort && !profile.reasoningCapable ? quietThoughts(req.maxTokens) : 0);
   if (profile.usesMaxCompletionTokens) body.max_completion_tokens = maxTokens;
   else body.max_tokens = maxTokens;
   // Token counts, cache hits included, in the last chunk. Only where the field is known to be
