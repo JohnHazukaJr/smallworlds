@@ -52,7 +52,7 @@ export const BIBLE_SECTIONS: readonly BibleSectionDef[] = [
   },
   {
     key: 'tensions', title: 'What\'s going on now', core: true,
-    ask: 'what is happening in people\'s lives as the story opens, big or small, as situations and not as plot to come. If the idea has something only a few people know, it goes on its own line starting "Hidden:"',
+    ask: 'what is happening in people\'s lives as the story opens, big or small. If the idea has something only a few people know, it goes on its own line starting "Hidden:"',
     aliases: ['tensions now', 'tensions', 'conflicts', 'current events', 'now', 'whats going on now']
   },
   {

@@ -3588,15 +3588,18 @@ export interface PlaceFillContext {
   places?: { id?: string; name: string }[];
 }
 
+/** Near is not inside: a village by a castle is not one of its rooms. */
+const INSIDE_HINT = 'exact name of the place it is a part of, as a room is of a house or a street of a town; empty when it only lies near one';
+
 const PLACE_SHEET_SHAPE =
   '{"name": string, "also": [<0-2 other names people use for it, only if they do: "Hillcrest", "the castle">], ' +
-  '"inside": "<exact name of an existing place this one sits within, or empty>", ' +
+  `"inside": "<${INSIDE_HINT}>", ` +
   '"summary": "<what the place is and what is in it, 2-4 sentences of prose>", ' +
   '"atmosphere": "<sensory detail — sight, sound, smell, feel — the writer leans on>", ' +
   '"currentState": "<its condition right now, one sentence>", ' +
   '"inhabitants": "<who is usually here, or an unnamed role>", ' +
   '"rules": [<0-2 laws or hazards that truly hold here; empty when nothing special>], ' +
-  '"hidden": "<history or a secret the story may reveal later, 1-3 sentences>", ' +
+  '"hidden": "<something about this place itself that most people there do not know, 1-2 sentences; most places have none, then empty>", ' +
   '"residentNames": [<exact allowed names only>], "belongs": [{"name": "<exact allowed name>", "how": "lives here|works here"}]}';
 
 function placePeople(cast: Character[] | undefined): PlaceCastPerson[] {
@@ -3666,9 +3669,7 @@ export async function draftLocation(
   const result = await createJson<PlaceDraftModel>(
     world,
     'You design deep location sheets for longform interactive fiction. Call return_json with this shape:\n' +
-    `${PLACE_SHEET_SHAPE}\n` +
-    'inside names an existing place this one is within (a room inside a building, a building inside a district), or stays empty.' +
-    (world ? ` ${stancePlaybook(storyStanceOf(world))}` : ''),
+    PLACE_SHEET_SHAPE + (world ? `\n${stancePlaybook(storyStanceOf(world))}` : ''),
     `${world ? `World: ${world.title} — ${world.line}\nWorld bible:\n${worldWithLore(world, 'place', 2200, description)}\n\n` : ''}` +
     `${call.context ? `The rest of the world (fit it; use its names; do not contradict it):\n${call.context}\n\n` : ''}` +
     `${guidance}\n\nLocation to create: ${description}`,
@@ -4111,8 +4112,7 @@ export async function fleshOutLocation(
   const result = await createJson<PlaceDraftModel>(
     world,
     `You flesh out location sheets for longform interactive fiction. ${NON_DESTRUCTIVE_RULE}\n` +
-    `Call return_json with this shape: ${PLACE_SHEET_SHAPE}\n` +
-    'inside names an existing place this one is within, or stays empty.',
+    `Call return_json with this shape: ${PLACE_SHEET_SHAPE}`,
     `${world ? `World: ${world.title} — ${world.line}\nWorld bible:\n${worldWithLore(world, 'place', 2200, `${location.name}. ${location.summary}`)}\n\n` : ''}` +
     `${guidance}\n\nCurrent location sheet (JSON, blank strings/arrays mean unset):\n${JSON.stringify(current, null, 2)}` + draftNoteLine(call.note),
     1000,
@@ -4311,7 +4311,7 @@ export async function fleshOutPremise(world: World, season: Season, call: Create
   const cal = worldCalendar(world);
   const { premise } = await createJson<{ premise?: string }>(
     world,
-    `You flesh out season premises for longform interactive fiction. ${playbookFor(world)} ${NON_DESTRUCTIVE_RULE} If the premise is blank, write one from the world context: one paragraph, 2-5 sentences, present tense, a concrete situation. Call return_json with this shape: {"premise": string}`,
+    `You flesh out season premises for longform interactive fiction. ${playbookFor(world)} ${NON_DESTRUCTIVE_RULE} If the premise is blank, write one from the world context: one paragraph, 2-5 sentences, present tense, one concrete situation on the day the story opens. Call return_json with this shape: {"premise": string}`,
     `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'premise', 3200)}\n\n${call.context ? `The people and places in it (canon):\n${call.context}\n\n` : ''}${startIsPicked(cal) ? `It is ${formatStoryDateLong(cal, cal.currentDay)}.\n` : ''}Season ${season.number} current premise (may be blank):\n${season.premise || '(blank)'}` + draftNoteLine(call.note),
     900,
     call
@@ -4421,12 +4421,12 @@ const planClip = (text: string, max: number) => (text.trim().length <= max ? tex
 
 /** One person as the model writes them, in a plan or on a single card. */
 const PERSON_SHAPE =
-  '{"name":"<the full name someone of their age from there would really have>","age":"<in years>","role":"<what they do · who they are to the protagonist>",' +
+  '{"name":"<the full name someone of their age from there would really have>","age":"<in years>","role":"<what they do · what already connects them to the protagonist: your sister, same class, the next bed>",' +
   '"fromAuthor":"<what the author\'s notes or answers say about this person, copied word for word, or empty>",' +
-  '"description":"<two plain sentences: what they are like, and how things stand between them and the protagonist>",' +
+  '"description":"<two plain sentences: what they are like, and how things stand between them and the protagonist before the first page. When they have not met: that, and what they have heard>",' +
   '"line":"<something they would say on an ordinary day>","want":"<what they want in their own life>",' +
   '"place":"<exact name of a place below or already in the world where they are usually found>"}';
-const LINK_SHAPE = '{"from":"<name>","to":"<name>","kind":"friend|ex|family|coworker|boss|rival|…","note":"<one line: how they know each other and how it is between them>"}';
+const LINK_SHAPE = '{"from":"<name>","to":"<name>","kind":"friend|ex|family|coworker|boss|rival|not met yet|…","note":"<one line: how they know each other and how it is between them before the first page>"}';
 
 function plannedPerson(row: Record<string, unknown>): PlannedPerson {
   return {
@@ -4498,7 +4498,7 @@ export function normalizeWorldPlan(
     ? 0
     : Math.max(0, Math.min(locations.length - 1, Math.floor(idx)));
   const around = textList(r.around).map((line) => planClip(line.replace(/\s+/g, ' '), 160))
-    .filter((line) => line && ![...people].some((name) => name !== YOU && line.toLowerCase().startsWith(name))).slice(0, AROUND_MAX);
+    .filter((line) => line && ![...people, ...locations.map((l) => l.name.toLowerCase())].some((name) => name && name !== YOU && line.toLowerCase().startsWith(name))).slice(0, AROUND_MAX);
   return {
     characters, locations, links, openingLocationIndex,
     ...(around.length > 0 ? { around } : {}), ...(/^big\b/i.test(planStr(r.size)) ? { big: true } : {})
@@ -4566,15 +4566,15 @@ export async function planWorld(
     `You plan who is in a story and where it happens, all together, before anyone is written in full.${fit ? '' : ` ${playbookFor(world)}`}\n` +
     'Call return_json with this shape:\n{"size":"<small: a few people and the places they share | big: a world with rules, groups, and a past of its own, or one to live in over many chapters>",' +
     (fit
-      ? '"feel":"<story: chapters with a through-line | person: mostly about getting to know one person | place: somewhere to live in and wander>",' +
+      ? '"feel":"<story: chapters that build on each other | person: mostly about getting to know one person | place: daily life to wander through, with no plot>",' +
         '"you":{"name":"<the protagonist\'s name if the author gives one, else empty>","age":"<in years>","role":"<what they do>",' +
-        '"description":"<two plain sentences to them, as \'you\': who they are and what is going on in their life. What the author said about them is canon>"},'
+        '"description":"<two plain sentences to them, as \'you\': who they are and what is going on in their life. What the author said about them is canon; what the author leaves unexplained stays unexplained>"},'
       : '') +
     '"fromNotes":["<every person the author\'s notes or answers name or describe, other than the protagonist>"],' +
     `"characters":[${PERSON_SHAPE}],` +
     '"around":["<name: who they are, for everyone else the notes name>"],' +
     '"locations":[{"name":"<name>","description":"<two plain sentences: what it is, and why the story goes there>",' +
-    '"inside":"<exact name of a place it sits within, or empty>","people":["<names who live or work here>"]}],' +
+    `"inside":"<${INSIDE_HINT}>","people":["<whoever lives in it or runs it; for most places nobody>"]}],` +
     `"links":[${LINK_SHAPE}],` +
     '"openingLocationIndex":<0-based index into locations where the story opens>}\n' +
     (fit
@@ -4586,9 +4586,8 @@ export async function planWorld(
       : '') +
     '- Each person in fromNotes who is not already in the world is one of the new characters, as the notes describe them, those closest to the protagonist first. Whoever there is no room for, or the notes only mention in passing, goes in around instead. Invent only who is still missing.\n' +
     '- The people differ in temper, humour, and what they care about. Read their lines together: with the names covered, each should be easy to tell apart.\n' +
-    `- Every new character knows ${fit ? 'someone else here' : `at least ${Math.max(1, minLinks)} other(s) (new or existing)`}, and at least one is close to the protagonist.\n` +
-    '- Every place has someone in it.' +
-    (nPlaces > 1 ? ' The first is the broad setting (a town, ship, school, district); the rest sit inside or near it.' : '') + '\n' +
+    `- Every new character knows ${fit ? 'someone else here' : `at least ${Math.max(1, minLinks)} other(s) (new or existing)`}. The protagonist has somebody from the first page on: a person already in their life, or one who would walk up to a newcomer.\n` +
+    (nPlaces > 1 ? '- The first place is the broad setting (a town, ship, school, district), once, under the name people use. The others are where scenes would go, in it or near it.\n' : '') +
     '- No two people share a first name, and a surname only when they are family. None reuses a name already taken. Links name only people in this plan or already in the world.',
     `World: ${world.title} — ${world.line}\nBible:\n${bibleFor(world.bible, 'plan', 4200)}\n\n` +
     `Opening premise: ${premise.trim() || '(not written yet)'}\n\n` +
@@ -5438,12 +5437,13 @@ export async function fleshOutWorldEverything(
   // go when it opens. Its look: palette, typefaces, texture, cover: a world that has one keeps it
   // (Redraft makes a new one), and every world has a derived look meanwhile.
   stopIfCancelled();
-  const toPlan = !opts.bare && currentsOn(live) && storyStanceOf(live) === 'longform' && liveSeason.storyline === undefined;
+  const big = !!whole?.big;
+  const toPlan = !opts.bare && currentsOn(live) && (big || storyStanceOf(live) === 'longform') && liveSeason.storyline === undefined;
   const toDress = !(await db.worlds.get(live.id))?.look;
   if (toPlan || toDress) progress(!toDress ? 'Planning the season…' : toPlan ? 'Planning the season, and choosing its look…' : 'Choosing its look…');
   await Promise.all([
     toPlan ? soft('the season', async () => {
-      const { storyline } = await withPlan(live, liveSeason, opts.signal);
+      const { storyline } = await withPlan(live, liveSeason, opts.signal, { big });
       if (storyline === undefined) throw new AIError('No plan came back for the season.');
     }) : undefined,
     toDress ? soft('the look', async () => {

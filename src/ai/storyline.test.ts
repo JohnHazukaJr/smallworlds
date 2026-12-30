@@ -36,7 +36,7 @@ vi.mock('./utilityCall', async (original) => ({
 import { resetFakeDb, tables } from '../test/fakeDb';
 import { draftChapterCurrents, SEASON_TOLD_NOTE, turnChapterOver, WriteAbortedError, writeTurn } from './engine';
 import { addLine, changeStoryline } from '../storyline';
-import { cleanPlan, planDates, planPrompt, planSeason, planSystem } from './storyline';
+import { cleanPlan, planDates, planPrompt, planSeason, planSystem, withPlan } from './storyline';
 
 const asked = (kind: string) => (model.asked as Asked[]).filter((a) => a.kind === kind);
 let id = 0;
@@ -207,6 +207,23 @@ describe('a season is planned', () => {
     await draftChapterCurrents(world({ bible: '' }), season({ premise: '' }), 'e', { force: true });
     expect(asked('plan')).toHaveLength(0);
     expect(asked('outline')).toHaveLength(3);
+  });
+
+  it('for a big world to wander in too, and then for the season after it', async () => {
+    const wander = world({ storyStance: 'wander' });
+    await tables.worlds.put(wander as never);
+    expect((await withPlan(wander, season(), undefined, { big: true })).storyline).toBeTruthy();
+    const next = season({ id: 's2', number: 2 });
+    await tables.seasons.add(next as never);
+    expect((await withPlan(wander, next)).storyline).toBeTruthy();
+    expect(asked('plan')).toHaveLength(2);
+  });
+
+  it('knows the player\'s past, and is not told to leave the future alone', async () => {
+    await tables.characters.update('p', { backstory: 'Raised by an aunt in Leeds.' } as never);
+    await planSeason('w', 's');
+    expect(asked('plan')[0].user).toContain('Raised by an aunt in Leeds.');
+    expect(asked('plan')[0].system).not.toContain('What comes after is played');
   });
 
   it('on request, with the author\'s wish, in any world', async () => {

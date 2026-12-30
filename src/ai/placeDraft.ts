@@ -305,14 +305,16 @@ function belongsHow(person: PlaceCastPerson, model: PlaceDraftModel): string {
   return (row?.how ?? '').trim();
 }
 
-function residentLead(allowed: PlaceCastPerson[], model: PlaceDraftModel): string {
+function residentLead(allowed: PlaceCastPerson[], model: PlaceDraftModel, authorText: string): string {
+  const authorSaysHome = /\bhome of\b|\blives?\b/i.test(authorText);
   const homes: string[] = [];
   const works: string[] = [];
   for (const person of allowed) {
     const name = person.name.trim();
     if (!name) continue;
-    if (/\bwork/.test(belongsHow(person, model))) works.push(name);
-    else homes.push(name);
+    const how = belongsHow(person, model);
+    if (/\bwork/.test(how)) works.push(name);
+    else if (how ? /\bliv|\bhome/.test(how) : authorSaysHome) homes.push(name);
   }
   const bits: string[] = [];
   if (homes.length) bits.push(`Home of ${joinNames(homes)}`);
@@ -386,7 +388,7 @@ function composeInhabitants(
   model: PlaceDraftModel,
   ctx: PlaceDraftContext
 ): string {
-  const lead = residentLead(ctx.allowed, model);
+  const lead = residentLead(ctx.allowed, model, ctx.authorText);
   const body = scrubPlaceProse(
     keepText(existing, model.inhabitants),
     ctx.cast,

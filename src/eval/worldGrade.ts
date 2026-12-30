@@ -149,7 +149,7 @@ export function gradeBuild(scenario: WorldBuildScenario, built: BuiltWorld): Eva
   } else add('size', others.length ? 'pass' : 'warn', crowd);
   const dull = others.filter((w) => !w.brief.trim() || !w.role?.trim());
   if (others.length) add('background', dull.length ? 'warn' : 'pass', dull.length ? `only a name: ${dull.map((w) => w.name).join(', ')}` : 'each has a role and a line');
-  if ((world.storyStance ?? 'longform') === 'longform') {
+  if (scenario.big || (world.storyStance ?? 'longform') === 'longform') {
     const steps = lines.reduce((n, l) => n + l.steps.length, 0);
     add('season', lines.length ? 'pass' : 'fail', lines.length ? `${lines.length} lines, ${steps} steps, ${built.dates.length} dates` : 'no plan for the season');
     const forYou = stepsActedBy(lines.flatMap((l) => l.steps.map((s) => s.text)), characters.find((c) => c.isPlayer)?.name ?? '');

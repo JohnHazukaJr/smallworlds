@@ -63,7 +63,8 @@ export function planSystem(stance: StoryStance, opts: { again?: boolean } = {}):
     '- title: a few words. about: one sentence, who wants what and what is in the way.',
     '- steps: in order, each under 25 words. Somebody other than the player does something, or something happens, and it cannot be taken back: someone finds out, arrives, leaves, owns up, breaks a promise, calls a vote. Each comes about because of the one before, or against it, and fills a chapter or two. Never a mood or a theme.',
     '- The player is free. A step may put something in front of them (an exam, an offer, an accusation, a place on the team) and stops there: whether they pass, accept, win, tell or forgive comes out in play. ' +
-      'So the player is never the one who acts in a step, and no step needs them to have done something first.',
+      'So the player is never the one who acts in a step, and no step needs them to have done something first. ' +
+      'Their past is theirs too: it is what is written here about them, and nothing that comes out later says they did, had, knew or met anything else.',
     '- Everyone acts for reasons they could defend, those in the player\'s way too. What happens in one line makes something in another easier or harder.',
     '- seeds: 2-4 small things to show early that turn out to matter: an object, a habit, a remark. show: exactly what is seen or heard. means: what it turns out to be.',
     opts.again ? '' : '- dates: 4-8 things the year brings while the season runs, on days of the calendar given: a match, a feast, an exam, market day, a birthday. Most are ordinary life; a line may use one.',
@@ -131,7 +132,7 @@ export function planPrompt(input: PlanInput): string {
     season.bible?.recap?.trim() ? `Before this season:\n${clip(season.bible.recap, 1500)}` : '',
     season.bible?.offscreenChanges?.trim() ? `While time passed:\n${clip(season.bible.offscreenChanges, 800)}` : '',
     `Where the season opens:\n${season.premise.trim() || '(not written)'}`,
-    player ? `The player is ${player.name.trim() || 'unnamed'}${player.role.trim() ? `, ${player.role.trim()}` : ''}. ${clip(player.summary, 300)}` : '',
+    player ? `The player is ${player.name.trim() || 'unnamed'}${player.role.trim() ? `, ${player.role.trim()}` : ''}. ${clip(player.summary, 400)} ${clip(player.backstory, 400)}`.trim() : '',
     people.length ? `People:\n${people.slice(0, 14).map((c) => personFor(c, player, names)).join('\n')}` : '',
     (world.walkOns ?? []).length ? `Background people: ${(world.walkOns ?? []).slice(0, 30).map(walkOnTag).join('; ')}` : '',
     input.places.length ? `Places: ${input.places.slice(0, 24).join('; ')}` : '',
@@ -245,7 +246,7 @@ async function writePlan(worldId: string, seasonId: string, call: PlanCall): Pro
   const player = cast.find((c) => c.isPlayer);
   const raw = await utilityCall<Record<string, unknown>>({
     world,
-    system: `${planSystem(stance, { again })}\n\n${creationBrief(world)}`,
+    system: `${planSystem(stance, { again })}\n\n${creationBrief(world, { ahead: true })}`,
     user: planPrompt({
       world, season: { ...season, storyline: before }, cast,
       places: places.filter((p) => p.name.trim()).map((p) => (p.summary.trim() ? `${p.name.trim()} (${clip(p.summary, 80)})` : p.name.trim())),
@@ -295,12 +296,13 @@ async function putDates(raw: unknown, world: World, season: Season, today: numbe
  * yet, and planned again when the story has left its plan or run out of it. Without an answer the
  * season stays as it was, and the next chapter tries again.
  */
-export async function withPlan(world: World, season: Season, signal?: AbortSignal): Promise<Season> {
+export async function withPlan(world: World, season: Season, signal?: AbortSignal, opts: { big?: boolean } = {}): Promise<Season> {
   const stored = (await db.seasons.get(season.id)) ?? season;
   const plan = stored.storyline;
   if (plan === null || (plan && !needsPlanning(plan))) return stored;
   if (!plan) {
-    if (storyStanceOf(world) !== 'longform') return stored;
+    // Somewhere to wander gets a plan only when it is a big world, and then every season does.
+    if (storyStanceOf(world) !== 'longform' && !opts.big && !(await lastSeasonPlanned(stored))) return stored;
     // Nothing to plan from yet: an empty world finds its story as it is played.
     const played = await db.episodes.where('seasonId').equals(season.id).filter((e) => !!e.wrap?.recap?.trim()).count();
     if (!stored.premise?.trim() && !world.bible?.trim() && played === 0) return stored;
@@ -312,6 +314,11 @@ export async function withPlan(world: World, season: Season, signal?: AbortSigna
     logAppError(e, 'season plan');
     return stored;
   }
+}
+
+async function lastSeasonPlanned(season: Season): Promise<boolean> {
+  const before = await db.seasons.where('worldId').equals(season.worldId).filter((s) => s.number === season.number - 1).first();
+  return !!before?.storyline;
 }
 
 /** A plan with the AI's part of what lies ahead taken out. */
