@@ -63,6 +63,8 @@ describe('closing a long chapter', () => {
       // Not toContain: a failure would print the whole chapter.
       expect(user.includes('Ada pockets the ledger and the lamp goes out.'), kind).toBe(true);
       expect(user.includes('Beat 0.'), kind).toBe(true);
+      // "Tomorrow" in a recap was still tomorrow a day later, so both know the date and name the day.
+      expect(user, kind).toMatch(/It ends on \w+, \d+ \w+\./);
       expect(user.length, kind).toBeLessThan(16_000);
     }
   });

@@ -1593,6 +1593,9 @@ export function rememberedExtract(extract: LiveCanonExtract, fileCanon: boolean)
   };
 }
 
+/** What is filed today is read on other days: a trial "tomorrow" was still tomorrow a day later. */
+const DAY_BY_NAME = 'Give a day by its name or date ("on Saturday at ten"), never as "tomorrow", "tonight" or "this morning".';
+
 /**
  * One post-write pass after every reply: live cast state, the room ledger,
  * ties, tracked scores, and what each person present will remember.
@@ -1740,14 +1743,14 @@ async function maybeRefreshLiveMemory(
   const threadBlock = listedThreads.map((t, i) => `${i + 1}. ${t.text}`).join('\n');
   const loc = resolveScenePlace(ctx.episode, ctx.locations);
   const placeLine = loc?.name.trim() || ctx.episode.location || '(unnamed)';
-  const was = storyNow(ctx.episode, worldCalendar(world));
-  // Who has what here, and whatever the new beats name that is somewhere else.
-  const thingList = thingRules && [
   // Asked for only when the scene had moved, a small model left it out four times in five, and the
   // story went on somewhere the page was not. Where it is now, every time, it gets right.
   const placeRule = placeLine === '(unnamed)'
     ? 'movedTo: only when the Newest beats take the scene somewhere (the player walked, rode, or was taken there). '
     : 'movedTo: where the scene is at the end of the Newest beats. Always give it. When they are still in the same place, only talk about going, or step briefly aside, it is Place itself. ';
+  const was = storyNow(ctx.episode, worldCalendar(world));
+  // Who has what here, and whatever the new beats name that is somewhere else.
+  const thingList = thingRules && [
     ...scenePeople.map((c) => [c.name.trim() || 'the player', thingsLine(c.inventory)]),
     [placeLine, thingsLine(loc?.items)]
   ].filter(([, list]) => list).map(([who, list]) => `- ${who}: ${list}`)
@@ -1799,7 +1802,7 @@ async function maybeRefreshLiveMemory(
         'A feeling toward the player changes only for something the player did; once its moment has passed, "none". ' +
         'goal: what this person is working toward themselves ("keep the ledger out of the Council\'s hands"), ' +
         'never an answer to extract from the player, something to find out about them, or getting them to admit or explain something ("get the player to name the source"), and only what the story set up. ' +
-        'Once the player has answered, dodged, refused, or lied, or the talk has moved on, drop that aim ("none") or replace it. ' +
+        `Once the player has answered, dodged, refused, or lied, or the talk has moved on, drop that aim ("none") or replace it. ${DAY_BY_NAME} ` +
         'wearing: set only when someone clearly changes, removes, or ruins clothes (a gown for the ball, a soaked coat); "none" when back in their usual clothes. ' +
         'For the player, only wearing may be set. ' +
         'Use "none" for a field that no longer applies. Keep each field under 120 characters.\n' +
@@ -1862,8 +1865,9 @@ async function maybeRefreshLiveMemory(
           memoryRules +
           shiftRules +
           'bonds, goals, and memories come only from Newest beats. Recent beats are context: never grade or file them again.\n' +
-          'Omit any key that has nothing new. Each canon line under 220 characters.',
+          `Omit any key that has nothing new. Each canon line under 220 characters. ${DAY_BY_NAME}`,
         `World: ${world.title}. Episode ${ctx.episode.number}.\n` +
+          `Now: ${nowLine}\n` +
           `Place: ${placeLine}${loc?.currentState ? ` (now: ${loc.currentState})` : ''}\n` +
           `In-scene cast (current state):\n${castLines || '(nobody on stage)'}\n\n` +
           `Already established in this scene (do not refile as facts):\n${priorLedger || '(nothing yet)'}\n\n` +
@@ -2610,6 +2614,7 @@ export async function commitSoftEpisodeWrap(
   const guests = episode.guests ?? [];
   const close = chapterCloseDigest(turns, characters, guests);
   const summary = episode.runningSummary?.trim() ?? '';
+  const endsOn = storyMoment(world, { day: episodeSceneDay(episode, worldCalendar(world)) });
   let recap = episode.wrap?.recap?.trim() ?? '';
   if (!recap) {
     if (close.trim()) {
@@ -2623,12 +2628,12 @@ export async function commitSoftEpisodeWrap(
           model,
           system:
             'Summarize a chapter of an interactive story for a previously-on card. ' +
-            'Write 80–160 words in past tense, and include how the chapter ended. No dialogue quotes. No preamble.',
+            `Write 80–160 words in past tense, and include how the chapter ended. ${DAY_BY_NAME} No dialogue quotes. No preamble.`,
           messages: [{
             role: 'user',
             content:
               `World: ${world.title}. Chapter ${episode.number}` +
-              `${episode.title ? ` (${episode.title})` : ''}.\n\n${context}${close}`
+              `${episode.title ? ` (${episode.title})` : ''}. It ends on ${endsOn}.\n\n${context}${close}`
           }],
           maxTokens: 400
         });
@@ -2696,7 +2701,7 @@ export async function commitSoftEpisodeWrap(
       'title: what a novel would call this chapter, 2-6 words, from what happened in it. ' +
       'line: the chapter in one sentence of at most 25 words, naming who did what and what it changed. ' +
       `At most ${SOFT_WRAP_FACT_CAP} durable facts, ${SOFT_WRAP_FACT_CAP} stale facts, and ${SOFT_WRAP_THREAD_CAP} unresolved threads. ` +
-      'Facts must still be true in the next chapter (revelations, injuries, promises, debts). ' +
+      `Facts must still be true in the next chapter (revelations, injuries, promises, debts). ${DAY_BY_NAME} ` +
       'staleFacts: known facts this chapter made false, in their existing wording. Omit if none. ' +
       'characterUpdates: only named people who are present; omit empties. ' +
       'place.currentState: lasting physical condition of the place as left; omit if nothing changed. ' +
@@ -2710,7 +2715,7 @@ export async function commitSoftEpisodeWrap(
           'For something already in the Lorebook that this chapter changed: its exact name there, and now: how it stands since, in one line. '
         : '') +
       'Do not invent people, relationships, or calendar hits.',
-      `World: ${world.title}. Chapter ${episode.number}.\n` +
+      `World: ${world.title}. Chapter ${episode.number}. It ends on ${endsOn}.\n` +
       `Place: ${episode.location || '(unnamed)'}\n` +
       `Time before the next chapter: ${gapPhrase(gapDays)}.\n` +
       `Present: ${inScene.map((c) => c.name).join(', ') || '(none)'}\n` +
@@ -4511,16 +4516,16 @@ export function normalizeWorldPlan(
 }
 
 /** The plan as text, for each sheet drafted from it. */
-export function worldPlanContext(plan: WorldPlan, premise: string): string {
-  const people = plan.characters.map((c) =>
-    `- ${c.name}${c.age || c.role ? ` (${[c.age, c.role].filter(Boolean).join(', ')})` : ''}: ${c.description}` +
-    `${c.line ? ` Says things like: "${c.line}"` : ''}${c.place ? ` Usually at: ${c.place}.` : ''}`
-  );
 /** Where the first scene is, for whoever writes the opening: the chapter's place is already set. */
 export function opensAt(place: string | undefined): string {
   return place?.trim() ? `The story opens at ${place.trim()}: its first scene is there.` : '';
 }
 
+export function worldPlanContext(plan: WorldPlan, premise: string): string {
+  const people = plan.characters.map((c) =>
+    `- ${c.name}${c.age || c.role ? ` (${[c.age, c.role].filter(Boolean).join(', ')})` : ''}: ${c.description}` +
+    `${c.line ? ` Says things like: "${c.line}"` : ''}${c.place ? ` Usually at: ${c.place}.` : ''}`
+  );
   const places = plan.locations.map((l) =>
     `- ${l.name}${l.inside ? ` (inside ${l.inside})` : ''}: ${l.description}${l.people.length ? ` People: ${l.people.join(', ')}.` : ''}`
   );
