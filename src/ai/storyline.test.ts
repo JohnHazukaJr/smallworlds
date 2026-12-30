@@ -347,3 +347,8 @@ describe('the prompt', () => {
     expect(text).toContain('(not written)');
   });
 });
+    const daily = 'The first Hogsmeade weekend is Saturday 17 October.';
+    const lived = planPrompt({
+      world: world({ bible: `## Setting\nA school on a loch.\n\n## Daily life\n${daily}` }), season: season(), cast: [], places: [], chapters: [], facts: [], threads: [], today: 'Monday'
+    });
+    expect(lived).toContain(daily);

@@ -70,7 +70,7 @@ export function planSystem(stance: StoryStance, opts: { again?: boolean } = {}):
       'Their past is theirs too: it is what is written here about them, and nothing that comes out later says they did, had, knew or met anything else.',
     '- Everyone acts for reasons they could defend, those in the player\'s way too. What happens in one line makes something in another easier or harder.',
     '- seeds: 2-4 small things to show early that turn out to matter: an object, a habit, a remark. show: exactly what is seen or heard. means: what it turns out to be.',
-    opts.again ? '' : '- dates: 6-10 things the season brings, from its first weeks to its last, on days of the calendar given: a match, a feast, an exam, market day, a birthday. Most are ordinary life; a line may use one.',
+    opts.again ? '' : '- dates: 6-10 things the season brings, from its first weeks to its last, on days of the calendar given: a match, a feast, an exam, market day, a birthday. Most are ordinary life; a line may use one. What already has its day above keeps it.',
     '- Build it from the people, places, secrets and history already written. Somebody or somewhere new only where a step cannot do without, named in that step.'
   ].filter(Boolean).join('\n');
 }
@@ -130,7 +130,7 @@ export function planPrompt(input: PlanInput): string {
   const about = [note, ...aims, season.premise, ...input.threads, ...people.map((c) => c.role)].join('. ');
   return [
     `World: ${world.title}${world.line.trim() ? ` — ${world.line.trim()}` : ''}`,
-    `World bible:\n${worldWithLore(world, 'memory', 4500, about, 2400) || '(none)'}`,
+    `World bible:\n${worldWithLore(world, 'plan', 5500, about, 2400) || '(none)'}`,
     `Today is ${input.today}.`,
     season.bible?.recap?.trim() ? `Before this season:\n${clip(season.bible.recap, 1500)}` : '',
     season.bible?.offscreenChanges?.trim() ? `While time passed:\n${clip(season.bible.offscreenChanges, 800)}` : '',
