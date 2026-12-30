@@ -61,7 +61,7 @@ describe('writing background people', () => {
     call.reply = { people: [{ name: 'Old Tom', role: 'barman' }] };
     await draftBackground('w', { size: 'big', include: ['Old Tom: the barman'] });
     expect(call.user).toContain("The author's notes name these people, so each of them is in it, as the notes have them:\n- Old Tom: the barman");
-    expect(call.user).toContain('Write 10 to 14, so that this world is full wherever its main cast goes. Those the author named come first.');
+    expect(call.user).toContain('Write 14 to 18, so that this world is full wherever its main cast goes. Those the author named come first.');
     await tables.worlds.update('w', { walkOns: [] });
     await draftBackground('w', { size: 'small', include: ['A', 'B', 'C', 'D', 'E'] });
     expect(call.user).toContain('Write 5: the faces around a story between a few people.');

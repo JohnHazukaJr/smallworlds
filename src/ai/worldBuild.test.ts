@@ -107,7 +107,7 @@ describe('building a big world', () => {
     // Everyone reads what was settled first: the notes' people, then the lorebook, then all of it.
     expect(call('sheet').user).toContain('Also around:\n- Professor Longbottom: teaches Herbology');
     expect(call('background people').user).toContain("The author's notes name these people");
-    expect(call('background people').user).toContain('Write 10 to 14');
+    expect(call('background people').user).toContain('Write 14 to 18');
     const order = steps();
     expect(order.indexOf('lorebook')).toBeLessThan(order.indexOf('background people'));
     expect(order.indexOf('lorebook')).toBeLessThan(order.indexOf('things'));

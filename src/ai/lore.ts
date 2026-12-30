@@ -28,8 +28,8 @@ const SYSTEM =
   'The story\'s writer reads an entry when its name comes up.\n' +
   'Call return_json with this shape:\n' +
   '{"entries":[{"name":"","also":[""],"text":""}]}\n' +
-  '- Pick what this story will run into: what its people do all day, belong to, argue about, want, and are afraid of. The most needed first.\n' +
-  '- No entry for one of its people or places, and none that only says again what the world bible says.\n' +
+  '- Pick what this story will run into: what its people do all day, belong to, argue about, want, and are afraid of, and the part of its past they still talk about. The most needed first.\n' +
+  '- No entry for a single person or place, and none that only says again what the world bible says.\n' +
   '- name: what people there call it, as short as they would say it.\n' +
   '- also: other words they use for the same thing. Empty when there are none.\n' +
   '- text: 30 to 80 words, starting with what it is. It is read alone, so it leans on no other entry. Things a scene can use: who, where, when, how much, what happens if. Then what people think of it.\n' +

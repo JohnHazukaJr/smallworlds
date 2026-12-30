@@ -14,7 +14,7 @@ import { utilityCall } from './utilityCall';
 import { worldWithLore } from './worldBible';
 
 /** Most one call writes. More than this and they start to blur into each other. */
-const MOST_AT_ONCE = 14;
+const MOST_AT_ONCE = 18;
 const TIMEOUT_MS = 120_000;
 
 export interface BackgroundCall {
@@ -34,7 +34,7 @@ const SYSTEM =
   'The main cast is already written; these people never stand in for them or share their job. Each one can hold a scene for a minute, and be somebody when they turn up again weeks later.\n' +
   'Call return_json with this shape:\n' +
   '{"people":[{"name":"","role":"","age":"","brief":"","voice":"","place":""}]}\n' +
-  '- Pick the people who would really be there: those the main cast would need, work or study with, live beside, or have to get past; and somebody from the player\'s home or life before this, if there is any and nobody has them yet, even when it takes a letter to reach them. Different places, ages and tempers.\n' +
+  '- Pick the people who would really be there: first those this world is known for, then those the main cast would need, work or study with, live beside, or have to get past; and somebody from the player\'s home or life before this, if there is any and nobody has them yet, even when it takes a letter to reach them. Different places, ages and tempers.\n' +
   '- name: what people call them. No name close to one already in use.\n' +
   '- role: what they are here, in a few words ("barman at the Long Room").\n' +
   '- age: a number or a plain word ("13", "sixties"). Always.\n' +
@@ -52,8 +52,8 @@ function howMany(present: number, note: string, include: number, size: Backgroun
   const rest = size === 'small'
     ? `Write ${Math.max(4, include)}: the faces around a story between a few people.`
     : size === 'big'
-      ? `Write 10 to ${MOST_AT_ONCE}, so that this world is full wherever its main cast goes.`
-      : `Write as many as this world would have around its main cast: about 4 for a story between a few people, up to ${MOST_AT_ONCE} for a school, a town or a court.`;
+      ? `Write 14 to ${MOST_AT_ONCE}, so that this world is full wherever its main cast goes.`
+      : `Write as many as this world would have around its main cast: about 4 for a story between a few people, up to 14 for a school, a town or a court.`;
   return include > 0 ? `${rest} Those the author named come first.` : rest;
 }
 
@@ -95,7 +95,7 @@ export async function draftBackground(worldId: string, call: BackgroundCall = {}
     world,
     system: `${SYSTEM}\n\n${creationBrief(world)}`,
     user: backgroundPrompt({ world, premise: season?.premise ?? '', cast, places, note: call.note, include: call.include, size: call.size, replaced: (world.walkOns ?? []).filter(makesWay) }),
-    maxTokens: 2600,
+    maxTokens: 3400,
     signal: call.signal,
     timeoutMs: TIMEOUT_MS,
     create: 'write'
