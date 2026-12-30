@@ -63,7 +63,9 @@ export type SequelChange = {
 );
 
 const clean = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
-const same = (a: string, b: string) => a.replace(/\s+/g, ' ').trim().toLowerCase() === b.replace(/\s+/g, ' ').trim().toLowerCase();
+const wordsOf = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** Word for word the same. A comma moved is no change to look at. */
+const same = (a: string, b: string) => wordsOf(a) === wordsOf(b);
 const byName = <T,>(name: string, items: T[], nameOf: (x: T) => string) => {
   const key = name.trim().toLowerCase();
   return key ? items.find((x) => nameOf(x).trim().toLowerCase() === key) : undefined;

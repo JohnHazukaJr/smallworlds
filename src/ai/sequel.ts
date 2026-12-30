@@ -96,6 +96,7 @@ const PEOPLE_SYSTEM =
   'List only what the story, or the time gap, changed for each person. Most fields stay as they are: leave those out. ' +
   'Fields you may change: role, summary, backstory, lifeNow, traits, desires, fears, flaws, secrets, mustNotKnow, goal, emotion, location, condition. ' +
   'Write a changed field\'s full new text. A secret that came out leaves secrets or mustNotKnow. Never change voice, looks, name or age.\n' +
+  'lifeNow, goal, emotion, location and condition are as they stood on the last season\'s last day. When time has passed, write each as it stands on the day the next season opens: what was coming up then is over.\n' +
   'ties: only a tie that changed, to someone in the cast list, as kind and a short note.\n' +
   'gone: why, only for someone who died, left for good, or is otherwise out of the story.\n' +
   'Nobody changed? Return them with no changes.';
@@ -104,7 +105,7 @@ const PLACES_SYSTEM =
   'You update places for the next season of a long interactive story. ' + NO_INVENTING + '\n' +
   'List only what the story, or the time gap, changed about each place. Fields you may change: ' +
   'summary (what it is), currentState (its condition now), atmosphere, inhabitants (who is usually here), hidden (its history and secrets). ' +
-  'Write a changed field\'s full new text. A place the story did not change gets no changes.';
+  'Write a changed field\'s full new text. currentState is how the place stood on the last season\'s last day: when time has passed, what was only there that day is gone. A place the story did not change gets no changes.';
 
 const NOTES_SYSTEM =
   'You update a story world\'s notes for its next season. ' + NO_INVENTING + '\n' +
@@ -285,7 +286,10 @@ export async function draftSequel(
       return [{ text, consequence: typeof b.consequence === 'string' ? b.consequence.trim() : '', disposition: weight }];
     }).slice(0, 8)
   };
-  const brief = `Next season, after ${gapLabel.toLowerCase()}:\n${plan.premise}\n\nWhat changed in the gap:\n${plan.offscreen || '(nothing named)'}`;
+  const when = plan.openDay > today
+    ? `The last season ended on ${formatStoryDateLong(cal, today)}. The next one opens on ${formatStoryDateLong(cal, plan.openDay)}`
+    : 'The next season goes straight on from the last';
+  const brief = `${when}:\n${plan.premise}\n\nWhat changed in the gap:\n${plan.offscreen || '(nothing named)'}`;
   const story = (tight: boolean) => `${brief}\n\nChapters:\n${clip(chapters, tight ? 8000 : 16_000)}`;
 
   // People who were in this season: on stage in a chapter, or named in it.

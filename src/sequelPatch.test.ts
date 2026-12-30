@@ -42,6 +42,7 @@ describe('a sequel changes story text only', () => {
       changes: [
         { field: 'role', value: 'Smuggler ' },
         { field: 'emotion', value: 'wary' },
+        { field: 'summary', value: 'Runs the night-boats' },
         { field: 'goal', value: 'find her brother' }
       ]
     }, cast);

@@ -97,7 +97,15 @@ describe('the next season is planned from the whole world', () => {
     expect(today).toBe(293);
     expect(formatStoryDateLong(worldCalendar(await world()), plan.openDay)).toBe('Saturday, 1 September 2018');
     expect(plan.placeId).toBe('station');
+    for (const step of ['people', 'places', 'notes', 'wider']) {
+      expect(call(step).user).toContain('The last season ended on Wednesday, 20 June 2018. The next one opens on Saturday, 1 September 2018:');
+    }
     expect(formatStoryDateLong(worldCalendar(await world()), (await draft(3)).plan.openDay)).toMatch(/, 1 September 2020$/);
+  });
+
+  it('goes straight on when no time passes', async () => {
+    await draft(0);
+    expect(call('people').user).toMatch(/^The next season goes straight on from the last:\n/);
   });
 
   it('opens exactly as long after as a short gap says', async () => {
