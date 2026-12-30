@@ -1,7 +1,7 @@
 /**
  * Models bend the JSON shapes they are asked for: a list comes back as an object keyed by
- * name ({"Ada": {...}}), a list of strings as one string, a name as a number, a row as a bare
- * string. Code that trusts the shape throws ("x.map is not a function", "f.trim is not a
+ * name ({"Ada": {...}}), a list of strings as one string, a name as a number or in a list of its
+ * own (["Ada"]), a row as a bare string. Code that trusts the shape throws ("x.map is not a function", "f.trim is not a
  * function") and the whole step is lost. These coerce a reply to the declared shape and drop
  * what cannot be used, so one odd field costs that field, not the chapter.
  */
@@ -13,7 +13,8 @@ const STRING_KEYS = new Set([
   'name', 'text', 'feeling', 'from', 'to', 'kind', 'note', 'reason', 'goal', 'emotion', 'location',
   'condition', 'wearing', 'nowKnows', 'action', 'place', 'newPlace', 'currentState', 'atmosphere',
   'description', 'title', 'targetName', 'outcome', 'evolution', 'consequence', 'where', 'summary',
-  'role', 'premise', 'recap', 'meaning'
+  'role', 'premise', 'recap', 'meaning', 'brief', 'voice', 'age', 'about', 'show', 'means', 'inside', 'inhabitants', 'hidden',
+  'target', 'field', 'problem'
 ]);
 /** Fields the code does arithmetic on. Numeric text becomes a number; anything else is dropped. */
 const NUMBER_KEYS = new Set(['shift', 'salience', 'qty', 'index', 'day', 'score']);
@@ -24,9 +25,16 @@ export function isPlainObject(v: unknown): v is Row {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
 
+/** One text sent as a list: a name is its first item, anything else is all of them. */
+function unlisted(key: string, v: unknown): unknown {
+  if (!Array.isArray(v) || v.length === 0 || !v.every((x) => typeof x === 'string')) return v;
+  return key === 'name' || key === 'title' ? v[0] : v.join('\n');
+}
+
 export function cleanRow(row: Row): Row {
   const out: Row = {};
-  for (const [k, v] of Object.entries(row)) {
+  for (const [k, sent] of Object.entries(row)) {
+    const v = STRING_KEYS.has(k) ? unlisted(k, sent) : sent;
     if (STRING_KEYS.has(k)) {
       if (typeof v === 'string') out[k] = v;
       else if (typeof v === 'number' || typeof v === 'boolean') out[k] = String(v);

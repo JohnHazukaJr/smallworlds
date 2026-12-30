@@ -21,6 +21,12 @@ describe('rowList', () => {
     ]);
   });
 
+  it('reads a name or a text that came in a list of its own', () => {
+    expect(rowList([{ name: ['OWLs'], also: ['Ordinary Wizarding Levels'], text: ['Exams in June.', 'Everyone sits them.'], role: [] }])).toEqual([
+      { name: 'OWLs', also: ['Ordinary Wizarding Levels'], text: 'Exams in June.\nEveryone sits them.' }
+    ]);
+  });
+
   it('returns nothing for junk, never throws', () => {
     for (const junk of [undefined, null, 7, 'x', true]) expect(rowList(junk)).toEqual([]);
   });
