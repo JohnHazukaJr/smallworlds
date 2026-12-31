@@ -1572,12 +1572,13 @@ function pageAsked({ wish = '', prior = '', next = '', only = '' }: PageAsked): 
   return [
     wish
       ? `The author ${prior ? 'has thrown out the last version of this page. They want' : 'wants'} it to go like this: ${wish}\n` +
-        'That comes before the outline and before anybody\'s mood. Write it so that it simply happens; nobody in the story knows it was asked for.' +
+        'That comes before the outline and before anybody\'s mood. Write it so that it simply happens.' +
         (prior ? ' What it does not touch may happen again, told in new words.' : '')
       : prior
         ? 'The author has thrown out the last version of this page and wants a different one, not the same one reworded. It is the same moment, but let it go another way: ' +
           'what people do about it, who carries it, how it sounds, where it stops. Use none of its lines or images.'
         : '',
+    wish || prior ? `Nobody in the story knows ${[wish && 'it was asked for', prior && 'there was another version'].filter(Boolean).join(', or that ')}.` : '',
     only ? `Only ${only} speaks or acts in it.` : '',
     prior ? `The version thrown out:\n${clipText(prior, PRIOR_CHARS)}` : '',
     next ? `What comes right after it stays as it is, so stop where this can follow:\n${clipText(next, 700)}` : ''

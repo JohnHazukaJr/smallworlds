@@ -35,16 +35,17 @@ describe('sceneTurnCue by kind of turn', () => {
     expect(other).toContain('wants a different one, not the same one reworded');
     expect(other).toContain('The version thrown out:\n@Ada\n"No."');
     expect(other).toContain('The plan says first what is different this time.');
-    expect(other).not.toContain('Keep the same events');
+    expect(other).toContain('Nobody in the story knows there was another version.');
 
     const wished = again({ prior: '"No."', wish: 'she says yes, and means it' });
     expect(wished).toContain('it to go like this: she says yes, and means it');
-    expect(wished).toContain('nobody in the story knows it was asked for');
+    expect(wished).toContain('Nobody in the story knows it was asked for, or that there was another version.');
     expect(wished).not.toContain('let it go another way');
 
     // With nothing written yet, there is only the wish.
     const first = again({ wish: 'keep it short' });
     expect(first).toContain('The author wants it to go like this: keep it short');
+    expect(first).toContain('Nobody in the story knows it was asked for.');
     expect(first).not.toMatch(/thrown out|what is different/);
   });
 
