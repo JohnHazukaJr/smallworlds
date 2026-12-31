@@ -6,8 +6,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { deleteMessages } from '../chatMemory';
 import { db } from '../db';
-import { answerInvite, deleteMessage, forwardMessage, markRead, peopleHere, reactTo, sendMessage, setMedium, takeBackReply } from '../ai/messages';
+import { answerInvite, forwardMessage, markRead, peopleHere, reactTo, sendMessage, setMedium, takeBackReply } from '../ai/messages';
 import { unanswered } from '../ai/chatRead';
 import { expressionFor, expressionPicture } from '../expressions';
 import { createGroup, deleteGroup, sendToGroup } from '../ai/groupChat';
@@ -192,7 +193,7 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
   const remove = async (id: string, m: TextMessage) => {
     const waiting = id in useTextDesk.getState().chats && unanswered(threadWith(messages, id)).some((x) => x.id === m.id);
     if (waiting) await stopAnswer(id);
-    await deleteMessage(m.id);
+    await deleteMessages([m.id]);
     if (waiting && unanswered(threadWith(messages, id).filter((x) => x.id !== m.id)).length) answer(world, id);
   };
 

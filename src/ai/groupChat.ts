@@ -5,13 +5,13 @@
  * in the room with the player does not write. Its messages live in `messages` under the group's
  * id, so no one-to-one thread, number or cap ever counts them.
  */
+import { fileTogether, leaveMark } from '../chatMemory';
 import { db, uid } from '../db';
 import { groupMightWrite } from '../firstTexts';
 import {
   DEFAULT_MEDIUM, GROUP_MAX, GROUP_MIN, bothAdults, groupMembers, memoryDue, messageContacts, nothingToSay, parseGroupReply, quotedIn, threadWith,
   trackFiling, wasRead
 } from '../messaging';
-import { addMemories } from '../npcMemory';
 import { REACTIONS } from '../reactions';
 import { minutesPass, sentNow } from '../storyTime';
 import type { Character, ChatGroup, MessagingMedium, TextMessage, TextQuote, World } from '../types';
@@ -304,35 +304,34 @@ async function fileGroupChatNow(world: World, groupId: string): Promise<boolean>
   const fromChat = newOnes.map((m) => m.id);
   const spoke = new Set(newOnes.map((m) => m.senderId).filter(Boolean));
   const memories = Array.isArray(raw.memories) ? raw.memories as Record<string, unknown>[] : [];
-  let remembered = 0;
-  for (const entry of memories) {
-    const name = typeof entry?.name === 'string' ? entry.name.trim().toLowerCase() : '';
-    const text = typeof entry?.text === 'string' ? entry.text.trim() : '';
-    const who = members.find((c) => spoke.has(c.id) && (c.name.trim().toLowerCase() === name || c.name.trim().split(/\s+/)[0].toLowerCase() === name));
-    if (!who || !text || unfitForMinor(text)) continue;
-    const stored = (await db.characters.get(who.id))?.memories ?? who.memories;
-    const next = addMemories(stored, [{
-      text, feeling: typeof entry.feeling === 'string' ? entry.feeling.trim() : '', salience: 1, via: 'text'
-    }], { episodeId: episode.id, now, day: newOnes[newOnes.length - 1].storyDay, makeId: uid });
-    if (next.length !== (stored?.length ?? 0)) {
-      await db.characters.update(who.id, { memories: next, updatedAt: now });
+  return fileTogether(fromChat, async () => {
+    let remembered = 0;
+    for (const entry of memories) {
+      const name = typeof entry?.name === 'string' ? entry.name.trim().toLowerCase() : '';
+      const text = typeof entry?.text === 'string' ? entry.text.trim() : '';
+      const who = members.find((c) => spoke.has(c.id) && (c.name.trim().toLowerCase() === name || c.name.trim().split(/\s+/)[0].toLowerCase() === name));
+      if (!who || !text || unfitForMinor(text)) continue;
+      await leaveMark(world, who.id, episode.id, {
+        text, feeling: typeof entry.feeling === 'string' ? entry.feeling.trim() : '', from: fromChat, day: newOnes[newOnes.length - 1].storyDay,
+        salience: filed.facts.length || filed.threads.length ? 2 : 1
+      });
       remembered++;
     }
-  }
-  if (filed.facts.length) {
-    await db.continuity.bulkAdd(filed.facts.map((text, i) => ({
-      id: uid(), worldId: world.id, seasonId: season.id, episodeId: episode.id, text, source: 'auto' as const, fromChat,
-      knownBy, createdAt: now + i
-    })));
-  }
-  if (filed.threads.length) {
-    await db.threads.bulkAdd(filed.threads.map((text) => ({
-      id: uid(), worldId: world.id, seasonId: season.id, text, openedLabel: `by text · S${season.number} · E${episode.number}`,
-      status: 'open' as const, source: 'auto' as const, fromChat, knownBy, createdAt: now
-    })));
-  }
-  for (const m of newOnes) await db.messages.update(m.id, { remembered: true });
-  const shown = [...filed.facts, ...filed.threads];
-  if (shown.length) await db.messages.update(newOnes[newOnes.length - 1].id, { filed: shown });
-  return remembered > 0 || shown.length > 0;
+    if (filed.facts.length) {
+      await db.continuity.bulkAdd(filed.facts.map((text, i) => ({
+        id: uid(), worldId: world.id, seasonId: season.id, episodeId: episode.id, text, source: 'auto' as const, fromChat,
+        knownBy, createdAt: now + i
+      })));
+    }
+    if (filed.threads.length) {
+      await db.threads.bulkAdd(filed.threads.map((text) => ({
+        id: uid(), worldId: world.id, seasonId: season.id, text, openedLabel: `by text · S${season.number} · E${episode.number}`,
+        status: 'open' as const, source: 'auto' as const, fromChat, knownBy, createdAt: now
+      })));
+    }
+    for (const m of newOnes) await db.messages.update(m.id, { remembered: true });
+    const shown = [...filed.facts, ...filed.threads];
+    if (shown.length) await db.messages.update(newOnes[newOnes.length - 1].id, { filed: shown });
+    return remembered > 0 || shown.length > 0;
+  });
 }

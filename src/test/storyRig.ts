@@ -24,7 +24,7 @@ export const model = {
   /** What is filed for good. Read from the newest beats, so a page can be told by what it says. */
   archivist: (_newest: string): Answer => ({}),
   /** Everything else the helper model is asked. */
-  rest: {} as Answer,
+  rest: {} as Answer | (() => Promise<Answer>),
   /** Prompts for pages, whole. */
   asked: [] as string[],
   kept: [] as string[],
@@ -57,7 +57,7 @@ export const helper = {
       return model.archivist(newest);
     }
     model.others.push({ system: req.system, user: req.user });
-    return model.rest;
+    return typeof model.rest === 'function' ? model.rest() : model.rest;
   }
 };
 

@@ -25,6 +25,8 @@ export interface MemoryDraft {
   feeling?: string;
   salience?: number;
   via?: 'text';
+  fromChat?: string[];
+  moved?: NpcMemory['moved'];
 }
 
 function clip(text: string, max: number): string {
@@ -71,7 +73,9 @@ export function addMemories(
       episodeId: ctx.episodeId,
       createdAt: ctx.now + added,
       ...(ctx.day == null ? {} : { day: ctx.day }),
-      ...(draft.via ? { via: draft.via } : {})
+      ...(draft.via ? { via: draft.via } : {}),
+      ...(draft.fromChat ? { fromChat: draft.fromChat } : {}),
+      ...(draft.moved ? { moved: draft.moved } : {})
     });
     added += 1;
   }

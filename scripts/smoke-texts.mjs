@@ -9,7 +9,7 @@
  *
  * Each group has a browser profile of its own, so they run side by side.
  */
-import { each, expect, fits, inView, open, runGroups } from './smokeKit.mjs';
+import { comesTo, each, expect, fits, inView, open, runGroups } from './smokeKit.mjs';
 
 // ---------- what runs in the page ----------
 
@@ -391,7 +391,52 @@ async function extras(browser, base, label, device) {
   await at.close();
 }
 
+/** Deleting a message: what the story made of that chat goes with it. */
+async function forget(browser, base, label, device) {
+  const at = await open(browser, base, label, device, seed);
+  const { page, seeded, step, shot } = at;
+  const { phone, chat, text, settled } = phoneOf(page);
+  /** What Lena remembers, the facts, the open threads, how she stands with the player, and why. */
+  const story = () => page.evaluate(async ({ ids }) => {
+    const { db } = await import('/src/db.ts');
+    const { memories = [], relationships } = await db.characters.get(ids.lena);
+    const tie = relationships.find((r) => r.targetId === ids.player);
+    return [memories.length, await db.continuity.count(), await db.threads.count(), tie.score, tie.note].join(', ');
+  }, seeded);
+  await step('a chat is saved to the story', async () => {
+    await page.evaluate(async ({ ids }) => {
+      const { db } = await import('/src/db.ts');
+      await db.characters.update(ids.lena, { relationships: [{ targetId: ids.player, kind: 'friend', note: 'since school', track: true, score: 50 }] });
+      window.models.kept = {
+        text: 'She and Rowan made up over the jacket.', feeling: 'lighter', facts: ['Rowan has given Lena the green jacket.'],
+        threads: ['Lena owes Rowan a drink.'], bond: { shift: 1, reason: 'the jacket' }
+      };
+    }, seeded);
+    await chat(/Lena/);
+    await text('keep the jacket', 'the green one? really');
+    await phone.getByText('the green one? really').waitFor(COMES);
+    await text('really', 'ok I owe you a drink');
+    await phone.getByText('ok I owe you a drink').waitFor(COMES);
+    await settled();
+    await phone.locator('.msg-back').click();
+    await chat(/Lena/);
+    await phone.getByText('Saved to the story: Rowan has given Lena the green jacket. · Lena owes Rowan a drink.').waitFor();
+    expect(/^1, 1, 1, 5[1-9], .*the jacket/.test(await story()), `the story has: ${await story()}`);
+  });
+  await step('and a message of it deleted takes that back', async () => {
+    await phone.locator('.msg-line').filter({ hasText: 'keep the jacket' }).locator('.msg-bubble').click();
+    await phone.getByRole('button', { name: 'Delete', exact: true }).click();
+    await phone.getByText('Saved to the story').waitFor({ state: 'detached' });
+    expect(await phone.getByText('keep the jacket').count() === 0, 'it is still there');
+    await comesTo(story, '0, 0, 0, 50, since school');
+    await fits(page);
+    await shot('deleted');
+  });
+  await at.close();
+}
+
 const GROUPS = Object.fromEntries([
+  ...each('forget', forget).filter(([name]) => /desktop|cover/.test(name)),
   ...each('pace', pace).filter(([name]) => /desktop|cover/.test(name)), ...each('extras', extras).filter(([name]) => !/upright/.test(name)),
   ...each('clock', clock), ...each('texts', texts)
 ]);

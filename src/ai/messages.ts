@@ -8,7 +8,7 @@
  * turns or events come from it. People in the same room as the player talk in the story: nobody
  * writes to them here, and they write to nobody.
  */
-import { applyTrackedShifts, worldBondPace } from '../bonds';
+import { deleteMessages, fileTogether, leaveMark } from '../chatMemory';
 import { db, uid } from '../db';
 import { whoMightText, type Meanwhile, type Moment } from '../firstTexts';
 import { MORNING, isLater, pastMidnight, planClock, storyNow, timeOfDay } from '../storyClock';
@@ -19,7 +19,6 @@ import {
   memoryDue, namedIn, normalizeMedium, nothingToSay, parseReply, photoAllowed, photoHasMinor, quotedIn, readSilence, repeatedHabits, standingUp,
   threadWith, trackFiling, unansweredRun, voiceSeconds, wasRead, withYouNow, type Silence
 } from '../messaging';
-import { addMemories } from '../npcMemory';
 import { REACTIONS } from '../reactions';
 import type {
   Character, Episode, MessagingMedium, MessagingStyle, Season, TextForward, TextMessage, TextQuote, Turn, World
@@ -28,8 +27,7 @@ import { drawFor } from '../textPace';
 import { emptyCalendarEvent } from '../calendarEvents';
 import { setScenePlace } from '../places';
 import { placeMeant } from '../samePlace';
-import { tombstoneFor } from '../worldRows';
-import { formatStoryDateLong, isGeneratedShapeTag, storyStanceOf, weekdayForDay, worldCalendar } from '../worldOps';
+import { formatStoryDateLong, isGeneratedShapeTag, weekdayForDay, worldCalendar } from '../worldOps';
 import { chatRecord, fitted, forwardedLine, groupsLately, liveChat, splitChat, unanswered, withoutSexual } from './chatRead';
 import { AIError, streamChat, type ChatMessage } from './client';
 import { promptCharBudget } from './contextBudget';
@@ -733,28 +731,17 @@ async function repliesSince(episodeId: string | undefined): Promise<(since: numb
  * Read and not answered for a day or more. A memory the story can see when they nudge; when the
  * nudge is ignored too (`stings`), a step down on a tracked tie as well.
  */
-async function feelIgnored(world: World, person: Character, days: number, episodeId: string, stings: boolean): Promise<void> {
-  const [fresh, player] = await Promise.all([
-    db.characters.get(person.id),
-    db.characters.where('worldId').equals(world.id).filter((c) => c.isPlayer).first()
-  ]);
-  if (!fresh || !player) return;
-  const now = Date.now();
+async function feelIgnored(world: World, person: Character, days: number, episodeId: string, stings: boolean, waiting: TextMessage[]): Promise<void> {
+  const player = await db.characters.where('worldId').equals(world.id).filter((c) => c.isPlayer).first();
+  if (!player) return;
   const them = player.name.trim() || 'the player';
-  const memories = addMemories(fresh.memories, [{
+  await leaveMark(world, person.id, episodeId, {
     text: stings
-      ? `${them} ignored ${fresh.name.trim()}'s messages again, even the follow-up.`
-      : `${them} left ${fresh.name.trim()}'s message on read for ${days === 1 ? 'a day' : `${days} days`}.`,
-    feeling: stings ? 'hurt' : 'ignored', salience: stings ? 2 : 1, via: 'text'
-  }], { episodeId, now, day: (await timeNow(world.id))?.day, makeId: uid });
-  const [change] = !stings ? [] : applyTrackedShifts({
-    people: [fresh, player],
-    bonds: [{ name: fresh.name, shift: -1, reason: 'left on read twice' }],
-    worldPace: worldBondPace(world.ai),
-    stance: storyStanceOf(world),
-    moment: false
+      ? `${them} ignored ${person.name.trim()}'s messages again, even the follow-up.`
+      : `${them} left ${person.name.trim()}'s message on read for ${days === 1 ? 'a day' : `${days} days`}.`,
+    from: waiting.map((m) => m.id), day: (await timeNow(world.id))?.day,
+    ...(stings ? { feeling: 'hurt', salience: 2, shift: -1, why: 'left on read twice' } : { feeling: 'ignored' })
   });
-  await db.characters.update(fresh.id, { memories, ...(change?.relationships ? { relationships: change.relationships } : {}), updatedAt: now });
 }
 
 /** A nudge read and left a day or more: it stings, once. */
@@ -766,7 +753,7 @@ async function nudgesIgnored(world: World, characters: Character[], all: TextMes
     if (!nudge || nudge.stung || !nudge.read || nudge.storyDay == null || today - nudge.storyDay < 1) continue;
     await db.messages.update(nudge.id, { stung: true });
     nudge.stung = true;
-    await feelIgnored(world, c, today - nudge.storyDay, episodeId, true);
+    await feelIgnored(world, c, today - nudge.storyDay, episodeId, true, run);
   }
 }
 
@@ -838,7 +825,7 @@ export async function maybeTextFirst(
   if (ignored) rows[0].followUp = true;
   opts.onRows?.(rows);
   await db.messages.bulkAdd(rows);
-  if (ignored?.seen) await feelIgnored(world, person, ignored.days, episode.id, false);
+  if (ignored?.seen) await feelIgnored(world, person, ignored.days, episode.id, false, unansweredRun(thread));
   return true;
 }
 
@@ -856,35 +843,6 @@ export async function reactTo(message: TextMessage, emoji: string): Promise<void
 /** The player takes a message back. Whoever had read it (`seen`) knows what it said; the rest only see that there was one. */
 export async function unsend(messageId: string, seen: boolean): Promise<void> {
   await db.messages.update(messageId, { unsent: { seen }, reaction: undefined, reactions: undefined, quiet: undefined });
-}
-
-/** Deleting a filed message takes back what the story filed from its chat. */
-async function deleteMessages(ids: string[]): Promise<void> {
-  const gone = new Set(ids);
-  const fromThese = (row: { fromChat?: string[] }) => !!row.fromChat?.some((id) => gone.has(id));
-  await db.transaction('rw', [db.messages, db.messagePhotos, db.continuity, db.threads, db.tombstones], async () => {
-    const first = await db.messages.get(ids[0]);
-    await db.messages.bulkDelete(ids);
-    await db.messagePhotos.bulkDelete(ids);
-    if (!first) return;
-    const [facts, threads] = await Promise.all([
-      db.continuity.where('worldId').equals(first.worldId).filter(fromThese).toArray(),
-      db.threads.where('worldId').equals(first.worldId).filter(fromThese).toArray()
-    ]);
-    const now = Date.now();
-    if (facts.length) {
-      await db.continuity.bulkDelete(facts.map((f) => f.id));
-      await db.tombstones.bulkPut(facts.map((f) => tombstoneFor('continuity', f, first.worldId, now)));
-    }
-    if (threads.length) {
-      await db.threads.bulkDelete(threads.map((t) => t.id));
-      await db.tombstones.bulkPut(threads.map((t) => tombstoneFor('threads', t, first.worldId, now)));
-    }
-  });
-}
-
-export async function deleteMessage(id: string): Promise<void> {
-  await deleteMessages([id]);
 }
 
 /** The picture only: the message stays, and can be opened again as a new one. */
@@ -1133,43 +1091,32 @@ async function fileChatNow(world: World, characterId: string): Promise<boolean> 
   const now = Date.now();
   const fromChat = fresh.map((m) => m.id);
   const { episode, season } = scene;
-  if (filed.memory) {
-    // Read fresh: the story may have filed memories since the chat began.
-    const stored = (await db.characters.get(characterId))?.memories ?? person.memories;
-    const next = addMemories(stored, [{ text: filed.memory, feeling: filed.feeling, salience: 1, via: 'text' }], {
-      episodeId: episode.id, now, day: fresh[fresh.length - 1].storyDay, makeId: uid
-    });
-    if (next.length !== (stored?.length ?? 0)) await db.characters.update(characterId, { memories: next, updatedAt: now });
-  }
-  if (filed.facts.length) {
-    await db.continuity.bulkAdd(filed.facts.map((text, i) => ({
-      id: uid(), worldId: world.id, seasonId: season.id, episodeId: episode.id, text, source: 'auto' as const, fromChat,
-      knownBy: [characterId], createdAt: now + i
-    })));
-  }
-  if (filed.threads.length) {
-    await db.threads.bulkAdd(filed.threads.map((text) => ({
-      id: uid(), worldId: world.id, seasonId: season.id, text, openedLabel: `by text · S${season.number} · E${episode.number}`,
-      status: 'open' as const, source: 'auto' as const, fromChat, knownBy: [characterId], createdAt: now
-    })));
-  }
-  if (filed.bond && player) {
-    const people = (await db.characters.bulkGet([characterId, player.id])).filter((c): c is Character => !!c);
-    const changes = applyTrackedShifts({
-      people,
-      bonds: [{ name: person.name, shift: filed.bond.shift, reason: filed.bond.reason }],
-      worldPace: worldBondPace(world.ai),
-      stance: storyStanceOf(world),
-      moment: false
-    });
-    for (const change of changes) {
-      if (change.relationships) await db.characters.update(change.id, { relationships: change.relationships, updatedAt: now });
+  return fileTogether(fromChat, async () => {
+    if (filed.memory || filed.bond) {
+      await leaveMark(world, characterId, episode.id, {
+        text: filed.memory || filed.bond!.reason, feeling: filed.feeling, from: fromChat, day: fresh[fresh.length - 1].storyDay,
+        // More than small talk: something was agreed, or it changed how things stand.
+        salience: filed.facts.length || filed.threads.length || filed.bond ? 2 : 1,
+        ...(filed.bond ? { shift: filed.bond.shift, why: filed.bond.reason } : {})
+      });
     }
-  }
-  for (const m of fresh) await db.messages.update(m.id, { remembered: true });
-  const shown = [...filed.facts, ...filed.threads];
-  if (shown.length) await db.messages.update(fresh[fresh.length - 1].id, { filed: shown });
-  return !!filed.memory || shown.length > 0;
+    if (filed.facts.length) {
+      await db.continuity.bulkAdd(filed.facts.map((text, i) => ({
+        id: uid(), worldId: world.id, seasonId: season.id, episodeId: episode.id, text, source: 'auto' as const, fromChat,
+        knownBy: [characterId], createdAt: now + i
+      })));
+    }
+    if (filed.threads.length) {
+      await db.threads.bulkAdd(filed.threads.map((text) => ({
+        id: uid(), worldId: world.id, seasonId: season.id, text, openedLabel: `by text · S${season.number} · E${episode.number}`,
+        status: 'open' as const, source: 'auto' as const, fromChat, knownBy: [characterId], createdAt: now
+      })));
+    }
+    for (const m of fresh) await db.messages.update(m.id, { remembered: true });
+    const shown = [...filed.facts, ...filed.threads];
+    if (shown.length) await db.messages.update(fresh[fresh.length - 1].id, { filed: shown });
+    return !!filed.memory || shown.length > 0;
+  });
 }
 
 /** What the player passed on since they last heard back, if anything. */

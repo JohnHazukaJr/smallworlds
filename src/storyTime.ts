@@ -4,15 +4,14 @@
  * plans made by text are settled; when they are taken back, so is that.
  */
 import { wasThere } from './ai/whoKnows';
-import { applyTrackedShifts, worldBondPace } from './bonds';
 import { evaluateCalendarEvents, planCalendarEventStatusUpdates } from './calendarEvents';
+import { leaveMark } from './chatMemory';
 import type { ChapterTime } from './checkpoints';
 import { db, guardStorage } from './db';
 import { FEED_ID, inviteDay, invitesMissed, threadWith, unansweredRun } from './messaging';
-import { addMemories } from './npcMemory';
 import { isLater, minutesOn, MORNING, episodeSceneDay, pastMidnight, storyNow } from './storyClock';
 import type { Episode, NpcMemory, StoryTime, TextInvite, TextMessage, Turn, World } from './types';
-import { calendarPatch, nextDateFrom, partsForDay, startDatePatch, storyStanceOf, weekdayForDay, worldCalendar } from './worldOps';
+import { calendarPatch, nextDateFrom, partsForDay, startDatePatch, weekdayForDay, worldCalendar } from './worldOps';
 
 const linesOf = (episodeId: string): Promise<Turn[]> => db.turns.where('episodeId').equals(episodeId).sortBy('createdAt');
 
@@ -255,24 +254,12 @@ export async function settleInvites(worldId: string): Promise<number> {
 }
 
 async function stoodUp(world: World, episodeId: string, m: TextMessage, invite: TextInvite): Promise<void> {
-  const [person, player] = await Promise.all([
-    db.characters.get(m.characterId),
-    db.characters.where('worldId').equals(world.id).filter((c) => c.isPlayer).first()
-  ]);
-  if (!person || !player) return;
-  const now = Date.now();
-  const memories = addMemories(person.memories, [{
+  const player = await db.characters.where('worldId').equals(world.id).filter((c) => c.isPlayer).first();
+  if (!player) return;
+  await leaveMark(world, m.characterId, episodeId, {
     text: `${player.name.trim() || 'The player'} never showed up for ${invite.what}${invite.where ? ` at ${invite.where}` : ''}.`,
-    feeling: 'stood up', salience: 2, via: 'text'
-  }], { episodeId, now, day: invite.day, makeId: () => stoodUpId(m.id) });
-  const [change] = applyTrackedShifts({
-    people: [person, player],
-    bonds: [{ name: person.name, shift: -1, reason: 'stood up' }],
-    worldPace: worldBondPace(world.ai),
-    stance: storyStanceOf(world),
-    moment: false
+    feeling: 'stood up', salience: 2, shift: -1, why: 'stood up', from: [m.id], day: invite.day, id: stoodUpId(m.id)
   });
-  await db.characters.update(person.id, { memories, ...(change?.relationships ? { relationships: change.relationships } : {}), updatedAt: now });
 }
 
 // ---------- taken back ----------

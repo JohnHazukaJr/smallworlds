@@ -783,6 +783,10 @@ export interface NpcMemory {
   day?: number;
   /** From a chat with the player (Messages), not from a scene. */
   via?: 'text';
+  /** The messages it is from. It goes when one of them is deleted. */
+  fromChat?: string[];
+  /** The points that chat moved their tie with the player by, and the words it left on it. */
+  moved?: { by: number; why?: string };
 }
 
 // ---------- Messages (beta) ----------

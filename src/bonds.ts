@@ -275,6 +275,14 @@ function moveBond(
   return { rel: { ...rel, score, kind, note }, moved: true };
 }
 
+/** A tie without a step it once took: the points, and what the step said on it. */
+export function withoutStep(rel: Relationship, step: { by: number; why?: string }): Relationship {
+  const said = step.why?.trim().replace(/\s+/g, ' ').slice(0, 120) ?? '';
+  const at = said ? (rel.note ?? '').toLowerCase().lastIndexOf(said.toLowerCase()) : -1;
+  const note = at < 0 ? rel.note : `${rel.note.slice(0, at).replace(/[.\s]+$/, '')}${rel.note.slice(at + said.length)}`.trim();
+  return { ...rel, score: clampScore(bondScore(rel) - step.by), note };
+}
+
 function matchGoal(goals: PlayerGoal[], shift: { text?: string; index?: number }): number {
   if (typeof shift.index === 'number' && Number.isFinite(shift.index)) {
     const index = Math.round(shift.index) - 1;

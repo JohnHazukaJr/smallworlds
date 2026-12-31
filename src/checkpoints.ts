@@ -241,13 +241,15 @@ export function asItWas<T extends {
 }
 
 /**
- * Lines a chapter's checkpoints were taken after have changed: a later rewind must not bring back
- * what the passes made of the old ones.
+ * Something was deleted that a chapter's checkpoints still hold: a later rewind must not bring it
+ * back. `lines`: the chapter's own, so what the passes made of them goes too.
  */
-export async function forgetInCheckpoints(episodeId: string, gone: { memories: ReadonlySet<string>; threads: ReadonlySet<string> }): Promise<void> {
+export async function forgetInCheckpoints(
+  episodeId: string, gone: { memories: ReadonlySet<string>; threads: ReadonlySet<string> }, { lines = true } = {}
+): Promise<void> {
   const rows = (await checkpointsOf(episodeId)).map((row) => {
     const episode = { ...row.episode };
-    for (const key of DIGEST_FIELDS) delete episode[key];
+    if (lines) for (const key of DIGEST_FIELDS) delete episode[key];
     return {
       ...row, episode,
       people: row.people.map((p) => (p.memories?.some((m) => gone.memories.has(m.id)) ? { ...p, memories: p.memories.filter((m) => !gone.memories.has(m.id)) } : p)),
