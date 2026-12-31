@@ -50,7 +50,7 @@ export function metPeople(
 ): Set<string> {
   const met = new Set(chapters.flatMap((c) => [...c.castIds, ...(c.walkedFrom?.before.castIds ?? [])]));
   for (const turn of turns) {
-    for (const id of [turn.characterId, turn.toCharacterId, ...(turn.beats ?? []).map((b) => b.speakerId)]) if (id) met.add(id);
+    for (const id of [turn.characterId, turn.toCharacterId, ...(turn.beats ?? []).map((b) => (b.via ? undefined : b.speakerId))]) if (id) met.add(id);
   }
   return met;
 }

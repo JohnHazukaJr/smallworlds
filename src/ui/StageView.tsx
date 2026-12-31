@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { parseSpeakSegments } from '../ai/dialogueFormat';
 import { CharacterProfile } from '../components/CharacterProfile';
 import { WalkOnCard } from '../components/WalkOnCard';
 import { SeeOff } from '../components/WhoIsHere';
-import type { Character, EpisodeGuest } from '../types';
+import type { Character, EpisodeGuest, SentBy } from '../types';
 import { Sheet } from './bits';
 import { Face } from './Face';
 import { LivingClip } from './LivingClip';
 import { Button, cx } from './kit';
+import { SentContext, SentWords, WithSent, type SentInLine } from './SentWords';
 import { onStage, presenceChange, replyKey, replyStartIndex, speakerAt, stageOrder, stepLine } from './presence';
 
 /** One line of the story as the Stage shows it. */
@@ -24,6 +25,11 @@ export interface StageLine {
   text: string;
   /** The player wrote it. */
   yours?: boolean;
+  /** For kind === 'sent': how it came, and whose chat it is in. */
+  via?: SentBy;
+  chatId?: string;
+  /** A line of the player's that sends a message. */
+  sent?: SentInLine;
 }
 
 /** Someone standing on the Stage. */
@@ -71,6 +77,8 @@ function blurClass(px: number): string {
 }
 
 export function LineText({ line }: { line: StageLine }) {
+  if (line.sent) return <WithSent sent={line.sent} words={(text) => <LineText line={{ ...line, text, sent: undefined }} />} />;
+  if (line.kind === 'sent') return <SentWords text={line.text} via={line.via} personId={line.chatId} />;
   if (line.kind !== 'speak') return <span className="serif italic">{line.text}</span>;
   return (
     <span className="serif">
@@ -84,10 +92,13 @@ export function LineText({ line }: { line: StageLine }) {
   );
 }
 
+/** Who it is from, and that it was sent. */
+export const speakerLabel = ({ speaker, via }: StageLine): string => [speaker, via].filter(Boolean).join(' · ');
+
 function LineView({ line, tools }: { line: StageLine; tools?: ReactNode }) {
   const text = (
     <p className="m-0 min-w-0 flex-1 text-base leading-relaxed text-fg">
-      {line.speaker && <span className="mr-2 font-ui text-xs font-semibold uppercase tracking-wide text-accent">{line.speaker}</span>}
+      {line.speaker && <span className="mr-2 font-ui text-xs font-semibold uppercase tracking-wide text-accent">{speakerLabel(line)}</span>}
       <LineText line={line} />
     </p>
   );
@@ -349,13 +360,16 @@ export function HistorySheet({ open, onClose, narrow, history, streaming, toolsF
   open: boolean;
   onClose: () => void;
 } & Pick<StageProps, 'narrow' | 'history' | 'streaming' | 'toolsFor'>) {
+  const { style, onOpen } = useContext(SentContext);
   if (!open) return null;
   return (
     <Sheet open onClose={onClose} narrow={narrow} width={560}>
-      <div className="flex flex-col gap-3 p-4">
-        <h2 className="m-0 text-sm font-semibold text-fg-muted">This chapter so far</h2>
-        {history.map((l) => <LineView key={l.key} line={l} tools={!streaming ? toolsFor?.(l, { onPicked: onClose }) : undefined} />)}
-      </div>
+      <SentContext.Provider value={{ style, ...(onOpen ? { onOpen: (id) => { onClose(); onOpen(id); } } : {}) }}>
+        <div className="flex flex-col gap-3 p-4">
+          <h2 className="m-0 text-sm font-semibold text-fg-muted">This chapter so far</h2>
+          {history.map((l) => <LineView key={l.key} line={l} tools={!streaming ? toolsFor?.(l, { onPicked: onClose }) : undefined} />)}
+        </div>
+      </SentContext.Provider>
     </Sheet>
   );
 }

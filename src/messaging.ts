@@ -57,10 +57,13 @@ export function hasTheirNumber(person: Character, player: Character | undefined,
   return ties.some((r) => CLOSE_TIE.test(`${r.kind} ${r.note ?? ''}`));
 }
 
-/** Who the player can write to: people they know and whose number they have. */
+/** Who the player can write to: people they know and whose number they have, and whoever has written to them. */
 export function messageContacts(characters: Character[], messages: TextMessage[] = []): Character[] {
   const player = characters.find((c) => c.isPlayer);
-  return knownPeople(characters).filter((c) => hasTheirNumber(c, player, messages));
+  const known = new Set(knownPeople(characters));
+  const wrote = new Set(messages.map((m) => m.characterId));
+  return characters.filter((c) => (known.has(c) ? hasTheirNumber(c, player, messages)
+    : wrote.has(c.id) && !c.isPlayer && !!c.name.trim() && !isDeparted(c) && c.inPhone !== false));
 }
 
 /** People the player knows but has no number for. */

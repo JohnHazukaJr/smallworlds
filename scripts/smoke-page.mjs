@@ -6,56 +6,11 @@
  *
  *   npm run smoke:page        (SMOKE_ONLY, SMOKE_SHOTS and SMOKE_VERBOSE as in smokeKit.mjs)
  */
-import { comesTo, each, expect, fits, goTo, open, runGroups, seed, setLayout } from './smokeKit.mjs';
+import { comesTo, each, expect, fits, goTo, open, pageOf, runGroups, seed, setLayout } from './smokeKit.mjs';
 
 const NO = '@Ada Vane\n*shuts the lid* "Not tonight, and not tomorrow."';
 const YES = '@Ada Vane\n*lifts the lid* "Then sit. I will play it once."';
 const FUNNY = '@Ada Vane\n"If I play it, the cat leaves home."';
-
-/** What a page does, for the parts of the page's menu that several groups use. */
-function pageOf(page) {
-  const book = page.locator('.book-face-front');
-  /** To the book's last page, where the last passage has its buttons. They can be alone there. */
-  const toEnd = async () => {
-    const next = page.getByRole('button', { name: 'Next page' });
-    while (await next.count() && await next.isEnabled()) {
-      // The page a reply begins on turns by itself, which can be just now.
-      await next.click({ timeout: 1_000 }).catch(() => undefined);
-      await page.waitForTimeout(900);
-    }
-    return await book.count() ? book : page.locator('.story-world');
-  };
-  const menu = async (item, { label = 'Options for this passage' } = {}) => {
-    await (await toEnd()).getByRole('button', { name: label }).last().click();
-    await page.getByRole('menuitem', { name: item, exact: true }).click();
-  };
-  const dialog = page.locator('dialog.ui-dialog[open]');
-  /** Says how it should go. On a phone there is no Enter to press before the button is seen. */
-  const rewrite = async (wish, item = 'Rewrite this passage') => {
-    await menu(item);
-    await dialog.getByRole('textbox').fill(wish);
-    await dialog.getByRole('button', { name: 'Rewrite', exact: true }).click();
-  };
-  /** The story as it is stored: each passage in a line, with how many versions it has. */
-  const stored = () => page.evaluate(async () => {
-    const { db } = await import('/src/db.ts');
-    return (await db.turns.orderBy('createdAt').toArray()).map((t) => `${t.role === 'user' ? 'You' : 'Story'}: ${t.text}${t.alts ? ` [${(t.altIndex ?? 0) + 1}/${t.alts.length}]` : ''}`);
-  });
-  const facts = () => page.evaluate(async () => {
-    const { db } = await import('/src/db.ts');
-    const { waitForPostTurn } = await import('/src/ai/engine.ts');
-    await waitForPostTurn();
-    return (await db.continuity.toArray()).map((f) => f.text).join(' | ');
-  });
-  /** The book draws its pages twice, once to measure them. */
-  const shown = (words) => page.getByText(words, { exact: false }).filter({ visible: true }).first();
-  /** On the screen from its first line to its last. */
-  const inSight = (words) => shown(words).evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth;
-  });
-  return { toEnd, menu, dialog, rewrite, stored, facts, shown, inSight };
-}
 
 /** A page written again. */
 async function rewriting(browser, base, label, device) {

@@ -1,4 +1,6 @@
+import { deleteMessages } from '../chatMemory';
 import { filingSettled, hasTheirNumber } from '../messaging';
+import { keepPageTexts, sentByHere, textedIn, withoutSent } from '../pageTexts';
 import { useSettings } from '../store/settings';
 import { db, guardStorage, recordTombstones, tombstoneAndDeleteTurns, uid } from '../db';
 import {
@@ -13,7 +15,7 @@ import { GAP_DAYS, GAP_LABELS } from '../ui/theme';
 import type {
   Character, CharacterState, ComposeMode,   Episode, EpisodeGuest, EpisodeWrap, Location,
   CarriedBeat, OpenThread, PlayerGoal, Relationship, ScoreMark, Season,
-  OffscreenBeat, StoryStance, Turn, TurnBeat, TurnLength, TurnRole, WalkOn, World
+  OffscreenBeat, StoryStance, TextMessage, Turn, TurnBeat, TurnLength, TurnRole, WalkOn, World
 } from '../types';
 import { isPlayerAgencyMode, worldCalendarEventPrefs } from '../types';
 import { normalizeRelationships, suggestInverseKind } from '../relationships';
@@ -103,6 +105,7 @@ import {
   type PlaceDraftSheet
 } from './placeDraft';
 import type { SceneSpeaker } from './sceneReply';
+import { withFamilyNames } from './family';
 import { sameTelling } from './stillTold';
 import { beatsToProse, beatsToTagged, joinContinuation, newcomerName, parseBeats, scenePiecesOf, validBeats } from './beatProtocol';
 import {
@@ -188,7 +191,7 @@ async function loadContext(world: World, season: Season, episode: Episode, until
   await ensurePlacesMigrated(world.id).catch(() => undefined);
   const yesterday = storyNow(episode, worldCalendar(world)).day - 1;
   const [characters, locations, continuity, threads, lines, seasonEpisodes, calendarEvents, seasons, stored, texts] = await Promise.all([
-    db.characters.where('worldId').equals(world.id).toArray(),
+    db.characters.where('worldId').equals(world.id).toArray().then(withFamilyNames),
     db.locations.where('worldId').equals(world.id).toArray(),
     db.continuity.where('seasonId').equals(season.id).toArray(),
     db.threads.where('seasonId').equals(season.id).filter((t) => t.status === 'open').toArray(),
@@ -207,8 +210,10 @@ async function loadContext(world: World, season: Season, episode: Episode, until
   const lead = priorEpisode && turns.length < LEAD_WHILE_TURNS
     ? pageBefore(await db.turns.where('episodeId').equals(priorEpisode.id).sortBy('createdAt'))
     : [];
+  const sentBy = sentByHere(stored ?? world);
   return {
     world, season, episode, characters, locations, continuity, threads, turns, lead,
+    ...(sentBy ? { sentBy } : {}),
     calendarEvents, priorEpisode, priorEpisodes, seasons,
     /** Read fresh: a chapter that just closed may have added to them. */
     walkOns: (stored ?? world).walkOns ?? [],
@@ -500,7 +505,8 @@ const everyoneMeant = (ctx: Room): Array<Character | EpisodeGuest> => [
 ];
 const hereIds = (ctx: Room) => [...ctx.episode.castIds, ...activeGuests(ctx.episode).map((g) => g.id)];
 const notHere = (ctx: Room) => everyoneMeant(ctx).filter((p) => !hereIds(ctx).includes(p.id));
-const spokeIn = (turn: Turn | undefined, id: string) => !!turn?.beats?.some((b) => b.speakerId === id);
+/** Whether a page has words from somebody: said there, over the phone, or sent. */
+const heardIn = (turn: Turn | undefined, id: string) => !!turn?.beats?.some((b) => b.speakerId === id);
 
 const hereNow = (names: string[]) => `${names.join(' and ')} ${names.length > 1 ? 'are' : 'is'} here now.`;
 
@@ -638,11 +644,12 @@ function walkOnVoice(g: EpisodeGuest): SceneVoice {
   };
 }
 
-/** Someone who is elsewhere: what anybody who knows them could tell. Moods, news and secrets stay theirs. */
-function voiceFromElsewhere(p: Character | EpisodeGuest, room: Character[], cast: Character[]): SceneVoice {
+/** Someone who is elsewhere: what anybody who knows them could tell. Moods, news and secrets stay theirs. `sent`: they may write. */
+function voiceFromElsewhere(p: Character | EpisodeGuest, room: Character[], cast: Character[], sent = false): SceneVoice {
   if ('brief' in p) return walkOnVoice(p);
+  const writes = sent ? p.textVoice?.trim() : '';
   const { id, name, kind, role, pronouns, age, brief, personality, voice, ties, example, mustNotKnow } = sceneVoiceFromCharacter(p, room, '', cast);
-  return { id, name, kind, role, pronouns, age, brief, personality, looks: characterLooksLine(p), voice, ties, example, mustNotKnow };
+  return { id, name, kind, role, pronouns, age, brief, personality, looks: characterLooksLine(p), voice, ...(writes ? { writes } : {}), ties, example, mustNotKnow };
 }
 
 /** Everyone physically here, so a named line can be credited even if they were not the planned voice. */
@@ -853,6 +860,8 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       seenBy: [...ctx.episode.castIds],
       at
     };
+    const texted = textedIn(userTurn, ctx.sentBy, ctx.characters, ctx.texts);
+    if (texted) userTurn.texted = texted;
     await guardStorage(() => db.turns.add(userTurn));
     userTurnId = userTurn.id;
     filedText.set(userTurn.id, userTurn.text);
@@ -934,9 +943,10 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   // Who the move is about that is not here, and who was only a voice in the last reply. The writer
   // learns who they are; saying a name brings nobody in.
   const lastReply = [...(ctx.episode.afterGap ? [] : ctx.lead), ...ctx.turns].filter((t) => t.role !== 'user').at(-1);
-  const onTheLine = notHere(ctx).filter((p) => spokeIn(lastReply, p.id) || spokeIn(again?.turn, p.id));
+  const onTheLine = notHere(ctx).filter((p) => heardIn(lastReply, p.id) || heardIn(again?.turn, p.id));
+  const writtenTo = ctx.turns.at(-1)?.texted?.to;
   const meant = injectionReply ? [] : [...new Set([
-    ...onTheLine, ...namedElsewhere(plainMove, everyoneMeant(ctx), hereIds(ctx))
+    ...onTheLine, ...namedElsewhere(plainMove, everyoneMeant(ctx), hereIds(ctx)), ...notHere(ctx).filter((p) => p.id === writtenTo)
   ])];
 
   // A chapter opens with its outline, so the first reply already knows where the story heads.
@@ -1098,6 +1108,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       createdAt: Date.now()
     };
     await guardStorage(() => db.turns.add(turn));
+    await keepPageTexts(turn.worldId, turn.episodeId).catch((e) => logAppError(e, 'texts of a page'));
     filedText.set(turn.id, turn.text);
     ctx.turns.push(turn);
     lastId = turn.id;
@@ -1119,7 +1130,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       playerText: cueText,
       length: replyLength,
       speakers: voices,
-      elsewhere: elsewhere.map((p) => voiceFromElsewhere(p, withPlayer(inScene, ctx.characters), ctx.characters)),
+      elsewhere: elsewhere.map((p) => voiceFromElsewhere(p, withPlayer(inScene, ctx.characters), ctx.characters, !!ctx.sentBy)),
       answerers: injectionReply ? undefined : aimed.map((speaker) => ({ name: speaker.name })),
       saidTo: address.saidTo || undefined,
       present,
@@ -1355,7 +1366,7 @@ function cameIn(
   onlyAVoice: (id: string) => boolean
 ): { scene: Partial<Episode>; here: Array<Character | EpisodeGuest> } | null {
   const arrived = arrivedSpeakers(beats, episode.castIds, characters).filter((c) => !onlyAVoice(c.id));
-  const walkOns = away.filter((g) => beats?.some((b) => b.speakerId === g.id));
+  const walkOns = away.filter((g) => beats?.some((b) => b.speakerId === g.id && !b.via));
   if (arrived.length === 0 && walkOns.length === 0) return null;
   const walkOnsHere = walkOns.filter((g) => !onlyAVoice(g.id));
   const scene: Partial<Episode> = { castIds: [...episode.castIds, ...arrived.map((c) => c.id)] };
@@ -2058,7 +2069,7 @@ async function maybeRefreshLiveMemory(
     }
     // A voice on the phone heard what the player said, too.
     const line = ctx.turns.filter((t) => t.role === 'user').at(-1);
-    const heard = onPhone.filter((p) => !('brief' in p) && spokeIn(latestTurn, p.id));
+    const heard = onPhone.filter((p) => !('brief' in p) && latestTurn?.beats?.some((b) => b.speakerId === p.id && !b.via));
     if (line?.seenBy && heard.length > 0) {
       await db.turns.update(line.id, { seenBy: [...new Set([...line.seenBy, ...heard.map((p) => p.id)])] });
     }
@@ -2164,7 +2175,7 @@ export function trimAskingBeats(
   const asked = new Set<string>();
   let changed = false;
   const out = beats.map((b) => {
-    if (b.role !== 'character' || !b.speakerId) return b;
+    if (b.role !== 'character' || !b.speakerId || b.via) return b;
     // Only the first line from each person this turn counts as their answer to the move.
     const firstFromThem = !asked.has(b.speakerId);
     asked.add(b.speakerId);
@@ -3085,7 +3096,10 @@ async function undoable(chapter: Pick<Turn, 'worldId' | 'episodeId'>, removed: T
   if (removed.length > 0) await tombstoneAndDeleteTurns(removed);
   await waitForPostTurn();
   const notes: UndoNotes = {};
-  const { diff } = await whatChanged(chapter.worldId, [chapter.episodeId], () => change(notes));
+  const { diff } = await whatChanged(chapter.worldId, [chapter.episodeId], async () => {
+    await change(notes);
+    await keepPageTexts(chapter.worldId, chapter.episodeId);
+  });
   diff.gone.push(...removed.map((row) => ({ table: 'turns' as const, row: { ...row } })));
   return { episodeId: chapter.episodeId, removed, diff, ...notes };
 }
@@ -3120,6 +3134,7 @@ export async function undoStory(undo: StoryUndo): Promise<void> {
   if (refiled) await rewindStory(refiled.worldId, refiled.episodeId, [refiled]);
   await undoDiff(undo.diff);
   if (undo.closing) await db.checkpoints.put(undo.closing);
+  if (undo.episodeId) await keepPageTexts(undo.diff.worldId, undo.episodeId);
   if (undo.refile) fileAgain(undo.refile);
 }
 
@@ -3212,14 +3227,38 @@ export async function deletePassage(turn: Turn, fromHere = false): Promise<Story
   });
 }
 
+/** What a line of the player's sends, now that it says something else. */
+async function textedNow(line: Turn): Promise<Turn['texted']> {
+  const [world, people, texts] = await Promise.all([
+    db.worlds.get(line.worldId), db.characters.where('worldId').equals(line.worldId).toArray(), db.messages.where('worldId').equals(line.worldId).sortBy('createdAt')
+  ]);
+  return world && textedIn(line, sentByHere(world), withFamilyNames(people), texts);
+}
+
+/** A text that was written in the story is taken off its page, and so out of the phone. */
+export async function deletePageText(message: TextMessage): Promise<void> {
+  await betweenReplies(async () => {
+    const turn = message.fromTurn ? await db.turns.get(message.fromTurn) : undefined;
+    if (!turn) return deleteMessages([message.id]);
+    const left = withoutSent(turn, message);
+    if (!left) throw new AIError('This message can’t be taken out of the story by itself. Edit the passage it is in.');
+    if (left.text) await changePassage(turn.id, left);
+    else await deletePassage(turn);
+  });
+}
+
 /** A passage says something else now: it was edited, a line was cut from it, or another version of it is shown. */
 export async function changePassage(turnId: string, patch: Partial<Turn>, onNotice?: (message: string) => void): Promise<StoryUndo | null> {
   const turn = await db.turns.get(turnId);
   if (!turn) return null;
   const was = await chapterLines(turn.episodeId);
-  await guardStorage(() => db.turns.update(turn.id, { ...patch, updatedAt: Date.now() }));
+  const texted = turn.role === 'user' && patch.text !== undefined ? { texted: await textedNow({ ...turn, text: patch.text }) } : {};
+  await guardStorage(() => db.turns.update(turn.id, { ...patch, ...texted, updatedAt: Date.now() }));
   const now = await db.turns.get(turn.id);
-  if (!now || sameTelling(turn.text, now.text)) return null;
+  if (!now || sameTelling(turn.text, now.text)) {
+    await keepPageTexts(turn.worldId, turn.episodeId);
+    return null;
+  }
   const undo = await undoable(turn, [], async (notes) => {
     const last = (await chapterLines(turn.episodeId)).at(-1)?.id === turn.id;
     if (turn.role !== 'user' && last && await openAgain(turn.episodeId, notes) && await storyBefore(turn.episodeId, turn)) notes.refile = turn.id;
@@ -3262,7 +3301,7 @@ function fileAgain(turnId: string, onNotice?: (message: string) => void): void {
       const madeUp = new Map(beats.flatMap((b) => (b.kind === 'guest' && b.speakerId && b.name && !known.has(b.speakerId) && !isOneOf(ctx.out, b.name)
         ? [[b.speakerId, { id: b.speakerId, name: b.name, brief: '' }] as const] : [])));
       const before = lines.filter((t) => t.role !== 'user' && t.id !== turn.id).at(-1);
-      const came = cameIn(ctx.episode, beats, ctx.characters, [...away, ...madeUp.values()], (id) => spokeIn(before, id) || maybeOnlyAVoice(move, beats, id));
+      const came = cameIn(ctx.episode, beats, ctx.characters, [...away, ...madeUp.values()], (id) => heardIn(before, id) || maybeOnlyAVoice(move, beats, id));
       if (came) await db.episodes.update(episode.id, { ...came.scene, updatedAt: Date.now() });
       await db.turns.update(turn.id, { seenBy: [...ctx.episode.castIds, ...arrivedSpeakers(beats, ctx.episode.castIds, ctx.characters).map((c) => c.id)] });
     } else {

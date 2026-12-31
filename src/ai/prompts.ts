@@ -3,12 +3,13 @@ import { intimateAllowed, subjectAgeReading } from './portrait';
 import { activeMechanics } from '../mechanics';
 import { loreFor, loreLines } from '../lore';
 import { keepsThings, thingsElsewhere, thingsLine } from '../things';
-import { BEAT_FORMAT_RULES, beatsToTagged, validBeats } from './beatProtocol';
+import { beatFormatRules, beatsToTagged, validBeats } from './beatProtocol';
+import { onPaper } from './sentWords';
 import { chatsLately } from './chatRead';
 import { AUTHOR_PLAN_FORMAT } from './authorPlan';
 import { splitSceneReply, type SceneSpeaker } from './sceneReply';
 import type {
-  CalendarEvent, Character, ComposeMode, ContinuityFact, Episode, EpisodeGuest, Location, OpenThread, Season, TextMessage, Turn, TurnLength, WalkOn, World
+  CalendarEvent, Character, ComposeMode, ContinuityFact, Episode, EpisodeGuest, Location, OpenThread, Season, SentBy, TextMessage, Turn, TurnLength, WalkOn, World
 } from '../types';
 import { playerGoalBlock } from '../bonds';
 import { formatStoryDate, isGeneratedShapeTag, PLOT_TARGET_CAP, storyStanceOf, worldCalendar } from '../worldOps';
@@ -53,7 +54,7 @@ const INTIMATE_PACE = 'An intimate scene is its own beat: stay in it while the p
  * The author's brief: one short set of standing instructions for the one writer of every turn.
  * Everything that changes turn to turn is in the story sheet and the cue, not here.
  */
-export function voiceBrief(world: World, opts: { narrationOnly?: boolean } = {}): string {
+export function voiceBrief(world: World, opts: { narrationOnly?: boolean; sentBy?: SentBy } = {}): string {
   const ai = world.ai;
   const rules = ai.narratorRules.filter((r) => r.trim());
   const opening = [
@@ -73,7 +74,7 @@ export function voiceBrief(world: World, opts: { narrationOnly?: boolean } = {})
     '- An author\'s direction happens fully, on the page, this turn, and people react to what happened.'
   ].filter(Boolean).join('\n');
   const standing = rules.length > 0 ? `## The author's standing rules\n${rules.map((r) => `- ${r}`).join('\n')}` : '';
-  return [opening, how, BEAT_FORMAT_RULES, standing].filter(Boolean).join('\n\n');
+  return [opening, how, beatFormatRules(opts.narrationOnly ? undefined : opts.sentBy), standing].filter(Boolean).join('\n\n');
 }
 
 
@@ -200,6 +201,8 @@ export interface PromptContext {
   out?: string[];
   /** What has been written on the phone today and yesterday, oldest first. */
   texts?: TextMessage[];
+  /** How word is sent in this world, when what is sent on a page goes in the phone (see pageTexts.ts). */
+  sentBy?: SentBy;
 }
 
 /** Guests currently in the scene (activeGuestIds omitted ⇒ all guests). */
@@ -1060,7 +1063,8 @@ function taggedFromProse(text: string, characters: Character[], guests: EpisodeG
   return beatsToTagged(pieces.map((piece) => ({
     role: piece.role,
     text: piece.text,
-    ...(piece.speakerId ? { speakerId: piece.speakerId, name: speakers.find((s) => s.id === piece.speakerId)?.name } : {})
+    ...(piece.speakerId ? { speakerId: piece.speakerId, name: speakers.find((s) => s.id === piece.speakerId)?.name } : { name: piece.name }),
+    ...(piece.via ? { via: piece.via } : {})
   })));
 }
 
@@ -1325,6 +1329,8 @@ export interface SceneVoice {
   /** The history that shaped them. */
   backstory?: string;
   voice?: string;
+  /** How they text or write, for somebody who is elsewhere. */
+  writes?: string;
   want?: string;
   /** Live feeling. Empty and clear-words are omitted. */
   emotion?: string;
@@ -1456,11 +1462,15 @@ function cardsRead(voices: SceneVoice[]): string {
  * A person's card. The narrator's card says what they must not know; a person's own card does
  * not, because saying it tells them. Code holds that wall for them (sceneWallLeak).
  */
-export function sceneSpeakerCard(voice: SceneVoice, tag?: string, opts: { forPerson?: boolean; /** Said already, above all the cards (cardsRead). */ read?: boolean } = {}): string {
+export function sceneSpeakerCard(
+  voice: SceneVoice, tag?: string,
+  opts: { forPerson?: boolean; /** Said already, above all the cards (cardsRead). */ read?: boolean; /** Not here: what they send has a tag of its own. */ sentBy?: SentBy } = {}
+): string {
   const example = voice.example?.trim().replace(/^["“”]+|["“”]+$/g, '').trim();
   const how = (note: string) => (opts.read ? '' : ` (${note})`);
+  const tags = [tag && tag !== voice.name && `tag: @${tag}`, opts.sentBy && `when they write: @${tag || voice.name} by ${opts.sentBy}`].filter(Boolean);
   const lines = [
-    tag && tag !== voice.name ? `### ${voice.name} (tag: @${tag})` : `### ${voice.name}`,
+    `### ${voice.name}${tags.length > 0 ? ` (${tags.join('; ')})` : ''}`,
     voice.role && `Role: ${voice.role}`,
     voice.pronouns && `Pronouns: ${clipText(voice.pronouns, 40)}`,
     voice.age && `Age: ${clipText(voice.age, 40)}`,
@@ -1471,6 +1481,7 @@ export function sceneSpeakerCard(voice: SceneVoice, tag?: string, opts: { forPer
     voice.figure && `Figure and intimate details (for when the scene is close enough to notice): ${clipText(voice.figure, 480)}`,
     voice.intimacy && `Love and sex (it shows when things go that way, not before): ${clipText(voice.intimacy, 360)}`,
     voice.voice && `Voice: ${clipText(voice.voice, 240)}`,
+    voice.writes && `How they write: ${clipText(voice.writes, 240)}`,
     voice.want && `Wants${how('they work toward it themselves; it is not a question to keep putting to the player')}: ${clipText(voice.want, 160)}`,
     voice.emotion && `Now: ${clipText(voice.emotion, 120)}`,
     voice.lifeNow && `Lately${how('their own news, there to bring up when it fits')}: ${clipText(voice.lifeNow, 260)}`,
@@ -1513,8 +1524,11 @@ const DIRECTION_CAST =
   'and anyone it brings in arrives. Do not turn it into a conversation about what should happen.';
 
 /** For someone the move is about who is not here. Talking about them is not calling them in. */
-const ELSEWHERE =
-  'They are not in this scene. Talking about someone does not bring them in. When the move goes to them, fetches them, or has them arrive, that happens now and they take part. On a phone they are only a voice.';
+const elsewhereRules = (sentBy?: SentBy): string =>
+  'They are not in this scene. Talking about someone does not bring them in. When the move goes to them, fetches them, or has them arrive, that happens now and they take part. ' +
+  (!sentBy ? 'On a phone they are only a voice.'
+    : onPaper(sentBy) ? `Written to, they answer by ${sentBy} once it could have reached them.`
+      : `On a call they are only a voice. Written to, any answer comes by ${sentBy}.`);
 
 function answerLine(names: string[], reacting = true, alone = names.length === 0): string {
   if (alone) {
@@ -1636,7 +1650,7 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
     ctx.episode.location
   ]);
   const sections: string[] = [];
-  sections.push(voiceBrief(ctx.world, { narrationOnly: opts.narrationOnly }));
+  sections.push(voiceBrief(ctx.world, { narrationOnly: opts.narrationOnly, sentBy: ctx.sentBy }));
   sections.push(contentSection(ai, youngNames(ctx.characters, [
     ...(ctx.episode.guests ?? []), ...notInChapter(ctx.walkOns, ctx.episode, ctx.characters)
   ])));
@@ -1747,7 +1761,7 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   ].filter(Boolean).join('\n\n');
   scene.push(here);
   if (elsewhere.length > 0) {
-    scene.push(`## Elsewhere\n${ELSEWHERE}\n\n${elsewhere.map((voice) => sceneSpeakerCard(voice, tags.get(voice.id), { read: true })).join('\n\n')}`);
+    scene.push(`## Elsewhere\n${elsewhereRules(ctx.sentBy)}\n\n${elsewhere.map((voice) => sceneSpeakerCard(voice, tags.get(voice.id), { read: true, sentBy: ctx.sentBy })).join('\n\n')}`);
   }
   const facts = continuityBlock(ctx, 'narrator', 'hard', tight ? 6 : SCENE_FACT_CAP, query);
   if (facts) scene.push(facts);

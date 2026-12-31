@@ -2,7 +2,7 @@ import { DEFAULT_FLOOR, safeFloor, type Floor } from '../play/floor';
 import { Face } from './Face';
 import { Button } from './kit';
 import { LivingClip } from './LivingClip';
-import { LineText, type StageLine, type StagePerson } from './StageView';
+import { LineText, speakerLabel, type StageLine, type StagePerson } from './StageView';
 
 /** The pieces that lie on or beside a Play scene. */
 
@@ -12,7 +12,7 @@ export function Words({ line, speaker }: { line: StageLine; speaker: StagePerson
     <>
       {speaker && <Plate person={speaker} />}
       <p className="m-0 min-w-0 flex-1 text-base leading-relaxed text-fg">
-        {line.speaker && <span className="play-speaker">{line.speaker}</span>}
+        {line.speaker && <span className="play-speaker">{speakerLabel(line)}</span>}
         <LineText line={line} />
       </p>
     </>

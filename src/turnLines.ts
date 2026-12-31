@@ -1,9 +1,14 @@
+import { beatsToProse, validBeats } from './ai/beatProtocol';
 import type { Turn, TurnBeat } from './types';
 
-/** Take `cut` (found once at `at`) out of `text`, closing the gap it leaves. */
+/** "Mara:" on a line of its own, with nothing after it. */
+const BARE_NAME = /(?:^|\n)[^\n:]{1,60}:$/;
+
+/** Take `cut` (found once at `at`) out of `text`, closing the gap it leaves. A name left with nothing said goes with it. */
 function cutAt(text: string, at: number, cut: string): string {
-  const before = text.slice(0, at).replace(/[ \t]+$/, '');
   const after = text.slice(at + cut.length).replace(/^[ \t]+/, '');
+  let before = text.slice(0, at).replace(/[ \t]+$/, '');
+  if (!after || /^\n[ \t]*\n/.test(after)) before = before.replace(BARE_NAME, '');
   // Mid-paragraph the two sides need a space; at a line break they keep the break.
   const join = before && after && !before.endsWith('\n') && !after.startsWith('\n') ? ' ' : '';
   return `${before}${join}${after}`.replace(/\n{3,}/g, '\n\n').trim();
@@ -30,7 +35,7 @@ export function withoutLine(
   if (!cut) return null;
   const at = onlyIndexOf(turn.text, cut);
   if (at < 0) return null;
-  const text = cutAt(turn.text, at, cut);
+  let text = cutAt(turn.text, at, cut);
   if (!text) return null;
   let beats: TurnBeat[] | undefined;
   if (turn.beats?.length) {
@@ -43,6 +48,7 @@ export function withoutLine(
         .map((beat) => (beat === holder ? { ...beat, text: left } : beat))
         .filter((beat) => beat.text.trim());
       if (beats.length === 0) beats = undefined;
+      else if (validBeats(turn)) text = beatsToProse(beats);
     }
   }
   return { text, beats };

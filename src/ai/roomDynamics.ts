@@ -169,7 +169,7 @@ function creditedVoices(turn: Turn, speakers: SceneSpeaker[]): CreditedVoice[] {
   }
   if (turn.role !== 'narrator') return [];
   return scenePiecesOf(turn, speakers).flatMap((piece) => {
-    if (piece.role !== 'character' || !piece.speakerId) return [];
+    if (piece.role !== 'character' || !piece.speakerId || piece.via) return [];
     return [{
       id: piece.speakerId,
       kind: piece.kind === 'guest' ? 'guest' : 'cast',

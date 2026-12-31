@@ -66,7 +66,7 @@ import { makeCloseUp, wantsCloseUp } from '../store/closeUps';
 import { useSettings } from '../store/settings';
 import type {
   ChapterIllustration, Character, CheckResult, Episode, EpisodeGuest,
-  Location, Turn, TurnLength,
+  Location, SentBy, Turn, TurnLength,
   WorldLook, WorldOrnament
 } from '../types';
 import { AppError, classifyError, formatUserError, logAppError } from '../errors';
@@ -97,6 +97,8 @@ import { resolveScrollBackdrop } from '../ui/scrollBackdrop';
 import { PlayBroken, PlayUnfetched } from '../ui/PlayNotice';
 import type { PlayStory } from '../ui/PlayRoom';
 import { loadPlay } from '../ui/playCode';
+import { SentContext, SentWords, WithSent, type SentInLine } from '../ui/SentWords';
+import { mediumOf } from '../messaging';
 import { StageView, type StageLine, type StagePerson, type StageProps } from '../ui/StageView';
 
 /** After this long without Play's code the Stage takes over, rather than a wait without an end. */
@@ -125,7 +127,12 @@ interface ProseBlock {
   portrait?: string | null;
   /** Their living avatar; when set, `portrait` is their main photo (its first frame). */
   clipId?: string | null;
-  kind: 'narration' | 'dialogue' | 'direction' | 'action' | 'speak';
+  kind: 'narration' | 'dialogue' | 'direction' | 'action' | 'speak' | 'sent';
+  /** For kind === 'sent': how it came, and whose chat it is in. */
+  via?: SentBy;
+  chatId?: string;
+  /** A line of the player's that sends a message: the words around it. */
+  sent?: SentInLine;
   /** For kind === 'speak': parsed *action* / "speech" segments */
   segments?: SpeakSegment[];
   /** Player delivery tag from leading [tone] on the turn */
@@ -238,6 +245,18 @@ function lineFace(who: Character | undefined, text: string, face?: FaceContext):
   return { portrait: lineAvatar(who, text, face) };
 }
 
+/** A line of the player's, with the message it sends shown as one between the words around it. */
+function withSent(turn: Turn, block: ProseBlock): ProseBlock[] {
+  const sent = turn.texted;
+  const at = sent ? block.text.indexOf(sent.text) : -1;
+  if (!sent || at < 0) return [block];
+  let before = block.text.slice(0, at).replace(/[\s“"]+$/, '');
+  let after = block.text.slice(at + sent.text.length).replace(/^[”"]?[\s,;]*/, '');
+  // The message was inside a gesture: each half closes its own.
+  if ((before.match(/\*/g)?.length ?? 0) % 2) [before, after] = [`${before}*`, `*${after}`];
+  return [{ ...block, sent: { ...sent, before, after: /[\p{L}\p{N}]/u.test(after) ? after : '' } }];
+}
+
 function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] = [], face?: FaceContext): ProseBlock[] {
   if (turn.role === 'user' && turn.asCharacterId) {
     const who = characters.find((c) => c.id === turn.asCharacterId);
@@ -258,7 +277,7 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
     const player = characters.find((c) => c.isPlayer);
     if (turn.mode === 'speak' || turn.mode === 'play') {
       const { tone, body } = parseDeliveryTone(turn.text);
-      return [{
+      return withSent(turn, {
         text: body,
         speaker: player?.name ?? 'you',
         hue: player?.hue ?? 60,
@@ -268,11 +287,11 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
         segments: parseSpeakSegments(body),
         deliveryTone: tone,
         ...(turn.check ? { check: turn.check } : {})
-      }];
+      });
     }
     if (turn.mode === 'act') {
       const { tone, body } = parseDeliveryTone(turn.text);
-      return [{
+      return withSent(turn, {
         text: body,
         speaker: player?.name ?? 'you',
         hue: player?.hue ?? 60,
@@ -281,7 +300,7 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
         kind: 'action',
         deliveryTone: tone,
         ...(turn.check ? { check: turn.check } : {})
-      }];
+      });
     }
     return [{ text: turn.text, kind: 'direction' }];
   }
@@ -320,24 +339,24 @@ function parseTurn(turn: Turn, characters: Character[], guests: EpisodeGuest[] =
     const removed = [...text.matchAll(/[“"]([^“”"]+)[”"]/g)].map((m) => m[1].trim()).filter((q) => !kept.has(q));
     return removed.every((q) => spokenQuotes.has(q)) ? stripped : text;
   };
-  if (!pieces.some((piece) => piece.role === 'character' && piece.speakerId)) {
+  if (!pieces.some((piece) => piece.role === 'character' && (piece.speakerId || piece.via))) {
     return [{ text: turn.text, kind: 'narration' }];
   }
   const blocks: ProseBlock[] = [];
   for (const piece of pieces) {
     const text = piece.text.trim();
     if (!text) continue;
-    if (piece.role === 'character' && piece.speakerId) {
+    if (piece.role === 'character' && (piece.speakerId || piece.via)) {
       const who = characters.find((c) => c.id === piece.speakerId);
       const guest = who ? undefined : guests.find((g) => g.id === piece.speakerId);
+      const speaker = who?.name ?? guest?.name ?? piece.name ?? 'Someone';
       blocks.push({
         text,
-        speaker: who?.name ?? guest?.name ?? piece.name ?? 'Someone',
-        hue: who?.hue ?? guestHue(piece.speakerId),
+        speaker,
+        hue: who?.hue ?? guestHue(piece.speakerId ?? speaker),
         ...(who ? { speakerId: who.id } : {}),
         ...lineFace(who, text, face),
-        kind: 'speak',
-        segments: parseSpeakSegments(text)
+        ...(piece.via ? { kind: 'sent', via: piece.via, ...(who ? { chatId: who.id } : {}) } : { kind: 'speak', segments: parseSpeakSegments(text) })
       });
       continue;
     }
@@ -577,6 +596,17 @@ function ProseBlockBody({
   caret?: boolean;
   fromPlayer?: boolean;
 }) {
+  if (b.kind === 'sent') {
+    return (
+      <div className={cx('prose-block speak-row sent-row', continues && 'continues')}>
+        {continues ? <span className="sent-gap" aria-hidden /> : <Face hue={b.hue ?? 200} size={avatarPx} portrait={b.portrait} clipId={b.clipId} name={b.speaker} glow />}
+        <div className="speak-copy">
+          {!continues && <div className="sent-from"><SpeakerLead b={b} />{b.via}</div>}
+          <SentWords text={b.text} via={b.via} personId={b.chatId} caret={caret} />
+        </div>
+      </div>
+    );
+  }
   const isDialog = isDialogueBlock(b);
   const caretMark = caret ? <span className="prose-caret" aria-hidden /> : null;
   const faceHue = b.hue ?? 200;
@@ -631,8 +661,8 @@ function ProseBlockBody({
       );
     }
 
-    const copy = b.kind === 'speak' && b.segments ? (
-      <SpeakBody segments={b.segments} accent={accent} prose={prose} fontPx={fontPx} lead={lead} caret={caret} novel />
+    const words = (text: string, first?: ReactNode, segments?: SpeakSegment[]) => (segments ? (
+      <SpeakBody segments={segments} accent={accent} prose={prose} fontPx={fontPx} lead={first} caret={caret} novel />
     ) : (
       <p className="serif" style={{
         fontSize: fontPx,
@@ -642,11 +672,13 @@ function ProseBlockBody({
         fontStyle: b.kind === 'dialogue' || b.kind === 'action' ? 'italic' : 'normal',
         textWrap: 'pretty'
       }}>
-        {lead}
-        <span data-book-copy><EmphasizedText text={b.text} /></span>
+        {first}
+        <span data-book-copy><EmphasizedText text={text} /></span>
         {caretMark}
       </p>
-    );
+    ));
+    const copy = b.sent ? <WithSent sent={b.sent} words={(text, i) => words(text, i ? undefined : lead, b.segments && parseSpeakSegments(text))} />
+      : words(b.text, lead, b.kind === 'speak' ? b.segments : undefined);
 
     if (isDialog && face) {
       return (
@@ -664,6 +696,16 @@ function ProseBlockBody({
     );
   }
 
+  const labelled = (text: string, segments?: SpeakSegment[]) => (segments ? (
+    <SpeakBody segments={segments} accent={accent} prose={prose} fontPx={fontPx} />
+  ) : (
+    <p className="serif" style={{
+      fontSize: fontPx, lineHeight: 1.78, margin: 0, color: prose,
+      fontStyle: b.kind === 'dialogue' ? 'italic' : 'normal', textWrap: 'pretty'
+    }}>
+      <EmphasizedText text={text} />
+    </p>
+  ));
   return (
     <div
       className={isDialog ? `speak-row${fromPlayer ? ' player' : ''}${continues ? ' continues' : ''}` : undefined}
@@ -706,16 +748,8 @@ function ProseBlockBody({
           }}>
             you direct: {b.text}
           </p>
-        ) : b.kind === 'speak' && b.segments ? (
-          <SpeakBody segments={b.segments} accent={accent} prose={prose} fontPx={fontPx} />
-        ) : (
-          <p className="serif" style={{
-            fontSize: fontPx, lineHeight: 1.78, margin: 0, color: prose,
-            fontStyle: b.kind === 'dialogue' ? 'italic' : 'normal', textWrap: 'pretty'
-          }}>
-            <EmphasizedText text={b.text} />
-          </p>
-        )}
+        ) : b.sent ? <WithSent sent={b.sent} words={(text) => labelled(text, b.segments && parseSpeakSegments(text))} />
+          : labelled(b.text, b.kind === 'speak' ? b.segments : undefined)}
       </div>
     </div>
   );
@@ -2067,7 +2101,8 @@ export function Story() {
       const hit = cache.get(t.id);
       const guestKey = guestList.map((g) => `${g.id}\t${g.name}`).join('\n');
       const latest = index > lastUser;
-      const textKey = `${t.text}\t${t.asCharacterId ?? ''}\t${guestKey}${latest ? `\t${moodKey}` : ''}`;
+      const sent = t.texted ? `\t${t.texted.to ?? ''}\t${t.texted.text}` : t.beats?.some((b) => b.via) ? '\tsent' : '';
+      const textKey = `${t.text}\t${t.asCharacterId ?? ''}\t${guestKey}${latest ? `\t${moodKey}` : ''}${sent}`;
       if (hit && hit.text === textKey) {
         out.push({ episode: entry.episode, turn: t, blocks: hit.blocks });
         continue;
@@ -2268,7 +2303,10 @@ export function Story() {
       ...(b.speaker ? { speaker: b.speaker } : {}),
       portrait: b.portrait ?? null,
       kind: b.kind,
-      text: b.text
+      text: b.text,
+      ...(b.via ? { via: b.via } : {}),
+      ...(b.chatId ? { chatId: b.chatId } : {}),
+      ...(b.sent ? { sent: b.sent } : {})
     });
     const toLines = (entries: typeof chapterEntries): StageLine[] => entries.flatMap(({ turn, blocks }) =>
       blocks.map((b, bi) => ({
@@ -2580,7 +2618,7 @@ export function Story() {
           text: block.text,
           node: renderBlock(block, opening),
           renderSlice: (slice) => renderBlock(
-            { ...block, text: slice, segments: block.segments ? parseSpeakSegments(slice) : undefined },
+            { ...block, text: slice, segments: block.segments ? parseSpeakSegments(slice) : undefined, sent: undefined },
             opening && block.text.startsWith(slice)
           )
         });
@@ -2624,14 +2662,22 @@ export function Story() {
   const layouts: Array<[StoryLayout, string]> = [
     ['write', 'Write'], ['read', 'Read'], ['stage', 'Stage'], ...(playOn ? [['play', 'Play'] as [StoryLayout, string]] : [])
   ];
+  const openChat = (id: string) => {
+    setMessagesOpenTo(id);
+    setMessagesOpen(true);
+    setHudTucked(false);
+  };
   return (
     <WorldLookContext.Provider value={look}>
+    <SentContext.Provider value={{ style: mediumOf(world).style, ...(messagesBeta ? { onOpen: openChat } : {}) }}>
     <ThemeScope
       key="story-shell"
       look={look}
       placeHue={activeLocation?.hue}
       className={cx('story-world', readMode && 'read-mode', side && 'story-side')}
       style={{
+      '--read-size': `${fontPx}px`,
+      '--read-face': `${avatarPx}px`,
       position: 'relative',
       flex: 1,
       minHeight: 0,
@@ -2644,7 +2690,7 @@ export function Story() {
       paddingRight: 0,
       paddingBottom: keyboardOffset > 0 ? keyboardOffset : 0,
       paddingLeft: 0
-    }}>
+    } as CSSProperties}>
       {/* The frame is paper. Mood is a stain on the page, not a room. */}
 
       {/* Header: the world's title, where and when, and the few things you do from here. */}
@@ -3524,7 +3570,7 @@ export function Story() {
           groups={world.chatGroups}
           hidden={messagesOpen}
           appName={messagingName}
-          onOpen={(id) => { setMessagesOpenTo(id); setMessagesOpen(true); setHudTucked(false); }}
+          onOpen={openChat}
         />
       )}
 
@@ -3553,6 +3599,7 @@ export function Story() {
         open={displayOpen} onClose={() => setDisplayOpen(false)} narrow={sheetBottom}
       />
     </ThemeScope>
+    </SentContext.Provider>
     </WorldLookContext.Provider>
   );
 }

@@ -13,6 +13,10 @@ describe('the phone notification', () => {
     expect(bannerMessage(list, 10, new Set(['a', 'b']))).toBeNull();
   });
 
+  it('is not for one that is on a page of the story', () => {
+    expect(bannerMessage([m('a', 20), m('page', 30, { fromTurn: 't' })], 10, new Set())?.id).toBe('a');
+  });
+
   it('goes with a message that is taken back', () => {
     const list = [m('a', 20), m('b', 30, { unsent: { seen: false } })];
     expect(bannerMessage(list, 10, new Set(), new Set(['b']))?.id).toBe('b');

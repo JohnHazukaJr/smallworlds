@@ -64,6 +64,11 @@ describe('attributionRun', () => {
     expect(attributionRun([says('Ada'), acts('Ada')], null)).toEqual([false, true]);
   });
 
+  it('takes texts for a run of their own', () => {
+    const sends = (speaker: string): AttributableBlock => ({ kind: 'sent', speaker });
+    expect(attributionRun([sends('Ada'), sends('Ada'), says('Ada'), sends('Ada')], null)).toEqual([false, true, false, false]);
+  });
+
   it('never suppresses a name it cannot resolve', () => {
     expect(attributionRun([{ kind: 'speak' }, { kind: 'speak' }], null)).toEqual([false, false]);
   });

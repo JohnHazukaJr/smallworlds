@@ -120,14 +120,14 @@ export function characterFitsPlace(character: Character, place: ScenePlace): boo
 /** Someone a text can mean: one of the cast, or a walk-on. */
 type Person = Pick<Character, 'id' | 'name'> & Partial<Pick<Character, 'aliases' | 'role'>>;
 
-/** What their work is called: "night nurse at the hospital, part-time waiter" is a nurse and a waiter. */
-const workNouns = (role = '') => role.toLowerCase().split(/[,;/&(]|\band\b/)
+/** What they are, by their role: "night nurse at the hospital · your sister" is a nurse and a sister. */
+const workNouns = (role = '') => role.toLowerCase().split(/[,;/&(·—–]|\s-\s|\band\b/)
   .map((part) => part.trim().split(/\s+(?:at|of|in|on|for|from|with|to|who|and)\s/)[0].match(/[\p{L}-]+$/u)?.[0] ?? '')
   .filter(Boolean);
 
 /**
- * Who a text means of the people who are not here: by full name, alias or first name, or by the
- * work only they do ("the barista"). It says who is meant, and brings nobody in.
+ * Who a text means of the people who are not here: by full name, alias or first name, or by what
+ * only they are ("the barista", "my sister"). It says who is meant, and brings nobody in.
  */
 export function namedElsewhere<T extends Person>(text: string, everyone: readonly T[], hereIds: readonly string[]): T[] {
   const saysWork = (noun: string) =>
@@ -175,7 +175,7 @@ export function stageSceneCast(opts: {
 /**
  * Cast the reply gave lines to who were not in the room. A credited line means
  * they are here now, so the scene should hold them (their card, their face, and
- * someone the player can answer). Never the player.
+ * someone the player can answer). A text does not. Never the player.
  */
 export function arrivedSpeakers(
   beats: TurnBeat[] | undefined,
@@ -185,7 +185,7 @@ export function arrivedSpeakers(
   const here = new Set(castIds);
   const out: Character[] = [];
   for (const beat of beats ?? []) {
-    if (beat.role !== 'character' || beat.kind === 'guest' || !beat.speakerId) continue;
+    if (beat.role !== 'character' || beat.kind === 'guest' || !beat.speakerId || beat.via) continue;
     if (here.has(beat.speakerId) || out.some((c) => c.id === beat.speakerId)) continue;
     const c = characters.find((x) => x.id === beat.speakerId);
     if (c && !c.isPlayer) out.push(c);
@@ -205,7 +205,7 @@ const FROM_AFAR = new RegExp(`\\b(?:${[
 
 /** Whether the words before someone's first line leave it open that they are only a voice. */
 export function maybeOnlyAVoice(line: string, beats: TurnBeat[], speakerId: string): boolean {
-  const at = beats.findIndex((b) => b.speakerId === speakerId);
+  const at = beats.findIndex((b) => b.speakerId === speakerId && !b.via);
   return FROM_AFAR.test([line, ...beats.slice(0, at + 1).map((b) => b.text)].join('\n'));
 }
 

@@ -5,6 +5,7 @@ import { answersDue, fileChat, getStylesReady, maybeTextFirst, messagesOf, reply
 import { unanswered } from '../ai/chatRead';
 import { db } from '../db';
 import { mediumOf, threadWith, typingPause } from '../messaging';
+import { pageChatsOver } from '../pageTexts';
 import { comeIn, dotsTime, lookTime, reactionKey, typistOf, type Step } from '../textPace';
 import type { TextMessage, World } from '../types';
 import { useSettings } from './settings';
@@ -293,6 +294,7 @@ export async function phoneLives(worldId: string): Promise<void> {
     await waitForPostTurn();
     const world = await db.worlds.get(worldId);
     if (!world) return;
+    for (const id of await pageChatsOver(worldId)) if (!jobs.has(id) && onShow !== id) void file(worldId, id);
     for (const m of await answersDue(worldId)) {
       if (jobs.has(m.characterId) || tried.has(m.id)) continue;
       tried.add(m.id);

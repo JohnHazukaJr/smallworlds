@@ -12,9 +12,10 @@
  * working. When the model ignores the tags, callers fall back to plain prose.
  */
 
-import type { TurnBeat } from '../types';
+import type { SentBy, TurnBeat } from '../types';
 import { isTitle } from './nameMatch';
 import { splitSceneReply, type ScenePiece, type SceneSpeaker } from './sceneReply';
+import { onPaper, sentLabel, sentTag, sentWords } from './sentWords';
 
 const NARRATION_TAGS = new Set(['narration', 'narrator', 'narrate', 'scene']);
 const TAG_LINE = /^@(\S.*)$/;
@@ -53,6 +54,8 @@ function speakerLabels(speakers: SceneSpeaker[]): Array<{ label: string; speaker
 
 interface Tag {
   narration: boolean;
+  /** What follows was sent, not said. */
+  via?: TurnBeat['via'];
   speaker?: SceneSpeaker;
   /** The name as written, for a tag that names nobody here. */
   written: string;
@@ -214,7 +217,8 @@ function creditNarration(lines: string[], speakers: SceneSpeaker[]): DraftBeat[]
       const text = piece.text.trim();
       if (!text) continue;
       const speaker = piece.role === 'character' ? speakers.find((s) => s.id === piece.speakerId) : undefined;
-      if (speaker) out.push(beatFor(speaker, text));
+      if (piece.via) out.push({ ...(speaker ? beatFor(speaker, text) : { role: 'character', text, name: piece.name }), via: piece.via });
+      else if (speaker) out.push(beatFor(speaker, text));
       else pushNarration(cleanBeat([text]));
     }
   }
@@ -250,7 +254,7 @@ function creditToAnswerer(text: string, answerer: SceneSpeaker): DraftBeat[] {
  */
 function settleBeats(beats: DraftBeat[], answerer?: SceneSpeaker): TurnBeat[] {
   let draft = beats;
-  if (answerer && !draft.some((beat) => beat.role === 'character')) {
+  if (answerer && !draft.some((beat) => beat.role === 'character' && !beat.via)) {
     draft = draft.flatMap((beat) =>
       beat.role === 'narrator' && !beat.stranger && HAS_QUOTE.test(beat.text)
         ? creditToAnswerer(beat.text, answerer)
@@ -325,6 +329,16 @@ export function parseBeats(
       beats.push(...creditNarration(body, speakers));
       return;
     }
+    if (tag.via) {
+      const from = tag.speaker ?? lastNamed(tag.written, [...speakers, ...offstage], beats);
+      // A text from somebody nobody knows makes no new person: they have a name on a screen.
+      if (!from && (!tag.written || opts.out?.(tag.written))) return;
+      for (const w of sentWords(body, tag.via)) {
+        beats.push(w.aside ? { role: 'narrator', text: w.text }
+          : { ...(from ? beatFor(from, w.text) : { role: 'character', text: w.text, name: tag.written }), via: tag.via });
+      }
+      return;
+    }
     const text = cleanBeat(body);
     if (!text) return;
     if (tag.speaker) {
@@ -358,7 +372,10 @@ export function parseBeats(
     const tagBody = tagLineBody(line);
     if (tagBody !== null) {
       flush();
-      const tag = readTag(tagBody, labels, speakers, offstage);
+      const by = sentTag(tagBody);
+      const tag: Tag = by
+        ? { ...readTag(by.name, labels, speakers, offstage), inline: by.rest, ...(by.via ? { via: by.via } : {}) }
+        : readTag(tagBody, labels, speakers, offstage);
       current = { tag, lines: tag.inline ? [tag.inline] : [] };
       continue;
     }
@@ -369,30 +386,28 @@ export function parseBeats(
   return { beats: settled, prose: beatsToProse(settled) };
 }
 
+/** The beats that say something, with a run of texts from one person as one. */
+function blocksOf(beats: TurnBeat[]): Array<{ who: string; via?: TurnBeat['via']; text: string }> {
+  const out: Array<{ who: string; via?: TurnBeat['via']; text: string }> = [];
+  for (const beat of beats) {
+    const text = beat.text.trim();
+    if (!text) continue;
+    const who = beat.role === 'character' ? beat.name?.trim() ?? '' : '';
+    const last = out.at(-1);
+    if (last && beat.via && last.via === beat.via && last.who === who) last.text += `\n${text}`;
+    else out.push({ who, via: beat.via, text });
+  }
+  return out;
+}
+
 /** Stored prose for a list of beats. */
 export function beatsToProse(beats: TurnBeat[]): string {
-  return beats
-    .map((beat) => {
-      const text = beat.text.trim();
-      if (!text) return '';
-      if (beat.role === 'character' && beat.name?.trim()) return `${beat.name.trim()}: ${text}`;
-      return text;
-    })
-    .filter(Boolean)
-    .join('\n\n');
+  return blocksOf(beats).map((b) => (b.who ? `${sentLabel(b.who, b.via)}: ${b.text}` : b.text)).join('\n\n');
 }
 
 /** The tagged form, for history sent back to the scene writer. */
 export function beatsToTagged(beats: TurnBeat[]): string {
-  return beats
-    .map((beat) => {
-      const text = beat.text.trim();
-      if (!text) return '';
-      if (beat.role === 'character' && beat.name?.trim()) return `@${beat.name.trim()}\n${text}`;
-      return `@narration\n${text}`;
-    })
-    .filter(Boolean)
-    .join('\n');
+  return blocksOf(beats).map((b) => `@${b.who ? `${b.who}${b.via ? ` by ${b.via}` : ''}` : 'narration'}\n${b.text}`).join('\n');
 }
 
 /** Beats are trusted only while they still match the stored text (an edit breaks them). */
@@ -419,7 +434,8 @@ export function scenePiecesOf(
         text: beat.text,
         ...(beat.speakerId ? { speakerId: beat.speakerId } : {}),
         ...(beat.kind ? { kind: beat.kind } : {}),
-        ...(beat.name ? { name: beat.name } : {})
+        ...(beat.name ? { name: beat.name } : {}),
+        ...(beat.via ? { via: beat.via } : {})
       }];
     });
   }
@@ -427,13 +443,14 @@ export function scenePiecesOf(
 }
 
 /** Standing format rules for the scene writer. */
-export const BEAT_FORMAT_RULES = [
+export const beatFormatRules = (sentBy?: SentBy): string => [
   'Format: start every block with a tag on its own line, then the block\'s text on the lines below.',
   '@narration opens narration. Narration has no quoted dialogue.',
   '@Name opens that person\'s beat, using the tag on their card: their words in "quotes", and what they do in *stars* where it falls, when it matters. Every spoken line goes in its speaker\'s beat, never in narration, and a gesture is told once.',
+  sentBy && `@Name by ${sentBy} is ${onPaper(sentBy) ? `a ${sentBy}` : 'a message'} from someone who is not here: only its words, ${onPaper(sentBy) ? '' : 'a line for each message, '}no quotes and no stars.`,
   'Open a new tag whenever the voice changes. Never tag the player.',
   'Example:\n@narration\nRain needles the window.\n@Ada\n"Read it again." *She has not looked up.* "Slower."'
-].join('\n');
+].filter(Boolean).join('\n');
 
 /** The text stopped inside a sentence or a quote, so what follows continues it. */
 export function endsMidSentence(text: string): boolean {
@@ -460,7 +477,7 @@ export function joinContinuation(
   if (first.beats?.length && rest.beats?.length) {
     const last = first.beats[first.beats.length - 1];
     const head = rest.beats[0];
-    const sameVoice = last.role === head.role && (last.speakerId ?? last.name ?? '') === (head.speakerId ?? head.name ?? '');
+    const sameVoice = last.role === head.role && last.via === head.via && (last.speakerId ?? last.name ?? '') === (head.speakerId ?? head.name ?? '');
     const beats = mid && sameVoice
       ? [...first.beats.slice(0, -1), { ...last, text: `${last.text.trim()} ${head.text.trim()}` }, ...rest.beats.slice(1)]
       : [...first.beats, ...rest.beats];

@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { deleteMessages } from '../chatMemory';
 import { db } from '../db';
+import { deletePageText } from '../ai/engine';
 import { answerInvite, forwardMessage, markRead, peopleHere, reactTo, sendMessage, setMedium, takeBackReply } from '../ai/messages';
 import { unanswered } from '../ai/chatRead';
 import { expressionFor, expressionPicture } from '../expressions';
@@ -193,7 +194,12 @@ export function MessagesPhone({ open, onClose, world, characters, narrow, openTo
   const remove = async (id: string, m: TextMessage) => {
     const waiting = id in useTextDesk.getState().chats && unanswered(threadWith(messages, id)).some((x) => x.id === m.id);
     if (waiting) await stopAnswer(id);
-    await deleteMessages([m.id]);
+    try {
+      await (m.fromTurn ? deletePageText(m) : deleteMessages([m.id]));
+    } catch (e) {
+      setProblem(e);
+      return;
+    }
     if (waiting && unanswered(threadWith(messages, id).filter((x) => x.id !== m.id)).length) answer(world, id);
   };
 
@@ -561,7 +567,7 @@ function Thread({
 
   // Their latest run, which "Try again" replaces.
   const lastRun = new Set<string>();
-  for (let i = thread.length - 1; i >= 0 && thread[i].from === 'them' && !thread[i].remembered; i--) lastRun.add(thread[i].id);
+  for (let i = thread.length - 1; i >= 0 && thread[i].from === 'them' && !thread[i].remembered && !thread[i].fromTurn; i--) lastRun.add(thread[i].id);
   const lastPlayer = [...thread].reverse().find((m) => m.from === 'player' && !m.unsent);
   const answered = !!lastPlayer && thread.some((m) => m.from === 'them' && m.createdAt > lastPlayer.createdAt);
   const read = answered || !!lastPlayer?.reaction || !!lastPlayer?.quiet?.seen || seen;
@@ -635,7 +641,7 @@ function Thread({
               {!passing && passTo.length > 0 && forwardable(m, person, player) && (
                 <button type="button" className="msg-action" onClick={() => setPassing(true)}>{FORWARD_WORD[style]}</button>
               )}
-              {mine && style === 'phone' && !m.forwarded && (
+              {mine && style === 'phone' && !m.forwarded && !m.fromTurn && (
                 <button type="button" className="msg-action" onClick={() => { setPicked(null); onUnsend(m); }}>Unsend</button>
               )}
               <button type="button" className="msg-action msg-action-danger" onClick={() => { setPicked(null); onDelete(m); }}>Delete</button>
@@ -683,10 +689,10 @@ function Thread({
             <p className="msg-empty">Nothing yet. {`${medium.verb[0]?.toUpperCase() ?? ''}${medium.verb.slice(1)}`} {first}.</p>
           )}
           {pieces}
-          {!coming && last?.quiet?.until && !last.quiet.seen && style === 'phone' && (
+          {!coming && last?.quiet?.until && !last.quiet.seen && !last.fromTurn && style === 'phone' && (
             <p className="msg-silenced">{first} has notifications silenced</p>
           )}
-          {!coming && !here && last?.from === 'player' && !last.quiet && !last.reaction && !last.unsent && (
+          {!coming && !here && last?.from === 'player' && (!last.quiet || last.fromTurn) && !last.reaction && !last.unsent && (
             <button type="button" className="msg-again" onClick={onRetry}>Ask again</button>
           )}
           <Dots chatId={person.id} look={style} writer={() => ({ name: person.name, face: <Avatar c={person} size={30} /> })} />

@@ -110,8 +110,11 @@ const STORY_READS = 6;
  * writer reads them: what each came to, and the end of it word for word. The latest three.
  */
 export function chatsLately(
-  { world, characters, episode, texts = [] }: { world: World; characters: Character[]; episode: Episode; texts?: TextMessage[] }
+  { world, characters, episode, texts: all = [], turns = [] }: { world: World; characters: Character[]; episode: Episode; texts?: TextMessage[]; turns?: Array<{ id: string }> }
 ): string[] {
+  // What was sent on a page of this chapter is read there.
+  const told = new Set(turns.map((t) => t.id));
+  const texts = all.filter((m) => !m.fromTurn || !told.has(m.fromTurn));
   const nameOf = (id?: string) => characters.find((c) => c.id === id)?.name.trim() || 'Someone';
   const player = characters.find((c) => c.isPlayer)?.name.trim() || 'The player';
   const { day } = storyNow(episode, worldCalendar(world));

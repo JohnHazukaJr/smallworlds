@@ -6,6 +6,8 @@
 
 import { distinctiveTokens, isCommonLabel, tokensLooselyMatch } from './nameMatch';
 import { escapeRe } from './escapeRe';
+import { sentTag, sentWords } from './sentWords';
+import type { SentBy } from '../types';
 
 export interface SceneSpeaker {
   id: string;
@@ -23,6 +25,8 @@ export interface ScenePiece {
   kind?: 'cast' | 'guest';
   /** As the reply named them. */
   name?: string;
+  /** Sent, not said. */
+  via?: SentBy;
 }
 
 const QUOTE_RE = /[“"]([^“”"]+)[”"]/g;
@@ -88,6 +92,8 @@ interface Hit {
   end: number;
   text: string;
   speaker?: SceneSpeaker;
+  /** A run of texts or a letter, from `name` when it is nobody known. */
+  sent?: { via: SentBy; words: ReturnType<typeof sentWords>; name: string };
 }
 
 
@@ -428,22 +434,35 @@ function addScreenplayHits(
   hits: Hit[]
 ): void {
   const re = /(?:^|\n)[ \t]*([^\n:]{1,48}):[ \t]*([^\n]*)/g;
+  let sentTo = 0;
   for (const match of source.matchAll(re)) {
     const label = (match[1] ?? '').trim();
     const body = (match[2] ?? '').trim();
-    if (!label || !body) continue;
-    const tag = tagForPhrase(label, speakers, entries, true);
-    if (tag.kind !== 'speaker' || !tag.speaker) continue;
     const full = match[0];
     const matchStart = match.index ?? 0;
     const lead = /^(?:\n)?[ \t]*/.exec(full)?.[0].length ?? 0;
     const start = matchStart + lead;
-    const end = matchStart + full.length;
+    // A line of a letter is not a speaker of its own.
+    if (start < sentTo) continue;
+    const by = sentTag(label);
+    if (!label || (!body && !by?.via)) continue;
+    const tag = tagForPhrase(by?.name ?? label, speakers, entries, true);
+    // "Mum (by text)" is a message whoever Mum is.
+    if ((tag.kind !== 'speaker' || !tag.speaker) && !(by?.via && /[)\]]$/.test(label) && /^\p{Lu}/u.test(by.name))) continue;
+    // What was sent runs on to the next blank line.
+    const stop = by?.via ? source.slice(start).search(/\n[ \t]*\n/) : -1;
+    const end = !by?.via ? matchStart + full.length : stop < 0 ? source.length : start + stop;
     // The whole beat stays with this person, including a gesture in *asterisks*.
     // A quote already found inside the line must not leave that gesture in the narration.
     for (let i = hits.length - 1; i >= 0; i--) {
       const hit = hits[i];
       if (start < hit.end && end > hit.start) hits.splice(i, 1);
+    }
+    if (by?.via) {
+      sentTo = end;
+      const words = sentWords(source.slice(source.indexOf(':', start) + 1, end).split('\n'), by.via);
+      hits.push({ start, end, text: '', speaker: tag.speaker, sent: { via: by.via, words, name: by.name } });
+      continue;
     }
     const gestureOnly = !/[“"”]/.test(body) && body.includes('*');
     const text = gestureOnly ? body : (/[“"”]/.test(body) ? body : `"${body}"`);
@@ -469,7 +488,14 @@ function piecesFrom(source: string, hits: Hit[]): ScenePiece[] {
   for (const hit of hits) {
     if (hit.start < cursor) continue;
     pushNarration(pieces, source.slice(cursor, hit.start));
-    if (hit.speaker && hit.text.trim()) {
+    if (hit.sent) {
+      const { via, words, name } = hit.sent;
+      const who = hit.speaker ? { speakerId: hit.speaker.id, kind: hit.speaker.kind } : { name };
+      for (const w of words) {
+        if (w.aside) pushNarration(pieces, w.text);
+        else pieces.push({ role: 'character', text: w.text, ...who, via });
+      }
+    } else if (hit.speaker && hit.text.trim()) {
       pieces.push({
         role: 'character',
         text: hit.text,

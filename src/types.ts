@@ -545,6 +545,8 @@ export interface Turn {
    * while it still renders to `text` (an edit falls back to the prose splitter).
    */
   beats?: TurnBeat[];
+  /** For a player move: the message it sends, and to whom (see pageTexts.ts). */
+  texted?: { text: string; to?: string };
   /** For a player move: the hidden check settled before the reply was written. */
   check?: CheckResult;
   /** Kept versions of a rewritten reply, current one included. */
@@ -568,10 +570,15 @@ export interface TurnAlt {
   createdAt: number;
 }
 
+/** How words came that nobody said out loud (see ai/sentWords.ts). */
+export type SentBy = 'text' | 'message' | 'letter' | 'telegram';
+
 /** One block of a tagged scene reply. */
 export interface TurnBeat {
   role: 'narrator' | 'character';
   text: string;
+  /** They sent this and did not say it, so it does not put them in the scene. */
+  via?: SentBy;
   /** Cast or walk-on id, for a credited line. */
   speakerId?: string;
   kind?: 'cast' | 'guest';
@@ -927,6 +934,8 @@ export interface TextMessage {
   stung?: boolean;
   /** The story skipped several days while this waited for an answer, so nobody was ignored. */
   letGo?: boolean;
+  /** It is on a page of the story, and this is the phone's copy of it (see pageTexts.ts). */
+  fromTurn?: string;
   /** What the story took from the chat up to here (plans, promises), shown once under this message. */
   filed?: string[];
 }

@@ -8,7 +8,7 @@
 
 /** Minimal shape needed to attribute a rendered block. */
 export interface AttributableBlock {
-  kind: 'narration' | 'dialogue' | 'direction' | 'action' | 'speak';
+  kind: 'narration' | 'dialogue' | 'direction' | 'action' | 'speak' | 'sent';
   speaker?: string;
 }
 
@@ -16,14 +16,15 @@ export function isDialogueBlock(b: AttributableBlock): boolean {
   return b.kind === 'dialogue' || b.kind === 'action' || b.kind === 'speak';
 }
 
-/** Speaker holding the floor after this block; null for narration and direction. */
+/** Speaker holding the floor after this block; null for narration and direction. Texts are a run of their own. */
 export function dialogueSpeakerOf(b: AttributableBlock): string | null {
+  if (b.kind === 'sent') return `${b.speaker ?? ''} (sent)`;
   return isDialogueBlock(b) ? (b.speaker ?? null) : null;
 }
 
 /** Who the previous turn left holding the floor. */
 export function lastSpokenBy(blocks: readonly AttributableBlock[]): string | null {
-  const last = blocks[blocks.length - 1];
+  const last = blocks.at(-1);
   return last ? dialogueSpeakerOf(last) : null;
 }
 

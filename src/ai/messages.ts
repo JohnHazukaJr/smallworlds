@@ -735,7 +735,7 @@ export async function answersDue(worldId: string): Promise<TextMessage[]> {
     if (here.has(m.characterId)) {
       // They met: what there was to say can be said.
       await db.messages.update(m.id, { quiet: left });
-    } else if (isLater(now, { day: m.storyDay ?? 0, clock: m.storyClock ?? 0 }) && !isLater(until!, now)) due.push(m);
+    } else if (m.fromTurn || (isLater(now, { day: m.storyDay ?? 0, clock: m.storyClock ?? 0 }) && !isLater(until!, now))) due.push(m);
     else if (replies(m.createdAt) >= patience(m.id)) due.push(m);
   }
   return due;
@@ -1015,7 +1015,7 @@ export async function takeBackReply(worldId: string, characterId: string): Promi
   const thread = threadWith(await messagesOf(worldId), characterId);
   const ids: string[] = [];
   let i = thread.length - 1;
-  for (; i >= 0 && thread[i].from === 'them' && !thread[i].remembered; i--) ids.push(thread[i].id);
+  for (; i >= 0 && thread[i].from === 'them' && !thread[i].remembered && !thread[i].fromTurn; i--) ids.push(thread[i].id);
   if (ids.length) await deleteMessages(ids);
   // Their reaction came with that answer, or was all of it.
   if (thread[i]?.from === 'player' && thread[i].reaction) await db.messages.update(thread[i].id, { reaction: undefined });

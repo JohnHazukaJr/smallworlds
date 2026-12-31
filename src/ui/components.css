@@ -111,3 +111,68 @@ input[type='range'].ui-hue::-moz-range-thumb {
 @media (prefers-reduced-motion: reduce) {
   .stage-person.stage-enter, .stage-person.stage-leave { animation: none; }
 }
+
+/* A message sent in the story, on the page the way it came: the page's own colors, the shape of what it is. */
+.sent-row { margin-bottom: 0.5em; hyphens: none; }
+.sent-row.continues { margin-top: -0.25em; gap: 16px; }
+.sent-row .speak-copy { display: flex; flex-direction: column; align-items: flex-start; font-size: var(--read-size); }
+.sent-gap { flex: none; width: var(--read-face); }
+.sent-from { margin-bottom: 0.25em; color: var(--color-fg-muted); font-size: 0.82em; }
+.sent-words {
+  display: inline-block;
+  max-width: min(30em, 100%);
+  padding: 0.45em 0.9em;
+  border: 0;
+  border-radius: 1.2em;
+  background: var(--color-surface-3);
+  color: var(--color-fg);
+  font-family: var(--font-ui);
+  font-size: 0.92em;
+  line-height: 1.45;
+  text-align: left;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+button.sent-words { cursor: pointer; }
+button.sent-words:hover { filter: brightness(0.97); }
+.sent-mine { background: var(--color-accent); color: var(--color-on-accent); }
+.speak-row.player .sent-mine { display: block; width: fit-content; margin: 0.4em 0 0.4em auto; font-size: calc(var(--read-size) * 0.92); }
+.sent-letter {
+  max-width: min(34em, 100%);
+  padding: 0.9em 1.15em;
+  border: 1px solid var(--color-line);
+  border-radius: 3px;
+  background: var(--color-surface);
+  color: var(--color-fg);
+  font-family: var(--font-read);
+  font-size: 1em;
+  font-style: italic;
+  line-height: 1.7;
+}
+.sent-telegram {
+  border: 1px dashed var(--color-line-strong);
+  border-radius: 0;
+  background: var(--color-surface);
+  color: var(--color-fg);
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.sent-stone {
+  background: color-mix(in oklab, var(--color-accent) 14%, transparent);
+  color: var(--color-fg);
+  box-shadow: 0 0 1.1em color-mix(in oklab, var(--color-accent) 28%, transparent);
+  font-family: var(--font-read);
+  font-size: 1em;
+  font-style: italic;
+}
+.sent-terminal {
+  padding: 0.2em 0.8em;
+  border-left: 2px solid var(--color-accent);
+  border-radius: 0;
+  background: none;
+  color: var(--color-fg);
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+}

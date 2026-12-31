@@ -11,10 +11,10 @@ import { characterPortraits } from '../worldOps';
 
 const SHOWN_MS = 9000;
 
-/** The newest unread message that arrived after `since` and was not dismissed, or taken back. */
+/** The newest unread message that arrived after `since` and was not dismissed, or taken back. One on a page of the story is read there. */
 export function bannerMessage(messages: TextMessage[], since: number, dismissed: Set<string>, fleeting: ReadonlySet<string> = new Set()): TextMessage | null {
   return messages
-    .filter((m) => m.from === 'them' && !m.read && m.createdAt >= since && !dismissed.has(m.id) && (!m.unsent || fleeting.has(m.id)))
+    .filter((m) => m.from === 'them' && !m.read && !m.fromTurn && m.createdAt >= since && !dismissed.has(m.id) && (!m.unsent || fleeting.has(m.id)))
     .sort((a, b) => b.createdAt - a.createdAt)[0] ?? null;
 }
 

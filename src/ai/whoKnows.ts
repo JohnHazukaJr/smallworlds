@@ -36,7 +36,7 @@ export function happened(t: Pick<Turn, 'role' | 'mode'>): boolean {
 }
 
 const takesPart = (t: Line, id: string) =>
-  t.characterId === id || t.asCharacterId === id || t.toCharacterId === id || !!t.beats?.some((b) => b.speakerId === id);
+  t.characterId === id || t.asCharacterId === id || t.toCharacterId === id || !!t.beats?.some((b) => b.speakerId === id && !b.via);
 
 /**
  * Which of these lines someone was there for. Newer lines say so themselves. For older ones it is
@@ -71,7 +71,7 @@ function thereFor(lines: readonly Line[], castIds: readonly string[], share: num
   const anyone = new Set(castIds);
   for (const t of real) {
     for (const id of [...(t.seenBy ?? []), t.characterId, t.asCharacterId, t.toCharacterId]) if (id) anyone.add(id);
-    for (const b of t.beats ?? []) if (b.speakerId && b.kind !== 'guest') anyone.add(b.speakerId);
+    for (const b of t.beats ?? []) if (b.speakerId && b.kind !== 'guest' && !b.via) anyone.add(b.speakerId);
   }
   return [...anyone].filter((id) => wasThere(real, id, castIds).filter(Boolean).length >= real.length * share);
 }
@@ -198,7 +198,7 @@ const startsWith = (c: Named, text: string) => called(c).some((n) => new RegExp(
  */
 export function untilTheyLeft(t: Pick<Turn, 'text' | 'beats'>, person: Pick<Character, 'id' | 'name' | 'aliases'>): string {
   const parts = t.beats?.length
-    ? t.beats.map((b) => ({ text: b.text, theirs: b.speakerId === person.id }))
+    ? t.beats.map((b) => ({ text: b.text, theirs: b.speakerId === person.id && !b.via }))
     : t.text.split(/\n{2,}/).map((text) => ({ text, theirs: false }));
   const said = parts.map((p) => p.theirs).lastIndexOf(true);
   const end = said >= 0 ? said : parts.findIndex((p) => names(person, p.text));

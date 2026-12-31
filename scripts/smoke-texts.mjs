@@ -9,7 +9,7 @@
  *
  * Each group has a browser profile of its own, so they run side by side.
  */
-import { comesTo, each, expect, fits, inView, open, runGroups } from './smokeKit.mjs';
+import { comesTo, each, expect, fits, inView, open, pageOf, runGroups, setLayout } from './smokeKit.mjs';
 
 // ---------- what runs in the page ----------
 
@@ -134,6 +134,9 @@ async function clock(browser, base, label, device) {
   });
   await at.close();
 }
+
+/** What the other model says of a page on which nothing much changed. */
+const KEPT = { time: '21:50', people: [], facts: [] };
 
 /** An answer takes as long as people take. */
 const COMES = { timeout: 30_000 };
@@ -435,10 +438,152 @@ async function forget(browser, base, label, device) {
   await at.close();
 }
 
+/** Texts written in the story itself: shown as what they are in every layout, and in the phone, both ways. */
+async function written(browser, base, label, device) {
+  const at = await open(browser, base, label, device, seed);
+  const { page, seeded, step, shot, say, asked } = at;
+  const { phone, chat, answers } = phoneOf(page);
+  const { toEnd, menu, shown } = pageOf(page);
+  const bubble = (words) => page.locator('.sent-words').filter({ hasText: words, visible: true }).first();
+  /** The book may have turned past it. */
+  const turnTo = async (words) => {
+    await toEnd();
+    const back = page.getByRole('button', { name: 'Previous page' });
+    while (await back.count() && await back.isEnabled() && !await bubble(words).isVisible()) {
+      await back.click();
+      await page.waitForTimeout(900);
+    }
+    await bubble(words).waitFor();
+  };
+  const banner = page.locator('.phone-banner');
+  const idle = () => page.locator('.story-body[aria-busy=false]').waitFor();
+  /** What the phone has from the story's pages. */
+  const copies = () => page.evaluate(async ({ ids }) => {
+    const { db } = await import('/src/db.ts');
+    const name = Object.fromEntries(Object.entries(ids).map(([n, id]) => [id, n]));
+    return (await db.messages.orderBy('createdAt').toArray()).filter((m) => m.fromTurn).map((m) => `${m.from === 'player' ? 'to ' : ''}${name[m.characterId]}: ${m.text}`).join(' | ');
+  }, seeded);
+  const BOTH = 'to lena: you still up? | lena: not really | lena: come over if you want';
+  await step('a text on the page is a bubble, theirs and the player’s', async () => {
+    await say('I text Lena "you still up?" and sit down.', { reply: '@narration\nThe stove ticks.\n@Lena by text\nnot really\ncome over if you want\n@Ada\n"Who is that?"', kept: KEPT });
+    await comesTo(copies, BOTH);
+    await idle();
+    await turnTo('you still up?');
+    await page.locator('.speak-row.player').filter({ hasText: /I text Lena\s*you still up\?\s*and sit down\./, visible: true }).first().waitFor();
+    await shot('mine');
+    await turnTo('come over if you want');
+    await fits(page);
+    await shot('page');
+    expect(/### Lena \(when they write: @Lena by text\)/.test(await asked()), 'the writer was not told who she is, or how she writes');
+    expect(await banner.count() === 0, 'and comes as a notification as well');
+  });
+  await step('a tap on it opens the chat, where it is too', async () => {
+    await page.getByRole('button', { name: /^Unread\s*Messages$/ }).waitFor();
+    await bubble('not really').click();
+    for (const words of ['you still up?', 'not really', 'come over if you want']) await phone.locator('.msg-text').getByText(words, { exact: true }).last().waitFor();
+    expect(await phone.locator('.msg-typing, .msg-again, .msg-error').count() === 0, 'something is still coming');
+    await fits(page);
+    await page.waitForTimeout(300);
+    await shot('chat');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /^Messages$/ }).waitFor();
+  });
+  await step('Read, the Stage, its History and Play show it as one', async () => {
+    await page.evaluate(async () => (await import('/src/store/settings.ts')).useSettings.setState({ playBeta: true }));
+    await setLayout(page, 'read');
+    await turnTo('not really');
+    await shot('read');
+    for (const layout of ['stage', 'play']) {
+      await setLayout(page, layout);
+      const next = page.getByRole('button', { name: 'Next line' });
+      await next.waitFor();
+      while (!await bubble('not really').isVisible()) await next.click();
+      await fits(page);
+      await page.waitForTimeout(400);
+      await shot(layout);
+      await page.getByRole('button', { name: 'History' }).click();
+      const history = page.locator('.sheet-panel').last();
+      await history.getByText(/I text Lena\s*you still up\?\s*and sit down\./).last().waitFor();
+      await page.waitForTimeout(400);
+      await shot(`${layout}-history`);
+      await history.locator('.sent-words').getByText('not really').click();
+      await phone.locator('.msg-text').getByText('not really', { exact: true }).waitFor();
+      await history.waitFor({ state: 'detached' });
+      await page.keyboard.press('Escape');
+    }
+    await setLayout(page, 'write');
+  });
+  await step('a text the story leaves open is answered on the phone', async () => {
+    await say('I text Mara: are the bees asleep', { reply: '@Ada\n"Put that away."', kept: KEPT });
+    await shown('Put that away.').waitFor();
+    await answers('out cold. six hives of snoring');
+    await banner.getByText('out cold. six hives of snoring').waitFor(COMES);
+    await chat(/Mara/);
+    await phone.locator('.msg-mine .msg-text').getByText('are the bees asleep', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await say('I put it away.', { reply: '@Ada\n"Thank you."', kept: KEPT });
+    await shown('Thank you.').waitFor();
+    expect(/out cold\. six hives of snoring/.test(await asked()), 'the story does not know what she wrote');
+    await idle();
+  });
+  await step('deleted on the phone, it goes from the page', async () => {
+    await chat(/Lena/);
+    await phone.locator('.msg-line').filter({ hasText: 'come over if you want' }).locator('.msg-bubble').click();
+    await phone.getByRole('button', { name: 'Delete', exact: true }).click();
+    await phone.getByText('come over if you want').waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
+    const lines = () => page.evaluate(async () => (await (await import('/src/db.ts')).db.turns.orderBy('createdAt').toArray()).map((t) => t.text).join(' / '));
+    await comesTo(async () => /The stove ticks\.\s+Lena \(by text\): not really\s+Ada: "Who is that\?"/.test(await lines()), true);
+  });
+  await step('and with its page, it goes from the phone, until Undo', async () => {
+    await say('I text Lena "asleep yet?"', { reply: '@Lena by text\nno. you woke the cat', kept: KEPT });
+    await comesTo(async () => (await copies()).endsWith('you woke the cat'), true);
+    await idle();
+    const all = 'to lena: you still up? | lena: not really | to mara: are the bees asleep | to lena: asleep yet? | lena: no. you woke the cat';
+    await comesTo(copies, all);
+    await menu('Delete this passage');
+    await shown('Deleted.').waitFor();
+    await comesTo(copies, all.split(' | ').slice(0, -1).join(' | '));
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await comesTo(copies, all);
+    await turnTo('you woke the cat');
+  });
+  await at.close();
+}
+
+/** Where people send word some other way, it looks like that. */
+async function looks(browser, base, label, device) {
+  const at = await open(browser, base, label, device, seed);
+  const { page, seeded, step, shot, say } = at;
+  const { toEnd } = pageOf(page);
+  for (const [style, tag, words] of [
+    ['letter', 'letter', 'Dear Rowan,\nThe kitchen is not the same without you in it. The hens have stopped laying, out of spite I think.\nYours, Lena'],
+    ['telegram', 'telegram', 'Arriving Thursday noon stop bring the cart'], ['stone', 'message', 'I am at the gate. It is colder than you said.'], ['terminal', 'message', 'dock 4 is clear\nyou have ten minutes']
+  ]) {
+    await step(`a ${style}`, async () => {
+      await page.evaluate(async ({ worldId, look }) => {
+        const { db } = await import('/src/db.ts');
+        await db.worlds.update(worldId, { messaging: { name: 'Word', verb: 'send word', style: look, note: '' } });
+      }, { ...seeded, look: style });
+      await say('I write to Lena: "when can I come home?"', { reply: `@narration\nIt gets there.\n@Lena by ${tag}\n${words}\n@Ada\n"Well?"`, kept: KEPT });
+      const theirs = page.locator(`.sent-${style}:not(.sent-mine)`).filter({ hasText: words.split('\n').at(-1), visible: true }).last();
+      await theirs.waitFor();
+      await page.locator('.story-body[aria-busy=false]').waitFor();
+      await toEnd();
+      await theirs.scrollIntoViewIfNeeded();
+      await page.locator(`.sent-${style}.sent-mine`).last().waitFor();
+      await fits(page);
+      await shot(style);
+    });
+  }
+  await at.close();
+}
+
 const GROUPS = Object.fromEntries([
   ...each('forget', forget).filter(([name]) => /desktop|cover/.test(name)),
   ...each('pace', pace).filter(([name]) => /desktop|cover/.test(name)), ...each('extras', extras).filter(([name]) => !/upright/.test(name)),
-  ...each('clock', clock), ...each('texts', texts)
+  ...each('looks', looks).filter(([name]) => /desktop|cover/.test(name)),
+  ...each('clock', clock), ...each('texts', texts), ...each('written', written)
 ]);
 
 await runGroups(GROUPS, { port: 5195 });
