@@ -246,6 +246,14 @@ describe('a background person nobody has heard or named for a while', () => {
     expect(await here()).toEqual(['Luca']);
   });
 
+  it('unless they are young: then they are there until the story says they went', async () => {
+    await say('I sit down.', '@Pip\n"Paper?"', { people: [{ name: 'Pip', who: 'a boy of twelve who sells papers', now: 'here' }] });
+    for (const line of ['One.', 'Two.', 'Three.', 'Four.', 'Five.']) await say('I read.', `@Mara\n"${line}"`);
+    expect(await here()).toEqual(['Pip']);
+    await say('I read on.', '@Mara\n"Six."', { people: [{ name: 'Pip', now: 'away' }] });
+    expect(await here()).toEqual([]);
+  });
+
   it('stays for as long as somebody mentions them', async () => {
     await say('I sit down.', LUCA);
     for (const line of ['One.', 'Two.', 'Is Luca deaf?', 'Three.', 'Four.']) await say('I wait.', `@Mara\n"${line}"`);

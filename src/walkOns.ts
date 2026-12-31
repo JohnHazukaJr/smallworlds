@@ -5,8 +5,9 @@
  *
  * They live on the world's own row, which sync, backups, the app lock and deleting already cover.
  */
-import { readAge } from './ai/ageRead';
+import { readAge, sceneNamesMinor } from './ai/ageRead';
 import { findPerson } from './ai/nameMatch';
+import { subjectAgeReading } from './ai/portrait';
 import { db, guardStorage, uid } from './db';
 import { placeAncestors } from './places';
 import { roomOf } from './samePlace';
@@ -43,6 +44,16 @@ export function walkOnSubject(g: EpisodeGuest): { name: string; age: string; rol
   const pupil = !settled.adult && !settled.minor && AT_SCHOOL.test(`${stated}. ${role}. ${g.brief}`);
   return { name: g.name, age: pupil ? 'under 18' : stated, role, appearance: g.brief };
 }
+
+/** Someone young without an age. "The girl at the bar" can be thirty, so on its own that says nothing. */
+const YOUNG = /\b(?:small|young|little|tiny) (?:boys?|girls?|lads?|lass(?:es)?)\b|\b(?:news|paper|stable|altar|school|errand)[ -]?(?:boys?|girls?)\b|\b(?:urchins?|pupils?)\b/i;
+
+/** Whether a text has somebody under 18 in it, by an age or by a word for them. */
+export const someoneYoung = (text: string): boolean => sceneNamesMinor(text) || YOUNG.test(text);
+
+/** Whether a background person may be under 18, by anything that is said of them. */
+export const youngWalkOn = (g: EpisodeGuest): boolean =>
+  subjectAgeReading(walkOnSubject(g)).minor || someoneYoung([g.name, g.role, g.brief].filter(Boolean).join('. '));
 
 // ---------- who is where ----------
 

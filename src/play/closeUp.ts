@@ -1,9 +1,11 @@
-import { readAge, sceneNamesMinor } from '../ai/ageRead';
+import { readAge } from '../ai/ageRead';
+import { escapeRe } from '../ai/escapeRe';
+import { isTitle, saysName } from '../ai/nameMatch';
 import { subjectAgeReading, textLooksSexual } from '../ai/portrait';
 import { activeGuests } from '../ai/prompts';
 import { momentPassage } from '../momentPictures';
 import type { Character, ChapterIllustration, Episode, EpisodeGuest, Turn, World } from '../types';
-import { walkOnSubject } from '../walkOns';
+import { notInChapter, someoneYoung, youngWalkOn } from '../walkOns';
 
 /**
  * Close-ups in Play: when a scene turns intimate, the moment is shown as a picture of its own.
@@ -101,22 +103,24 @@ export interface CloseScene {
   others: readonly Character[];
   /** The walk-ons who are there. */
   guests: readonly EpisodeGuest[];
+  /** The world's other background people. */
+  elsewhere: readonly EpisodeGuest[];
 }
 
 /** The scene a chapter is in now. `characters` is everyone in the world with a card. */
-export function closeSceneOf(world: Pick<World, 'ai'>, episode: Episode, characters: readonly Character[]): CloseScene {
+export function closeSceneOf(world: Pick<World, 'ai' | 'walkOns'>, episode: Episode, characters: readonly Character[]): CloseScene {
   const here = (c: Character) => c.isPlayer || episode.castIds.includes(c.id);
-  return { world, people: characters.filter(here), others: characters.filter((c) => !here(c)), guests: activeGuests(episode) };
+  const guests = activeGuests(episode);
+  return {
+    world, people: characters.filter(here), others: characters.filter((c) => !here(c)), guests,
+    elsewhere: [...(episode.guests ?? []).filter((g) => !guests.includes(g)), ...notInChapter(world.walkOns, episode, characters)]
+  };
 }
 
 /** People in the scene whose card doesn't say they are 18 or over. A blank age doesn't. */
 export function ageMissing(people: readonly Character[]): Character[] {
   return people.filter((c) => !readAge(c.age).adult || subjectAgeReading(c).minor);
 }
-
-/** Someone young without an age. "The girl at the bar" can be thirty, so on its own that says nothing. */
-const YOUNG = /\b(?:small|young|little|tiny) (?:boys?|girls?|lads?|lass(?:es)?)\b|\b(?:news|paper|stable|altar|school|errand)[ -]?(?:boys?|girls?)\b|\b(?:urchins?|pupils?)\b/i;
-const someoneYoung = (text: string) => sceneNamesMinor(text) || YOUNG.test(text);
 
 /** A walk-on who is plainly grown up. Who they are comes first: "a broad man with a limp", "a sailor in his fifties". */
 const plainlyGrown = (guest: EpisodeGuest) => {
@@ -128,28 +132,39 @@ const plainlyGrown = (guest: EpisodeGuest) => {
 };
 
 const SMALL_WORDS = /^(?:the|of|and|von|van|der|den|del|della)$/i;
+const says = (text: string, name: string, flags: string) => !!name && new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(name)}(?![\\p{L}\\p{N}])`, flags).test(text);
 /** Whether any part of a name turns up in the words. */
 const named = (name: string, text: string) => name.trim().split(/\s+/)
   .filter((w) => w.length > 1 && !SMALL_WORDS.test(w))
-  .some((w) => new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(text));
+  .some((w) => says(text, w, 'iu'));
+
+/**
+ * The same for a background person who is somewhere else. They are often called after their work, so
+ * a word of it counts only when it is written as a name: "Night Porter" is not in "late at night".
+ */
+const spokenOf = ({ name }: EpisodeGuest, text: string) => says(text, name.trim(), 'iu') ||
+  name.trim().split(/\s+/).some((w) => /^\p{Lu}/u.test(w) && !isTitle(w) && says(text, w, 'u') && saysName(text, w));
 
 const listed = (names: string[]) => `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 
 /**
  * Why a moment is not shown, in words for the player, or null when it may be. The world has to
  * allow it, every card in the scene has to say 18 or over, and nobody who is there or is spoken of
- * may read as younger. It happens by itself, so anything unclear counts as no.
+ * may read as younger. It happens by itself, so anything unclear counts as no. `shown` is what the
+ * picture is going to show, once that is known: it counts as much as what was told.
  */
-export function whyNoCloseUp({ world, people, others, guests }: CloseScene, told: string): string | null {
+export function whyNoCloseUp({ world, people, others, guests, elsewhere }: CloseScene, told: string, shown = ''): string | null {
   if (!world.ai.mature || people.length === 0) return 'Adult content is off in this world.';
   const unsaid = ageMissing(people).map((c) => c.name.trim() || 'someone here');
   if (unsaid.length > 1) return `The cards of ${listed(unsaid)} don’t say 18 or over.`;
   if (unsaid.length > 0) return `${unsaid[0]}’s card doesn’t say 18 or over.`;
-  const young = guests.some((g) => subjectAgeReading(walkOnSubject(g)).minor || someoneYoung([g.name, g.role, g.brief].filter(Boolean).join('. ')))
-    || someoneYoung(told)
-    || others.some((c) => subjectAgeReading(c).minor && named(c.name, told));
+  const words = `${told}\n\n${shown}`;
+  const young = guests.some(youngWalkOn)
+    || someoneYoung(words)
+    || others.some((c) => subjectAgeReading(c).minor && named(c.name, words))
+    || elsewhere.some((g) => youngWalkOn(g) && spokenOf(g, words));
   if (young) return 'Someone here, or spoken of, may be under 18.';
-  const unknown = guests.find((g) => named(g.name, told) && !plainlyGrown(g));
+  const unknown = [...guests.filter((g) => named(g.name, words)), ...elsewhere.filter((g) => spokenOf(g, shown))].find((g) => !plainlyGrown(g));
   return unknown ? `Nothing says how old ${unknown.name.trim()} is. Someone with a card has an age.` : null;
 }
 

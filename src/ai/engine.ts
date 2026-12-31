@@ -129,7 +129,7 @@ import { draftLore } from './lore';
 import { draftPlaces } from './morePlaces';
 import { reviewPlan, withPlan } from './storyline';
 import { draftThings } from './things';
-import { asGuest, changeWalkOns, describedGuests, notInChapter, walkOnsAfterChapter, walkOnTag, type WalkOnFiling } from '../walkOns';
+import { asGuest, changeWalkOns, describedGuests, notInChapter, walkOnsAfterChapter, walkOnTag, youngWalkOn, type WalkOnFiling } from '../walkOns';
 import { intimateAllowed } from './portrait';
 import { sceneNamesMinor } from './ageRead';
 import {
@@ -2057,7 +2057,9 @@ async function maybeRefreshLiveMemory(
     // One of the world's background people who came in without a line joins the chapter as a walk-on.
     const joining = came.filter((p): p is EpisodeGuest => 'brief' in p && !stored.guests?.some((g) => g.id === p.id));
     const chapterGuests = [...(stored.guests ?? []), ...joining];
-    const left = [...gone, ...driftedOff(walkOnsHere.filter((g) => !gone.includes(g)), [...ctx.lead, ...ctx.turns])];
+    // Someone young never goes by a guess: what may be told and shown depends on who is there.
+    const mayDrift = walkOnsHere.filter((g) => !gone.includes(g) && !youngWalkOn(g));
+    const left = [...gone, ...driftedOff(mayDrift, [...ctx.lead, ...ctx.turns])];
     const described = newFaces.length > 0 ? describedGuests(chapterGuests, result.people) : null;
     if (joining.length > 0 || described) epPatch.guests = described ?? chapterGuests;
     if (joining.length > 0) epPatch.activeGuestIds = activeGuests(stored).map((g) => g.id);

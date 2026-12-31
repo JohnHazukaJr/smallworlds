@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Character, ChapterIllustration, EpisodeGuest } from '../types';
+import type { Character, ChapterIllustration, Episode, EpisodeGuest, WalkOn } from '../types';
 import { emptyCharacter } from '../worldOps';
-import { ageMissing, closeSince, closeTold, closeUpDue, closeUpsNow, closeWith, turnsIntimate, whyNoCloseUp, type CloseScene } from './closeUp';
+import { ageMissing, closeSceneOf, closeSince, closeTold, closeUpDue, closeUpsNow, closeWith, turnsIntimate, whyNoCloseUp, type CloseScene } from './closeUp';
 
 const CLOSE = 'She unbuttons her coat by the stove. The lamplight is warm on her bare shoulders, and your hand rests at her waist.';
 const QUIET = 'The tide is out and the stones are drying.';
@@ -87,7 +87,7 @@ describe('only among adults', () => {
   const person = (name: string, age: string, over: Partial<Character> = {}) => emptyCharacter('w', { name, age, ...over });
   const [rowan, ada] = [person('Rowan', '30', { isPlayer: true }), person('Ada Voss', '34')];
   const scene = (over: Partial<CloseScene> = {}): CloseScene => ({
-    world: { ai: { mature: true } } as CloseScene['world'], people: [rowan, ada], others: [], guests: [], ...over
+    world: { ai: { mature: true } } as CloseScene['world'], people: [rowan, ada], others: [], guests: [], elsewhere: [], ...over
   });
   const guest = (brief: string, name = 'Someone'): EpisodeGuest => ({ id: name, name, brief });
   const may = (over: Partial<CloseScene> = {}, told = CLOSE) => whyNoCloseUp(scene(over), told) === null;
@@ -138,6 +138,39 @@ describe('only among adults', () => {
     expect(may({ others: [person('The Kit', '15')] })).toBe(true);
     // A grown-up elsewhere is nobody's business.
     expect(may({ others: [person('Cole', '46')] }, `${CLOSE} Cole is asleep upstairs.`)).toBe(true);
+  });
+
+  it('is off when it names a background person who is somewhere else and young', () => {
+    const pip = guest('a boy of twelve who sells papers', 'Pip');
+    expect(may({ elsewhere: [pip] })).toBe(true);
+    expect(may({ elsewhere: [pip] }, `${CLOSE} Pip’s whistle comes up from the street.`)).toBe(false);
+    expect(may({ elsewhere: [guest('a first-year', 'Tilly Marsh')] }, `${CLOSE} Tilly’s essay is still on the desk.`)).toBe(false);
+    // A name made of everyday words is not said by one of them.
+    const tom = guest('sells matches, nine years old', 'Little Tom');
+    expect(may({ elsewhere: [tom] }, `${CLOSE} She moves a little closer.`)).toBe(true);
+    expect(may({ elsewhere: [tom] }, `${CLOSE} Tom is asleep.`)).toBe(false);
+    expect(may({ elsewhere: [guest('a pupil', 'Will Sato')] }, `${CLOSE} “Will you stay?”`)).toBe(true);
+    expect(may({ elsewhere: [guest('the barmaid', 'Mara')] }, `${CLOSE} Mara is still singing downstairs.`)).toBe(true);
+  });
+
+  it('never shows a background person nobody says is grown up, wherever they are', () => {
+    const elsewhere = [guest('the barmaid', 'Mara'), guest('a sailor in his fifties', 'Bram'), guest('sits by the door', 'Night Porter')];
+    const shown = (prompt: string) => whyNoCloseUp(scene({ elsewhere }), CLOSE, prompt);
+    expect(shown('Ada and Rowan stand close together by a stove.')).toBeNull();
+    expect(shown('Ada and Rowan stand close together by a stove, Bram asleep in the corner.')).toBeNull();
+    expect(shown('Ada and Rowan stand close together by a stove, late at night.')).toBeNull();
+    expect(shown('Ada and Rowan stand close together by a stove, Mara in the doorway.')).toMatch(/how old Mara is/);
+    expect(shown('Ada and Rowan stand close together by a stove, the night porter in the doorway.')).toMatch(/how old Night Porter is/);
+    expect(shown('Ada and Rowan stand close together by a stove, and a boy of ten watches.')).toMatch(/under 18/);
+  });
+
+  it('counts everyone the world knows as there or somewhere else', () => {
+    const [pip, mara, tilly] = [guest('a boy of twelve', 'Pip'), guest('the barmaid', 'Mara'), guest('a first-year', 'Tilly')];
+    const world = { ai: { mature: true }, walkOns: [pip, tilly] as WalkOn[] } as Parameters<typeof closeSceneOf>[0];
+    const episode = { castIds: [ada.id], guests: [pip, mara], activeGuestIds: ['Mara'] } as unknown as Episode;
+    const now = closeSceneOf(world, episode, [rowan, ada, person('Cole', '46')]);
+    expect([now.people, now.others, now.guests, now.elsewhere].map((list) => list.map((p) => p.name)))
+      .toEqual([['Rowan', 'Ada Voss'], ['Cole'], ['Mara'], ['Pip', 'Tilly']]);
   });
 
   it('says whose card keeps it off', () => {

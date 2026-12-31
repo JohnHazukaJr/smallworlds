@@ -58,17 +58,16 @@ export async function makeCloseUp(worldId: string, episodeId: string, onNote?: (
     const last = now?.turns.at(-1);
     if (!now || !passage || !last) return;
     const { world, episode, scene, place } = now;
-    const check = (told: string) => {
-      const why = whyNoCloseUp(scene, told);
+    const check = (shown?: string) => {
+      const why = whyNoCloseUp(scene, now.told, shown);
       if (why) throw new AppError({ code: 'unknown', userMessage: why });
     };
-    check(now.told);
+    check();
     const prompt = (await draftPassagePicture({
       world, passage, names: [...scene.people, ...scene.guests].map((p) => p.name), place: place?.name || episode.location, signal: mine.signal
     })).trim();
     if (!prompt) return;
-    // What it will show counts as much as what was told.
-    check(`${now.told}\n\n${prompt}`);
+    check(prompt);
     const dataUrl = await generateChapterPicture({
       world, characters: scene.people.map(drawnOnly), castIds: episode.castIds, guests: [...scene.guests], userPrompt: prompt,
       style: rememberedPortraitStyle(), place: place ?? null, shape: window.innerWidth > window.innerHeight * 1.2 ? 'landscape' : 'square',
