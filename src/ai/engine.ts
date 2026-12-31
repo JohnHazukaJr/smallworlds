@@ -186,7 +186,8 @@ async function withOverflowRetry<T>(
 /** `until`: only the lines before this one. */
 async function loadContext(world: World, season: Season, episode: Episode, until?: Turn) {
   await ensurePlacesMigrated(world.id).catch(() => undefined);
-  const [characters, locations, continuity, threads, lines, seasonEpisodes, calendarEvents, seasons, stored] = await Promise.all([
+  const yesterday = storyNow(episode, worldCalendar(world)).day - 1;
+  const [characters, locations, continuity, threads, lines, seasonEpisodes, calendarEvents, seasons, stored, texts] = await Promise.all([
     db.characters.where('worldId').equals(world.id).toArray(),
     db.locations.where('worldId').equals(world.id).toArray(),
     db.continuity.where('seasonId').equals(season.id).toArray(),
@@ -195,7 +196,10 @@ async function loadContext(world: World, season: Season, episode: Episode, until
     db.episodes.where('seasonId').equals(season.id).sortBy('number'),
     db.calendarEvents.where('seasonId').equals(season.id).toArray(),
     db.seasons.where('worldId').equals(world.id).toArray(),
-    db.worlds.get(world.id)
+    db.worlds.get(world.id),
+    useSettings.getState().messagesBeta
+      ? db.messages.where('worldId').equals(world.id).filter((m) => (m.storyDay ?? 0) >= yesterday && !(until && m.createdAt > until.createdAt)).sortBy('createdAt')
+      : []
   ]);
   const turns = until ? lines.filter((t) => t.createdAt < until.createdAt) : lines;
   const priorEpisodes = toldChapters(seasonEpisodes).filter((e) => e.number < episode.number);
@@ -208,7 +212,8 @@ async function loadContext(world: World, season: Season, episode: Episode, until
     calendarEvents, priorEpisode, priorEpisodes, seasons,
     /** Read fresh: a chapter that just closed may have added to them. */
     walkOns: (stored ?? world).walkOns ?? [],
-    out: outOfStory(stored ?? world, episode.id, characters)
+    out: outOfStory(stored ?? world, episode.id, characters),
+    texts
   };
 }
 

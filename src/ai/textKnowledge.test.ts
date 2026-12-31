@@ -96,7 +96,7 @@ describe('what a person was not there for never reaches the model that writes th
     expect(read).toContain('Mara owes Rowan a boat.');
     expect(read).toContain('The ferry runs at dawn only.');
     expect(read).toContain('Keep it light.');
-    expect(read).toContain('The last scene Mara was in (yesterday)');
+    expect(read).toContain('The last time Mara and Rowan were together (yesterday)');
     expect(read).toContain('"See you," Mara says, and goes.');
     expect(read).toContain('Places they know: The mill, The boatyard.');
   });
@@ -125,5 +125,40 @@ describe('what a person was not there for never reaches the model that writes th
     expect(model.seen[0]).toContain('Jo smuggles sapphires.');
     expect(model.seen[0]).toContain('Rowan wants another kiss.');
     expect(model.seen[0]).toContain('tomorrow: Roof picnic with Jo');
+  });
+});
+
+describe('somebody who writes first has a reason', () => {
+  /** What Mara is told when her moment comes, months on. */
+  const why = async () => {
+    await tables.characters.delete('ada');
+    await tables.episodes.update('e3', { storyDay: 90 });
+    expect(await maybeTextFirst('w')).toBe(true);
+    return model.seen.at(-1)!;
+  };
+
+  it('how it went when they were last together, when neither has written since', async () => {
+    await tables.messages.delete('m1');
+    expect(await why()).toContain('Neither has written since they were last together. Mara may write now because of that');
+  });
+
+  it('a plan for today or tomorrow nobody has mentioned', async () => {
+    await tables.messages.add({
+      id: 'm2', worldId: 'w', characterId: 'mara', from: 'them', text: 'pier?', createdAt: 43, storyDay: 30, read: true,
+      invite: { what: 'Drinks', where: 'the pier', when: 'Friday 8pm', day: 91, status: 'yes' }
+    } as never);
+    expect(await why()).toContain('They have a plan, Drinks at the pier tomorrow (Friday 8pm), and nobody has said a word about it since.');
+  });
+
+  it('what they did and heard while the story was elsewhere, until they have written in this chapter', async () => {
+    const offscreen = [{ characterId: 'mara', name: 'Mara', did: 'Mara sold the old hull.', heard: 'Ada told her about the storm.' }];
+    await tables.episodes.update('e2', { wrap: { recap: '', beats: [], guestEffects: [], offscreen } });
+    await tables.messages.update('m1', { createdAt: 25 });
+    expect(await why()).toContain('Since they were last in touch: Mara sold the old hull. Ada told her about the storm.');
+    // She has written now. Left at that and long after, it is her own day again.
+    await tables.messages.add({ id: 'm3', worldId: 'w', characterId: 'mara', from: 'player', text: 'ha', createdAt: Date.now() + 5, storyDay: 90, read: true } as never);
+    await tables.episodes.update('e3', { storyDay: 190 });
+    expect(await maybeTextFirst('w')).toBe(true);
+    expect(model.seen.at(-1)).toContain("Nothing has been said since. Mara may write now, out of Mara's own life");
   });
 });

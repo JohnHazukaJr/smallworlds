@@ -4,10 +4,11 @@ import { activeMechanics } from '../mechanics';
 import { loreFor, loreLines } from '../lore';
 import { keepsThings, thingsElsewhere, thingsLine } from '../things';
 import { BEAT_FORMAT_RULES, beatsToTagged, validBeats } from './beatProtocol';
+import { chatsLately } from './chatRead';
 import { AUTHOR_PLAN_FORMAT } from './authorPlan';
 import { splitSceneReply, type SceneSpeaker } from './sceneReply';
 import type {
-  CalendarEvent, Character, ComposeMode, ContinuityFact, Episode, EpisodeGuest, Location, OpenThread, Season, Turn, TurnLength, WalkOn, World
+  CalendarEvent, Character, ComposeMode, ContinuityFact, Episode, EpisodeGuest, Location, OpenThread, Season, TextMessage, Turn, TurnLength, WalkOn, World
 } from '../types';
 import { playerGoalBlock } from '../bonds';
 import { formatStoryDate, isGeneratedShapeTag, PLOT_TARGET_CAP, storyStanceOf, worldCalendar } from '../worldOps';
@@ -197,6 +198,8 @@ export interface PromptContext {
   walkOns?: WalkOn[];
   /** Names of people taken out of the story (see leaving.ts). */
   out?: string[];
+  /** What has been written on the phone today and yesterday, oldest first. */
+  texts?: TextMessage[];
 }
 
 /** Guests currently in the scene (activeGuestIds omitted ⇒ all guests). */
@@ -787,26 +790,6 @@ function authorAimsSection(episode: Episode, season: Season): string | null {
 }
 
 /**
- * Chats with the player since each person last saw them: their newest memory, when it came
- * from a chat in this chapter or nothing has happened to them in a scene since. Up to three.
- */
-export function byTextLines(ctx: Pick<PromptContext, 'characters' | 'episode'>): string[] {
-  return ctx.characters
-    .filter((c) => !c.isPlayer && c.name.trim())
-    .map((c) => {
-      const list = c.memories ?? [];
-      const newest = list.reduce<(typeof list)[number] | null>((a, m) => (!a || m.createdAt > a.createdAt ? m : a), null);
-      const chat = list.filter((m) => m.via === 'text' && m.episodeId === ctx.episode.id).pop();
-      const pick = newest?.via === 'text' ? newest : chat;
-      return pick ? { c, m: pick } : null;
-    })
-    .filter((row): row is NonNullable<typeof row> => !!row)
-    .sort((a, b) => b.m.createdAt - a.m.createdAt)
-    .slice(0, 3)
-    .map(({ c, m }) => `- ${c.name.trim()}: ${clipText(m.text, 240)}`);
-}
-
-/**
  * Where the story stands, in one dense block just before the turn's instruction: the room, the
  * author's aims, the chapter's outline with its next beat, and the directions still in force. Last
  * is the strongest place in the prompt, so this is what the writer follows. How each person is
@@ -821,9 +804,9 @@ export function storySheet(ctx: PromptContext, opts: { tight?: boolean } = {}): 
     const player = ctx.characters.find((c) => c.isPlayer)?.name.trim() || 'The player';
     parts.push(`## On the phone\n${player} has been texting ${phone.join(' and ')} during this scene. People here may notice, or not.`);
   }
-  const texts = byTextLines(ctx);
+  const texts = chatsLately(ctx);
   if (texts.length > 0) {
-    parts.push(`## By text since they last saw the player (it happened, and plans made hold; only the people in a chat know of it)\n${texts.join('\n')}`);
+    parts.push(`## By text lately (it happened, and plans made hold; only the people in a chat know of it)\n${texts.join('\n')}`);
   }
   const aims = authorAimsSection(ctx.episode, ctx.season);
   if (aims) parts.push(aims);

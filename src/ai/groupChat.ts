@@ -118,7 +118,8 @@ export function buildGroupPrompt(
       `No narration, no *actions*, nothing from outside.\n` +
       `- They answer what is written here, by ${them} and by each other, the way groups do: whoever has something to say says it, often only one of them. ` +
       `Most texts are a few plain words, and nobody is performing.\n` +
-      `- The story is there so that nothing they say is wrong; it comes up only when a message touches on it.\n` +
+      `- Each writes out of the middle of their own life: their day, and what has just happened to them. What only some of them know, ` +
+      `those keep to themselves unless they would tell the whole group.\n` +
       `- Each types their own way. They do not all sound alike.\n` +
       (medium.style === 'phone'
         ? `- A reaction can be all someone sends, to the message just before it: "${example}: [react: ${minor ? REACTIONS.join(' or ') : 'one emoji, any'}]". ` +

@@ -16,7 +16,7 @@ import { minutesPass, sentNow, settleInvites, timeNow } from '../storyTime';
 import { figureText } from '../looks';
 import {
   DEFAULT_MEDIUM, STYLE_NOTES, TEXT_VOICE_MAX, bothAdults, chatIntimacy, forwardable, inviteDay, lastingStyle, laterAt, leftOnRead,
-  memoryDue, namedIn, normalizeMedium, nothingToSay, parseReply, photoAllowed, photoHasMinor, quotedIn, readSilence, repeatedHabits, standingUp,
+  memoryDue, namedIn, normalizeMedium, nothingToSay, parseReply, photoAllowed, photoHasMinor, planComing, quotedIn, readSilence, repeatedHabits, standingUp,
   threadWith, trackFiling, unansweredRun, voiceSeconds, wasRead, withYouNow, type Silence
 } from '../messaging';
 import { REACTIONS } from '../reactions';
@@ -42,7 +42,7 @@ import {
 } from './prompts';
 import { utilityCall } from './utilityCall';
 import {
-  datesTheyKnow, instructionFor, lastSeenIn, loreTheyKnow, ownCard, placesTheyKnow, thereThroughout, whatTheyKnow, worldTheyKnow, type Lived, type SceneSeen, type StoryOnFile
+  datesTheyKnow, instructionFor, lastSeenIn, lastTogether, loreTheyKnow, ownCard, placesTheyKnow, thereThroughout, whatTheyKnow, worldTheyKnow, type Lived, type SceneSeen, type StoryOnFile
 } from './whoKnows';
 import { sectionBody } from './worldBible';
 
@@ -162,8 +162,8 @@ async function whatTheyLived(
   return { began, lived };
 }
 
-/** A line of a scene, with who it is from. */
-function sceneLine(scene: MessageScene, t: Turn, text: string): string {
+/** A line of a scene, with who it is from. Of the last one, its end is what counts. */
+function sceneLine(scene: MessageScene, t: Turn, text: string, last: boolean): string {
   const nameOf = (id?: string) => scene.characters.find((c) => c.id === id)?.name.trim();
   if (t.role === 'user') {
     const by = t.asCharacterId ? nameOf(t.asCharacterId) : scene.characters.find((c) => c.isPlayer)?.name.trim();
@@ -173,7 +173,7 @@ function sceneLine(scene: MessageScene, t: Turn, text: string): string {
     const guests = scene.chapters.find((e) => e.id === t.episodeId)?.guests ?? [];
     return `[${(t.guestId ? guests.find((g) => g.id === t.guestId)?.name.trim() : nameOf(t.characterId)) || 'Someone'}]: ${clip(text, 500)}`;
   }
-  return `[narration]: ${clip(text, 700)}`;
+  return last && text.length > 1600 ? `…${text.slice(-1600)}` : clip(text, last ? 1600 : 700);
 }
 
 /**
@@ -272,6 +272,28 @@ export function nowFor(scene: MessageScene, people: Character[], lately = ''): s
   ];
 }
 
+/** Why they write now, unasked: the newest thing since the two of them last wrote. */
+function onTheirMind(scene: MessageScene, person: Character, thread: TextMessage[], them: string): string {
+  const name = person.name.trim();
+  const wrote = thread[thread.length - 1]?.createdAt ?? 0;
+  const met = scene.lived.get(person.id)?.lastScene?.lines.at(-1)?.turn;
+  if (met && met.createdAt > wrote) {
+    return `Neither has written since they were last together. ${name} may write now because of that: what was said or done, or left unsaid, and what ${name} wants to come of it.`;
+  }
+  const plan = planComing(thread, scene.today);
+  if (plan) {
+    return `They have a plan, ${plan.what}${plan.where ? ` at ${plan.where}` : ''} ${plan.day === scene.today ? 'today' : 'tomorrow'} (${plan.when}), and nobody has said a word about it since. ` +
+      `${name} may write about it now.`;
+  }
+  const chapter = scene.episode && scene.chapters.filter((e) => e.seasonId === scene.episode!.seasonId && e.number < scene.episode!.number).pop();
+  const news = chapter?.wrap?.offscreen?.find((o) => o.characterId === person.id);
+  if (news && wrote < (scene.began.get(scene.episode!.id) ?? Infinity)) {
+    return `Since they were last in touch: ${[news.did, news.heard].filter(Boolean).join(' ')} ${name} may write about it now, as much of it as they would tell ${them}.`;
+  }
+  return `${thread.length ? 'Nothing has been said since.' : `${name} and ${them} have not written to each other before.`} ` +
+    `${name} may write now, out of ${name}'s own life: something in their day, what is still open between the two of them, missing them.`;
+}
+
 /** The prompt for one reply, or (`first`) for a message nobody asked for. Pure, so it can be checked without a model. */
 export function buildMessagePrompt(
   scene: MessageScene,
@@ -302,7 +324,7 @@ export function buildMessagePrompt(
   }, undefined, { forPerson: true });
   const now = [
     ...nowFor(scene, [person], recall),
-    person.state?.location?.trim() ? `Where ${name} is: ${clip(person.state.location, 160)}` : '',
+    person.state?.location?.trim() ? `Where ${name} was last: ${clip(person.state.location, 160)}` : '',
     person.state?.emotion?.trim() ? `How ${name} feels: ${clip(person.state.emotion, 120)}` : '',
     `${name} and ${them} are apart. ${name} writes from their own day, and does not know where ${them} is or what is happening there ` +
       `unless ${them} says so here or they had planned it.`
@@ -315,8 +337,8 @@ export function buildMessagePrompt(
       `Write only what ${name} sends. Never write ${them}'s side.`,
     `## How this works\n` +
       `- The medium: ${medium.note}\n` +
-      `- ${name} answers what ${them} writes here, all of it. The story is there so that nothing ${name} says is wrong; ` +
-      `it comes up only when a message touches on it.\n` +
+      `- ${name} answers what ${them} writes here, all of it, out of the middle of ${name}'s own life. How the two of them left things ` +
+      `is still with ${name}, and so is what ${name} wants: it shows in what they say, ask, or keep back. Nobody sums it up.\n` +
       `- ${letter
         ? 'Write one letter.'
         : `Separate messages with a blank line. Most texts are a few plain words, typed between two other things. ${name} is not performing: ` +
@@ -332,10 +354,11 @@ export function buildMessagePrompt(
       extrasLine(person, player, them, medium.style, placesTheyKnow(scene, person), !!opts.mayWait, unanswered(thread).length),
     chatContent(scene, person, player, them),
     ...rulesOf(scene, [person]),
-    whatTheyKnow(scene, person, them, recall, (t, text) => sceneLine(scene, t, text)),
+    whatTheyKnow(scene, person, them, recall),
     ...groupsLately(world, scene.messages, today, scene.characters, person, them, !adults),
     before.length ? `## This chat until now, oldest first\n${chatRecord(world, before, today, (m) => (m.from === 'player' ? them : name))}` : '',
     `## ${name}\n${card}`,
+    lastTogether(scene, person, them, (t, text, last) => sceneLine(scene, t, text, last)),
     `## Right now\n${now.join('\n')}`
   ].filter(Boolean).join('\n\n');
 
@@ -361,10 +384,7 @@ export function buildMessagePrompt(
       `${name} may send one more, the way they would: a nudge, hurt, a joke, pointedly casual, or giving up on it. Short. ` +
       `If they would let it go instead, answer only [nothing].`);
   } else if (opts.first) {
-    note(
-      `${thread.length ? 'Nothing has been said since.' : `${name} and ${them} have not written to each other before.`} ` +
-      `${name} may write now, out of ${name}'s own life: something in their day, a plan, ` +
-      `how things stand between the two of them, missing them. Short. If they honestly would not write now, answer only [nothing].`);
+    note(`${onTheirMind(scene, person, thread, them)} Short. If they honestly would not write now, answer only [nothing].`);
   } else if (opts.late) {
     note(`${name} answers now${scene.clock == null ? '' : `, at ${timeOfDay(scene.clock, world)}`}.`);
   } else {
@@ -771,7 +791,7 @@ export async function letPass(worldId: string, id: string): Promise<void> {
  */
 export async function meanwhile(worldId: string, busy: Iterable<string> = []): Promise<(Meanwhile & { world: World; episode: Episode }) | null> {
   const world = await db.worlds.get(worldId);
-  const { episode, here } = world ? await presence(world) : { episode: null, here: new Set<string>() };
+  const { episode, previous, here } = world ? await presence(world) : { episode: null, previous: null, here: new Set<string>() };
   if (!world || episode?.status !== 'active') return null;
   const linesOf = (id: string) => db.turns.where('episodeId').equals(id).sortBy('createdAt');
   const lines = await linesOf(episode.id);
@@ -781,8 +801,14 @@ export async function meanwhile(worldId: string, busy: Iterable<string> = []): P
     db.episodes.where('seasonId').equals(episode.seasonId).sortBy('number'), repliesSince(episode.id)
   ]);
   const opened = chapters[0].id === episode.id ? lines[0] : (await linesOf(chapters[0].id))[0];
+  const before = previous ? await linesOf(previous.id) : [];
+  const parted = new Map(characters.flatMap((c) => {
+    const seen = lastSeenIn(episode, lines, c.id, 1) ?? (previous && lastSeenIn(previous, before, c.id, 1));
+    const turn = seen?.lines.at(-1)?.turn;
+    return turn ? [[c.id, { id: turn.id, createdAt: turn.createdAt, storyDay: turn.at?.day, storyClock: turn.at?.clock }] as const] : [];
+  }));
   return {
-    world, episode, characters, messages, passed, replies,
+    world, episode, characters, messages, passed, replies, parted,
     taken: new Set([...here, ...busy]),
     now: storyNow(episode, worldCalendar(world)),
     began: {

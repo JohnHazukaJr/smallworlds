@@ -3,7 +3,7 @@
  * sooner the closer they are, and the story's time brings it. Pure.
  */
 import { bondScore } from './bonds';
-import { groupMembers, leftOnRead, messageContacts, standingUp, threadWith, unansweredRun } from './messaging';
+import { groupMembers, leftOnRead, messageContacts, planComing, standingUp, threadWith, unansweredRun } from './messaging';
 import { DAY } from './storyClock';
 import { drawFor } from './textPace';
 import type { Character, ChatGroup, StoryTime, TextMessage } from './types';
@@ -22,6 +22,8 @@ export interface Meanwhile {
   replies: (since: number) => number;
   /** The story's first line, for people who have never written. */
   began: Moment;
+  /** The last line of a scene each of them was in. */
+  parted: ReadonlyMap<string, Moment>;
   /** Who had nothing to say when they were last asked, and when that was. */
   passed: ReadonlyMap<string, Moment>;
 }
@@ -41,6 +43,9 @@ const drawn = (of: string, mean: number) => -Math.log(1 - drawFor(of)) * mean;
 
 /** On average a few hours for the closest there is, a day for a friend, and days for the rest. */
 const meanFor = (closeness: number) => 300 * 2 ** ((100 - closeness) / 16);
+
+/** How much sooner they write with something on their mind: how it went when they last saw each other, or a plan coming up. */
+const SOONER = 3;
 
 /** Nobody writes when somebody else only just did. */
 function tooSoon(w: Meanwhile): boolean {
@@ -68,9 +73,11 @@ export function whoMightText(w: Meanwhile): Character | null {
     if (last?.quiet?.until) return [];
     const waiting = unansweredRun(thread);
     if (waiting.some((m) => m.followUp) || (waiting.length && (leftOnRead(thread, w.now.day)?.days ?? 0) < 1)) return [];
-    const from = latest(last ?? w.began, w.passed.get(c.id));
+    const met = w.parted.get(c.id);
+    const from = latest(latest(last ?? w.began, met), w.passed.get(c.id));
+    const mean = meanFor(close) / (from === met || planComing(thread, w.now.day) ? SOONER : 1);
     // Left unanswered, they nudge once, a day or so on. Stood up, they do not wait.
-    const need = !waiting.length ? Math.max(45, drawn(`${c.id} ${from.id}`, meanFor(close)))
+    const need = !waiting.length ? Math.max(45, drawn(`${c.id} ${from.id}`, mean))
       : standingUp(thread) ? 0 : 14 * 60 + drawn(`nudge ${from.id}`, 10 * 60);
     const past = since(from, w) - need;
     return past < 0 ? [] : [{ c, past }];

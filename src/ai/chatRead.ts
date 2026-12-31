@@ -4,10 +4,11 @@
  */
 import { timeAbove } from '../messageTimes';
 import { reactionFace } from '../reactions';
-import { timeOfDay } from '../storyClock';
-import type { Character, TextInvite, TextMessage, World } from '../types';
+import { storyNow, timeOfDay } from '../storyClock';
+import type { Character, Episode, NpcMemory, TextInvite, TextMessage, World } from '../types';
+import { worldCalendar } from '../worldOps';
 import type { ChatMessage } from './client';
-import { unfitForMinor } from './portrait';
+import { textLooksSexual, unfitForMinor } from './portrait';
 
 /** How much of a chat is read, in characters. */
 export const CHAT_ROOM = 40_000;
@@ -99,6 +100,41 @@ export function groupsLately(
       const read = clean ? withoutSexual(said) : said;
       return read.length ? [`## Lately in the group chat "${g.name}"\n${chatRecord(world, read, today, nameOf)}`] : [];
     });
+}
+
+/** How much of each chat the story's writer reads word for word. */
+const STORY_READS = 6;
+
+/**
+ * The chats the player had today and yesterday, or since somebody last saw them, as the story's
+ * writer reads them: what each came to, and the end of it word for word. The latest three.
+ */
+export function chatsLately(
+  { world, characters, episode, texts = [] }: { world: World; characters: Character[]; episode: Episode; texts?: TextMessage[] }
+): string[] {
+  const nameOf = (id?: string) => characters.find((c) => c.id === id)?.name.trim() || 'Someone';
+  const player = characters.find((c) => c.isPlayer)?.name.trim() || 'The player';
+  const { day } = storyNow(episode, worldCalendar(world));
+  /** A chat can be adult where the story is not. */
+  const fit = (m: TextMessage): TextMessage => (world.ai.mature || !(m.photo?.explicit || textLooksSexual(m.text))
+    ? { ...m, text: clip(m.text, 160) } : { ...m, text: '(something private)', photo: undefined });
+  const read = (id: string, title: string, cameTo?: NpcMemory) => {
+    const said = texts.filter((m) => m.characterId === id).slice(-STORY_READS);
+    if (!said.length && !cameTo) return [];
+    return [{
+      at: Math.max(cameTo?.createdAt ?? 0, said.at(-1)?.createdAt ?? 0),
+      text: [`- ${title}:${cameTo ? ` ${clip(cameTo.text, 240)}` : ''}`, chatRecord(world, said.map(fit), day, (m) => (m.from === 'player' ? player : nameOf(m.senderId ?? id)))]
+        .filter(Boolean).join('\n')
+    }];
+  };
+  return [
+    ...characters.filter((c) => !c.isPlayer && c.name.trim()).flatMap((c) => {
+      const list = [...(c.memories ?? [])].sort((a, b) => a.createdAt - b.createdAt);
+      const newest = list.at(-1);
+      return read(c.id, c.name.trim(), newest?.via === 'text' ? newest : list.filter((m) => m.via === 'text' && m.episodeId === episode.id).pop());
+    }),
+    ...(world.chatGroups ?? []).flatMap((g) => read(g.id, `The group "${g.name}" (${g.memberIds.map(nameOf).join(', ')})`))
+  ].sort((a, b) => b.at - a.at).slice(0, 3).map((r) => r.text);
 }
 
 /** What the player has written since anyone last answered, and not taken back. */

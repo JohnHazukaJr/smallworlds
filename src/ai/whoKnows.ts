@@ -357,22 +357,10 @@ const factLine = (f: ContinuityFact) => `- ${clip(f.text.replace(NOW_KNOWS, ''),
 const threadLine = (t: OpenThread) => `- Not settled yet: ${clip(t.text, 200)}`;
 const part = (title: string, lines: string[]) => (lines.length ? `${title}\n${lines.join('\n')}` : '');
 
-/**
- * Everything one person knows of the story, and that it is everything. `sceneLine` says who a line
- * of a scene is from.
- */
-export function whatTheyKnow(
-  file: StoryOnFile, person: Character, them: string, query: string, sceneLine: (t: Turn, text: string) => string
-): string {
+/** Everything one person knows of the story, and that it is everything. The last scene they were in is `lastTogether`. */
+export function whatTheyKnow(file: StoryOnFile, person: Character, them: string, query: string): string {
   const name = person.name.trim();
   const lived = file.lived.get(person.id);
-  const last = lived?.lastScene;
-  const scene = (last?.lines ?? []).map((l) => {
-    if (!l) return '…';
-    const text = l.left ? untilTheyLeft(l.turn, person) : l.turn.text;
-    const open = l.turn.mode === 'speak' ? text : inTheOpen(text);
-    return open ? sceneLine(l.turn, open) : '';
-  }).filter(Boolean);
   return [
     `## What ${name} knows\n${name} knows the people and places around them as anyone there would. Of what has happened, ` +
       `they know what is here and in the chat. If ${them} brings up anything else, ${name} is hearing it for the first time.`,
@@ -381,13 +369,29 @@ export function whatTheyKnow(
     part('Knows:', [
       ...selectFactsPinnedFirst(file.continuity.filter((f) => knowsFact(f, person, file)), [], 16, query).map(factLine),
       ...file.threads.filter((t) => t.status === 'open' && knowsThread(t, person, file)).slice(-8).map(threadLine)
-    ]),
-    part(
-      `The last scene ${name} was in (${last ? whenWas(file, last.episodeId, last.lines.at(-1)?.turn.at) || 'earlier' : ''}), as the story told it. ` +
-        `${name} knows what was said and done there, not what ${them} was thinking:`,
-      scene
-    )
+    ])
   ].filter(Boolean).join('\n\n');
+}
+
+/** How they and the player left things: the end of the last scene they were in. `sceneLine` says who a line of it is from. */
+export function lastTogether(
+  file: StoryOnFile, person: Character, them: string, sceneLine: (t: Turn, text: string, last: boolean) => string
+): string {
+  const name = person.name.trim();
+  const last = file.lived.get(person.id)?.lastScene;
+  if (!last) return '';
+  const lines = last.lines.map((l, i) => {
+    if (!l) return '…';
+    const text = l.left ? untilTheyLeft(l.turn, person) : l.turn.text;
+    const open = l.turn.mode === 'speak' ? text : inTheOpen(text);
+    return open ? sceneLine(l.turn, open, i === last.lines.length - 1) : '';
+  }).filter(Boolean);
+  const when = whenWas(file, last.episodeId, last.lines.at(-1)?.turn.at);
+  return part(
+    `## The last time ${name} and ${them} were together${when ? ` (${when})` : ''}\n` +
+      `As the story told it. ${name} knows what was said and done, not what ${them} was thinking.`,
+    lines
+  );
 }
 
 /**

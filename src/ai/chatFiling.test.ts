@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { filedSince } from '../checkpoints';
 import { addMemories, recallMemories } from '../npcMemory';
-import type { Character, Episode, NpcMemory } from '../types';
+import type { Character, Episode, NpcMemory, TextMessage, World } from '../types';
+import { chatsLately } from './chatRead';
 import { chatFilingPrompt, readChatFiling } from './messages';
-import { byTextLines } from './prompts';
 import { DEFAULT_MEDIUM } from '../messaging';
 
 const mara = { id: 'mara', name: 'Mara Vell', isPlayer: false, memories: [] } as unknown as Character;
@@ -60,8 +60,8 @@ describe('the story remembers a chat', () => {
   it('tells the writer about chats this chapter or since someone was last seen, newest first, up to three', () => {
     const episode = { id: 'e2' } as Episode;
     const person = (id: string, memories: NpcMemory[]) => ({ id, name: id.toUpperCase(), isPlayer: false, memories }) as unknown as Character;
-    const lines = byTextLines({
-      episode,
+    const lines = chatsLately({
+      episode, world: { ai: {} } as World,
       characters: [
         person('a', [mem('a1', 10, { via: 'text', text: 'A planned Friday by text.' })]),
         person('b', [mem('b1', 5, { via: 'text', episodeId: 'e1', text: 'B texted last chapter.' })]),
@@ -71,6 +71,26 @@ describe('the story remembers a chat', () => {
       ]
     });
     expect(lines).toEqual(['- A: A planned Friday by text.', '- B: B texted last chapter.']);
+  });
+
+  it('and gives them the end of each chat word for word, with what is private left out of a story for everyone', () => {
+    const texts = [
+      ...Array.from({ length: 8 }, (_, i) => ({ id: `a${i}`, characterId: 'a', from: i % 2 ? 'them' : 'player', text: `line ${i}`, createdAt: 10 + i, storyDay: 4, storyClock: 600 + i })),
+      { id: 'g1', characterId: 'g', groupId: 'g', senderId: 'b', from: 'them', text: 'who is driving', createdAt: 30, storyDay: 5, storyClock: 540 },
+      { id: 'b1', characterId: 'b', from: 'them', text: 'send me a nude', createdAt: 5, storyDay: 5, storyClock: 540 }
+    ] as unknown as TextMessage[];
+    const person = (id: string, memories: NpcMemory[] = []) => ({ id, name: id.toUpperCase(), isPlayer: id === 'p', memories }) as unknown as Character;
+    const tell = (mature: boolean) => chatsLately({
+      episode: { id: 'e2', storyDay: 5 } as Episode, texts,
+      world: { ai: { mature }, calendar: { currentDay: 5, system: '' }, chatGroups: [{ id: 'g', name: 'Crew', memberIds: ['a', 'b'], createdAt: 1 }] } as unknown as World,
+      characters: [person('p'), person('a', [mem('m', 17, { via: 'text', text: 'A planned Friday by text.' })]), person('b')]
+    });
+    expect(tell(false)).toEqual([
+      '- The group "Crew" (A, B):\nToday, morning:\nB: who is driving',
+      '- A: A planned Friday by text.\nYesterday, morning:\nP: line 2\nA: line 3\nP: line 4\nA: line 5\nP: line 6\nA: line 7',
+      '- B:\nToday, morning:\nB: (something private)'
+    ]);
+    expect(tell(true).at(-1)).toContain('send me a nude');
   });
 
   it('tells the writer the player has been on the phone in company', async () => {

@@ -63,7 +63,7 @@ describe('the feed', () => {
     expect(threadWith(all, 'mara')).toEqual([]);
     expect(bannerMessage(all, 0, new Set())).toBeNull();
     const began = { id: 'e1', createdAt: 0, storyDay: 1 };
-    expect(whoMightText({ characters: [rowan, mara], messages: all, taken: new Set(), now: { day: 90 }, replies: () => 0, began, passed: new Map() })?.id).toBe('mara');
+    expect(whoMightText({ characters: [rowan, mara], messages: all, taken: new Set(), now: { day: 90 }, replies: () => 0, began, parted: new Map(), passed: new Map() })?.id).toBe('mara');
   });
 
   it('one ring a person, unseen first, each ring oldest first', () => {

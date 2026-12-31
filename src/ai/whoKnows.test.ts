@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CalendarEvent, Character, ContinuityFact, Episode, OpenThread, Turn, TurnBeat } from '../types';
 import {
   datesTheyKnow, inTheOpen, instructionFor, knowsFact, knowsThread, lastSeenIn, loreTheyKnow, ownCard, recapFor, sawAll, thereThroughout, untilTheyLeft,
-  wasThere, whatTheyAllKnow, whatTheyKnow, worldTheyKnow, type Lived, type StoryOnFile
+  lastTogether, wasThere, whatTheyAllKnow, whatTheyKnow, worldTheyKnow, type Lived, type StoryOnFile
 } from './whoKnows';
 
 const person = (id: string, name: string, over: Partial<Character> = {}) => ({
@@ -207,9 +207,9 @@ describe('what it comes to', () => {
   };
 
   it('one person: what they lived, and how long ago, and that it is everything', () => {
-    const text = whatTheyKnow(file, mara, 'Rowan', '', (_t, said) => said);
+    const text = [whatTheyKnow(file, mara, 'Rowan', ''), lastTogether(file, mara, 'Rowan', (_t, said) => said)].join('\n');
     expect(text).toContain('- last week: They crossed the river.');
-    expect(text).toContain('The last scene Mara Vell was in (last week)');
+    expect(text).toContain('## The last time Mara Vell and Rowan were together (last week)');
     expect(text).toContain('The boat rocks.');
     expect(text).toContain('hearing it for the first time');
     for (const gone of ['kissed', 'think of Jo', 'new boat']) expect(text).not.toContain(gone);

@@ -13,7 +13,7 @@ const msg = (who: string, from: 'player' | 'them', day: number, clock: number, o
 /** The story on day 12 at noon, begun long ago, with the clock doing the counting. */
 const ask = (characters: Character[], over: Partial<Meanwhile> = {}) => whoMightText({
   characters: [rowan, ...characters], messages: [], taken: new Set(), now: { day: 12, clock: 720 }, replies: () => 0,
-  began: { id: 'start', createdAt: 0, storyDay: 1, storyClock: 0 }, passed: new Map(), ...over
+  began: { id: 'start', createdAt: 0, storyDay: 1, storyClock: 0 }, parted: new Map(), passed: new Map(), ...over
 })?.id;
 
 describe('whose moment it is', () => {
@@ -27,6 +27,19 @@ describe('whose moment it is', () => {
     expect(halfDay).toBeLessThan(0.6);
     expect(twoDays).toBeGreaterThan(halfDay + 0.2);
     expect(weeks).toBe(1);
+  });
+
+  it('sooner after they were together, or with a plan coming up, and never the moment they part', () => {
+    const wrote = (over: (id: string) => Partial<Meanwhile>) =>
+      Array.from({ length: 300 }, (_, i) => ask([person(`p${i}`)], over(`p${i}`))).filter(Boolean).length / 300;
+    const together = (day: number, clock: number) => (id: string): Partial<Meanwhile> => ({
+      messages: [msg(id, 'player', 3, 600)], parted: new Map([[id, { id: `scene ${id}`, createdAt: 9e9, storyDay: day, storyClock: clock }]])
+    });
+    const quiet = wrote((id) => ({ messages: [msg(id, 'player', 12, 120)] }));
+    expect(wrote(together(12, 120))).toBeGreaterThan(quiet + 0.2);
+    expect(wrote(together(12, 700))).toBe(0);
+    const plan = (id: string, day: number) => msg(id, 'them', 11, 1320, { invite: { what: 'Drinks', where: '', when: 'Friday', day, status: 'yes' } });
+    expect(wrote((id) => ({ messages: [plan(id, 13)] }))).toBeGreaterThan(wrote((id) => ({ messages: [plan(id, 18)] })) + 0.2);
   });
 
   it('is the closest person more often, not every time', () => {
@@ -98,7 +111,7 @@ describe('a group starting something', () => {
   ];
   const start = (messages: TextMessage[], over: Partial<Meanwhile> = {}) => groupMightWrite({
     groups, characters: [rowan, person('mara'), person('jo'), person('ada')], messages, taken: new Set(), now: { day: 40, clock: 720 },
-    replies: () => 0, began: { id: 's', createdAt: 0, storyDay: 1 }, passed: new Map(), ...over
+    replies: () => 0, began: { id: 's', createdAt: 0, storyDay: 1 }, parted: new Map(), passed: new Map(), ...over
   })?.id;
 
   it('one that has been quiet long enough, and is not waiting on the player', () => {

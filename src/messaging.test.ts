@@ -440,7 +440,7 @@ describe('what the character knows', () => {
   });
 
   it('asks them whether they would write first, out of their own life', () => {
-    const { messages } = buildMessagePrompt(scene, mara, [], DEFAULT_MEDIUM, { first: true });
+    const { messages } = buildMessagePrompt({ ...scene, lived: new Map() }, mara, [], DEFAULT_MEDIUM, { first: true });
     expect(messages).toHaveLength(1);
     expect(messages[0].content).toContain('[nothing]');
     expect(messages[0].content).toContain("out of Mara Vell's own life");

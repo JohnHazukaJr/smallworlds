@@ -283,6 +283,13 @@ export function laterAt(when: string, now: StoryTime, weekdayOf: (day: number) =
   return told && (told.exact || told.clock < 12 * 60) ? { day: now.day + 1, clock: told.clock } : minutesOn(now, 2 * 60);
 }
 
+/** Their plan for today or tomorrow, while neither has written since it came that close. */
+export function planComing(thread: TextMessage[], today: number): TextInvite | null {
+  const made = thread.filter((m) => m.invite?.status === 'yes' && (m.invite.day === today || m.invite.day === today + 1)).pop();
+  const spoken = made && thread.some((m) => m.createdAt > made.createdAt && (m.storyDay ?? 0) >= made.invite!.day - 1);
+  return (!spoken && made?.invite) || null;
+}
+
 /** The nearest plan the player said yes to that has not happened yet: today or later. */
 export function nextInvite(messages: TextMessage[], today: number): TextMessage | null {
   return messages
