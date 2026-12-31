@@ -257,7 +257,8 @@ async function things(browser, base, label, device) {
     await page.getByText('Where did you find this?').first().waitFor();
     const sent = await asked();
     expect(sent.includes('Rowan carries: brass key (opens the boathouse).'), 'the writer was not told what Rowan carries');
-    expect(sent.includes('Carries (others know of it only if they have seen it): ledger (two sets of figures)'), 'nor what Ada does');
+    expect(sent.includes('Carries: ledger (two sets of figures)'), 'nor what Ada does');
+    expect(sent.includes('What someone carries, others know of only if they have seen it.'), 'nor that it is hers to know');
     await openJournal();
     await journal.getByRole('button', { name: /^brass key · Ada Vane/ }).waitFor();
     await fits(page);
