@@ -427,9 +427,9 @@ export function scenePiecesOf(
 export const BEAT_FORMAT_RULES = [
   'Format: start every block with a tag on its own line, then the block\'s text on the lines below.',
   '@narration opens narration. Narration has no quoted dialogue.',
-  '@Name opens that person\'s beat, using the tag on their card: an optional *action* then their "dialogue". Every spoken line goes in its speaker\'s beat, never in narration. The gesture belongs in that beat. Do not narrate it again.',
+  '@Name opens that person\'s beat, using the tag on their card: their words in "quotes", and what they do in *stars* where it falls, when it matters. Every spoken line goes in its speaker\'s beat, never in narration, and a gesture is told once.',
   'Open a new tag whenever the voice changes. Never tag the player.',
-  'Example:\n@narration\nRain needles the window.\n@Ada\n*taps the ledger* "Read it again."'
+  'Example:\n@narration\nRain needles the window.\n@Ada\n"Read it again." *She has not looked up.* "Slower."'
 ].join('\n');
 
 /** The text stopped inside a sentence or a quote, so what follows continues it. */

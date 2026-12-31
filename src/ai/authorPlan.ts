@@ -1,9 +1,9 @@
 /**
  * The author thinks before it writes. One call writes the whole reply, but it first sets down a
- * short private plan: what each person here knows, wants, and does now, and what happens. The
- * plan is never shown or stored; only the scene after it is. Deciding the outcome before the
- * prose is what keeps a turn coherent, and doing it in the same call loses nothing between a
- * planner and a writer.
+ * short private plan: what the page is about, whose it is, and where it stops. The plan is never
+ * shown or stored; only the scene after it is. Deciding the outcome before the prose is what keeps
+ * a turn coherent, and doing it in the same call loses nothing between a planner and a writer.
+ * It asks about the page, not about each person: a plan that lists everyone gives everyone a line.
  */
 
 export type TurnSize = 'small' | 'moves' | 'big';
@@ -14,7 +14,7 @@ export const AUTHOR_PLAN_TOKENS = 350;
 /** The instruction that asks for a plan, then the scene. Goes in the turn cue. */
 export const AUTHOR_PLAN_FORMAT = [
   'Write the reply in two parts.',
-  'First <plan>…</plan>: a few short private lines the reader never sees. For each person here who matters now: what they know, what they want, and what they do or say this turn. Then what happens. Last, one line: "Size: small" for a small exchange, "Size: moves" when something changes, or "Size: big" for a turning point.',
+  'First <plan>…</plan>: two or three short private lines the reader never sees. What this page is about; whose page it is, what they know and what they are after; where it stops. The others here go on with something of their own, and speak only when they would break in. Last, one line: "Size: small" for a small exchange, "Size: moves" when something changes, or "Size: big" for a turning point.',
   'Then <scene>…</scene>: the reply itself, in the tag format, following the plan.'
 ].join('\n');
 

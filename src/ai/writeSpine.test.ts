@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   mergeStateField, mergeLiveRelationshipPatch, capSceneLedger, capSoftWrapExtract,
-  dedupeSoftWrapExtract, SCENE_LEDGER_CAP,
+  dedupeSoftWrapExtract, SCENE_LEDGER_CAP, SOFT_WRAP_FACT_CAP, SOFT_WRAP_THREAD_CAP,
   endStoryWrite, isEmptyRosterProposal, tryBeginStoryWrite,
   rememberedExtract,
   chapterCloseDigest
@@ -250,9 +250,9 @@ describe('capSoftWrapExtract', () => {
         { name: 'Offstage Mira', goal: 'should drop' }
       ]
     }, new Set(['ada']));
-    expect(capped.facts).toHaveLength(6);
+    expect(capped.facts).toHaveLength(SOFT_WRAP_FACT_CAP);
     expect(capped.facts[0]).toBe('The ledger is forged.');
-    expect(capped.threads).toHaveLength(4);
+    expect(capped.threads).toHaveLength(SOFT_WRAP_THREAD_CAP);
     expect(capped.characterUpdates).toEqual([
       { name: 'Ada', goal: 'Hide the books', emotion: 'tight', location: undefined, condition: undefined }
     ]);

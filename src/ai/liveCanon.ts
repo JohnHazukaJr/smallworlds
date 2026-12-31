@@ -7,11 +7,11 @@
 
 import { normalizePlacePatch, type PlacePatch } from './worldMemory';
 
-export const LIVE_CANON_FACT_CAP = 5;
-export const LIVE_CANON_THREAD_CAP = 2;
+export const LIVE_CANON_FACT_CAP = 3;
+export const LIVE_CANON_THREAD_CAP = 1;
 /** Max auto facts we will add from live extract for one episode. */
-export const LIVE_CANON_EPISODE_FACT_BUDGET = 18;
-const KNOWLEDGE_CAP = 3;
+export const LIVE_CANON_EPISODE_FACT_BUDGET = 10;
+const KNOWLEDGE_CAP = 2;
 const LINE_MAX = 220;
 const OVERLAP_MIN = 0.62;
 
@@ -85,6 +85,9 @@ export function novelLines(proposed: string[], existing: string[], cap: number):
 export function knowledgeFactLine(name: string, nowKnows: string): string {
   return `${name.trim()} now knows: ${clipLine(nowKnows, 180)}`;
 }
+
+/** How such a line starts, with the name it is about. */
+export const NOW_KNOWS = /^(.{1,60}?) now knows:\s*/i;
 
 export function liveCanonHasWork(extract: LiveCanonExtract): boolean {
   return (

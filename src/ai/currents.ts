@@ -62,7 +62,7 @@ export function stanceGuide(stance: StoryStance): { min: number; max: number; ru
 const FROM_THE_PLAN =
   'The season\'s plan says where the story is heading. This chapter takes one or two of its lines a step further and leaves the others for later: ' +
   'go on from where the last chapter ended, or pick up a line that has waited. What has really happened always outranks the plan. ' +
-  'At least one beat is simply life here, with nothing hanging on it: what the day, the season or the place brings, with somebody the player knows in it. ' +
+  'At least one beat is simply life here, with nothing hanging on it: people the player knows enjoying, celebrating, squabbling over, or putting up with something the day, the season or the place brings. ' +
   'Beats need not all fall today: days or weeks may pass between them once nothing is left hanging, and a beat on another day says when. ' +
   'A thing the plan still has to show may turn up in a beat in passing, with nobody remarking on it.';
 
@@ -73,6 +73,7 @@ export function currentsSystem(stance: StoryStance, planned = false): string {
     'You outline the next chapter of an interactive story: the beats it is heading through, in order, so the story has somewhere to go. ' +
     `Write ${g.min}–${g.max} beats, first to last. ${planned && stance === 'longform' ? '' : `${g.rule} `}${planned ? `${FROM_THE_PLAN} ` : ''}` +
     'A beat is something the world or its people do or bring about ("Ada brings the forged page to the Council"), never a plan for the player: do not say what the player will do, should do, or will feel. ' +
+    'Each is worth a scene: somebody wants something of somebody, and it pleases, costs, or upsets someone there. A lesson, an errand, a meal, or a walk is where a beat happens, never the beat itself. ' +
     `Every beat must grow from something established: ${planned ? 'the plan, ' : ''}a person's goal, an open thread, something the player did, a dated event, or the time of year. ` +
     'The first beat can happen soon, from where the story stands now; each later beat follows from the ones before. ' +
     `Keep the whole outline chapter-sized. Do not invent major new characters, secrets, or twists${planned ? ' the plan does not have' : ''}. Do not repeat the author's targets; beats may serve them. ` +
@@ -292,7 +293,7 @@ export function outlineSection(targets: PlotTarget[] | undefined): string | null
     ...done.map((t) => `✓ ${clip(t.text, 160)}`),
     `★ Next: ${clip(pending[0].text, 220)}${who(pending[0])}${pending[0].note ? ` (lately: ${clip(pending[0].note, 140)})` : ''}`,
     ...pending.slice(1).map((t) => `- Later: ${clip(t.text, 200)}${who(t)}`),
-    'Beats are what the world and its people do, never the player\'s choices. When the player steers elsewhere, follow them: the beat waits, or reaches them where they are.'
+    'The ★ beat comes on when the player goes along, idles, or presses Continue, grown from what is here. Beats are what the world and its people do, never the player\'s choices. When the player steers elsewhere, follow them: the beat waits, or reaches them where they are.'
   ].join('\n');
 }
 

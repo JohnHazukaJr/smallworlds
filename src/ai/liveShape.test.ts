@@ -50,6 +50,17 @@ describe('normalizeLiveMemory', () => {
     expect(r.threadsRepeated).toEqual([5]);
   });
 
+  it('keeps a note for good only when it does not say itself that it will not matter', () => {
+    const r = normalizeLiveMemory({
+      facts: [{ fact: 'Ada owes Ivo twelve coins.', later: 'yes' }, { fact: 'Ada showed them the lens.', later: 'no' }, 'The mill burned down.', { text: 'Ben is Ada\'s son.' }],
+      threads: { thread: 'Who paid Ivo?', later: 'yes' },
+      knowledge: [{ name: 'Ada', nowKnows: 'Rowan can row', later: 'No' }, { name: 'Ben', nowKnows: 'the ledger is forged', later: 'yes' }, { name: 'Mae', nowKnows: 'the way in' }]
+    });
+    expect(r.facts).toEqual(['Ada owes Ivo twelve coins.', 'The mill burned down.', 'Ben is Ada\'s son.']);
+    expect(r.threads).toEqual(['Who paid Ivo?']);
+    expect(r.knowledge?.map((k) => k.name)).toEqual(['Ben', 'Mae']);
+  });
+
   it('reads where everyone is as rows, also when they come keyed by name', () => {
     const rows = [{ name: 'Brannoc', now: 'away' }, { name: 'Ada', now: 'here' }];
     expect(normalizeLiveMemory({ people: rows }).people).toEqual(rows);

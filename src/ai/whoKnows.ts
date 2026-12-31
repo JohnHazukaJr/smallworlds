@@ -11,6 +11,7 @@ import { agoPhrase, aheadPhrase, sincePhrase } from '../storyClock';
 import type { CalendarEvent, Character, ContinuityFact, Episode, OpenThread, StoryTime, Turn, World } from '../types';
 import { escapeRe } from './escapeRe';
 import { speakLeaksMustNotKnow } from './knowledgeWall';
+import { NOW_KNOWS } from './liveCanon';
 import { findPerson, givenName } from './nameMatch';
 import { selectFactsPinnedFirst } from './prompts';
 import { bibleFor, hiddenTruth, keptSentences, notAboutPlayer } from './worldBible';
@@ -249,8 +250,6 @@ export interface StoryOnFile {
   /** By person. Someone not in it was there for nothing. */
   lived: ReadonlyMap<string, Lived>;
 }
-
-const NOW_KNOWS = /^(.{1,60}?) now knows:\s*/i;
 
 /**
  * Whether someone knows a filed fact. One about what a person now knows is that person's, and one

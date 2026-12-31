@@ -535,11 +535,14 @@ export function notYetSeen(people: Character[], turns: Turn[], episodeId: string
   }).map((c) => c.id));
 }
 
+/** A condition that is none: "well" on every card says nothing. */
+const NOTHING_WRONG = /^\s*(?:well|fine|ok|okay|healthy|normal|good|unhurt|uninjured)\W*$/i;
+
 export function sceneVoiceFromCharacter(
   c: Character, room: Character[], recallQuery = '', cast: Character[] = room, opts: { habit?: boolean } = {}
 ): SceneVoice {
   const emotion = liveCardNote(c.state?.emotion);
-  const condition = liveCardNote(c.state?.condition);
+  const condition = NOTHING_WRONG.test(c.state?.condition ?? '') ? undefined : liveCardNote(c.state?.condition);
   const ties = tiesFor(c, room, cast);
   const age = c.age?.trim();
   const backstory = c.backstory?.trim();
@@ -1727,17 +1730,17 @@ async function maybeRefreshLiveMemory(
   // Every open thread the pass may close or call a repeat, numbered: the newest, oldest first.
   const listedThreads = [...ctx.threads].sort((a, b) => a.createdAt - b.createdAt).slice(-LISTED_THREAD_CAP);
   const canonRules = fileCanonNow
-    ? `facts: 0–${LIVE_CANON_FACT_CAP} durable facts (debts, promises, ${thingRules ? '' : 'objects, '}injuries, who saw what). ` +
-      (thingRules ? 'Who has what is kept already. ' : '') +
-      'Not weather, not mood, not a plot recap. Do not repeat Known facts.\n' +
-      `threads: 0–${LIVE_CANON_THREAD_CAP} NEW open tensions in the world or between people. One already listed, in any wording, is not new. ` +
-      'Never whether the player is honest, what they are hiding or denied, what someone suspects of them, or a question they did not answer.\n' +
+    ? `facts: 0–${LIVE_CANON_FACT_CAP}, and most passes have none. What is different from now on: a promise or a debt, something decided, broken or lost for good, an injury, a secret come out, where somebody belongs now. ` +
+      `Not what people explained, showed, offered or chatted about, not what the world or a person was like already, not weather or mood, not a recap.${thingRules ? ' Who has what is kept elsewhere.' : ''} Do not repeat Known facts.\n` +
+      `threads: 0–${LIVE_CANON_THREAD_CAP}, and most passes have none. Something newly left open that somebody here cares about: a promise still to keep, a danger, a question the story itself has raised. One already listed, in any wording, is not new. ` +
+      'Not the next lesson, meal or errand. Never whether the player is honest, what they are hiding or denied, what someone suspects of them, or a question they did not answer.\n' +
       (listedThreads.length > 0
         ? 'threadsDone: numbers of listed Open threads the story has settled on the page (the question answered, the debt paid, the danger past). One that has only gone quiet stays open.\n' +
           'threadsRepeated: numbers of listed Open threads that restate an earlier listed one.\n'
         : '') +
       'place: lasting room condition and optional weather/light; omit if unchanged.\n' +
-      'knowledge: in-scene named cast who clearly learned something, including what the player told them, taken at their word ("Rowan came from Hollin for the Registry job"); omit if none.\n'
+      'knowledge: only when one of the in-scene named cast has just learned something that changes what they would say or do from now on. What the player told them is taken at their word ("Rowan came from Hollin for the Registry job").\n' +
+      'later, on each of these: "yes" only when a chapter weeks from now would go wrong if nobody remembered it. For most of what happens on an ordinary day it is "no".\n'
     : 'Omit facts, threads, place, and knowledge on this pass.\n';
 
   const inSceneNames = new Set(inScene.map((c) => c.name.trim().toLowerCase()).filter(Boolean));
@@ -2443,8 +2446,9 @@ export async function applyPlacePatches(
  * File a previously-on wrap when the user skips full review.
  * Recap always lands; a thin facts/threads/state pass runs after and fails open.
  */
-export const SOFT_WRAP_FACT_CAP = 6;
-export const SOFT_WRAP_THREAD_CAP = 4;
+export const SOFT_WRAP_FACT_CAP = 3;
+export const SOFT_WRAP_THREAD_CAP = 2;
+const SOFT_WRAP_STALE_CAP = 6;
 
 export interface SoftWrapExtract {
   facts: string[];
@@ -2490,7 +2494,7 @@ export function capSoftWrapExtract(
   const staleFacts = textList(raw.staleFacts)
     .map((line) => line.trim())
     .filter(Boolean)
-    .slice(0, SOFT_WRAP_FACT_CAP);
+    .slice(0, SOFT_WRAP_STALE_CAP);
   return { facts, threads, characterUpdates, place: normalizePlacePatch(raw.place), staleFacts };
 }
 
@@ -2517,7 +2521,7 @@ export async function fileSoftWrapContinuity(
   const stale = selectStaleFactTexts(
     extract.staleFacts,
     existingRows.map((f) => f.text),
-    SOFT_WRAP_FACT_CAP
+    SOFT_WRAP_STALE_CAP
   );
   const removed = new Set<string>();
   if (stale.length > 0) {
@@ -2675,6 +2679,12 @@ export async function commitSoftEpisodeWrap(
   // A world with a lorebook has it grow with the story.
   const lore = (await db.worlds.get(world.id))?.lore ?? [];
   const toldSeason = currentsOn(world) ? reviewPlan(world, season, episode, { recap, source }) : Promise.resolve(false);
+  // What the chapter's notes left open: the close is when small things stop being open.
+  const [known, open] = await Promise.all([
+    db.continuity.where('seasonId').equals(season.id).sortBy('createdAt'),
+    db.threads.where('seasonId').equals(season.id).filter((t) => t.status === 'open' && !t.pinned && t.source !== 'manual').sortBy('createdAt')
+  ]);
+  const openThreads = open.slice(-LISTED_THREAD_CAP);
   try {
     const result = await utilityJson<{
       facts?: string[];
@@ -2690,6 +2700,7 @@ export async function commitSoftEpisodeWrap(
       place?: { name?: string; currentState?: string; atmosphere?: string };
       walkOns?: unknown;
       lore?: unknown;
+      open?: unknown;
       title?: unknown;
       line?: unknown;
     }>(
@@ -2704,12 +2715,16 @@ export async function commitSoftEpisodeWrap(
           `"happened":"<what passed between them and ${playerName}, one line, or empty>","again":true}]`
         : '') +
       (lore.length > 0 ? ',"lore":[{"name":"","text":"","now":""}]' : '') +
+      (openThreads.length > 0 ? ',"open":[{"n":1,"still":"<yes or no>"}]' : '') +
       '}. ' +
       'title: what a novel would call this chapter, 2-6 words, from what happened in it. ' +
       'line: the chapter in one sentence of at most 25 words, naming who did what and what it changed. ' +
-      `At most ${SOFT_WRAP_FACT_CAP} durable facts, ${SOFT_WRAP_FACT_CAP} stale facts, and ${SOFT_WRAP_THREAD_CAP} unresolved threads. ` +
-      `Facts must still be true in the next chapter (revelations, injuries, promises, debts). ${DAY_BY_NAME} ` +
-      'staleFacts: known facts this chapter made false, in their existing wording. Omit if none. ' +
+      `facts: at most ${SOFT_WRAP_FACT_CAP}, only what a chapter weeks from now would get wrong without it (a secret come out, an injury, a promise, a debt, something decided) and is not under Known facts. Most chapters have one or none. ${DAY_BY_NAME} ` +
+      `threads: at most ${SOFT_WRAP_THREAD_CAP}, only what this chapter leaves open that somebody will still care about then, and that is not listed. ` +
+      'staleFacts: Known facts this chapter made false, in their existing wording. Omit if none. ' +
+      (openThreads.length > 0
+        ? 'open: one row for every number under Open threads. still: "yes" when somebody in the story would still care about it weeks from now; "no" when it has been settled or overtaken, or was only ever something small. '
+        : '') +
       'characterUpdates: only named people who are present; omit empties. ' +
       'place.currentState: lasting physical condition of the place as left; omit if nothing changed. ' +
       'place.atmosphere: the weather or time of day the next chapter should open on; omit if unchanged. ' +
@@ -2729,10 +2744,12 @@ export async function commitSoftEpisodeWrap(
       (walkOns.length > 0
         ? `Walk-ons: ${walkOns.map(walkOnTag).join('; ')}\nSaved places: ${locations.map((l) => l.name.trim()).filter(Boolean).slice(0, 40).join(', ') || '(none)'}\n`
         : '') +
-      (lore.length > 0 ? `Lorebook:\n${loreBrief(lore, `${recap}\n${source}`, 1400)}\n` : '') + '\n' +
+      (lore.length > 0 ? `Lorebook:\n${loreBrief(lore, `${recap}\n${source}`, 1400)}\n` : '') +
+      (known.length > 0 ? `Known facts:\n${known.slice(-30).map((f) => `- ${f.text}`).join('\n')}\n` : '') +
+      (openThreads.length > 0 ? `Open threads:\n${openThreads.map((t, i) => `${i + 1}. ${t.text}`).join('\n')}\n` : '') + '\n' +
       (summary ? `Mid-chapter summary (context only):\n${summary}\n\n` : '') +
       `Recap:\n${recap}\n\nChapter material, ending included:\n${source}`,
-      1400 + Math.min(6, walkOns.length) * 130 + (lore.length > 0 ? 300 : 0),
+      1400 + Math.min(6, walkOns.length) * 130 + (lore.length > 0 ? 300 : 0) + openThreads.length * 14,
       undefined,
       45_000,
       'wrap'
@@ -2746,6 +2763,9 @@ export async function commitSoftEpisodeWrap(
       const taken = [...characters, ...guests, ...locations].map((x) => x.name);
       await changeLore(world.id, (list) => loreAfterChapter(list, learned, taken));
     }
+    const settled = rowList<{ n?: unknown; still?: unknown }>(result.open)
+      .filter((row) => /^\s*(?:no|false)\b/i.test(String(row.still ?? ''))).map((row) => Math.round(Number(row.n)));
+    await applyThreadPass(openThreads, settled);
     await fileSoftWrapContinuity(world, season, episode, capped);
   } catch (e) {
     logAppError(e, 'soft wrap continuity');
@@ -4340,7 +4360,8 @@ export async function fleshOutPremise(world: World, season: Season, call: Create
 export async function fleshOutNarratorRules(world: World, call: CreateCall = {}): Promise<string[]> {
   const result = await createJson<{ rules: string[] }>(
     world,
-    `You propose hard narrator rules for longform interactive fiction — non-negotiable behavioural constraints the narrator must never break. ${NON_DESTRUCTIVE_RULE} Call return_json with this shape: {"rules": string[]}. Include every existing rule (reworded for clarity if needed) plus 2-5 new ones suited to this world.`,
+    `You write the standing rules for the writer of one interactive story: what always holds in this world and this story, and a good writer would otherwise get wrong. ${NON_DESTRUCTIVE_RULE} Call return_json with this shape: {"rules": string[]}. Include every existing rule (reworded for clarity if needed) plus 2-4 new ones, each one sentence of at most 30 words. ` +
+    'Leave out what holds for any story (never deciding for the player, pace, tone, content), how the story opens, who is in it, and anything that will change as it goes on: the writer has those already.',
     `World: ${world.title} — ${world.line}\nWorld bible:\n${bibleFor(world.bible, 'rules', 2000)}\n\nExisting narrator rules (may be empty):\n${world.ai.narratorRules.join('\n') || '(none)'}` + draftNoteLine(call.note),
     700,
     call

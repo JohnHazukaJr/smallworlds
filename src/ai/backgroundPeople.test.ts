@@ -96,7 +96,7 @@ describe('background people in the prompt', () => {
       await say(line, '@Mara\n"No idea."');
       expect(model.prompt.split('## Elsewhere')[1] ?? '', line).toContain(line.includes('Pip') ? '### Pip' : '### Old Tom');
     }
-    expect(model.prompt.split('## Elsewhere')[1]).toContain('Remembers (let it colour what they do; do not recite it):\n- Poured Rowan a free one.');
+    expect(model.prompt.split('## Elsewhere')[1]).toContain('Remembers:\n- Poured Rowan a free one.');
     expect((await now()).guests).toEqual([]);
   });
 

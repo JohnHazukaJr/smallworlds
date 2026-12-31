@@ -137,7 +137,8 @@ describe('the story sees how people look', () => {
       ctx: ctx(false, [dressed]), mode: 'speak', playerText: 'Hello', length: 'beat',
       speakers: [{ id: 'c1', name: 'Ada', kind: 'cast' }], present: [{ name: 'Ada' }]
     });
-    expect(promptText(built)).toMatch(/Looks \(keep consistent; mention only what the moment notices\): Tall, weathered/);
+    expect(promptText(built)).toMatch(/Looks: Tall, weathered/);
+    expect(promptText(built)).toMatch(/Looks stay as they are: mention only what the moment notices/);
     expect(promptText(built)).toMatch(/Hair: Black with a silver streak/);
     expect(promptText(built)).toMatch(/Wearing now: a soaked oilskin/);
     expect(promptText(built)).not.toMatch(/Intimate/);

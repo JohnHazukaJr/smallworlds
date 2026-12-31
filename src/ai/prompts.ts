@@ -22,6 +22,7 @@ import { earlierSeasons, lineOf, ownTitle, recalledChapter, soFarLines, toldChap
 import { placesAround, placeWhereLine, resolveScenePlace } from '../places';
 import { roomOf } from '../samePlace';
 import { foundAt, notInChapter, walkOnSubject, walkOnTag } from '../walkOns';
+import { NOW_KNOWS } from './liveCanon';
 import { isTitle } from './nameMatch';
 import { bibleFor, rankedBibleSections } from './worldBible';
 
@@ -64,10 +65,10 @@ export function voiceBrief(world: World, opts: { narrationOnly?: boolean } = {})
     opts.narrationOnly
       ? ''
       : '- Whoever the player spoke to answers. They talk like themselves: their age, upbringing, work, and mood, no dialect unless their card has one; short lines, contractions, interruptions, things left unsaid. No speeches, maxims, or assistant manners. Each has a life of their own and comes and goes.',
-    '- Narration is what people do and what changes, concrete and specific. No stock phrases, and no gesture, sound, or weather reused from earlier replies.',
+    '- Narration is what people do and what changes: concrete, specific, and nothing the reader can guess. No stock phrases; no gesture, sound, or weather reused from earlier replies.',
     '- Never write the player\'s words, choices, or thoughts, and never say their line back to them.',
-    `- When the player steers, follow them all the way. When they go along, idle, or press Continue, the story moves: play the ★ beat of the outline, grown from what is here. Not every reply needs an event, but no scene sits still for long. ${ai.mature ? `${INTIMATE_PACE} ` : ''}Scenes end: when the player goes somewhere, cut to them arriving.`,
-    '- An author\'s direction happens fully, on the page, this turn, and people react to what happened. Directions in force keep holding.'
+    `- When the player steers, follow them all the way. When they go along, idle, or press Continue, the story moves: play the ★ beat of the outline. Not every reply needs an event, but no scene sits still for long. ${ai.mature ? `${INTIMATE_PACE} ` : ''}Scenes end: when the player goes somewhere, cut to them arriving.`,
+    '- An author\'s direction happens fully, on the page, this turn, and people react to what happened.'
   ].filter(Boolean).join('\n');
   const standing = rules.length > 0 ? `## The author's standing rules\n${rules.map((r) => `- ${r}`).join('\n')}` : '';
   return [opening, how, BEAT_FORMAT_RULES, standing].filter(Boolean).join('\n\n');
@@ -146,7 +147,7 @@ export function whereYouAreBlock(
 }
 
 /** Places given a line of their own. */
-const PLACE_LINES = 8;
+const PLACE_LINES = 5;
 /** Background people named beside a place the scene could go to. */
 const FACES_PER_PLACE = 2;
 
@@ -474,8 +475,10 @@ export function selectFactsPinnedFirst(
 }
 
 /** How many facts and threads the scene writer reads on a normal turn. */
-export const SCENE_FACT_CAP = 12;
-export const SCENE_THREAD_CAP = 8;
+export const SCENE_FACT_CAP = 8;
+export const SCENE_THREAD_CAP = 4;
+/** What one person is known to know, on their card. */
+const CARD_KNOWS_CAP = 2;
 
 /**
  * The facts and threads the scene writer reads when nothing in the line ranks them. The
@@ -552,8 +555,7 @@ function cappedThreadLines(
   cap = THREAD_CAP,
   query = ''
 ): string[] {
-  return selectThreadsPinnedFirst(threads, preferBuckets, cap, query)
-    .map((t) => `- ${t.text} (${t.openedLabel})`);
+  return selectThreadsPinnedFirst(threads, preferBuckets, cap, query).map((t) => `- ${t.text}`);
 }
 
 function cappedContinuityLines(
@@ -603,10 +605,11 @@ function continuityBlock(
   query = ''
 ): string | null {
   const prefer = preferEpisodeBuckets(ctx);
-  const lines = cappedContinuityLines(ctx.continuity, prefer, cap, query);
+  // What one person knows is on their card.
+  const lines = cappedContinuityLines(ctx.continuity.filter((f) => f.pinned || !NOW_KNOWS.test(f.text)), prefer, cap, query);
   if (lines.length === 0) return null;
   const heading = tone === 'hard'
-    ? '## Continuity — established facts, never contradict these'
+    ? '## What is so by now (never contradict it; no need to bring it up)'
     : '## Continuity — facts you may know if you could plausibly know them';
   return `${heading}\n${lines.join('\n')}`;
 }
@@ -630,7 +633,7 @@ function threadsBlock(
   if (tone === 'speak') {
     return `## Open threads — tensions you may lean on if you know them\n${lines.join('\n')}`;
   }
-  return `## Open threads (unresolved in the story; people here remember them)\n${lines.join('\n')}`;
+  return `## Still open (people here may have these on their minds; nobody has to raise them)\n${lines.join('\n')}`;
 }
 
 /** Premise (+ optional plot targets). Threads stay separate so order stays premise → targets → … → threads. */
@@ -644,7 +647,9 @@ function situationPremise(ctx: PromptContext, opts?: { includeSeasonMeta?: boole
       `${season.timeGap ? ` It opens ${season.timeGap.toLowerCase()} after what came before.` : ''}`
     );
   }
-  return `## Opening\nWhat's live: ${live}`;
+  return chaptersBefore(ctx).length > 0
+    ? `## How this season began (the story has moved on since)\n${clipText(live, 500)}`
+    : `## Opening\nWhat's live: ${live}`;
 }
 
 const tracksThings = (ctx: PromptContext) => keepsThings(ctx.world, ctx.characters, ctx.locations);
@@ -734,10 +739,10 @@ const lastOfThePage = (turns: readonly Turn[], max = 1800): string => turns.slic
  * The world where it touches this moment: the lorebook entries that have come up, and with the room
  * left, the situational parts of its page (factions, custom, history, tensions).
  */
-function worldNowSection(world: World, query: string, saying: readonly string[], tight: boolean): string | null {
+function worldNowSection(world: World, query: string, saying: readonly string[], tight: boolean, movedOn = false): string | null {
   const lore = loreLines(loreFor(world.lore, saying, tight ? 3 : 5), tight ? 450 : 1000);
   const left = (tight ? 700 : 1400) - lore.join('').length;
-  const page = left >= 300 ? rankedBibleSections(world.bible, query, tight || lore.length > 0 ? 1 : 2, left) : '';
+  const page = left >= 300 ? rankedBibleSections(world.bible, query, tight || lore.length > 0 ? 1 : 2, left, { movedOn }) : '';
   const body = [lore.map((line) => `- ${line}`).join('\n'), page].filter(Boolean).join('\n\n');
   return body ? `## The world, where it touches this moment\n${body}` : null;
 }
@@ -778,23 +783,6 @@ function authorAimsSection(episode: Episode, season: Season): string | null {
   ].join('\n');
 }
 
-/** How each person here is right now, from the live state. Only what is filed. */
-function peopleNowLines(ctx: PromptContext): string[] {
-  return ctx.characters
-    .filter((c) => !c.isPlayer && ctx.episode.castIds.includes(c.id) && c.name.trim())
-    .map((c) => {
-      const s = c.state ?? {};
-      const bits = [
-        s.emotion?.trim() && s.emotion.trim() !== 'none' ? `feeling ${clipText(s.emotion.trim(), 80)}` : '',
-        s.goal?.trim() && s.goal.trim() !== 'none' ? `wants ${clipText(s.goal.trim(), 140)}` : '',
-        s.condition?.trim() && s.condition.trim() !== 'none' ? clipText(s.condition.trim(), 80) : ''
-      ].filter(Boolean);
-      return bits.length > 0 ? `- ${c.name.trim()}: ${bits.join('; ')}` : '';
-    })
-    .filter(Boolean)
-    .slice(0, 8);
-}
-
 /**
  * Chats with the player since each person last saw them: their newest memory, when it came
  * from a chat in this chapter or nothing has happened to them in a scene since. Up to three.
@@ -817,15 +805,14 @@ export function byTextLines(ctx: Pick<PromptContext, 'characters' | 'episode'>):
 
 /**
  * Where the story stands, in one dense block just before the turn's instruction: the room, the
- * people here, the author's aims, the chapter's outline with its next beat, and the directions
- * still in force. Last is the strongest place in the prompt, so this is what the writer follows.
+ * author's aims, the chapter's outline with its next beat, and the directions still in force. Last
+ * is the strongest place in the prompt, so this is what the writer follows. How each person is
+ * right now is on their card, once.
  */
 export function storySheet(ctx: PromptContext, opts: { tight?: boolean } = {}): string {
   const parts: string[] = [];
   const ledger = sceneLedgerSection(ctx.episode, opts.tight ? 4 : 8);
   if (ledger) parts.push(ledger);
-  const people = peopleNowLines(ctx);
-  if (people.length > 0) parts.push(`## The people here, right now\n${people.join('\n')}`);
   const phone = (ctx.episode.phoneUse ?? []).filter((n) => n.trim());
   if (phone.length > 0) {
     const player = ctx.characters.find((c) => c.isPlayer)?.name.trim() || 'The player';
@@ -843,10 +830,7 @@ export function storySheet(ctx: PromptContext, opts: { tight?: boolean } = {}): 
   if (directions.length > 0) {
     parts.push(`## Directions in force (the author's; they hold on every turn until played out)\n${directions.map((d) => `- ${clipText(d, 300)}`).join('\n')}`);
   }
-  if (outline || aims || directions.length > 0) {
-    parts.push('Follow the player when they steer, all the way. When they go along, idle, or press Continue, bring on the ★ beat, grown from what is here.' +
-      (ctx.world.ai.mature ? ` ${INTIMATE_PACE}` : '') + ' Directions in force always hold.');
-  }
+  if (ctx.world.ai.mature && (outline || aims || directions.length > 0)) parts.push(INTIMATE_PACE);
   return parts.join('\n\n');
 }
 
@@ -1375,6 +1359,8 @@ export interface SceneVoice {
   brief?: string;
   /** Moments they lived through that bear on this one, oldest first. */
   memories?: string[];
+  /** What the story has on file as learned by them, the part that bears on this moment. */
+  knows?: string[];
   /** How they look right now: overall, face, hair, body, clothes, wearing now. */
   looks?: string;
   /** Figure and intimate details, for an adult in an adult world. On its own line so a long look never cuts it. */
@@ -1389,7 +1375,7 @@ export interface SceneVoice {
   notes?: string;
 }
 
-/** The short tag a card offers: the first name when nobody else here shares it. */
+/** The short tag a card offers: a cast member's first name when nobody else here shares it. "Fat Friar" is not "Fat". */
 function cardTags(voices: SceneVoice[]): Map<string, string> {
   const firsts = new Map<string, number>();
   for (const voice of voices) {
@@ -1399,7 +1385,7 @@ function cardTags(voices: SceneVoice[]): Map<string, string> {
   const out = new Map<string, string>();
   for (const voice of voices) {
     const first = voice.name.trim().split(/\s+/)[0] ?? '';
-    if (first.length >= 2 && firsts.get(first.toLowerCase()) === 1 && !isTitle(first)) out.set(voice.id, first);
+    if (voice.kind === 'cast' && first.length >= 2 && firsts.get(first.toLowerCase()) === 1 && !isTitle(first)) out.set(voice.id, first);
   }
   return out;
 }
@@ -1455,12 +1441,26 @@ export function characterIntimacyLine(world: World, c: Character): string {
   return !c.isPlayer && intimateAllowed(world, c) ? c.intimacy?.trim() ?? '' : '';
 }
 
+/** How to read the cards of a scene, said once above them, and only about what is on them. */
+function cardsRead(voices: SceneVoice[]): string {
+  const any = (...keys: Array<keyof SceneVoice>) => voices.some((v) => keys.some((k) => (Array.isArray(v[k]) ? (v[k] as unknown[]).length > 0 : Boolean(v[k]))));
+  return [
+    any('want') && 'What someone wants they work toward themselves; it is not a question to keep putting to the player.',
+    any('looks') && 'Looks stay as they are: mention only what the moment notices.',
+    any('memories', 'lifeNow') && 'What they remember, and their news, comes up when it fits, never recited.',
+    any('carries') && 'What someone carries, others know of only if they have seen it.',
+    any('secret') && 'What someone hides, only they know until the story earns it.',
+    any('example') && 'An example line is for the rhythm, never reused.'
+  ].filter(Boolean).join(' ');
+}
+
 /**
  * A person's card. The narrator's card says what they must not know; a person's own card does
  * not, because saying it tells them. Code holds that wall for them (sceneWallLeak).
  */
-export function sceneSpeakerCard(voice: SceneVoice, tag?: string, opts: { forPerson?: boolean } = {}): string {
+export function sceneSpeakerCard(voice: SceneVoice, tag?: string, opts: { forPerson?: boolean; /** Said already, above all the cards (cardsRead). */ read?: boolean } = {}): string {
   const example = voice.example?.trim().replace(/^["“”]+|["“”]+$/g, '').trim();
+  const how = (note: string) => (opts.read ? '' : ` (${note})`);
   const lines = [
     tag && tag !== voice.name ? `### ${voice.name} (tag: @${tag})` : `### ${voice.name}`,
     voice.role && `Role: ${voice.role}`,
@@ -1469,25 +1469,26 @@ export function sceneSpeakerCard(voice: SceneVoice, tag?: string, opts: { forPer
     voice.brief && `Who they are here: ${clipText(voice.brief, voice.kind === 'cast' ? 320 : 180)}`,
     voice.backstory && `History: ${clipText(voice.backstory, 300)}`,
     voice.personality && `Personality: ${clipText(voice.personality, 300)}`,
-    voice.looks && `Looks (keep consistent; mention only what the moment notices): ${clipText(voice.looks, 420)}`,
+    voice.looks && `Looks${how('keep consistent; mention only what the moment notices')}: ${clipText(voice.looks, 420)}`,
     voice.figure && `Figure and intimate details (for when the scene is close enough to notice): ${clipText(voice.figure, 480)}`,
     voice.intimacy && `Love and sex (it shows when things go that way, not before): ${clipText(voice.intimacy, 360)}`,
     voice.voice && `Voice: ${clipText(voice.voice, 240)}`,
-    voice.want && `Wants (they work toward it themselves; it is not a question to keep putting to the player): ${clipText(voice.want, 160)}`,
+    voice.want && `Wants${how('they work toward it themselves; it is not a question to keep putting to the player')}: ${clipText(voice.want, 160)}`,
     voice.emotion && `Now: ${clipText(voice.emotion, 120)}`,
-    voice.lifeNow && `Lately (their own news, there to bring up when it fits): ${clipText(voice.lifeNow, 260)}`,
+    voice.lifeNow && `Lately${how('their own news, there to bring up when it fits')}: ${clipText(voice.lifeNow, 260)}`,
     voice.condition && `Condition: ${clipText(voice.condition, 120)}`,
-    voice.carries && `Carries (others know of it only if they have seen it): ${voice.carries}`,
+    voice.carries && `Carries${how('others know of it only if they have seen it')}: ${voice.carries}`,
     voice.ties && `Ties: ${clipText(voice.ties, 720)}`,
-    example && `Example line (rhythm only, do not reuse it): "${clipText(example, 160)}"`,
+    example && `Example line${how('rhythm only, do not reuse it')}: "${clipText(example, 160)}"`,
     voice.desires && `Deeper want: ${clipText(voice.desires, 200)}`,
     voice.anchors?.length
       ? `Holds to (whatever happens): ${voice.anchors.map((a) => clipText(a, 140)).join(' · ')}`
       : '',
     voice.memories?.length
-      ? `Remembers (let it colour what they do; do not recite it):\n${voice.memories.map((m) => `- ${clipText(m, 220)}`).join('\n')}`
+      ? `Remembers${how('let it colour what they do; do not recite it')}:\n${voice.memories.map((m) => `- ${clipText(m, 220)}`).join('\n')}`
       : '',
-    voice.secret && `Keeps hidden (only they know it; it shapes what they steer around, and comes out only when the story earns it): ${clipText(voice.secret, 240)}`,
+    voice.knows?.length ? `Has learned: ${voice.knows.map((k) => clipText(k, 180)).join('; ')}` : '',
+    voice.secret && `Keeps hidden${how('only they know it; it shapes what they steer around, and comes out only when the story earns it')}: ${clipText(voice.secret, 240)}`,
     !opts.forPerson && voice.mustNotKnow && `Must not know or say: ${clipText(voice.mustNotKnow, 240)}`,
     voice.notes && `Author notes for this person: ${clipText(voice.notes, 300)}`
   ];
@@ -1539,6 +1540,13 @@ function answerLine(names: string[], reacting = true, alone = names.length === 0
       : `This is most for ${aimed}, who ${names.length === 1 ? 'answers' : 'answer'} in their own voice.`,
     'Anyone else here speaks or acts when they would. Narration shows what happens, as much as the moment needs. Stop when it is the player\'s turn.'
   ].join(' ');
+}
+
+/** What the story has on file as learned by one person, the part that bears on this moment. */
+function knownTo(ctx: PromptContext, person: Character, query: string): string[] {
+  const name = person.name.trim().toLowerCase();
+  const theirs = ctx.continuity.filter((f) => !f.pinned && NOW_KNOWS.exec(f.text)?.[1].trim().toLowerCase() === name);
+  return selectFactsPinnedFirst(theirs, preferEpisodeBuckets(ctx), CARD_KNOWS_CAP, query).map((f) => f.text.replace(NOW_KNOWS, ''));
 }
 
 /** The last instruction: who should answer, how long, then the player's line. */
@@ -1640,7 +1648,9 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   const when = whenSection(ctx);
   if (when) scene.push(when);
   const nextBeat = liveCurrents(ctx.episode.plotTargets)[0]?.text ?? '';
-  const worldNow = worldNowSection(ctx.world, query, [opts.playerText, lastOfThePage([...(ctx.lead ?? []), ...ctx.turns]), nextBeat, ctx.episode.location], tight);
+  const worldNow = worldNowSection(
+    ctx.world, query, [opts.playerText, lastOfThePage([...(ctx.lead ?? []), ...ctx.turns]), nextBeat, ctx.episode.location], tight, chaptersBefore(ctx).length > 0
+  );
   if (worldNow) scene.push(worldNow);
   const threads = threadsBlock(ctx, 'narrator', 'narrator', tight ? 4 : SCENE_THREAD_CAP, query);
   if (threads) scene.push(threads);
@@ -1666,7 +1676,8 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   const cardVoices = ordered.slice(0, FULL_SCENE_CARDS).map((plain) => {
     const c = plain.kind === 'cast' ? ctx.characters.find((x) => x.id === plain.id) : undefined;
     const carries = things ? thingsLine(c?.inventory, 240) : '';
-    const voice = carries ? { ...plain, carries } : plain;
+    const knows = c ? knownTo(ctx, c, query) : [];
+    const voice = { ...plain, ...(carries ? { carries } : {}), ...(knows.length > 0 ? { knows } : {}) };
     if (voice.looks || voice.kind !== 'cast') return voice;
     const looks = c ? characterLooksLine(c) : '';
     const figure = c ? characterFigureLine(ctx.world, c) : '';
@@ -1675,7 +1686,7 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   });
   const elsewhere = opts.elsewhere ?? [];
   const tags = cardTags([...cardVoices, ...elsewhere]);
-  const cards = cardVoices.map((voice) => sceneSpeakerCard(voice, tags.get(voice.id))).filter(Boolean);
+  const cards = cardVoices.map((voice) => sceneSpeakerCard(voice, tags.get(voice.id), { read: true })).filter(Boolean);
   const listed = new Set(cardVoices.map((s) => s.name.trim().toLowerCase()));
   const also: Array<{ name: string; role?: string }> = [];
   const seen = new Set<string>();
@@ -1716,6 +1727,7 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   if (running) sections.push(running);
   const here = [
     '## Here',
+    cardsRead([...cardVoices, ...elsewhere]),
     goalBlock,
     carriesLine,
     cards.length > 0 ? cards.join('\n\n') : opts.present.length > 0 ? 'Nobody has a speaking part on this turn.' : 'None of the cast is with the player.',
@@ -1723,7 +1735,7 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   ].filter(Boolean).join('\n\n');
   scene.push(here);
   if (elsewhere.length > 0) {
-    scene.push(`## Elsewhere\n${ELSEWHERE}\n\n${elsewhere.map((voice) => sceneSpeakerCard(voice, tags.get(voice.id))).join('\n\n')}`);
+    scene.push(`## Elsewhere\n${ELSEWHERE}\n\n${elsewhere.map((voice) => sceneSpeakerCard(voice, tags.get(voice.id), { read: true })).join('\n\n')}`);
   }
   const facts = continuityBlock(ctx, 'narrator', 'hard', tight ? 6 : SCENE_FACT_CAP, query);
   if (facts) scene.push(facts);

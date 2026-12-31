@@ -70,6 +70,32 @@ describe('closing a long chapter', () => {
   });
 });
 
+describe('what a chapter leaves open', () => {
+  const thread = (id: string, text: string, over = {}) => tables.threads.add({ id, worldId: 'w', seasonId: 's', text, openedLabel: '', status: 'open', createdAt: 1, ...over } as never);
+  const open = async () => (await tables.threads.toArray()).filter((t) => t.status === 'open').map((t) => t.text);
+
+  it('is asked thread by thread, and the small ones close with the chapter', async () => {
+    await fill(3, 200, 'Ada pockets the ledger and the lamp goes out.');
+    await thread('a', 'Who will fetch the bread?', { createdAt: 1 });
+    await thread('b', 'Who burned the mill?', { createdAt: 2 });
+    await thread('c', 'Will Ada ever go home?', { createdAt: 3, source: 'manual' });
+    await thread('d', 'The author watches this one.', { createdAt: 4, pinned: true });
+    model.filing = { open: [{ n: 1, still: 'no' }, { n: 2, still: 'yes' }, { n: 3, still: 'no' }, { n: 9, still: 'no' }] };
+    await commitSoftEpisodeWrap(world, season, episode);
+    const { user, system } = model.asked.find((a) => a.kind === 'filing')!;
+    expect(user).toContain('Open threads:\n1. Who will fetch the bread?\n2. Who burned the mill?\n');
+    expect(user).not.toContain('Will Ada ever go home?');
+    expect(system).toContain('open: one row for every number under Open threads.');
+    expect(await open()).toEqual(['Who burned the mill?', 'Will Ada ever go home?', 'The author watches this one.']);
+  });
+
+  it('with nothing open, it is not asked', async () => {
+    await fill(3, 200, 'Ada pockets the ledger and the lamp goes out.');
+    await commitSoftEpisodeWrap(world, season, episode);
+    expect(model.asked.find((a) => a.kind === 'filing')!.system).not.toContain('Open threads');
+  });
+});
+
 describe('a closed chapter in the story so far', () => {
   const closed = async () => (await tables.episodes.get('e')) as unknown as Episode;
   const named = { title: '“The Lamp Goes Out”', line: 'Ada pockets the ledger while the lamp is out, and nobody sees but Sam.' };

@@ -71,7 +71,8 @@ describe('things in the story', () => {
   it('the writer knows who has what, and the pass after the reply is shown it', async () => {
     await say('I set the key on the bar.');
     expect(model.asked[0]).toContain('Rowan carries: brass key (opens the boathouse). Everyday things go without saying.');
-    expect(model.asked[0]).toContain('Carries (others know of it only if they have seen it): flask');
+    expect(model.asked[0]).toContain('Carries: flask');
+    expect(model.asked[0]).toContain('What someone carries, others know of only if they have seen it.');
     expect(model.asked[0]).not.toContain('tin box');
     expect(model.kept[0]).toContain('Things:\n- Rowan: brass key (opens the boathouse)\n- Mara: flask\n');
     expect(model.kept[0]).toContain('things: only what changed hands');

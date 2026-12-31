@@ -153,7 +153,22 @@ describe('buildSceneReply', () => {
       }],
       present: [{ name: 'Ada' }]
     });
-    expect(promptText(built)).toContain('Remembers (let it colour what they do; do not recite it):\n- The player pulled her from the warehouse fire');
+    expect(promptText(built)).toContain('Remembers:\n- The player pulled her from the warehouse fire');
+    expect(promptText(built)).toContain('What they remember, and their news, comes up when it fits, never recited.');
+    expect(promptText(built)).not.toContain('What someone carries');
+  });
+
+  it('what one person has learned is on their card, and nowhere else', () => {
+    const base = ctx();
+    const filed = (id: string, text: string, over = {}) => ({ id, worldId: 'w', seasonId: 's', episodeId: 'e1', text, source: 'auto', createdAt: 1, ...over }) as never;
+    const text = promptText(buildSceneReply({
+      ctx: { ...base, continuity: [filed('f1', 'The quay lock is forced.'), filed('f2', 'Ada now knows: Ivo paid in clipped coin'), filed('f3', 'Mira now knows: the tide is late')] },
+      mode: 'speak', playerText: 'Hello', length: 'beat', speakers: [{ id: 'c1', name: 'Ada', kind: 'cast' }], present: [{ name: 'Ada' }]
+    }));
+    expect(text).toContain('Has learned: Ivo paid in clipped coin');
+    expect(text).toContain('## What is so by now (never contradict it; no need to bring it up)\n- The quay lock is forced.');
+    expect(text).not.toContain('now knows');
+    expect(text).not.toContain('the tide is late');
   });
 
   it('ends the cue with a settled check and lists what the player carries', () => {
@@ -800,15 +815,23 @@ describe('storySheet', () => {
 
   it('sets out where the story stands, in order, with the next beat starred', () => {
     const sheet = storySheet(staged());
-    const order = ['Already true in this room', 'The people here, right now', "The author's aims", "The chapter's outline", 'Directions in force'];
+    const order = ['Already true in this room', "The author's aims", "The chapter's outline", 'Directions in force'];
     const at = order.map((h) => sheet.indexOf(h));
     expect(at.every((i) => i >= 0)).toBe(true);
     expect([...at].sort((x, y) => x - y)).toEqual(at);
-    expect(sheet).toContain('- Ada: feeling wary; wants Close the books');
     expect(sheet).toContain('✓ Ada hides the second ledger');
     expect(sheet).toContain('★ Next: Ben is summoned before the Council');
     expect(sheet).toContain('- From now on Ben avoids the player.');
-    expect(sheet).toContain('bring on the ★ beat');
+    expect(sheet).toContain('The ★ beat comes on when the player goes along');
+  });
+
+  it('how each person is right now is told once, on their card', () => {
+    const text = promptText(buildSceneReply({
+      ctx: staged(), mode: 'speak', playerText: 'Well?', length: 'beat',
+      speakers: [{ id: 'c1', name: 'Ada', kind: 'cast', want: 'Close the books', emotion: 'wary' }], present: [{ name: 'Ada' }]
+    }));
+    expect(text.split('Close the books')).toHaveLength(2);
+    expect(text).toContain('What someone wants they work toward themselves');
   });
 
   it('is the last thing before the turn\'s instruction, and the system prompt no longer carries targets', () => {

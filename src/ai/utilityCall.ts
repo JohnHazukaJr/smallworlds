@@ -264,6 +264,18 @@ function modelsFor(world: World | null, create?: 'write' | 'assist'): { first: M
   return { first: helper, second: isHostedProvider(helper.provider) ? null : spare(writer) };
 }
 
+/** A note that has to say for itself whether it will still matter. Asked for "durable" notes alone, a small model files everything. */
+function lasting(properties: Record<string, unknown>): Record<string, unknown> {
+  return {
+    type: 'object',
+    properties: {
+      ...properties,
+      later: { type: 'string', enum: ['yes', 'no'], description: 'Would a chapter weeks from now go wrong if nobody remembered this?' }
+    },
+    required: [...Object.keys(properties), 'later']
+  };
+}
+
 /** Every key the after-turn passes may return. The keeper and the archivist each take a part. */
 export const LIVE_MEMORY_TOOL: ToolSpec = {
   name: 'update_live_memory',
@@ -299,8 +311,8 @@ export const LIVE_MEMORY_TOOL: ToolSpec = {
           }
         }
       },
-      facts: { type: 'array', items: { type: 'string' } },
-      threads: { type: 'array', items: { type: 'string' } },
+      facts: { type: 'array', items: lasting({ fact: { type: 'string' } }) },
+      threads: { type: 'array', items: lasting({ thread: { type: 'string' } }) },
       place: {
         type: ['object', 'null'],
         properties: {
@@ -329,16 +341,7 @@ export const LIVE_MEMORY_TOOL: ToolSpec = {
           }
         }
       },
-      knowledge: {
-        type: 'array',
-        items: {
-          type: 'object',
-          properties: {
-            name: { type: 'string' },
-            nowKnows: { type: 'string' }
-          }
-        }
-      },
+      knowledge: { type: 'array', items: lasting({ name: { type: 'string' }, nowKnows: { type: 'string' } }) },
       suggestions: { type: 'array', items: { type: 'string' } },
       currents: {
         type: 'array',

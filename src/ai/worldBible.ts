@@ -254,6 +254,8 @@ export interface BibleReader {
    * story read none: someone who was told a secret, even as background, hints at it.
    */
   secrets?: boolean;
+  /** Chapters have been told since: what was going on as it opened is called that. */
+  movedOn?: boolean;
 }
 
 /** A sentence about something the world keeps hidden: what nobody knows, what was covered up. */
@@ -389,7 +391,9 @@ export function rankedBibleSections(text: string, query: string, limit = 2, cap 
     .slice(0, limit);
   if (scored.length === 0) return '';
   const keep = readerKeep(reader);
-  return fitBlocks(scored.map(({ s }) => ({ head: `${s.title}:`, body: keptSentences(s.body, keep) })), cap);
+  return fitBlocks(scored.map(({ s }) => ({
+    head: `${reader.movedOn && s.key === 'tensions' ? 'How things stood when the story began' : s.title}:`, body: keptSentences(s.body, keep)
+  })), cap);
 }
 
 /** Filler a generated world must not contain. Lower case. */

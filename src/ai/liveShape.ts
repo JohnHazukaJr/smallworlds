@@ -52,7 +52,9 @@ export interface LiveMemoryResult {
 }
 
 const ROW_FIELDS = ['people', 'updates', 'ties', 'knowledge', 'memories', 'things', 'bonds', 'goals', 'currents'] as const;
-const TEXT_LIST_FIELDS = ['scene', 'facts', 'threads', 'suggestions', 'numbers'] as const;
+const TEXT_LIST_FIELDS = ['scene', 'suggestions', 'numbers'] as const;
+/** Notes for good, each with whether it will still matter later. */
+const LASTING_FIELDS = [['facts', 'fact'], ['threads', 'thread']] as const;
 const OBJECT_FIELDS = ['place', 'movedTo'] as const;
 /** Numbers into a list the prompt showed, counted from 1. */
 const NUMBER_LIST_FIELDS = ['directionsDone', 'threadsDone', 'threadsRepeated'] as const;
@@ -64,11 +66,21 @@ function listNumbers(v: unknown): number[] {
     .filter((n) => Number.isFinite(n) && n >= 1);
 }
 
+const passing = (row: unknown) => isPlainObject(row) && /^\s*(?:no|false)\b/i.test(String(row.later ?? ''));
+
+/** The texts worth keeping. One that says itself it will not matter later is left out; a bare text is taken as it is. */
+function lastingTexts(v: unknown, key: string): string[] {
+  const rows = Array.isArray(v) ? v : [v];
+  return textList(rows.flatMap((row) => (isPlainObject(row) ? (passing(row) ? [] : [row[key] ?? row.text ?? row.note]) : [row])));
+}
+
 export function normalizeLiveMemory(raw: unknown): LiveMemoryResult {
   const src = isPlainObject(raw) ? raw : {};
   const out: Row = {};
   for (const k of ROW_FIELDS) if (k in src) out[k] = rowList(src[k]);
+  if (Array.isArray(out.knowledge)) out.knowledge = out.knowledge.filter((row) => !passing(row));
   for (const k of TEXT_LIST_FIELDS) if (k in src) out[k] = textList(src[k]);
+  for (const [k, key] of LASTING_FIELDS) if (k in src) out[k] = lastingTexts(src[k], key);
   if ('chapterDone' in src) out.chapterDone = src.chapterDone === true || src.chapterDone === 'true';
   if (typeof src.time === 'string') out.time = src.time;
   if (Number(src.daysLater) >= 1) out.daysLater = Math.floor(Number(src.daysLater));
