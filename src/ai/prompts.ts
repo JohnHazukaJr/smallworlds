@@ -181,6 +181,8 @@ export interface PromptContext {
   continuity: ContinuityFact[];
   threads: OpenThread[];
   turns: Turn[];
+  /** The last lines of the chapter before, while this one has hardly begun (see pageBefore). */
+  lead?: Turn[];
   /** Season calendar events (scheduled/due/played/…). */
   calendarEvents?: CalendarEvent[];
   /** Immediately prior wrapped episode in this season (newest of priorEpisodes). */
@@ -1243,6 +1245,34 @@ function earlierEpisodePrefix(
   };
 }
 
+/** A chapter this short still opens with the end of the one before it. */
+export const LEAD_WHILE_TURNS = 8;
+const LEAD_TURNS = 6;
+const LEAD_CHARS = 6_000;
+
+/** The last whole turns of the chapter before, for one that has hardly begun: a chapter break is a break in the book, not in the scene. */
+export function pageBefore(before: readonly Turn[]): Turn[] {
+  const out: Turn[] = [];
+  let chars = 0;
+  for (const turn of before.slice(-LEAD_TURNS).reverse()) {
+    chars += turn.text.length;
+    if (out.length > 0 && chars > LEAD_CHARS) break;
+    out.unshift(turn);
+  }
+  return out;
+}
+
+/** Those turns as they read in the transcript, and where the new chapter opens. */
+function leadMessages(ctx: PromptContext, tight: boolean): ChatMessage[] {
+  const lead = (ctx.lead ?? []).slice(tight ? -2 : 0);
+  if (lead.length === 0) return [];
+  const guests = [...(ctx.episode.guests ?? []), ...(ctx.priorEpisode?.guests ?? []), ...(ctx.walkOns ?? [])];
+  return [
+    ...lead.map((t) => turnToChatContent(t, ctx.characters, guests)),
+    { role: 'user', content: `(Chapter ${ctx.episode.number} begins here${ctx.episode.afterGap ? '. Time has passed since.' : ', and the scene goes straight on.'})` }
+  ];
+}
+
 type HistoryVoice =
   | { kind: 'narrator' }
   | { kind: 'speaker'; speakerId: string };
@@ -1610,7 +1640,7 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   const when = whenSection(ctx);
   if (when) scene.push(when);
   const nextBeat = liveCurrents(ctx.episode.plotTargets)[0]?.text ?? '';
-  const worldNow = worldNowSection(ctx.world, query, [opts.playerText, lastOfThePage(ctx.turns), nextBeat, ctx.episode.location], tight);
+  const worldNow = worldNowSection(ctx.world, query, [opts.playerText, lastOfThePage([...(ctx.lead ?? []), ...ctx.turns]), nextBeat, ctx.episode.location], tight);
   if (worldNow) scene.push(worldNow);
   const threads = threadsBlock(ctx, 'narrator', 'narrator', tight ? 4 : SCENE_THREAD_CAP, query);
   if (threads) scene.push(threads);
@@ -1708,18 +1738,19 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   const lastTurn = ctx.turns[ctx.turns.length - 1];
   const cueCarriesMove = !opts.rewrite && !!opts.playerText.trim() && lastTurn?.role === 'user';
   const cue = sceneTurnCue({ ...opts, mature: ai.mature });
+  const lead = leadMessages(ctx, tight);
   const history = historyMessages(
     cueCarriesMove ? ctx.turns.slice(0, -1) : ctx.turns,
     ctx.characters,
     ctx.episode.guests ?? [],
     ctx.episode,
     // The scene block and this turn's cue share the same budget, so the transcript shrinks for them.
-    system.length + sceneNow.length + cue.length,
+    system.length + sceneNow.length + cue.length + lead.reduce((n, m) => n + m.content.length, 0),
     {
       totalCap: opts.totalCap,
       historyTailChars: opts.historyTailChars,
       historyTailMaxTurns: opts.historyTailMaxTurns
     }
   );
-  return { system, messages: mergeMessages([...history, { role: 'user', content: `${sceneNow}\n\n---\n\n${cue}` }]) };
+  return { system, messages: mergeMessages([...lead, ...history, { role: 'user', content: `${sceneNow}\n\n---\n\n${cue}` }]) };
 }

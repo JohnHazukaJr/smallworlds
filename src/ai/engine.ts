@@ -54,6 +54,7 @@ import {
   type SceneVoice,
   sceneDateContextLine,
   historyTailFor,
+  LEAD_WHILE_TURNS, pageBefore,
   compressOmittedTurns,
   turnsSinceCharMark,
   episodeContextPressure,
@@ -188,8 +189,11 @@ async function loadContext(world: World, season: Season, episode: Episode) {
   ]);
   const priorEpisodes = toldChapters(seasonEpisodes).filter((e) => e.number < episode.number);
   const priorEpisode = priorEpisodes.at(-1) ?? null;
+  const lead = priorEpisode && turns.length < LEAD_WHILE_TURNS
+    ? pageBefore(await db.turns.where('episodeId').equals(priorEpisode.id).sortBy('createdAt'))
+    : [];
   return {
-    world, season, episode, characters, locations, continuity, threads, turns,
+    world, season, episode, characters, locations, continuity, threads, turns, lead,
     calendarEvents, priorEpisode, priorEpisodes, seasons,
     /** Read fresh: a chapter that just closed may have added to them. */
     walkOns: (stored ?? world).walkOns ?? []
@@ -521,9 +525,10 @@ export function exampleLineFor(lines: string[] | undefined): string | undefined 
  * People this chapter's pages have not shown yet. A habit on the card at every reply gets written
  * into every reply, so it is there for their first appearance and then left alone.
  */
-export function notYetSeen(people: Character[], turns: Turn[], episodeId: string): Set<string> {
-  const pages = ` ${turns.filter((t) => t.episodeId === episodeId && t.role !== 'user').map((t) => t.text).join(' ').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
-  const spoke = new Set(turns.filter((t) => t.episodeId === episodeId).map((t) => t.characterId));
+export function notYetSeen(people: Character[], turns: Turn[], episodeId: string, lead: Turn[] = []): Set<string> {
+  const shown = [...lead, ...turns.filter((t) => t.episodeId === episodeId)];
+  const pages = ` ${shown.filter((t) => t.role !== 'user').map((t) => t.text).join(' ').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
+  const spoke = new Set(shown.map((t) => t.characterId));
   return new Set(people.filter((c) => {
     const first = givenName(c.name).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     return !spoke.has(c.id) && !(first && pages.includes(` ${first} `));
@@ -875,7 +880,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   };
   // Who the move is about that is not here, and who was only a voice in the last reply. The writer
   // learns who they are; saying a name brings nobody in.
-  const lastReply = ctx.turns.filter((t) => t.role !== 'user').at(-1);
+  const lastReply = [...(ctx.episode.afterGap ? [] : ctx.lead), ...ctx.turns].filter((t) => t.role !== 'user').at(-1);
   const onTheLine = notHere(ctx).filter((p) => spokeIn(lastReply, p.id));
   const meant = injectionReply ? [] : [...new Set([
     ...onTheLine, ...namedElsewhere(plainMove, everyoneMeant(ctx), hereIds(ctx))
@@ -936,7 +941,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       length: opts.length,
       playerText: plainMove,
       candidates,
-      turns: ctx.turns,
+      turns: [...ctx.lead, ...ctx.turns],
       preferId: address.preferId
     });
 
@@ -953,9 +958,9 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       picked.map((speaker) => speaker.id),
       withPlayer(inScene, ctx.characters),
       // Memories are recalled by what is happening now: this move and the last beat.
-      [plainMove, ctx.turns.filter((t) => t.role === 'narrator').at(-1)?.text.slice(-600) ?? '', placeName].join(' '),
+      [plainMove, [...ctx.lead, ...ctx.turns].filter((t) => t.role === 'narrator').at(-1)?.text.slice(-600) ?? '', placeName].join(' '),
       ctx.characters,
-      notYetSeen(inScene, ctx.turns, ctx.episode.id)
+      notYetSeen(inScene, ctx.turns, ctx.episode.id, ctx.episode.afterGap ? [] : ctx.lead)
     );
   const roomSpeakers = injectionReply
     ? (hands && !hands.isPlayer ? roomSceneSpeakers([hands], []) : [])
@@ -2148,8 +2153,10 @@ export function liveMemoryFailWarning(streak: number): string | null {
  * Each person's lines without the questions they already asked and had answered, or the one
  * they asked last time. Null when nothing changed. A beat left with nothing keeps its line.
  */
-export function trimAskingBeats(beats: TurnBeat[], ctx: { turns: Turn[]; episode: { id: string } }, playerSaid: string): TurnBeat[] | null {
-  const chapter = ctx.turns.filter((t) => t.episodeId === ctx.episode.id);
+export function trimAskingBeats(
+  beats: TurnBeat[], ctx: { turns: Turn[]; lead?: Turn[]; episode: { id: string } }, playerSaid: string
+): TurnBeat[] | null {
+  const chapter = [...(ctx.lead ?? []), ...ctx.turns.filter((t) => t.episodeId === ctx.episode.id)];
   const asked = new Set<string>();
   let changed = false;
   const out = beats.map((b) => {

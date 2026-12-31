@@ -141,6 +141,32 @@ describe('from one chapter to the next', () => {
     expect((await turnChapterOver(world, season, 'e'))?.next.storyDay).toBe(13);
   });
 
+  const inNext = async (episodeId: string, input: string) => {
+    model.asked.length = 0;
+    await writeTurn({ world, season, episode: await chapter(episodeId), mode: 'play', input, length: 'beat', onDelta: () => undefined });
+    await waitForPostTurn();
+    return model.asked[0];
+  };
+
+  it('the first replies of a new chapter still see the end of the one before', async () => {
+    await say('I sit down by the *green* stove.', { time: '22:10' });
+    const on = await turnChapterOver(world, season, 'e', { automatic: true });
+    const first = await inNext(on!.next.id, 'I pour us both a glass.');
+    expect(first).toContain('I sit down by the *green* stove.');
+    expect(first).toContain('"You came."');
+    expect(first).toContain('(Chapter 2 begins here, and the scene goes straight on.)');
+    expect(first.indexOf('green')).toBeLessThan(first.indexOf('Chapter 2 begins here'));
+    for (let i = 0; i < 3; i++) await inNext(on!.next.id, 'I drink.');
+    // By now the chapter stands on its own pages.
+    expect(await inNext(on!.next.id, 'I drink again.')).not.toContain('green');
+  });
+
+  it('after a night, they are told that time has passed since', async () => {
+    await say('I sit down.', { time: '22:10' });
+    const on = await turnChapterOver(world, season, 'e');
+    expect(await inNext(on!.next.id, 'I knock.')).toContain('(Chapter 2 begins here. Time has passed since.)');
+  });
+
   it('a plan opens it at its hour', async () => {
     await say('I sit down.', { time: '15:00' });
     const met = await turnChapterOver(world, season, 'e', { nextDay: 12, nextClock: 20 * 60 });
