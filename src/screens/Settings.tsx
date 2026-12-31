@@ -363,8 +363,9 @@ function BetaFeatures() {
           Messages: write to the people your character knows, on a phone (or a letter, or whatever fits the world),
           from the Story header. They answer in their own voice, know the story so far, and can send photos, made when
           you open them. What you say and agree to by text carries into the story: plans, promises and fights are
-          remembered, and people bring them up. People in the same scene as you talk to you there instead. Tap a name in a chat for sexting and their
-          photos. Chats stay on this device.
+          remembered, and people bring them up. A text written in the story lands in the chat too. People in the same
+          scene as you talk to you there instead. Tap a name in a chat for sexting and their photos. Chats stay on this
+          device.
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <Toggle on={s.messagesBeta === true} onClick={() => s.setMessagesBeta(s.messagesBeta !== true)} label="Messages (beta)" />

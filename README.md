@@ -56,14 +56,19 @@ Set the defaults under Settings → Models (each world can choose its own):
   spoken, "I draw my sword" is an action, quotes and \*gestures\* are taken exactly as written.
   *Direct* turns your line into an author instruction; *Continue* lets the scene move on. Replies
   come short, normal or long. NPC lines appear under their own name and portrait. Prose streams in
-  live; rewrite or delete the last turn any time. The layouts are *Write*, *Read*, *Stage* (the
-  people present, large, in front of the place) and *Play*.
+  live. The layouts are *Write*, *Read*, *Stage* (the people present, large, in front of the place)
+  and *Play*.
+- **Rewrite and delete** (⋯ on any passage) — say how it should go ("she says yes", "something goes
+  wrong"), or leave the box empty for a different take. The old versions stay a tap away. Delete a
+  passage and what it caused goes with it: memories, facts, moods, plans. Undo brings all of it back.
 - **Play** (beta, Settings → Beta) — you stand in the place with the people who are there. Walk to
   another place, look someone in the face, open the map. It is drawn from pictures and clips your
   models make once, with the price shown first. People can say their lines aloud, a place can be
   heard, and it can read on by itself.
 - **Messages** (beta, Settings → Beta) — write to the people your character knows, on a phone, by
-  letter, or whatever fits the world. What is said there counts in the story.
+  letter, or whatever fits the world. What is said there counts in the story, and a message you
+  delete is forgotten. A text in the story itself, theirs or your own `I text Ada "on my way"`, is a
+  bubble on the page and lands in the phone too; the two stay the same.
 - **Places** — places can sit inside each other (a town, a street, a room). Each has what it is,
   its feel, its condition right now, who's usually there, optional rules, and hidden history the
   writer reveals only when earned. The scene follows you: walk somewhere and the chapter moves
@@ -77,7 +82,9 @@ Set the defaults under Settings → Models (each world can choose its own):
   About six is a good number: everyone else can be a background person.
 - **Background people** — a teacher, a shopkeeper, the girl two desks over: a few lines each, up to
   80 in a world. They turn up where they would be, remember what passed between you, and can be made
-  main cast when they start to matter.
+  main cast when they start to matter. *Who is here* (⋯ on the Story screen) sends anyone out of the
+  scene, and a background person out of the story for good: the writer is told, and does not bring
+  them back.
 - **Lorebook** — what everyone in the world knows: its houses, laws, customs, games. An entry is read
   only when its name comes up, so a big world does not crowd the prompt. When the story changes
   something, the entry says how it stands now.
