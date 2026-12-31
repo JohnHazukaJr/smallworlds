@@ -4,6 +4,7 @@
  * change, and how a ticked change is made. worldEdit.ts asks, lists the changes, and takes them back.
  */
 import { db, uid } from '../db';
+import { alsoOut } from '../leaving';
 import { LORE_CAP, LORE_NAME_MAX, LORE_NOW_MAX, LORE_TEXT_MAX, loreEdited, loreFor, loreNamed } from '../lore';
 import { placeMeant } from '../samePlace';
 import { planParts, withPart } from '../storyline';
@@ -309,7 +310,7 @@ export async function applyParts(changes: readonly WorldChange[], ctx: {
   planned: (seasonId: string, was: Storyline, made: Storyline) => void;
   skip: (c: WorldChange, why: string) => void;
 }): Promise<void> {
-  const mine = changes.filter((c) => /^(?:(?:new|remove)-)?(?:lore|background|thing)$|^plan$/.test(c.kind));
+  const mine = changes.filter((c) => /^(?:(?:new|remove)-)?(?:lore|background|thing)$|^plan$|^remove-character$/.test(c.kind));
   const world = mine.length ? await db.worlds.get(ctx.worldId) : undefined;
   if (!world) return;
   const people = await db.characters.where('worldId').equals(ctx.worldId).toArray();
@@ -335,6 +336,9 @@ export async function applyParts(changes: readonly WorldChange[], ctx: {
     ...(mine.some((c) => c.kind.endsWith('lore')) ? { lore: loreAfter(world.lore, mine) } : {}),
     ...(mine.some((c) => c.kind.endsWith('background')) ? { walkOns } : {})
   };
+  // The writer does not bring them back from the pages they are still on.
+  const left = mine.filter((c) => c.kind === 'remove-background' || c.kind === 'remove-character').map((c) => ({ id: c.targetId!, name: c.before.trim() }));
+  if (left.length > 0) patch.writtenOut = alsoOut(world, left);
   if (Object.keys(patch).length > 0) {
     ctx.patched('worlds', world, Object.keys(patch));
     await db.worlds.update(world.id, { ...patch, updatedAt: ctx.now });

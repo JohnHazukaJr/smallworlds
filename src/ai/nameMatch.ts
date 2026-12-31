@@ -105,6 +105,26 @@ export function saysName(text: string, label: string): boolean {
     !common || !SENTENCE_OPEN.test(text.slice(0, m.index)) || /^(?:\s*[,!?:]|['’]s\b)/.test(text.slice(m.index + name.length)));
 }
 
+/** The words of a name that say who it is. "The Nurse" has nothing else. */
+function wordsOf(name: string): string[] {
+  const all = name.trim().toLowerCase().replace(/^the\s+/, '').split(/\s+/);
+  const own = all.filter((w) => !isTitle(w));
+  return own.length > 0 ? own : all;
+}
+
+/** "Luca" is Luca Moretti, and "the barista" the Barista. */
+export function sameName(a: string, b: string): boolean {
+  const [x, y] = [wordsOf(a), wordsOf(b)];
+  return x.join(' ') === y.join(' ') || (x.length === 1 && y.includes(x[0])) || (y.length === 1 && x.includes(y[0]));
+}
+
+/** Whether somebody of these names is meant by a name the writer put on a line. */
+export const isOneOf = (names: readonly string[], written: string): boolean => names.some((n) => sameName(n, written));
+
+/** Those of these names a text says. */
+export const namesIn = (text: string, names: readonly string[]): string[] =>
+  names.filter((n) => [n, givenName(n)].some((label) => saysName(text, label)));
+
 /** Words long enough to tell people apart. Short and ordinary words are skipped. */
 export function distinctiveTokens(text: string): string[] {
   const out: string[] = [];

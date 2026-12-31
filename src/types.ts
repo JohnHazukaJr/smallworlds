@@ -121,6 +121,8 @@ export interface World {
   chatGroups?: ChatGroup[];
   /** Background people: everyone worth meeting twice who is not one of the cast (see walkOns.ts). */
   walkOns?: WalkOn[];
+  /** Whom the player took out of the story: the writer does not bring them back (see leaving.ts). */
+  writtenOut?: WrittenOut[];
   /** What people here know of their world, each read when it comes up (see lore.ts). */
   lore?: LoreEntry[];
   /** When the build's final check last passed. A press that finds nothing new and nothing edited since skips it. */
@@ -352,6 +354,14 @@ export interface WalkOn extends EpisodeGuest {
   createdAt: number;
 }
 
+/** The name of somebody the player took out of the story. */
+export interface WrittenOut {
+  id: string;
+  name: string;
+  /** Out of this chapter only: "Waiter" is somebody else in the next place. */
+  chapterId?: string;
+}
+
 /** A moment in the story: its day (day 1 is the start), and minutes after midnight when the hour is known. */
 export interface StoryTime {
   day: number;
@@ -443,6 +453,8 @@ export interface Episode {
   clock?: number;
   /** The player moved the story's time by hand after this line. Once there is a newer one, that is old news. */
   timeMoved?: { afterTurnId: string; from: StoryTime };
+  /** Whom the player saw off after this line (empty before the first): the page after it opens without them. */
+  sentOff?: { afterTurnId: string; people: Array<{ id: string; name: string }> };
   /** Time passed before it opened, so nobody is with the player until its scene has begun. */
   afterGap?: boolean;
   /** Optional free-text date note from wrap analysis (e.g. "two nights; ends at dawn"). */

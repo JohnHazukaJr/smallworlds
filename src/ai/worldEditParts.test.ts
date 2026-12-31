@@ -220,7 +220,10 @@ describe('making the change, and taking it back', () => {
     const { undo } = await make([{ target: 'remove-background:Old Tom', text: '' }]);
     expect((await world()).walkOns).toEqual([]);
     expect(await at<Episode>('episodes', 'e')).toMatchObject({ guests: [], activeGuestIds: [] });
+    // So the writer does not bring them back.
+    expect((await world()).writtenOut).toEqual([{ id: 'tom', name: 'Old Tom' }]);
     await undo();
+    expect((await world()).writtenOut).toBeUndefined();
     expect((await world()).walkOns?.map((w: WalkOn) => w.id)).toEqual(['tom']);
     expect(await at<Episode>('episodes', 'e')).toMatchObject({ guests: [{ id: 'tom' }], activeGuestIds: ['tom'] });
   });

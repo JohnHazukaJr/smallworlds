@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { draftBackground } from '../ai/background';
+import { betweenReplies, seeOff, undoStory } from '../ai/engine';
 import { redraftBackground } from '../ai/redraft';
 import { uid } from '../db';
 import { formatUserError } from '../errors';
 import type { Character, Episode, EpisodeGuest, Location, WalkOn, World } from '../types';
 import { ErrorNote } from '../ui/bits';
-import { AIAssistButton, Button, Card, confirmDialog, FormField, PageHeader, SavedText, Select, TextInput, toast } from '../ui/kit';
+import { AIAssistButton, Button, Card, FormField, IconButton, PageHeader, SavedText, Select, TextInput, toast, TrashIcon } from '../ui/kit';
 import { RedraftButton } from '../ui/kit/RedraftButton';
-import { castWalkOn, changeWalkOns, editWalkOn, removeWalkOn, untouchedWalkOn, type WalkOnEdit } from '../walkOns';
+import { castWalkOn, changeWalkOns, editWalkOn, untouchedWalkOn, type WalkOnEdit } from '../walkOns';
 import { WalkOnCard } from './WalkOnCard';
 
 const NOWHERE = 'Around and about';
@@ -77,11 +78,11 @@ export function BackgroundPeople({ world, places, cast, chapter, hasAI, openId, 
     toast(`${card.name} is one of the main cast now.`);
     onCast(card.id);
   });
-  const remove = (w: WalkOn) => void attempt(async () => {
-    if (!(await confirmDialog({
-      title: `Remove ${w.name}?`, body: 'The story forgets them. What they have already said stays on the page.', confirmLabel: 'Remove', tone: 'danger'
-    }))) return;
-    await removeWalkOn(world.id, w.id);
+  const remove = (w: EpisodeGuest) => void attempt(async () => {
+    const undo = await betweenReplies(() => seeOff(world.id, chapter, w, true));
+    toast(`${w.name.trim()} is out of the story.`, {
+      action: { label: 'Undo', onClick: () => void attempt(() => betweenReplies(() => undoStory(undo))) }
+    });
   });
 
   const sought = find.trim().toLowerCase();
@@ -114,6 +115,7 @@ export function BackgroundPeople({ world, places, cast, chapter, hasAI, openId, 
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" onClick={() => keep(g)}>Keep them</Button>
                 <Button size="sm" onClick={() => makeCast(g)}>Make a main character</Button>
+                <Button size="sm" variant="quiet" aria-label={`Remove ${g.name.trim()} from the story`} onClick={() => remove(g)}>Remove from story</Button>
               </div>
             </Card>
           ))}
@@ -157,22 +159,24 @@ export function BackgroundPeople({ world, places, cast, chapter, hasAI, openId, 
           <h2 className="m-0 text-sm font-medium text-fg-muted">{group.title}</h2>
           {group.people.map((w) => (
             <Card key={w.id} id={`person-${w.id}`} className="flex flex-col">
-              <button
-                type="button" aria-expanded={open === w.id} onClick={() => setOpen(open === w.id ? null : w.id)}
-                className="ui-control flex w-full flex-col gap-1 rounded-lg border-0 bg-transparent p-4 text-left cursor-pointer"
-              >
-                <span className="flex flex-wrap items-baseline gap-2">
-                  <span className="text-base font-semibold text-fg">{w.name}</span>
-                  <span className="text-sm text-fg-muted">{about(w)}</span>
-                </span>
-                {open !== w.id && w.brief && <span className="text-sm text-fg-muted line-clamp-2">{w.brief}</span>}
-              </button>
+              <div className="flex items-start gap-1 pr-2">
+                <button
+                  type="button" aria-expanded={open === w.id} onClick={() => setOpen(open === w.id ? null : w.id)}
+                  className="ui-control flex min-w-0 flex-1 flex-col gap-1 rounded-lg border-0 bg-transparent p-4 text-left cursor-pointer"
+                >
+                  <span className="flex flex-wrap items-baseline gap-2">
+                    <span className="text-base font-semibold text-fg">{w.name}</span>
+                    <span className="text-sm text-fg-muted">{about(w)}</span>
+                  </span>
+                  {open !== w.id && w.brief && <span className="text-sm text-fg-muted line-clamp-2">{w.brief}</span>}
+                </button>
+                <IconButton size="sm" className="mt-3" label={`Remove ${w.name.trim()} from the story`} onClick={() => remove(w)}><TrashIcon size={16} /></IconButton>
+              </div>
               {open === w.id && (
                 <div className="flex flex-col gap-4 px-4 pb-4">
                   <WalkOnFields walkOn={w} places={places} onEdit={(edit) => void attempt(() => editWalkOn(world.id, w.id, edit))} />
                   <div className="flex flex-wrap gap-2">
                     <Button size="sm" onClick={() => makeCast(w)}>Make a main character</Button>
-                    <Button size="sm" variant="quiet" onClick={() => remove(w)}>Remove</Button>
                   </div>
                 </div>
               )}

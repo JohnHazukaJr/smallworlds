@@ -3,7 +3,7 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useL
 import { flushSync } from 'react-dom';
 import {
   turnChapterOver, draftChapterCurrents, draftColdOpenNarration, SEASON_TOLD_NOTE,
-  asAnswerTo, changePassage, deletePassage, rewindTo, rewritePage, switchTurnAlt, undoStory,
+  asAnswerTo, changePassage, deletePassage, rewindTo, rewritePage, seeOff, switchTurnAlt, undoStory,
   endStoryWrite,
   canRewriteFromHere,
   settlePostTurn,
@@ -49,6 +49,7 @@ import { metPeople } from '../whoIsWhere';
 import { altPosition, editAltPatch } from '../turnAlts';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { JournalSheet } from '../components/JournalSheet';
+import { WhoIsHere } from '../components/WhoIsHere';
 import { SequelSheet } from '../components/SequelSheet';
 import { MessagesButton } from '../components/ChatParts';
 import { MessagesPhone } from '../components/MessagesPhone';
@@ -1037,7 +1038,7 @@ export function Story() {
   const episode = seasonEpisodes?.find((e) => e.status === 'active');
   const lastEndedEpisode = seasonEpisodes ? latestEndedEpisode(seasonEpisodes) : undefined;
   const goLocations = () => openLocations(episode?.locationId ?? null);
-  const goCast = () => openCast(null);
+  const [hereOpen, setHereOpen] = useState(false);
   const bookKey = seasonEpisodes
     ? [...pastEpisodes, ...seasonEpisodes].map((e) => `${e.id}:${e.number}:${e.title}:${e.status}`).join('|')
     : '';
@@ -1730,6 +1731,14 @@ export function Story() {
     }
   };
 
+  /** Take somebody out of the scene, or out of the story for good. Undo puts them back. */
+  const sendAway = (id: string, forGood: boolean) => changeStory(async () => {
+    const who = [...characters, ...(episode?.guests ?? [])].find((p) => p.id === id);
+    if (!who || !episode) return;
+    const undo = await seeOff(episode.worldId, episode, who, forGood);
+    offerUndo(`${who.name.trim()} ${forGood ? 'is out of the story' : 'has left the scene'}.`, undo);
+  });
+
   /** Show another kept version of a rewritten reply. */
   const flipAlt = (turn: Turn, index: number) => changeStory(async () => { await switchTurnAlt(turn.id, index); });
 
@@ -2346,6 +2355,7 @@ export function Story() {
       narrow,
       cast: characters,
       onEditPerson: (id) => openCast(id),
+      onSeeOff: (id, forGood) => void sendAway(id, forGood),
       tail: (
         <StreamTail
           sinkRef={streamSink}
@@ -2456,7 +2466,7 @@ export function Story() {
             </div>
           </div>
           {(stageCast.length > 0 || stageGuests.length > 0) && (
-            <SceneCastStrip cast={stageCast} guests={stageGuests} empty={newPage} onOpen={goCast} />
+            <SceneCastStrip cast={stageCast} guests={stageGuests} empty={newPage} onOpen={() => setHereOpen(true)} />
           )}
         </header>
       )
@@ -2698,7 +2708,8 @@ export function Story() {
               ...(playMode ? [{ label: 'Leave Play', onSelect: () => setLayout('write') }] : []),
               { label: 'Edit world', onSelect: () => { setWorldEditOpen(true); setHudTucked(false); } },
               { label: 'Text and layout', onSelect: () => setDisplayOpen(true) },
-              { label: 'Characters', separated: true, onSelect: () => go('cast') },
+              { label: 'Who is here', separated: true, onSelect: () => { setHereOpen(true); setHudTucked(false); } },
+              { label: 'Characters', onSelect: () => go('cast') },
               { label: 'Places', onSelect: () => goLocations() },
               { label: 'End chapter', separated: true, disabled: wrapBusy || streaming, onSelect: () => void skipWrapAndEnd() },
               { label: 'Start a sequel…', disabled: wrapBusy || streaming, onSelect: () => { setSequelOpen(true); setHudTucked(false); } }
@@ -2858,7 +2869,7 @@ export function Story() {
                   cast={stageCast}
                   guests={stageGuests}
                   empty={newPage}
-                  onOpen={goCast}
+                  onOpen={() => setHereOpen(true)}
                 />
               )}
               {newPage && (
@@ -3471,6 +3482,18 @@ export function Story() {
         <div className="serif text-xl text-fg">Date and time</div>
         <StoryDateFields world={world} episode={episode} onDone={() => setDateOpen(false)} />
       </Sheet>
+
+      <WhoIsHere
+        open={hereOpen}
+        onClose={() => setHereOpen(false)}
+        narrow={sheetBottom}
+        cast={stageCast.filter((c) => !c.isPlayer)}
+        guests={stageGuests}
+        hueOf={guestHue}
+        onPerson={openCast}
+        onGo={(id, forGood) => void sendAway(id, forGood)}
+        onAll={() => openCast(null)}
+      />
 
       {/* live world editor */}
       <WorldEditorSheet

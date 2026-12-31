@@ -17,6 +17,7 @@
  */
 
 import { worldWithLore } from './worldBible';
+import { outNote } from '../worldMove';
 import type { CalendarEvent, Character, CurrentKind, PlotTarget, StoryStance, World } from '../types';
 import { characterImportance } from './characterWeight';
 
@@ -80,7 +81,8 @@ export function currentsSystem(stance: StoryStance, planned = false): string {
     'Earlier beats that are still alive may carry over (reworded if the story moved them); drop ones the story left behind. ' +
     'could: two or three different places it might lead, none required, at least one that the player could prevent or ignore. ' +
     'Call return_json with this shape: {"currents":[{"text":"<one line, present tense, about the world>","kind":"agenda|season|consequence|thread|texture",' +
-    '"who":["<exact names of people driving it>"],"could":["<short>","<short>"]}]}'
+    '"who":["<exact names of people driving it>"],"could":["<short>","<short>"]}]} ' +
+    'who: from People. Someone from Others around can be in a beat, but never drives one.'
   );
 }
 
@@ -99,6 +101,8 @@ export interface CurrentsInput {
   places?: string[];
   /** The world's background people, each with what they are. */
   around?: string[];
+  /** Names of people taken out of the story. */
+  out?: string[];
   /** The things that matter and where they are (see things.ts). */
   things?: string;
   authorTargets: string[];
@@ -138,7 +142,7 @@ export function currentsPrompt(input: CurrentsInput): string {
       return `- ${clip(e.title, 80)} (${when})${e.summary ? `: ${clip(e.summary, 160)}` : ''}`;
     });
   const earlier = input.earlierCurrents.map((t) => `- ${clip(t.text, 200)}${t.note ? ` (lately: ${clip(t.note, 120)})` : ''}`);
-  return [
+  const prompt = [
     `World: ${input.world.title}. ${worldWithLore(input.world, 'memory', 1800, [input.plan, input.premise, input.priorRecap].join('. '), 1100)}`,
     input.premise ? `Season premise: ${clip(input.premise, 400)}` : '',
     input.plan ? `The season's plan:\n${input.plan}` : '',
@@ -157,6 +161,7 @@ export function currentsPrompt(input: CurrentsInput): string {
     earlier.length ? `Currents from before (carry, rework, or drop):\n${earlier.join('\n')}` : '',
     input.chapterSoFar ? `This chapter so far:\n${clip(input.chapterSoFar, 3000)}` : ''
   ].filter(Boolean).join('\n\n');
+  return [prompt, outNote(input.out, prompt)].filter(Boolean).join('\n\n');
 }
 
 interface RawCurrent { text?: unknown; kind?: unknown; who?: unknown; could?: unknown }

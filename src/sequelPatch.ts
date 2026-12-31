@@ -167,7 +167,7 @@ export function agesChange(people: ReadonlyArray<{ id: string; name: string; age
 
 /** What became of the background people: `{ people: [{ name, changes: [{ field, value, why }], gone }], new: [{ name, role, age, brief, voice, place, why }] }`. */
 export function backgroundChanges(
-  world: Pick<World, 'walkOns'>, reply: Record<string, unknown>, around: { cast: readonly Character[]; places: readonly Location[] }
+  world: Pick<World, 'walkOns' | 'writtenOut'>, reply: Record<string, unknown>, around: { cast: readonly Character[]; places: readonly Location[] }
 ): SequelChange[] {
   const walkOns = world.walkOns ?? [];
   const out: SequelChange[] = [];
@@ -199,7 +199,7 @@ export function backgroundChanges(
   }
   const faces = rowList<Record<string, unknown>>(reply.new, 'brief').slice(0, NEW_FACES * 2);
   const news = walkOnsFrom(faces as WalkOnDraft[], {
-    taken: [...around.cast, ...walkOns], by: 'ai', now: 0, makeId: () => '', placeId: (name) => (name ? placeOf(name)?.id : undefined)
+    taken: [...around.cast, ...walkOns, ...(world.writtenOut ?? [])], by: 'ai', now: 0, makeId: () => '', placeId: (name) => (name ? placeOf(name)?.id : undefined)
   }).slice(0, NEW_FACES);
   for (const w of news) {
     const place = around.places.find((p) => p.id === w.placeId)?.name.trim() ?? '';

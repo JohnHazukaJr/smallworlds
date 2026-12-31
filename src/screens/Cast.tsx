@@ -30,6 +30,7 @@ import {
 import { useApp } from '../store/app';
 import { resolveModel, useSettings } from '../store/settings';
 import { hasTheirNumber } from '../messaging';
+import { leaveScene, writeOut } from '../leaving';
 import type { Character, Relationship, World } from '../types';
 import { characterAvatarStyle } from '../ui/avatar';
 import { Chip, ConfirmBar, ErrorNote, Field, Mono, Spinner, Toggle, editorsStacked, phoneChrome, useViewport } from '../ui/bits';
@@ -242,6 +243,13 @@ export function Cast() {
     setUndoSnapshot(null);
   };
 
+  /** In the scene, or out of it. The next page opens that way. */
+  const comeOrGo = (c: Character) => safeWrite(async () => {
+    if (!episode) return;
+    if (episode.castIds.includes(c.id)) await leaveScene(episode.id, c);
+    else await db.episodes.update(episode.id, { castIds: nextSceneCastIds(episode.castIds, c.id, false), updatedAt: Date.now() });
+  }, setError);
+
   const addCharacter = async (fromAI?: Partial<Character>) => {
     if (!world) return;
     const c = emptyCharacter(world.id, { name: 'New character', ...fromAI });
@@ -363,13 +371,7 @@ export function Cast() {
                   style={{ fontSize: 'var(--text-xs)', padding: '2px 6px', flexShrink: 0 }}
                   onClick={(e) => {
                     e.stopPropagation();
-                    void safeWrite(
-                      () => db.episodes.update(episode.id, {
-                        castIds: nextSceneCastIds(episode.castIds, c.id, false),
-                        updatedAt: Date.now()
-                      }),
-                      setError
-                    );
+                    void comeOrGo(c);
                   }}
                 >{inScene ? 'in this chapter' : 'add'}</button>
               )}
@@ -524,13 +526,7 @@ export function Cast() {
                 {!d.isPlayer && episode && (
                   <button
                     className="btn-quiet" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-xs)' }}
-                    onClick={() => void safeWrite(
-                      () => db.episodes.update(episode.id, {
-                        castIds: nextSceneCastIds(episode.castIds, d.id, false),
-                        updatedAt: Date.now()
-                      }),
-                      setError
-                    )}
+                    onClick={() => void comeOrGo(d)}
                   >{episode.castIds.includes(d.id) ? 'In this chapter (remove)' : 'Add to this chapter'}</button>
                 )}
                 {!d.isPlayer && (
@@ -552,6 +548,8 @@ export function Cast() {
                       void (async () => {
                         const saved = await safeWrite(async () => {
                           await deleteCharacter(removed.worldId, removed.id);
+                          // Their pages stay, so the story is told not to bring them back from there.
+                          await writeOut(removed.worldId, { id: removed.id, name: removed.name, aliases: removed.aliases, role: removed.role });
                           return true;
                         }, setError);
                         if (!saved) {

@@ -67,11 +67,9 @@ async function people(browser, base, label, device) {
     await fits(page);
     await shot('made-cast');
   });
-  await step('and one can be taken out, after a question', async () => {
+  await step('and one can be taken out with one tap', async () => {
     await page.getByRole('button', { name: /^Background people/ }).click();
-    await page.getByRole('button', { name: /^Pedlar Joan/ }).click();
-    await page.getByRole('button', { name: 'Remove', exact: true }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+    await page.getByRole('button', { name: 'Remove Pedlar Joan from the story' }).click();
     await comesTo(names, 'Mrs Pell, Old Wick, Miss Crake');
   });
   await at.close();

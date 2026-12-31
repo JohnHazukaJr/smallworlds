@@ -48,7 +48,7 @@ import { authorWords, stockNamed } from './names';
 import { stancePlaybook } from './storyStance';
 import { narrationNeedsContinue, normalizePlayText, normalizeSpeakText } from './dialogueFormat';
 import { clearMustNotKnowClause, redactWallLeak, speakLeaksMustNotKnow } from './knowledgeWall';
-import { findPerson, givenName, isTitle } from './nameMatch';
+import { findPerson, givenName, isOneOf, isTitle, namesIn } from './nameMatch';
 import {
   activeGuests,
   buildSceneReply,
@@ -82,15 +82,16 @@ import { endedAsking, pressesPlayer, settledAsks, trimAsking } from './askedAlre
 import { AUTHOR_PLAN_TOKENS, splitAuthorReply, type TurnSize } from './authorPlan';
 import { withDirection } from './directions';
 import { addAltPatch, switchAltPatch } from '../turnAlts';
-import { cleanSuggestions, dueEventsLine, skipCue, timePassCue, walkCue } from '../worldMove';
+import { cleanSuggestions, dueEventsLine, leftCue, skipCue, timePassCue, walkCue } from '../worldMove';
 import { clockField, episodeSceneDay, storyMovesOn, storyNow } from '../storyClock';
 import { rowChange, undoDiff, whatChanged, withoutChats, type StoryDiff } from '../storyDiff';
+import { comeBack, leaveScene, outOfStory, withoutThem, writeOut } from '../leaving';
 import { forgetUntold } from '../storyNotes';
 import { backToLastLine, daysWentBy, settleInvites, storyPasses } from '../storyTime';
 import { isDeparted, parseCharacterImportance } from './characterWeight';
 import { escapeRe } from './escapeRe';
 import { sawAll, thereThroughout } from './whoKnows';
-import { arrivedSpeakers, characterFitsPlace, maybeOnlyAVoice, namedElsewhere, namedNewcomer, openingFittingIds, stageSceneCast, whoMoved } from './sceneFit';
+import { arrivedSpeakers, characterFitsPlace, driftedOff, maybeOnlyAVoice, namedElsewhere, namedNewcomer, openingFittingIds, stageSceneCast, whoMoved } from './sceneFit';
 import {
   applyPlaceDraft,
   placeAuthorText,
@@ -206,7 +207,8 @@ async function loadContext(world: World, season: Season, episode: Episode, until
     world, season, episode, characters, locations, continuity, threads, turns, lead,
     calendarEvents, priorEpisode, priorEpisodes, seasons,
     /** Read fresh: a chapter that just closed may have added to them. */
-    walkOns: (stored ?? world).walkOns ?? []
+    walkOns: (stored ?? world).walkOns ?? [],
+    out: outOfStory(stored ?? world, episode.id, characters)
   };
 }
 
@@ -214,7 +216,7 @@ async function loadContext(world: World, season: Season, episode: Episode, until
 async function contextBefore(world: World, season: Season, episode: Episode, page: Turn) {
   const now = await loadContext(world, season, episode, page);
   const then = await storyBefore(episode.id, page);
-  const ctx = then ? asItWas(now, then) : {
+  const ctx = then ? withoutThem(asItWas(now, then), now.out, now.characters) : {
     // Older than any checkpoint: what has been filed since is left out, and who was there is on the line.
     ...now,
     episode: { ...now.episode, ...NO_DIGESTS, castIds: page.seenBy ?? now.episode.castIds },
@@ -861,6 +863,9 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   // "[warm] Corin, come here": the tag is how it is said, not part of what is said.
   const plainMove = parseDeliveryTone(moveText).body.trim();
   const injectionReply = !!opts.asCharacterId;
+  // Taken out of the story, somebody is back once the player says their name. A page written again answers a line from before.
+  const called = namesIn([again && !again.newLine ? '' : plainMove, opts.wish ?? ''].join('\n'), ctx.out);
+  ctx.out = ctx.out.filter((name) => !called.includes(name));
 
   // Light rules: a risky player move is settled before a word of prose.
   let checkOrder = '';
@@ -979,6 +984,10 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     if (arriving) worldCue = since.join(' ');
     else walked = since.join(' ');
   }
+  // And for whoever they saw off, unless this line calls them back.
+  const sentOff = (injectionReply ? [] : freshNote(ctx.episode.sentOff, ctx.turns, answering)?.people ?? [])
+    .filter((p) => !hereIds(ctx).includes(p.id) && namesIn(plainMove, [p.name]).length === 0);
+  if (sentOff.length > 0) walked = [walked, leftCue(sentOff.map((p) => p.name))].filter(Boolean).join(' ');
   // Who the move is most for. A hint to the author, not a script: anyone here may speak.
   const picked = injectionReply
     ? []
@@ -1129,7 +1138,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
      */
     const render = (raw: string, partial: boolean): { prose: string; beats?: TurnBeat[] } => {
       const { scene } = splitAuthorReply(raw, partial);
-      const parsed = parseBeats(scene, roomSpeakers, { partial, carry, answerer, offstage: offstageSpeakers, newcomer });
+      const parsed = parseBeats(scene, roomSpeakers, { partial, carry, answerer, offstage: offstageSpeakers, newcomer, out: (name) => isOneOf(ctx.out, name) });
       return parsed ?? { prose: scene.trim() };
     };
     const show = (part: { prose: string; beats?: TurnBeat[] }) => {
@@ -1298,6 +1307,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     throw new AIError('The model did not answer. Try again.');
   }
 
+  await comeBack(opts.world.id, called.filter((name) => beats?.some((b) => b.name && isOneOf([name], b.name))));
   if (beatsCompleted === 0) {
     const saved = await persistScene(text, beats);
     if (saved === 0) {
@@ -1313,7 +1323,8 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   if (again) return lastId;
 
   // Keep whoever walked in in the room.
-  const came = cameIn(ctx.episode, beats, ctx.characters, [...walkOnsAway, ...madeUp.values()], (id) => onTheLine.some((p) => p.id === id) || maybeOnlyAVoice(plainMove, beats ?? [], id));
+  const came = cameIn(ctx.episode, beats, ctx.characters, [...walkOnsAway, ...madeUp.values()],
+    (id) => [...onTheLine, ...sentOff].some((p) => p.id === id) || maybeOnlyAVoice(plainMove, beats ?? [], id));
   if (came) {
     await guardStorage(() => db.episodes.update(ctx.episode.id, { ...came.scene, updatedAt: Date.now() }));
     ctx.episode = { ...ctx.episode, ...came.scene };
@@ -1812,7 +1823,8 @@ async function maybeRefreshLiveMemory(
         (anyoneListed
           ? 'people: where everyone is at the end of the Newest beats, one row for every name in In-scene cast (not the player), Also in the scene, and Elsewhere before the Newest beats. ' +
             'now: "here" when they are with the player in person, "phone" when they are only a voice or a message, "away" when they are anywhere else or only talked about. ' +
-            'Whoever was here and does nothing is still here. Whoever leaves, or is left behind when the player goes somewhere, is away. Whoever the player finds there is here.\n'
+            'Whoever was here and does nothing is still here, but someone under Also in the scene who has served, answered, or let them by, and gone back to their own business, is away. ' +
+            'Whoever leaves, or is left behind when the player goes somewhere, is away. Whoever the player finds there is here.\n'
           : '') +
         (newFaces.length > 0
           ? 'For each name under New, their row in people also has who: what they are and the one thing you notice about them, under 16 words, only as the story shows them ("ferryman on the night boat, two fingers short"); ' +
@@ -1929,6 +1941,10 @@ async function maybeRefreshLiveMemory(
       inSceneNames,
       episodeFactCount
     }), canonFiled);
+    // Taken out of the story, perhaps while this pass ran: nothing more is kept of them.
+    const out = outOfStory((await db.worlds.get(world.id)) ?? world, ctx.episode.id, ctx.characters);
+    extract.facts = extract.facts.filter((text) => namesIn(text, out).length === 0);
+    extract.threads = extract.threads.filter((text) => namesIn(text, out).length === 0);
 
     const now = Date.now();
     let remembered = 0;
@@ -2025,12 +2041,13 @@ async function maybeRefreshLiveMemory(
     // One of the world's background people who came in without a line joins the chapter as a walk-on.
     const joining = came.filter((p): p is EpisodeGuest => 'brief' in p && !stored.guests?.some((g) => g.id === p.id));
     const chapterGuests = [...(stored.guests ?? []), ...joining];
+    const left = [...gone, ...driftedOff(walkOnsHere.filter((g) => !gone.includes(g)), [...ctx.lead, ...ctx.turns])];
     const described = newFaces.length > 0 ? describedGuests(chapterGuests, result.people) : null;
     if (joining.length > 0 || described) epPatch.guests = described ?? chapterGuests;
     if (joining.length > 0) epPatch.activeGuestIds = activeGuests(stored).map((g) => g.id);
-    if (!moving && (gone.length > 0 || came.length > 0)) {
+    if (!moving && (left.length > 0 || came.length > 0)) {
       const walkOnIds = new Set(chapterGuests.map((g) => g.id));
-      const there = [...new Set([...hereIds({ ...ctx, episode: stored }), ...came.map((p) => p.id)])].filter((id) => !gone.some((p) => p.id === id));
+      const there = [...new Set([...hereIds({ ...ctx, episode: stored }), ...came.map((p) => p.id)])].filter((id) => !left.some((p) => p.id === id));
       epPatch.castIds = there.filter((id) => !walkOnIds.has(id));
       if (chapterGuests.length > 0) epPatch.activeGuestIds = there.filter((id) => walkOnIds.has(id));
     }
@@ -2689,7 +2706,7 @@ export async function commitSoftEpisodeWrap(
       (walkOns.length > 0
         ? ',"walkOns":[{"name":"<exact name from Walk-ons>","role":"<what they are, a few words>","brief":"<looks, and the one thing you notice about them>",' +
           '"age":"<how old, or about how old>","voice":"<how they talk, a few words>","place":"<the saved place they belong to, or empty>",' +
-          `"happened":"<what passed between them and ${playerName}, one line, or empty>","again":true}]`
+          `"happened":"<what passed between them and ${playerName}, one line, or empty>","again":"<yes or no>"}]`
         : '') +
       (lore.length > 0 ? ',"lore":[{"name":"","text":"","now":""}]' : '') +
       (openThreads.length > 0 ? ',"open":[{"n":1,"still":"<yes or no>"}]' : '') +
@@ -2706,7 +2723,8 @@ export async function commitSoftEpisodeWrap(
       'place.currentState: lasting physical condition of the place as left; omit if nothing changed. ' +
       'place.atmosphere: the weather or time of day the next chapter should open on; omit if unchanged. ' +
       (walkOns.length > 0
-        ? 'walkOns: one row for every name under Walk-ons, only from what the chapter shows. again: false for someone nameless or just passing, who has no reason to turn up again. '
+        ? `walkOns: one row for every name under Walk-ons, only from what the chapter shows. again: "yes" when they have a reason to turn up again: something is unfinished between them and ${playerName}, or they have a post or a place the story goes back to. ` +
+          '"no" for whoever was passing, or did their job once. Most are "no". '
         : '') +
       (lore.length > 0
         ? 'lore: what the chapter showed of the world itself that later chapters must keep to: how something works there, a group, a family, a custom, something in its past. Never what happened in the chapter, and never one person or place. ' +
@@ -2747,7 +2765,7 @@ export async function commitSoftEpisodeWrap(
   } catch (e) {
     logAppError(e, 'soft wrap continuity');
     // Whoever the story has already described is not lost with the filing.
-    await keepWalkOns(world, episode, characters, locations, walkOns.map((g) => ({ name: g.name }))).catch(() => undefined);
+    await keepWalkOns(world, episode, characters, locations, walkOns.map((g) => ({ name: g.name, again: 'yes' }))).catch(() => undefined);
   }
 
   const beats = await offscreen;
@@ -2996,6 +3014,7 @@ async function outlineChapter(world: World, opened: Season, episodeId: string, o
           places: ctx.locations.map((l) => l.name.trim()).filter(Boolean)
         } : {}),
         around: ctx.walkOns.map(walkOnTag),
+        out: ctx.out,
         things: keepsThings(world, ctx.characters, ctx.locations) ? thingsBrief(ctx.characters, ctx.locations, 10) : '',
         authorTargets,
         earlierCurrents: liveCurrents(episode.plotTargets),
@@ -3016,7 +3035,7 @@ async function outlineChapter(world: World, opened: Season, episodeId: string, o
       playerName: player?.name ?? '',
       cap: stanceGuide(stance).max,
       makeId: uid
-    });
+    }).filter((beat) => namesIn(beat.text, ctx.out).length === 0);
     // Read again: the author may have edited targets while the call ran.
     const fresh = await db.episodes.get(episodeId);
     if (!fresh || fresh.status !== 'active') return 0;
@@ -3064,6 +3083,25 @@ async function undoable(chapter: Pick<Turn, 'worldId' | 'episodeId'>, removed: T
   const { diff } = await whatChanged(chapter.worldId, [chapter.episodeId], () => change(notes));
   diff.gone.push(...removed.map((row) => ({ table: 'turns' as const, row: { ...row } })));
   return { episodeId: chapter.episodeId, removed, diff, ...notes };
+}
+
+/** Somebody goes: out of the scene for now, or `forGood` out of the story. */
+export async function seeOff(
+  worldId: string, chapter: Pick<Episode, 'id'> | null, who: Pick<Character, 'id' | 'name'> & Partial<Pick<EpisodeGuest, 'role' | 'brief'>>, forGood: boolean
+): Promise<StoryUndo> {
+  const { diff } = await whatChanged(worldId, [], () => (forGood || !chapter ? writeOut(worldId, who) : leaveScene(chapter.id, who)));
+  return { episodeId: chapter?.id ?? '', removed: [], diff };
+}
+
+/** A change to the story from another screen. A reply that is being written has the story to itself. */
+export async function betweenReplies<T>(change: () => Promise<T>): Promise<T> {
+  const token = tryBeginStoryWrite();
+  if (!token) throw new AIError('A reply is being written. Try again when it is done.');
+  try {
+    return await change();
+  } finally {
+    endStoryWrite(token);
+  }
 }
 
 /** Put the story back as it was before a change. Lines written since a rewind go. */
@@ -3216,7 +3254,8 @@ function fileAgain(turnId: string, onNotice?: (message: string) => void): void {
       const away = [...(ctx.episode.guests ?? []).filter((g) => !activeGuests(ctx.episode).includes(g)), ...notInChapter(ctx.walkOns, ctx.episode, ctx.characters)];
       // Someone only this version brought in went when another took its place.
       const known = new Set([...hereIds(ctx), ...away.map((g) => g.id)]);
-      const madeUp = new Map(beats.flatMap((b) => (b.kind === 'guest' && b.speakerId && b.name && !known.has(b.speakerId) ? [[b.speakerId, { id: b.speakerId, name: b.name, brief: '' }] as const] : [])));
+      const madeUp = new Map(beats.flatMap((b) => (b.kind === 'guest' && b.speakerId && b.name && !known.has(b.speakerId) && !isOneOf(ctx.out, b.name)
+        ? [[b.speakerId, { id: b.speakerId, name: b.name, brief: '' }] as const] : [])));
       const before = lines.filter((t) => t.role !== 'user' && t.id !== turn.id).at(-1);
       const came = cameIn(ctx.episode, beats, ctx.characters, [...away, ...madeUp.values()], (id) => spokeIn(before, id) || maybeOnlyAVoice(move, beats, id));
       if (came) await db.episodes.update(episode.id, { ...came.scene, updatedAt: Date.now() });

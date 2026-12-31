@@ -133,11 +133,11 @@ export function describedGuests(guests: readonly EpisodeGuest[], rows: ReadonlyA
 export interface WalkOnFiling extends WalkOnDraft {
   /** What happened between them and the player, in a line. */
   happened?: string;
-  /** False for somebody nameless or passing. */
+  /** Yes for somebody with a reason to turn up again. */
   again?: unknown;
 }
 
-const passing = (row: WalkOnFiling | undefined) => row?.again === false || row?.again === 'false';
+const returns = (row: WalkOnFiling | undefined) => /^(?:yes|true)\b/i.test(String(row?.again ?? '').trim());
 
 /**
  * The world's list once a chapter has closed: everyone it already knew remembers what happened, and
@@ -174,8 +174,8 @@ export function walkOnsAfterChapter(
       continue;
     }
     // Someone nobody can describe, or who was only passing, is not kept.
-    if (!row || passing(row) || !(filled.role || filled.brief) || findPerson(opts.cast, g.name)) continue;
-    const placeId = opts.placeId(text(row.place, 80)) ?? g.placeId ?? undefined;
+    if (!returns(row) || !(filled.role || filled.brief) || findPerson(opts.cast, g.name)) continue;
+    const placeId = opts.placeId(text(row?.place, 80)) ?? g.placeId ?? undefined;
     next.push({
       id: g.id, name: g.name.trim(), brief: filled.brief, by: 'story', lastEpisodeId: opts.episodeId, createdAt: opts.now + next.length,
       ...(filled.role ? { role: filled.role } : {}), ...(filled.age ? { age: filled.age } : {}), ...(filled.voice ? { voice: filled.voice } : {}),
@@ -235,12 +235,6 @@ export const withoutGuest = (e: Pick<Episode, 'guests' | 'activeGuestIds'>, id: 
   guests: (e.guests ?? []).filter((g) => g.id !== id),
   ...(e.activeGuestIds ? { activeGuestIds: e.activeGuestIds.filter((x) => x !== id) } : {})
 });
-
-/** Take someone out of the world, and out of the chapter being played. What they said stays on the page. */
-export async function removeWalkOn(worldId: string, id: string): Promise<void> {
-  await changeWalkOns(worldId, (list) => list.filter((w) => w.id !== id));
-  await changeLiveChapter(worldId, (e) => (e.guests?.some((g) => g.id === id) ? withoutGuest(e, id) : null));
-}
 
 /**
  * Make a background person one of the cast. They keep their id, so everything they have said stays

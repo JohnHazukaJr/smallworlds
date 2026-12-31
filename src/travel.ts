@@ -28,14 +28,14 @@ export function exitsFrom(here: Location, all: readonly Location[]): Location[] 
   return [...out.values()];
 }
 
-/** A note made between two lines, while the chapter's last line is still the one it was made after. */
+/** A note made between two lines, while the chapter's last line is still the one it was made after (or there is none yet, as then). */
 export function freshNote<T extends { afterTurnId: string }>(
   note: T | undefined, turns: ReadonlyArray<Pick<Turn, 'id' | 'role'>>,
   /** The last line is the player's, and is being answered now. */
   answering = false
 ): T | undefined {
   const last = answering && turns.at(-1)?.role === 'user' ? turns.at(-2) : turns.at(-1);
-  return last && note?.afterTurnId === last.id ? note : undefined;
+  return note?.afterTurnId === (last?.id ?? '') ? note : undefined;
 }
 
 /** The chapter's note about a walk, while it is news. */

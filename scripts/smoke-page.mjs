@@ -1,11 +1,12 @@
 /**
  * Changing what is written, in the running app: a page written again the way somebody asks, its kept
- * versions, and deleting that takes what a passage caused with it.
+ * versions, deleting that takes what a passage caused with it, and people who are taken out of the
+ * scene or the story.
  * With stand-ins for the models, so nothing here costs money.
  *
  *   npm run smoke:page        (SMOKE_ONLY, SMOKE_SHOTS and SMOKE_VERBOSE as in smokeKit.mjs)
  */
-import { comesTo, each, expect, fits, open, runGroups, seed, setLayout } from './smokeKit.mjs';
+import { comesTo, each, expect, fits, goTo, open, runGroups, seed, setLayout } from './smokeKit.mjs';
 
 const NO = '@Ada Vane\n*shuts the lid* "Not tonight, and not tomorrow."';
 const YES = '@Ada Vane\n*lifts the lid* "Then sit. I will play it once."';
@@ -247,4 +248,88 @@ async function turned(browser, base, label, device) {
   await at.close();
 }
 
-await runGroups(Object.fromEntries([...each('rewriting', rewriting), ...each('deleting', deleting), ...each('turned', turned)]), { port: 5207 });
+/** People who go: out of the scene, and out of the story for good. */
+async function leaving(browser, base, label, device) {
+  const at = await open(browser, base, label, device, seed);
+  const { page, step, shot, say, asked } = at;
+  const { shown } = pageOf(page);
+  const here = () => page.evaluate(async () => {
+    const { db } = await import('/src/db.ts');
+    const { waitForPostTurn } = await import('/src/ai/engine.ts');
+    await waitForPostTurn();
+    const e = (await db.episodes.toArray()).find((x) => x.status === 'active');
+    const cast = (await db.characters.bulkGet(e.castIds)).filter((c) => c && !c.isPlayer).map((c) => c.name);
+    return [...cast, ...(e.guests ?? []).filter((g) => !e.activeGuestIds || e.activeGuestIds.includes(g.id)).map((g) => g.name)].sort().join(', ');
+  });
+  const idle = () => page.locator('.story-body[aria-busy=false]').waitFor();
+  const sheet = page.locator('.sheet-panel');
+  const openHere = async () => {
+    await page.getByRole('button', { name: 'More' }).click();
+    await page.getByRole('menuitem', { name: 'Who is here' }).click();
+    await sheet.getByRole('heading', { name: 'Who is here' }).waitFor();
+  };
+  const people = [{ name: 'Mrs Pell', now: 'here' }, { name: 'Bram Oake', now: 'here', who: 'porter with a limp' }];
+  await say('I sit down.', { reply: '@Mrs Pell\n"Seconds?"\n@Bram Oake\n"Mind the step."', kept: { people } });
+  await shown('Mind the step.').waitFor();
+  await comesTo(here, 'Ada Vane, Bram Oake, Mrs Pell');
+  await step('everyone here is listed, with a way to see each of them off', async () => {
+    await idle();
+    await openHere();
+    for (const name of ['Ada Vane', 'Mrs Pell', 'Bram Oake']) await sheet.getByRole('button', { name: `Remove ${name} from the scene` }).waitFor();
+    // One of the main cast is only taken out of the story on their own card.
+    expect(await sheet.getByRole('button', { name: 'Remove Ada Vane from the story' }).count() === 0, 'a main character can be removed for good by accident');
+    await page.waitForTimeout(400);
+    await fits(page);
+    await shot('who-is-here');
+  });
+  await step('out of the scene: the next page opens without them', async () => {
+    await sheet.getByRole('button', { name: 'Remove Mrs Pell from the scene' }).click();
+    await sheet.getByRole('button', { name: 'Remove Mrs Pell from the scene' }).waitFor({ state: 'detached' });
+    await sheet.getByRole('button', { name: 'Remove Bram Oake from the story' }).click();
+    await sheet.getByRole('region', { name: 'Bram Oake' }).waitFor({ state: 'detached' });
+    await page.mouse.click(5, 5);
+    await sheet.waitFor({ state: 'detached' });
+    expect(await here() === 'Ada Vane', `still here: ${await here()}`);
+    await shown('Bram Oake is out of the story.').waitFor();
+    await shot('gone');
+    await say('I look at Ada.', { reply: '@Bram Oake\n"I said mind the step."\n@Ada Vane\n"Tea?"', kept: {} });
+    await shown('Tea?').waitFor();
+    await idle();
+    const sent = await asked();
+    expect(sent.includes('Mrs Pell has left since the last passage'), 'the writer was not told who left');
+    expect(sent.includes('Out of the story: Bram Oake.'), 'the writer was not told who is out of the story');
+    expect(await page.getByText('I said mind the step.').count() === 0, 'he spoke all the same');
+    expect(await here() === 'Ada Vane', `came back: ${await here()}`);
+  });
+  await step('on the Stage and in Play the same is one tap on them away', async () => {
+    await page.evaluate(async () => (await import('/src/store/settings.ts')).useSettings.setState({ playBeta: true }));
+    await say('I wait.', { reply: '@Mrs Pell\n"Me again."', kept: { people: [{ name: 'Mrs Pell', now: 'here' }] } });
+    await comesTo(here, 'Ada Vane, Mrs Pell');
+    await idle();
+    await setLayout(page, 'stage');
+    await page.getByRole('button', { name: /Mrs Pell/ }).first().click();
+    await sheet.getByRole('button', { name: 'Remove Mrs Pell from the scene' }).waitFor();
+    await page.waitForTimeout(400);
+    await shot('stage-card');
+    await sheet.getByRole('button', { name: 'Remove Mrs Pell from the scene' }).click();
+    await comesTo(here, 'Ada Vane');
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await comesTo(here, 'Ada Vane, Mrs Pell');
+    await setLayout(page, 'write');
+  });
+  await step('the list of background people has it too, with Undo', async () => {
+    await goTo(page, 'cast');
+    await page.getByRole('button', { name: /^Background people/ }).click();
+    await page.getByRole('button', { name: 'Remove Pedlar Joan from the story' }).click();
+    await page.getByText('Pedlar Joan is out of the story.').waitFor();
+    await page.getByRole('button', { name: 'Remove Pedlar Joan from the story' }).waitFor({ state: 'detached' });
+    await page.waitForTimeout(300);
+    await fits(page);
+    await shot('background');
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await page.getByRole('button', { name: 'Remove Pedlar Joan from the story' }).waitFor();
+  });
+  await at.close();
+}
+
+await runGroups(Object.fromEntries([...each('leaving', leaving), ...each('rewriting', rewriting), ...each('deleting', deleting), ...each('turned', turned)]), { port: 5207 });

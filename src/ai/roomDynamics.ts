@@ -343,7 +343,9 @@ export function sceneReplySpeakerCap(length: TurnLength, addressed: number): num
  * Who speaks after the player.
  * The people actually addressed, up to the length cap.
  * If nobody was addressed: the person whose question was just answered,
- * otherwise the last voice, otherwise the first person already here.
+ * otherwise the last voice, otherwise the first person already here. A background person who
+ * spoke last has said their piece: while any of the cast is here, the scene goes back to them.
+ * Nobody, when the line may or may not answer one: whoever reads it knows.
  * The To chip (preferId) counts as addressing that person and goes first, unless the line
  * itself calls someone else by name: the chip stays set between lines, so a name typed in
  * this line is the fresher aim, and gets the first answer.
@@ -379,11 +381,14 @@ export function selectAnswerers(opts: {
     for (const c of chosen) take(c);
   } else if (picked.length === 0) {
     const asker = lastOpenQuestion(opts.turns ?? [], opts.candidates);
-    if (asker) take(ranked.find((c) => c.id === asker.id));
+    const main = opts.candidates.filter((c) => c.kind === 'cast');
+    if (asker?.kind === 'guest' && main.length > 0) {
+      if (opts.playerText.trim()) return [];
+    } else if (asker) take(ranked.find((c) => c.id === asker.id));
     if (picked.length === 0) {
-      const last = lastSpeaker(opts.turns ?? [], opts.candidates);
+      const last = lastSpeaker(opts.turns ?? [], main.length > 0 ? main : opts.candidates);
       const lastRanked = last ? ranked.find((c) => c.id === last.id) : undefined;
-      take(lastRanked ?? ranked[0]);
+      take(lastRanked ?? ranked.find((c) => c.kind === 'cast') ?? ranked[0]);
     }
   }
 

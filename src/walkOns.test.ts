@@ -6,7 +6,7 @@ vi.mock('./db', async () => (await import('./test/fakeDb')).fakeDbModule());
 import { subjectAgeReading } from './ai/portrait';
 import { resetFakeDb, tables } from './test/fakeDb';
 import {
-  castWalkOn, describedGuests, editWalkOn, foundAt, notInChapter, removeWalkOn, walkOnsAfterChapter, walkOnsFrom,
+  castWalkOn, describedGuests, editWalkOn, foundAt, notInChapter, walkOnsAfterChapter, walkOnsFrom,
   walkOnSubject, walkOnTag, withinCap
 } from './walkOns';
 import { mergePlaceRows, removePlace } from './places';
@@ -105,7 +105,7 @@ describe('when a chapter closes', () => {
   it('leaves out whoever was only passing, or whom nobody can describe, or who is one of the cast', () => {
     const next = walkOnsAfterChapter([], [
       { id: 'g', name: 'Guard', brief: 'A guard.' }, { id: 'v', name: 'Voice', brief: '' }, { id: 'a', name: 'Ada', brief: 'A barista.' }, { id: 'u', name: 'Unfiled', brief: 'A clerk.' }
-    ], [{ name: 'Guard', again: 'false' }, { name: 'Voice' }, { name: 'Ada', again: true }], close);
+    ], [{ name: 'Guard', again: 'no' }, { name: 'Voice' }, { name: 'Ada', again: true }], close);
     expect(next).toBeNull();
   });
 
@@ -138,12 +138,6 @@ describe('changing them by hand', () => {
     await editWalkOn('w', 'tom', { name: 'Young Tom', placeId: null });
     expect((await world()).walkOns[0]).toMatchObject({ name: 'Young Tom', by: 'author', placeId: null });
     expect((await chapter()).guests).toEqual([{ id: 'tom', name: 'Young Tom', brief: 'Gruff.' }]);
-  });
-
-  it('taken out, they leave the world and the scene', async () => {
-    await removeWalkOn('w', 'tom');
-    expect((await world()).walkOns.map((w) => w.id)).toEqual(['elf']);
-    expect(await chapter()).toMatchObject({ guests: [], activeGuestIds: [] });
   });
 
   it('made one of the cast, they keep their id, what they know and their place in the scene', async () => {

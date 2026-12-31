@@ -4,7 +4,7 @@
  * them there, or when the player arrives in a closed room that their role matches.
  */
 
-import type { Character, Location, TurnBeat } from '../types';
+import type { Character, Location, Turn, TurnBeat } from '../types';
 import { autoStagePool, importanceRank, isDeparted } from './characterWeight';
 import { distinctiveTokens, findPerson, isShortName, saysName, showsShortName, tokensLooselyMatch } from './nameMatch';
 import { escapeRe } from './escapeRe';
@@ -219,6 +219,17 @@ export function whoMoved<T extends Person>(rows: ReadonlyArray<{ name?: string; 
   const gone = here.filter((p) => ['away', 'phone'].includes(at.get(p.id) ?? ''));
   const came = elsewhere.filter((p) => at.get(p.id) === 'here');
   return { gone, came, onPhone: elsewhere.filter((p) => at.get(p.id) === 'phone'), there: [...here.filter((p) => !gone.includes(p)), ...came] };
+}
+
+/** Pages a background person may go without a word or a mention and still count as there. */
+const QUIET_PAGES = 3;
+
+/** Background people the last pages neither hear nor mention: they have gone back to what they were doing. */
+export function driftedOff<T extends Person>(walkOns: readonly T[], pages: ReadonlyArray<Pick<Turn, 'role' | 'text'>>): T[] {
+  const from = pages.flatMap((t, i) => (t.role === 'user' ? [] : [i])).at(-QUIET_PAGES);
+  if (from === undefined) return [];
+  const lately = namedElsewhere(pages.slice(from).map((t) => t.text).join('\n'), walkOns, []);
+  return walkOns.filter((p) => !lately.includes(p));
 }
 
 const NAME = "([A-Z][\\p{L}'’-]{1,40}(?:\\s+[A-Z][\\p{L}'’-]{1,40})?)";

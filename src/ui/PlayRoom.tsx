@@ -606,7 +606,7 @@ export function PlayRoom({ stage, story, world, place, around, kept, missing, sh
 
       {shell && createPortal(<>
         <HistorySheet open={historyOpen} onClose={closeHistory} narrow={stage.narrow} history={stage.history} streaming={stage.streaming} toolsFor={stage.toolsFor} />
-        <ProfileSheet id={profileId} onClose={closeProfile} narrow={stage.narrow} people={stage.people} cast={stage.cast} onEditPerson={stage.onEditPerson} />
+        <ProfileSheet id={profileId} onClose={closeProfile} narrow={stage.narrow} people={stage.people} cast={stage.cast} onEditPerson={stage.onEditPerson} onSeeOff={stage.onSeeOff} />
       </>, shell)}
     </div>
   );

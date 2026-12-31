@@ -22,6 +22,7 @@ import { earlierSeasons, lineOf, ownTitle, recalledChapter, soFarLines, toldChap
 import { placesAround, placeWhereLine, resolveScenePlace } from '../places';
 import { roomOf } from '../samePlace';
 import { foundAt, notInChapter, walkOnSubject, walkOnTag } from '../walkOns';
+import { outNote } from '../worldMove';
 import { NOW_KNOWS } from './liveCanon';
 import { isTitle } from './nameMatch';
 import { bibleFor, rankedBibleSections } from './worldBible';
@@ -194,6 +195,8 @@ export interface PromptContext {
   priorEpisodes?: Episode[];
   /** The world's background people, as stored now. */
   walkOns?: WalkOn[];
+  /** Names of people taken out of the story (see leaving.ts). */
+  out?: string[];
 }
 
 /** Guests currently in the scene (activeGuestIds omitted ⇒ all guests). */
@@ -1756,7 +1759,8 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
     goalBlock,
     carriesLine,
     cards.length > 0 ? cards.join('\n\n') : opts.present.length > 0 ? 'Nobody has a speaking part on this turn.' : 'None of the cast is with the player.',
-    alsoShown ? `Also here: ${alsoShown}.` : ''
+    alsoShown ? `Also here: ${alsoShown}.` : '',
+    outNote(ctx.out, [...sections, ...scene, ...cards, ...[...(ctx.lead ?? []), ...ctx.turns].map((t) => t.text)].join('\n'))
   ].filter(Boolean).join('\n\n');
   scene.push(here);
   if (elsewhere.length > 0) {

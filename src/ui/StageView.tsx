@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { parseSpeakSegments } from '../ai/dialogueFormat';
 import { CharacterProfile } from '../components/CharacterProfile';
 import { WalkOnCard } from '../components/WalkOnCard';
+import { SeeOff } from '../components/WhoIsHere';
 import type { Character, EpisodeGuest } from '../types';
 import { Sheet } from './bits';
 import { Face } from './Face';
@@ -112,6 +113,8 @@ export interface StageProps {
   narrow: boolean;
   cast: Character[];
   onEditPerson: (id: string) => void;
+  /** Take somebody out of the scene, or out of the story for good. */
+  onSeeOff?: (id: string, forGood: boolean) => void;
   /** The menu for one line (edit, delete, rewind…). `onPicked` closes the History sheet first. */
   toolsFor?: (line: StageLine, opts: { onPicked: () => void; above?: boolean }) => ReactNode;
 }
@@ -122,7 +125,7 @@ export interface StageProps {
  * Read and Write are untouched; this only shows what the story already holds.
  */
 export function StageView({
-  backdrop, dim, blur, stain, people, lines, history, streaming, tail, narrow, cast, onEditPerson, toolsFor
+  backdrop, dim, blur, stain, people, lines, history, streaming, tail, narrow, cast, onEditPerson, onSeeOff, toolsFor
 }: StageProps) {
   const key = replyKey(lines.map((l) => l.key));
   const [index, setIndex] = useState(0);
@@ -335,7 +338,7 @@ export function StageView({
 
       {shell && createPortal(<>
         <HistorySheet open={historyOpen} onClose={closeHistory} narrow={narrow} history={history} streaming={streaming} toolsFor={toolsFor} />
-        <ProfileSheet id={profileId} onClose={closeProfile} narrow={narrow} people={shown} cast={cast} onEditPerson={onEditPerson} />
+        <ProfileSheet id={profileId} onClose={closeProfile} narrow={narrow} people={shown} cast={cast} onEditPerson={onEditPerson} onSeeOff={onSeeOff} />
       </>, shell)}
     </div>
   );
@@ -357,13 +360,16 @@ export function HistorySheet({ open, onClose, narrow, history, streaming, toolsF
   );
 }
 
-/** What is known about someone in the scene. */
-export function ProfileSheet({ id, onClose, narrow, people, cast, onEditPerson }: {
+/** What is known about someone in the scene, and a way to see them off. */
+export function ProfileSheet({ id, onClose, narrow, people, cast, onEditPerson, onSeeOff }: {
   id: string | null;
   onClose: () => void;
-} & Pick<StageProps, 'narrow' | 'people' | 'cast' | 'onEditPerson'>) {
+} & Pick<StageProps, 'narrow' | 'people' | 'cast' | 'onEditPerson' | 'onSeeOff'>) {
   const profile = id ? cast.find((c) => c.id === id) : undefined;
   const here = id ? people.find((p) => p.id === id) : undefined;
+  const goes = here && onSeeOff && !profile?.isPlayer && (
+    <SeeOff name={here.name} background={!!here.walkOn} onGo={(forGood) => { onClose(); onSeeOff(here.id, forGood); }} />
+  );
   return (
     <Sheet open={!!profile || !!here?.walkOn} onClose={onClose} narrow={narrow} width={640}>
       {!profile && here?.walkOn && (
@@ -373,7 +379,8 @@ export function ProfileSheet({ id, onClose, narrow, people, cast, onEditPerson }
             <h2 className="m-0 min-w-0 flex-1 truncate text-lg text-fg">{here.name}</h2>
           </div>
           <WalkOnCard g={here.walkOn} />
-          <div><Button size="sm" onClick={() => onEditPerson(here.id)}>Open in Cast</Button></div>
+          {goes}
+          <div><Button size="sm" variant="quiet" onClick={() => onEditPerson(here.id)}>Open in Cast</Button></div>
         </div>
       )}
       {profile && (
@@ -385,6 +392,7 @@ export function ProfileSheet({ id, onClose, narrow, people, cast, onEditPerson }
               {profile.state.emotion.trim() && <p className="m-0 text-xs text-fg-muted">{profile.state.emotion}</p>}
             </div>
           </div>
+          {goes}
           <CharacterProfile c={profile} cast={cast} onEdit={() => onEditPerson(profile.id)} />
         </div>
       )}

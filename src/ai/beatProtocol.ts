@@ -292,6 +292,8 @@ export function parseBeats(
     offstage?: SceneSpeaker[];
     /** Somebody new the writer gave a line to, by the name on the tag. Null for a tag that is nobody (see newcomerName). */
     newcomer?: (written: string) => SceneSpeaker | null;
+    /** Whether that name is of somebody taken out of the story: what was written for them is cut. */
+    out?: (written: string) => boolean;
   } = {}
 ): ParsedBeats | null {
   const source = raw.replace(/\r\n/g, '\n');
@@ -341,6 +343,7 @@ export function parseBeats(
       beats.push(beatFor(near, text));
       return;
     }
+    if (who && opts.out?.(who)) return;
     // A line makes someone new a person of the story. An action alone does not; mid-stream the line may still come.
     const made = opts.partial || HAS_QUOTE.test(text) ? opts.newcomer?.(who) : null;
     if (made) {

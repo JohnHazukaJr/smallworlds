@@ -6,6 +6,7 @@
  */
 
 import { db, guardStorage, uid } from './db';
+import { keepOut } from './leaving';
 import { titleAfterMove } from './places';
 import type { StoryDiff } from './storyDiff';
 import { tombstoneFor } from './worldRows';
@@ -175,7 +176,7 @@ const REWIND_TABLES = () => [db.characters, db.episodes, db.locations, db.contin
  * null when none reaches back that far (the caller then forgets memories by time).
  */
 export async function rewindStory(worldId: string, episodeId: string, removed: Array<{ createdAt: number }>): Promise<TurnCheckpoint | null> {
-  return guardStorage(() => db.transaction('rw', REWIND_TABLES(), async () => {
+  const back = await guardStorage(() => db.transaction('rw', REWIND_TABLES(), async () => {
     const checkpoint = await checkpointBefore(episodeId, removed);
     if (!checkpoint) return null;
     const after = await captureStory(worldId, episodeId);
@@ -204,6 +205,8 @@ export async function rewindStory(worldId: string, episodeId: string, removed: A
     }
     return checkpoint;
   }));
+  if (back) await keepOut(worldId, episodeId);
+  return back;
 }
 
 /** How things stood when a line was about to be written. */

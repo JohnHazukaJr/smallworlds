@@ -3,6 +3,7 @@
  * next picks up: the chapter outline's next beat, what someone here wants, or what is due.
  */
 
+import { namesIn } from './ai/nameMatch';
 import type { CalendarEvent } from './types';
 
 /** Calendar events due today or tomorrow, as a short clause. */
@@ -63,6 +64,18 @@ export function skipCue({ from, to, arriving }: { from: string; to: string; arri
   if (!arriving) return skipped;
   return `${skipped} Pick it up then: where the player is by now, who is with them, and what the time between has changed. ` +
     'Stop where the player can act. Do not write the player\'s response.';
+}
+
+/** The player saw somebody off after the last passage. */
+export function leftCue(names: readonly string[]): string {
+  const [who, they] = names.length > 1 ? [`${names.slice(0, -1).join(', ')} and ${names.at(-1)} have`, 'none of them comes'] : [`${names[0]} has`, 'they do not come'];
+  return `${who} left since the last passage: this one opens without them, and ${they} back in it.`;
+}
+
+/** Whom the player took out of the story, for as long as what a model reads still has them. */
+export function outNote(names: readonly string[] | undefined, reads: string): string {
+  const still = names?.length ? namesIn(reads, names) : [];
+  return still.length > 0 ? `Out of the story: ${still.join(', ')}. Nobody brings them up, and they do not come back.` : '';
 }
 
 /** Clean the live pass's next-move ideas: short, distinct, at most three. */
