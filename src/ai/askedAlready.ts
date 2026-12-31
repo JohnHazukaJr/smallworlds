@@ -1,5 +1,5 @@
 import type { Turn } from '../types';
-import { contentWords, isAsk, sentencesOf } from './echo';
+import { contentWords, isAsk, sentenceSpans, sentencesOf } from './echo';
 
 /**
  * Questions a person has already put to someone. A question is asked once: whatever comes
@@ -26,10 +26,18 @@ export function sameAsk(a: string, b: string): boolean {
   return shared >= Math.min(2, small) && shared / small >= 0.5;
 }
 
-/** Whether a question is mostly the player's own words handed back ("Hollin, are we?"). */
+/** "Where's the pizza?" asks for something. "What, pizza?" does not. */
+const WANTS_TO_KNOW = /^\W*(?:(?:so|and|but|well|okay|ok|wait)\b\W*)*(who|what|where|when|why|how|which|whose)\b(?!\s*[,?!])/i;
+
+/**
+ * Whether a question is mostly the player's own words handed back ("Hollin, are we?"). One that
+ * asks who, where or why about what they said is a question of its own, unless they asked it first.
+ */
 export function echoesPlayer(ask: string, playerLine: string): boolean {
   const q = topic(ask);
   if (q.length === 0 || !playerLine.trim()) return false;
+  const wants = WANTS_TO_KNOW.exec(ask)?.[1];
+  if (wants && !new RegExp(`\\b${wants}\\b`, 'i').test(playerLine)) return false;
   const said = new Set(contentWords(playerLine));
   return q.filter((w) => said.has(w)).length / q.length >= 0.6;
 }
@@ -76,33 +84,48 @@ export function parrots(sentence: string, playerLine: string): boolean {
 
 const QUOTE = /(["“])([^"”“]*)(["”])/g;
 
+/** A quote the prose goes on from ("Does she know?" he asks): cutting into it would leave a loose end. */
+const RUNS_ON = /^\s*(?:\p{Ll}|,)/u;
+
 /**
  * The line with its looping questions taken out: any question this person already asked
  * and the player has had their say on, any question that only hands the player's words
  * back ("Three videos and a prayer?"), and, when their last line also ended on a question,
- * a closing question after something they actually said. What else they say and do stays.
- * A line that is only a fresh question is left alone.
+ * a closing question after something they actually said. A line that is only a fresh question
+ * is left alone. Only those sentences go: every other character stays as it was written.
  */
 export function trimAsking(line: string, opts: { settled: string[]; askedLastTime: boolean; playerSaid?: string }): string {
-  const segments = [...line.matchAll(QUOTE)];
-  if (segments.length === 0) return line;
+  const quotes = [...line.matchAll(QUOTE)]
+    .map((m) => ({ at: m.index ?? 0, whole: m[0], open: m[1], body: m[2], close: m[3] }))
+    .filter((q) => !RUNS_ON.test(line.slice(q.at + q.whole.length)));
   const looping = (s: string) =>
     isAsk(s) && (opts.settled.some((a) => sameAsk(a, s)) || (!!opts.playerSaid && echoesPlayer(s, opts.playerSaid)));
-  const kept = segments.map((m) => sentencesOf(m[2]).filter((s: string) => !looping(s) && !(opts.playerSaid && parrots(s, opts.playerSaid))));
-  if (opts.askedLastTime && kept.flat().some((s) => !isAsk(s))) {
-    for (let i = kept.length - 1; i >= 0; i--) {
-      while (kept[i].length > 0 && isAsk(kept[i][kept[i].length - 1])) kept[i].pop();
-      if (kept[i].length > 0) break;
+  const said = quotes.map((q) => sentenceSpans(q.body).map((span) => {
+    const text = q.body.slice(span.start, span.end);
+    const plain = text.replace(/\*/g, '').trim();
+    return { text, ask: isAsk(plain), cut: looping(plain) || (!!opts.playerSaid && parrots(plain, opts.playerSaid)) };
+  }));
+  if (opts.askedLastTime && said.flat().some((s) => !s.cut && !s.ask)) {
+    for (let i = said.length - 1; i >= 0; i--) {
+      const left = said[i].filter((s) => !s.cut);
+      while (left.length > 0 && left[left.length - 1].ask) left.pop()!.cut = true;
+      if (left.length > 0) break;
     }
   }
-  let i = 0;
-  const out = line
-    .replace(QUOTE, (_whole: string, open: string, _body: string, close: string) => {
-      const said = kept[i++];
-      return said.length > 0 ? `${open}${said.join(' ')}${close}` : '';
-    })
-    .replace(/[ \t]{2,}/g, ' ')
-    .trim();
+  let out = line;
+  // From the end, so the places before a cut stay where they are.
+  for (let i = quotes.length - 1; i >= 0; i--) {
+    if (!said[i].some((s) => s.cut)) continue;
+    const { at, whole, open, close } = quotes[i];
+    let body = said[i].filter((s) => !s.cut).map((s) => s.text).join('').trim();
+    // A stress that opened in what was cut has nothing to close it.
+    if ((body.match(/\*/g)?.length ?? 0) % 2 === 1) body = body.replace(/\*/g, '');
+    const before = out.slice(0, at);
+    const after = out.slice(at + whole.length);
+    if (body) out = `${before}${open}${body}${close}${after}`;
+    // "She leans in and asks," needs what she asks.
+    else if (!/[,:]\s*$/.test(before)) out = `${before.trimEnd()}${/\n\s*$/.test(before) || /^\s*\n/.test(after) ? '\n\n' : ' '}${after.trimStart()}`.trim();
+  }
   // Nothing left to say or do: keep the line as written rather than leave them mute.
   return out.replace(/\*/g, '').trim() ? out : line;
 }

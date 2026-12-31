@@ -108,12 +108,36 @@ function spokenParts(text: string): string[] {
   return [text.replace(/\*[^*]*\*/g, ' ').trim()].filter(Boolean);
 }
 
-/** The sentences a line says aloud, in order. "Mr. Albers" stays one sentence. */
+/** The end of a sentence: its mark, whatever closes with it (a star, a bracket), and a space or the end. */
+const SENTENCE_END = /(\.\.\.+|…+|[.!?]+)[.!?…]*["”’')\]*]*(?=\s|$)/g;
+/** Titles, and single initials ("J. K. Rowling"), whose full stop ends nothing. */
+const SHORTENED = /(?:^|[^\p{L}])(?:Mr|Mrs|Ms|Dr|St|Jr|Sr|Mt|Prof|vs|[A-HJ-Z])$/u;
+
+/**
+ * Where each sentence in a text starts and ends, the space after it included, so one can be cut
+ * and every other character stays as written. "O.W.L. year", "9.30" and "Mr. Albers" stay whole.
+ */
+export function sentenceSpans(text: string): Array<{ start: number; end: number }> {
+  const spans: Array<{ start: number; end: number }> = [];
+  let start = 0;
+  for (const m of text.matchAll(SENTENCE_END)) {
+    const at = m.index ?? 0;
+    const rest = text.slice(at + m[0].length);
+    if (!text.slice(start, at).trim()) continue;
+    if (m[1] === '.' && rest.trim() && (SHORTENED.test(text.slice(start, at)) || /^\s+\p{Ll}/u.test(rest))) continue;
+    const end = text.length - rest.trimStart().length;
+    spans.push({ start, end });
+    start = end;
+  }
+  if (text.slice(start).trim()) spans.push({ start, end: text.length });
+  return spans;
+}
+
+/** The sentences a line says aloud, in order, without the stars that stress a word. */
 export function sentencesOf(line: string): string[] {
   return spokenParts(line)
-    .map((part) => part.replace(/\b(Mr|Mrs|Ms|Dr|St|Jr|Sr|Mt)\./g, '$1․'))
-    .flatMap((part) => part.match(/[^.!?…]+[.!?…]*/g) ?? [])
-    .map((s) => s.replace(/․/g, '.').trim())
+    .flatMap((part) => sentenceSpans(part).map(({ start, end }) => part.slice(start, end)))
+    .map((s) => s.replace(/\*/g, '').trim())
     .filter(Boolean);
 }
 

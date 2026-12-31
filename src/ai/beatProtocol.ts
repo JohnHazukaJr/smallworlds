@@ -168,17 +168,14 @@ export function newcomerName(written: string, playerNames: readonly string[]): s
   return player.some((p) => p === k || p.split(' ').includes(k)) ? null : name;
 }
 
-function cleanNarration(lines: string[]): string {
+/** One line per paragraph, and the breaks between paragraphs kept: a pause in what someone says is theirs. */
+function cleanBeat(lines: string[]): string {
   return lines
     .join('\n')
     .split(/\n\s*\n/)
     .map((para) => para.replace(/\s*\n\s*/g, ' ').replace(/[ \t]+/g, ' ').trim())
     .filter(Boolean)
     .join('\n\n');
-}
-
-function cleanSpoken(lines: string[]): string {
-  return lines.join(' ').replace(/\s+/g, ' ').trim();
 }
 
 /** True when the reply uses the tag protocol at all. */
@@ -210,7 +207,7 @@ function creditNarration(lines: string[], speakers: SceneSpeaker[]): DraftBeat[]
   for (const para of lines.join('\n').split(/\n\s*\n/)) {
     if (!para.trim()) continue;
     if (speakers.length === 0 || (!HAS_QUOTE.test(para) && !para.includes(':'))) {
-      pushNarration(cleanNarration([para]));
+      pushNarration(cleanBeat([para]));
       continue;
     }
     for (const piece of splitSceneReply(para, speakers)) {
@@ -218,7 +215,7 @@ function creditNarration(lines: string[], speakers: SceneSpeaker[]): DraftBeat[]
       if (!text) continue;
       const speaker = piece.role === 'character' ? speakers.find((s) => s.id === piece.speakerId) : undefined;
       if (speaker) out.push(beatFor(speaker, text));
-      else pushNarration(cleanNarration([text]));
+      else pushNarration(cleanBeat([text]));
     }
   }
   return out;
@@ -315,7 +312,7 @@ export function parseBeats(
     const { tag, lines: body } = current;
     if (!tag) {
       if (carry && beats.length === 0 && carry.role === 'character' && carry.speakerId) {
-        const text = cleanSpoken(body);
+        const text = cleanBeat(body);
         if (text) beats.push({ ...carry, text });
       } else {
         beats.push(...creditNarration(body, speakers));
@@ -326,7 +323,7 @@ export function parseBeats(
       beats.push(...creditNarration(body, speakers));
       return;
     }
-    const text = cleanSpoken(body);
+    const text = cleanBeat(body);
     if (!text) return;
     if (tag.speaker) {
       beats.push({

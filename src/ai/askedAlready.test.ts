@@ -23,6 +23,13 @@ describe('echoesPlayer', () => {
   it('passes a real question of their own', () => {
     expect(echoesPlayer('Want me to drive?', 'I\'m from Hollin, up the coast.')).toBe(false);
   });
+
+  it('passes a question that wants to know something about what they said', () => {
+    expect(echoesPlayer('Where\'s the pizza?', 'I brought pizza.')).toBe(false);
+    expect(echoesPlayer('So why Friday?', 'I\'m going on Friday.')).toBe(false);
+    expect(echoesPlayer('What, Friday?', 'I\'m going on Friday.')).toBe(true);
+    expect(echoesPlayer('Where\'s the pizza?', 'Where is the pizza?')).toBe(true);
+  });
 });
 
 const turn = (id: string, extra: Partial<Turn>): Turn =>
@@ -75,6 +82,37 @@ describe('trimAsking', () => {
 
   it('keeps a title and its name together', () => {
     expect(trimAsking('"Mr. Albers said so. Did he tell you?"', { settled: [], askedLastTime: true })).toBe('"Mr. Albers said so."');
+  });
+});
+
+describe('trimAsking leaves the rest as it was written', () => {
+  const none = { settled: [], askedLastTime: true, playerSaid: 'What do I bring?' };
+  const settled = { ...none, settled: ['Did you bring the book?'] };
+
+  it('changes nothing when nothing is cut', () => {
+    for (const line of [
+      '"The first-year text is *The Standard Book of Spells, Grade 1*. Start there."',
+      '"You *lied* to me."',
+      '"It is O.W.L. year. Be there at 9.30."',
+      '*taps the page* "…Fine.  Then we go."',
+      '"First."\n\n*waits*\n\n"Second."',
+      '"J. K. Marsh wrote it. All of it!" he says, "every... single... word."'
+    ]) expect(trimAsking(line, none)).toBe(line);
+  });
+
+  it('takes only the sentence out, stars, stops and breaks kept', () => {
+    expect(trimAsking('"You *lied* to me. Did you bring the *book*? It is O.W.L. year. Be there at 9.30."', settled))
+      .toBe('"You *lied* to me. It is O.W.L. year. Be there at 9.30."');
+    expect(trimAsking('"…No.\n\nNot now. Did you bring the book?" *shuts the door*', settled)).toBe('"…No.\n\nNot now." *shuts the door*');
+  });
+
+  it('leaves no star without its pair', () => {
+    expect(trimAsking('"Sit. *Listen. Did you bring the book?*"', settled)).toBe('"Sit. Listen."');
+  });
+
+  it('leaves a quote the prose runs into or out of', () => {
+    expect(trimAsking('"Sit down. Did you bring the book?" he asks, not looking up.', settled)).toBe('"Sit down. Did you bring the book?" he asks, not looking up.');
+    expect(trimAsking('*sits* "Fine." He leans in and asks, "Did you bring the book?"', settled)).toBe('*sits* "Fine." He leans in and asks, "Did you bring the book?"');
   });
 });
 

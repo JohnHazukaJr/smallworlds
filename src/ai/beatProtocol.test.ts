@@ -40,6 +40,12 @@ describe('parseBeats', () => {
     );
   });
 
+  it('keeps the breaks in what a person says', () => {
+    const parsed = parseBeats('@Ben\n*sits down*\n"You *lied*."\n\n"To me."', speakers)!;
+    expect(parsed.beats[0].text).toBe('*sits down* "You *lied*."\n\n"To me."');
+    expect(parseBeats(beatsToTagged(parsed.beats), speakers)!.beats).toEqual(parsed.beats);
+  });
+
   it('accepts inline content, colons, and case differences on the tag line', () => {
     const parsed = parseBeats('@BEN: "Fine."\n@ada *nods* "Good."\n@Narrator: The door shuts.', speakers)!;
     expect(parsed.beats.map((b) => [b.role, b.speakerId, b.text])).toEqual([
