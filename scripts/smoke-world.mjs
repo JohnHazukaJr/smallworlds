@@ -5,53 +5,8 @@
  *
  *   npm run smoke:world        (SMOKE_ONLY, SMOKE_SHOTS and SMOKE_VERBOSE as in smokeKit.mjs)
  */
-import { comesTo, each, expect, fits, open, runGroups } from './smokeKit.mjs';
+import { comesTo, each, expect, fits, goTo, open, runGroups, seed, setLayout } from './smokeKit.mjs';
 
-// ---------- what runs in the page ----------
-
-/** A school by the sea: two people in the scene, a village below, and a few background people. */
-async function seed(kept = {}) {
-  window.models.kept = kept;
-  const { db, uid } = await import('/src/db.ts');
-  const { createWorld, emptyCharacter, emptyLocation } = await import('/src/worldOps.ts');
-  const { useSettings } = await import('/src/store/settings.ts');
-  const { useApp } = await import('/src/store/app.ts');
-  const { beatsToProse } = await import('/src/ai/beatProtocol.ts');
-
-  useSettings.setState({
-    providers: [{ id: 'router', kind: 'openai', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'smoke' }],
-    proseModel: { providerId: 'router', model: 'moonshotai/kimi-k3.1-pro' }, utilityModel: { providerId: 'router', model: 'anthropic/claude-haiku-5.5' }
-  });
-  const world = await createWorld({ title: 'Smoke Academy', line: 'A school on a cliff.', bible: 'A school on a cliff above a fishing village.', premise: 'The new term begins.' });
-  const episode = await db.episodes.where('worldId').equals(world.id).first();
-  const player = await db.characters.where('worldId').equals(world.id).first();
-  await db.characters.update(player.id, { name: 'Rowan', age: '30' });
-  const ada = emptyCharacter(world.id, { name: 'Ada Vane', role: 'music teacher', age: '34', hue: 200, relationships: [{ targetId: player.id, kind: 'friend', note: '' }] });
-  await db.characters.add(ada);
-  let made = Date.now() - 100_000;
-  const school = emptyLocation(world.id, { name: 'The Academy', summary: 'Grey stone over the sea.', createdAt: made++ });
-  const pub = emptyLocation(world.id, { name: 'The Anchor', summary: 'The village pub.', createdAt: made++ });
-  await db.locations.bulkAdd([school, pub]);
-  const someone = (name, over) => ({ id: uid(), name, brief: '', by: 'ai', createdAt: made++, ...over });
-  const walkOns = [
-    someone('Mrs Pell', { role: 'school cook', age: 'sixties', brief: 'Flour to the elbow. Gives seconds to anyone thin.', placeId: school.id }),
-    someone('Dunstan Hale', { role: 'landlord', age: '50', brief: 'Knows every boat by its engine.', placeId: pub.id, past: ['Poured Rowan a free one.'] }),
-    someone('Pedlar Joan', { role: 'sells ribbon and gossip', age: '44' })
-  ];
-  await db.worlds.update(world.id, { walkOns });
-  await db.episodes.update(episode.id, { castIds: [player.id, ada.id], locationId: school.id, location: school.name, createdAt: made });
-  const beats = [{ role: 'narrator', text: 'The bell goes.' }];
-  await db.turns.bulkAdd([
-    { episodeId: episode.id, worldId: world.id, id: uid(), role: 'user', mode: 'act', text: 'I put my bag down.', createdAt: made++ },
-    { episodeId: episode.id, worldId: world.id, id: uid(), role: 'narrator', mode: null, text: beatsToProse(beats), beats, createdAt: made++ }
-  ]);
-  useApp.setState({ layout: 'write' });
-  useApp.getState().openWorld(world.id);
-  return { worldId: world.id, episodeId: episode.id };
-}
-
-const goTo = (page, screen) => page.evaluate(async (to) => (await import('/src/store/app.ts')).useApp.getState().go(to), screen);
-const setLayout = (page, layout) => page.evaluate(async (to) => (await import('/src/store/app.ts')).useApp.getState().setLayout(to), layout);
 const walkOnNames = (page, worldId) => page.evaluate(async (id) => {
   const { db } = await import('/src/db.ts');
   return ((await db.worlds.get(id)).walkOns ?? []).map((w) => w.name).join(', ');

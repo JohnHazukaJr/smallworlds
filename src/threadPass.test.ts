@@ -28,13 +28,8 @@ describe('threadPassChanges', () => {
 });
 
 describe('threadsToReopen', () => {
-  it('opens again what a pass closed or removed since the checkpoint, and remembers how it was', () => {
+  it('opens again what a pass closed or removed since the checkpoint', () => {
     const saved = [t('a'), t('b'), t('c')];
-    const closed = t('b', { status: 'resolved' });
-    const current = new Map([['a', t('a')], ['b', closed]]);
-    expect(threadsToReopen(saved, current)).toEqual([
-      { id: 'b', was: closed },
-      { id: 'c', was: null }
-    ]);
+    expect(threadsToReopen(saved, [t('a'), t('b', { status: 'resolved' }), undefined]).map((x) => x.id)).toEqual(['b', 'c']);
   });
 });

@@ -1393,6 +1393,18 @@ function cardTags(voices: SceneVoice[]): Map<string, string> {
 /** Full cards for the people who should answer, then the rest of a small room. */
 const FULL_SCENE_CARDS = 6;
 
+/** A page the player wants written again, or written a certain way. */
+export interface PageAsked {
+  /** How it should go, in their words. */
+  wish?: string;
+  /** The version thrown out. */
+  prior?: string;
+  /** How what comes after it begins, when that stays. */
+  next?: string;
+  /** The one person it belongs to: a line from before scenes were written whole. */
+  only?: string;
+}
+
 export interface SceneReplyInput {
   ctx: PromptContext;
   mode: ComposeMode;
@@ -1414,8 +1426,8 @@ export interface SceneReplyInput {
   narrationOnly?: boolean;
   /** The person this line is said to, by name. */
   saidTo?: string;
-  /** Re-roll of one existing line, or of a whole scene when the name is the narrator. */
-  rewrite?: { speakerName: string; prior: string };
+  /** Written again, or as the player asks. */
+  asked?: PageAsked;
   /** The settled outcome of a risky player move. The reply must honour it. */
   checkDirective?: string;
   /** "Let time pass", or an arrival: the instruction for a turn the world takes on its own. */
@@ -1549,6 +1561,29 @@ function knownTo(ctx: PromptContext, person: Character, query: string): string[]
   return selectFactsPinnedFirst(theirs, preferEpisodeBuckets(ctx), CARD_KNOWS_CAP, query).map((f) => f.text.replace(NOW_KNOWS, ''));
 }
 
+/** Most of a thrown-out page the writer is shown. */
+const PRIOR_CHARS = 2600;
+
+/**
+ * A page written again. It is the same moment, so left alone a writer lands on the same page in
+ * other words: what was thrown out is shown so that this one can go somewhere else.
+ */
+function pageAsked({ wish = '', prior = '', next = '', only = '' }: PageAsked): string {
+  return [
+    wish
+      ? `The author ${prior ? 'has thrown out the last version of this page. They want' : 'wants'} it to go like this: ${wish}\n` +
+        'That comes before the outline and before anybody\'s mood. Write it so that it simply happens; nobody in the story knows it was asked for.' +
+        (prior ? ' What it does not touch may happen again, told in new words.' : '')
+      : prior
+        ? 'The author has thrown out the last version of this page and wants a different one, not the same one reworded. It is the same moment, but let it go another way: ' +
+          'what people do about it, who carries it, how it sounds, where it stops. Use none of its lines or images.'
+        : '',
+    only ? `Only ${only} speaks or acts in it.` : '',
+    prior ? `The version thrown out:\n${clipText(prior, PRIOR_CHARS)}` : '',
+    next ? `What comes right after it stays as it is, so stop where this can follow:\n${clipText(next, 700)}` : ''
+  ].filter(Boolean).join('\n\n');
+}
+
 /** The last instruction: who should answer, how long, then the player's line. */
 export function sceneTurnCue(opts: {
   mode: ComposeMode;
@@ -1558,7 +1593,7 @@ export function sceneTurnCue(opts: {
   answerers?: Array<{ name: string }>;
   narrationOnly?: boolean;
   saidTo?: string;
-  rewrite?: { speakerName: string; prior: string };
+  asked?: PageAsked;
   checkDirective?: string;
   worldMove?: string;
   walked?: string;
@@ -1568,22 +1603,14 @@ export function sceneTurnCue(opts: {
 }): string {
   const names = (opts.answerers ?? opts.speakers).map((s) => s.name.trim()).filter(Boolean);
   const saidTo = opts.saidTo?.trim() ?? '';
-  const direction = opts.mode === 'steer' && !opts.rewrite;
-  const who = opts.rewrite
-    ? opts.narrationOnly
-      ? 'Nobody new speaks. Write narration only. No quoted dialogue.'
-      : opts.rewrite.speakerName === 'the narrator'
-        ? 'Rewrite this as one continuous scene. Anyone already here may speak or act when the moment needs them. Do not write the player\'s next line, and do not bring in anyone new.'
-        : `Stay with ${opts.rewrite.speakerName}. Do not hand the line to anyone else.`
-    : opts.narrationOnly
-      ? 'Nobody new speaks. Write narration only. No quoted dialogue.'
-      : direction
-        ? DIRECTION_CAST
-        : answerLine(names, !(opts.mode === 'continue' && !opts.playerText.trim()), opts.speakers.length === 0);
+  const direction = opts.mode === 'steer';
+  const who = opts.narrationOnly
+    ? 'Nobody new speaks. Write narration only. No quoted dialogue.'
+    : direction
+      ? DIRECTION_CAST
+      : answerLine(names, !(opts.mode === 'continue' && !opts.playerText.trim()), opts.speakers.length === 0);
   const said = !opts.narrationOnly && !direction && saidTo ? `This is said to ${saidTo}.` : '';
-  const move = opts.rewrite
-    ? ''
-    : opts.narrationOnly && opts.playerText.trim()
+  const move = opts.narrationOnly && opts.playerText.trim()
     ? `${[
         'This already happened, as them, not as the player.',
         saidTo ? `It is said to ${saidTo}.` : '',
@@ -1597,17 +1624,15 @@ export function sceneTurnCue(opts: {
         (opts.mature ? 'If the last beat was intimate, stay in it and take it further. ' : '') +
         'Do not recap. Do not wait for the player.'
       : MODE_PREFIX[opts.mode](opts.playerText);
-  const rewrite = !opts.rewrite
-    ? ''
-    : opts.rewrite.speakerName === 'the narrator'
-      ? `Rewrite the previous scene in fresh wording. Keep the same events and who spoke. Do not copy it.\nPrevious scene:\n${opts.rewrite.prior.trim()}`
-      : `Rewrite only ${opts.rewrite.speakerName}'s previous line with fresh wording and the same job. Do not copy it.\nPrevious line:\n${opts.rewrite.prior.trim()}`;
+  const asked = opts.asked ? pageAsked(opts.asked) : '';
   const outcome = opts.checkDirective?.trim() ?? '';
   // The move comes first and the instructions last. Ending on the player's quoted line
   // invites the model to open by saying it back. The author plans before writing (see authorPlan.ts). A settled check stays last: it is the
   // one thing the reply must not overrule.
-  const plan = opts.authorPlan && !opts.rewrite && !opts.narrationOnly ? AUTHOR_PLAN_FORMAT : '';
-  return [rewrite, opts.walked?.trim(), move, said, who, sceneLengthHint(opts.length), plan, outcome].filter(Boolean).join('\n\n');
+  const plan = opts.authorPlan && !opts.narrationOnly
+    ? [AUTHOR_PLAN_FORMAT, opts.asked?.prior ? 'The plan says first what is different this time.' : ''].filter(Boolean).join('\n')
+    : '';
+  return [opts.walked?.trim(), move, said, who, asked, sceneLengthHint(opts.length), plan, outcome].filter(Boolean).join('\n\n');
 }
 
 /**
@@ -1748,7 +1773,7 @@ export function buildSceneReply(opts: SceneReplyInput): { system: string; messag
   const sceneNow = `# The scene now\n\n${scene.filter(Boolean).join('\n\n')}`;
   // The cue below carries this turn's move. Leaving it in the history too sends it twice.
   const lastTurn = ctx.turns[ctx.turns.length - 1];
-  const cueCarriesMove = !opts.rewrite && !!opts.playerText.trim() && lastTurn?.role === 'user';
+  const cueCarriesMove = !!opts.playerText.trim() && lastTurn?.role === 'user';
   const cue = sceneTurnCue({ ...opts, mature: ai.mature });
   const lead = leadMessages(ctx, tight);
   const history = historyMessages(

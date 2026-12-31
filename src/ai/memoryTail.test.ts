@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Episode, Season, Turn, World } from '../types';
 import { AIError } from './client';
-import { enqueuePostTurn, regenerateBeat, waitForPostTurn, writeTurn } from './engine';
+import { enqueuePostTurn, waitForPostTurn, writeTurn } from './engine';
 
 const world = {
   id: 'w',
@@ -40,11 +40,13 @@ describe('running summary timeout', () => {
     enqueuePostTurn(async () => {
       throw new AIError('Utility model timed out after 45s.');
     });
-    await expectNotTheSummaryTimeout(() => regenerateBeat({
+    await expectNotTheSummaryTimeout(() => writeTurn({
       world,
       season,
       episode,
-      turn: { id: 't', role: 'narrator', text: 'Rain.' } as Turn,
+      mode: 'continue',
+      input: '',
+      again: { turn: { id: 't', role: 'narrator', text: 'Rain.' } as Turn },
       length: 'beat',
       onDelta: () => {}
     }));

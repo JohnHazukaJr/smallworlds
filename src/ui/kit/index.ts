@@ -8,7 +8,7 @@ export { FormField, TextInput, TextArea, Select } from './Field';
 export { SavedText } from './SavedText';
 export { Tabs, ChoiceGroup, Badge, EmptyState, Skeleton, LoadingView } from './Display';
 export { Menu, type MenuItem } from './Menu';
-export { ConfirmHost, choiceDialog, confirmDialog, ToastHost, toast, type Choice, type ConfirmOptions } from './Dialogs';
+export { ConfirmHost, choiceDialog, confirmDialog, noteDialog, ToastHost, toast, type Choice, type ConfirmOptions, type NoteField } from './Dialogs';
 export { AIAssistButton } from './AIAssistButton';
 export { cx, variants } from './variants';
 export * from './icons';

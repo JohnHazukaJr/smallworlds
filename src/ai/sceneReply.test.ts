@@ -336,19 +336,20 @@ describe('buildSceneReply', () => {
     expect(promptText(built)).not.toContain('they may speak if the moment needs them: Sam');
   });
 
-  it('asks for a rewrite without also asking to continue', () => {
+  it('a page written again answers the same move, and the move is in the cue once', () => {
+    const base = ctx();
+    const line = 'Where is the ledger?';
     const built = buildSceneReply({
-      ctx: ctx(),
-      mode: 'continue',
-      playerText: '',
+      ctx: { ...base, turns: [...base.turns, { id: 'mine', role: 'user', mode: 'speak', text: line, createdAt: 99 } as never] },
+      mode: 'speak',
+      playerText: line,
       length: 'beat',
       speakers: [{ id: 'c1', name: 'Ada', kind: 'cast' }],
       present: [{ name: 'Ada', role: 'registrar' }],
-      rewrite: { speakerName: 'the narrator', prior: 'Rain on the glass.' }
+      asked: { prior: 'Rain on the glass.' }
     });
-    const cue = built.messages[built.messages.length - 1]?.content ?? '';
-    expect(cue).toContain('Rewrite the previous scene');
-    expect(cue).not.toContain('Continue the scene from the last beat');
+    expect(promptText(built).split(line)).toHaveLength(2);
+    expect(promptText(built)).toContain('The version thrown out:\nRain on the glass.');
   });
 });
 

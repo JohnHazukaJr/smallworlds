@@ -94,9 +94,10 @@ describe('the lorebook in play', () => {
     await commitSoftEpisodeWrap(world, season, await chapter());
     const asked = model.filed.find((f) => f.includes('continuity editor'))!;
     expect(asked).toContain(`Lorebook:\n- Tide Court: ${court.text}\n- Skerry: A game with six flat stones and a chalk line.`);
+    // What a chapter filed says which chapter it was, so it can go when that chapter is taken back.
     expect(await stored()).toEqual([
-      { ...court, now: 'It has moved to the chapel since the fire.' }, skerry,
-      expect.objectContaining({ name: 'Lamplighters', by: 'story' })
+      { ...court, now: 'It has moved to the chapel since the fire.', from: 'e' }, skerry,
+      expect.objectContaining({ name: 'Lamplighters', by: 'story', from: 'e' })
     ]);
   });
 

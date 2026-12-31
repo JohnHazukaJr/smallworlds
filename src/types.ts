@@ -162,6 +162,8 @@ export interface LoreEntry {
   now?: string;
   /** Who wrote it, when it was not the author. 'ai' is still as the AI drafted it, so a redraft may replace it. */
   by?: 'ai' | 'story';
+  /** The chapter that added it, or said last how it stands. */
+  from?: string;
 }
 
 /** A thing that matters, kept with whoever has it or where it lies (see things.ts). */
@@ -244,6 +246,8 @@ export interface PlotTarget {
   could?: string[];
   /** Currents only: the latest way play moved it. */
   note?: string;
+  /** Currents only: the reply that settled it. Taken out of the story, it leaves the beat still to come. */
+  settledBy?: string;
 }
 
 export interface Season {
@@ -539,6 +543,8 @@ export interface Turn {
   seenBy?: string[];
   /** When this happened in the story: where a reply left off. Missing on older lines. */
   at?: StoryTime;
+  /** Written for "Let time pass". */
+  timePass?: true;
   createdAt: number;
   updatedAt?: number;
 }

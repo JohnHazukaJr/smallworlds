@@ -105,8 +105,9 @@ export interface LoreFiling { name?: unknown; text?: unknown; now?: unknown }
  * people and places, who have sheets of their own.
  */
 export function loreAfterChapter(
-  lore: readonly LoreEntry[], rows: readonly LoreFiling[], taken: readonly string[], makeId: () => string = uid
+  lore: readonly LoreEntry[], rows: readonly LoreFiling[], taken: readonly string[], makeId: () => string = uid, chapterId?: string
 ): LoreEntry[] | null {
+  const from = chapterId ? { from: chapterId } : {};
   let next = [...lore];
   let added = 0;
   const others = new Set(taken.map(keyOf).filter(Boolean));
@@ -116,12 +117,12 @@ export function loreAfterChapter(
     const known = loreNamed(next, name);
     if (known) {
       const now = clip(flat(row.now), LORE_NOW_MAX);
-      if (now && phrase(now) !== phrase(known.now ?? '') && !phrase(known.text).includes(phrase(now))) next = next.map((e) => (e === known ? { ...e, now } : e));
+      if (now && phrase(now) !== phrase(known.now ?? '') && !phrase(known.text).includes(phrase(now))) next = next.map((e) => (e === known ? { ...e, now, ...from } : e));
       continue;
     }
     const text = clip(flat(row.text) || flat(row.now), LORE_TEXT_MAX);
     if (text.length < 20 || added >= FROM_A_CHAPTER || next.length >= LORE_CAP || others.has(keyOf(name))) continue;
-    next.push({ id: makeId(), name, text, by: 'story' });
+    next.push({ id: makeId(), name, text, by: 'story', ...from });
     added++;
   }
   return next.length !== lore.length || next.some((e, i) => e !== lore[i]) ? next : null;

@@ -1,7 +1,9 @@
 import { filingSettled, hasTheirNumber } from '../messaging';
 import { useSettings } from '../store/settings';
 import { db, guardStorage, recordTombstones, tombstoneAndDeleteTurns, uid } from '../db';
-import { rewindStory, saveCheckpoint, undoRewindStory, type RewindEffects } from '../checkpoints';
+import {
+  asItWas, closingOf, filedSince, keepClosing, pickFields, rewindStory, saveCheckpoint, SCENE_FIELDS, storyBefore, type TurnCheckpoint
+} from '../checkpoints';
 import { planLeft, stanceFromFeel, withNewPeople, withPerson, YOU, type WorldCreation } from '../castDraft';
 import { LISTED_THREAD_CAP, threadPassChanges } from '../threadPass';
 import { beginAppWrite, endAppWrite } from '../security/writeGate';
@@ -11,7 +13,7 @@ import { GAP_DAYS, GAP_LABELS } from '../ui/theme';
 import type {
   Character, CharacterState, ComposeMode,   Episode, EpisodeGuest, EpisodeWrap, Location,
   CarriedBeat, OpenThread, PlayerGoal, Relationship, ScoreMark, Season,
-  NpcMemory, OffscreenBeat, StoryStance, Turn, TurnBeat, TurnLength, TurnRole, WalkOn, World
+  OffscreenBeat, StoryStance, Turn, TurnBeat, TurnLength, TurnRole, WalkOn, World
 } from '../types';
 import { isPlayerAgencyMode, worldCalendarEventPrefs } from '../types';
 import { normalizeRelationships, suggestInverseKind } from '../relationships';
@@ -51,7 +53,10 @@ import {
   activeGuests,
   buildSceneReply,
   sceneReplyTokens,
+  type PageAsked,
+  type PromptContext,
   type SceneVoice,
+  resolveSpeakerName,
   sceneDateContextLine,
   historyTailFor,
   LEAD_WHILE_TURNS, pageBefore,
@@ -79,7 +84,9 @@ import { withDirection } from './directions';
 import { addAltPatch, switchAltPatch } from '../turnAlts';
 import { cleanSuggestions, dueEventsLine, skipCue, timePassCue, walkCue } from '../worldMove';
 import { clockField, episodeSceneDay, storyMovesOn, storyNow } from '../storyClock';
-import { backToLastLine, daysWentBy, putTimeBack, settleInvites, storyPasses, type TimeTaken } from '../storyTime';
+import { rowChange, undoDiff, whatChanged, withoutChats, type StoryDiff } from '../storyDiff';
+import { forgetUntold } from '../storyNotes';
+import { backToLastLine, daysWentBy, settleInvites, storyPasses } from '../storyTime';
 import { isDeparted, parseCharacterImportance } from './characterWeight';
 import { escapeRe } from './escapeRe';
 import { sawAll, thereThroughout } from './whoKnows';
@@ -95,6 +102,7 @@ import {
   type PlaceDraftSheet
 } from './placeDraft';
 import type { SceneSpeaker } from './sceneReply';
+import { sameTelling } from './stillTold';
 import { beatsToProse, beatsToTagged, joinContinuation, newcomerName, parseBeats, scenePiecesOf, validBeats } from './beatProtocol';
 import {
   activeMechanics, checkDirective, needsReferee
@@ -174,9 +182,10 @@ async function withOverflowRetry<T>(
   }
 }
 
-async function loadContext(world: World, season: Season, episode: Episode) {
+/** `until`: only the lines before this one. */
+async function loadContext(world: World, season: Season, episode: Episode, until?: Turn) {
   await ensurePlacesMigrated(world.id).catch(() => undefined);
-  const [characters, locations, continuity, threads, turns, seasonEpisodes, calendarEvents, seasons, stored] = await Promise.all([
+  const [characters, locations, continuity, threads, lines, seasonEpisodes, calendarEvents, seasons, stored] = await Promise.all([
     db.characters.where('worldId').equals(world.id).toArray(),
     db.locations.where('worldId').equals(world.id).toArray(),
     db.continuity.where('seasonId').equals(season.id).toArray(),
@@ -187,6 +196,7 @@ async function loadContext(world: World, season: Season, episode: Episode) {
     db.seasons.where('worldId').equals(world.id).toArray(),
     db.worlds.get(world.id)
   ]);
+  const turns = until ? lines.filter((t) => t.createdAt < until.createdAt) : lines;
   const priorEpisodes = toldChapters(seasonEpisodes).filter((e) => e.number < episode.number);
   const priorEpisode = priorEpisodes.at(-1) ?? null;
   const lead = priorEpisode && turns.length < LEAD_WHILE_TURNS
@@ -198,6 +208,22 @@ async function loadContext(world: World, season: Season, episode: Episode) {
     /** Read fresh: a chapter that just closed may have added to them. */
     walkOns: (stored ?? world).walkOns ?? []
   };
+}
+
+/** The story as it stood when a page was about to be written, to write that page again. Nothing stored is changed. */
+async function contextBefore(world: World, season: Season, episode: Episode, page: Turn) {
+  const now = await loadContext(world, season, episode, page);
+  const then = await storyBefore(episode.id, page);
+  const ctx = then ? asItWas(now, then) : {
+    // Older than any checkpoint: what has been filed since is left out, and who was there is on the line.
+    ...now,
+    episode: { ...now.episode, ...NO_DIGESTS, castIds: page.seenBy ?? now.episode.castIds },
+    characters: now.characters.map((c) => ({ ...c, memories: c.memories?.filter((m) => m.createdAt < page.createdAt) })),
+    continuity: now.continuity.filter((f) => !filedSince(f, page.createdAt)),
+    threads: now.threads.filter((t) => !filedSince(t, page.createdAt))
+  };
+  const at = ctx.turns.at(-1)?.at;
+  return then?.time || !at ? ctx : { ...ctx, episode: { ...ctx.episode, storyDayEnd: at.day, clock: at.clock } };
 }
 
 export interface StreamMeta {
@@ -241,6 +267,19 @@ export interface WriteOptions {
    * Do not file a second copy. The input is still the move.
    */
   keepExistingUserTurn?: boolean;
+  /** How the player wants this page to go, in their words. */
+  wish?: string;
+  /** Write a page that is already there again (see rewritePage). */
+  again?: PageAgain;
+}
+
+/** A page to write again. It stays until the new version is there, and is kept beside it after. */
+export interface PageAgain {
+  turn: Turn;
+  /** Everything after it in its chapter goes too, once the new version is there. */
+  dropLater?: boolean;
+  /** The line it answers says something else now, so the old version is nothing to go by. */
+  newLine?: boolean;
 }
 
 /** You and Write-as lines can redo the reply that follows them. Narrator and NPC lines use Rewrite this passage. */
@@ -735,6 +774,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   const writeStartedAt = Date.now();
   throwIfAborted(opts.signal, 0);
   const { provider, model } = proseModelFor(opts.world);
+  const { again } = opts;
   await settlePostTurn();
   // A plan made by text just before the phone closed belongs in this reply.
   await filingSettled(opts.world.id);
@@ -745,15 +785,15 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   }
   throwIfAborted(opts.signal, 0);
   const stored = await db.episodes.get(opts.episode.id);
-  if (stored?.status === 'ended') {
+  if (stored?.status === 'ended' && !again) {
     const open = (await db.episodes.where('seasonId').equals(opts.season.id).toArray()).find((e) => e.status === 'active');
     if (open) opts = { ...opts, episode: open };
   }
   // The last reply's passes may have moved people or the place: read the chapter as it stands.
   const episodeNow = (await db.episodes.get(opts.episode.id)) ?? opts.episode;
   // The story goes on from a time set by hand: a plan it moved past is settled before anyone speaks.
-  if (episodeNow.timeMoved) await settleInvites(opts.world.id);
-  const ctx = await loadContext(opts.world, opts.season, episodeNow);
+  if (episodeNow.timeMoved && !again) await settleInvites(opts.world.id);
+  const ctx = again ? await contextBefore(opts.world, opts.season, episodeNow, again.turn) : await loadContext(opts.world, opts.season, episodeNow);
   /** When this turn begins. The pass after it says how far it went. */
   const at = storyNow(ctx.episode, worldCalendar(opts.world));
   const inScene = ctx.characters.filter((c) => ctx.episode.castIds.includes(c.id) && !c.isPlayer);
@@ -769,8 +809,6 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       ? [...ctx.episode.activeGuestIds]
       : undefined as string[] | undefined
   };
-  // Queued now, so it runs after every earlier reply's passes and before this one's.
-  enqueuePostTurn(() => saveCheckpoint(opts.world.id, opts.episode.id, writeStartedAt, sceneSnapshot));
 
   /** No reply beat landed, so the player line must not stay in the chapter. */
   const dropUnansweredPlayer = async () => {
@@ -833,9 +871,9 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       : opts.keepExistingUserTurn
         ? [...ctx.turns].reverse().find((t) => t.role === 'user')
         : undefined;
-    // A rewrite keeps the roll it already made.
+    // A page written again keeps the roll its move already made, or that it needed none.
     let check = moveTurn?.check ?? null;
-    if (!check) {
+    if (!check && (!again || again.newLine)) {
       progress('weighing the odds…');
       const player = ctx.characters.find((c) => c.isPlayer);
       const sceneTail = ctx.turns
@@ -871,8 +909,10 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   ]);
   const stranger: EpisodeGuest | null = strangerName ? { id: uid(), name: strangerName, brief: '' } : null;
   const walkOnsAway = [...(ctx.episode.guests ?? []).filter((g) => !activeGuests(ctx.episode).includes(g)), ...(stranger ? [stranger] : []), ...background];
-  // Somebody the writer brings in who is on no list: a walk-on from their first line, under one id while it streams.
-  const madeUp = new Map<string, EpisodeGuest>();
+  // Somebody the writer brings in who is on no list: a walk-on from their first line, under one id
+  // while it streams, and the one they had in the version thrown out.
+  const madeUp = new Map((again?.turn.beats ?? []).flatMap((b) => (b.kind === 'guest' && b.speakerId && b.name
+    ? [[b.name.toLowerCase(), { id: b.speakerId, name: b.name, brief: '' } as EpisodeGuest] as const] : [])));
   const playerNames = ctx.characters.filter((c) => c.isPlayer).flatMap((c) => [c.name, ...(c.aliases ?? [])]);
   const newcomer = (written: string): SceneSpeaker | null => {
     const name = injectionReply ? null : newcomerName(written, playerNames);
@@ -884,7 +924,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   // Who the move is about that is not here, and who was only a voice in the last reply. The writer
   // learns who they are; saying a name brings nobody in.
   const lastReply = [...(ctx.episode.afterGap ? [] : ctx.lead), ...ctx.turns].filter((t) => t.role !== 'user').at(-1);
-  const onTheLine = notHere(ctx).filter((p) => spokeIn(lastReply, p.id));
+  const onTheLine = notHere(ctx).filter((p) => spokeIn(lastReply, p.id) || spokeIn(again?.turn, p.id));
   const meant = injectionReply ? [] : [...new Set([
     ...onTheLine, ...namedElsewhere(plainMove, everyoneMeant(ctx), hereIds(ctx))
   ])];
@@ -897,6 +937,8 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
     const outlined = await db.episodes.get(ctx.episode.id);
     if (outlined) ctx.episode = { ...ctx.episode, plotTargets: outlined.plotTargets, currentsAt: outlined.currentsAt };
   }
+  // It runs after every earlier reply's passes and before this one's. The outline is in it: a page taken back keeps it.
+  if (!again) enqueuePostTurn(() => saveCheckpoint(opts.world.id, opts.episode.id, writeStartedAt, sceneSnapshot));
   // Whoever drives the outline's next beat may be about to walk in, so the writer knows them too.
   const nextBeat = !injectionReply && currentsOn(opts.world) ? liveCurrents(ctx.episode.plotTargets)[0]?.who ?? [] : [];
   const elsewhere = [...new Set([...meant, ...notHere(ctx).filter((p) => nextBeat.includes(p.name.trim()))])].slice(0, ELSEWHERE_CARDS);
@@ -1008,19 +1050,26 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   progress('Writing…');
   opts.onDelta('', meta);
 
+  const asked = await askedOfPage(opts, ctx);
+
   /** Tagged beats are kept only when they render to exactly the text being filed. */
   const matchingBeats = (text: string, ...candidates: Array<TurnBeat[] | undefined>) =>
     candidates.find((beats) => beats && beats.length > 0 && beatsToProse(beats) === text.trim());
 
   /** Someone from elsewhere was given a line: they heard this. */
   const joined = (beats?: TurnBeat[]) => (injectionReply ? [] : arrivedSpeakers(beats, ctx.episode.castIds, ctx.characters));
-  /** They walked in, unless they may be on the phone. Then the pass after this reply says. */
-  const walkedIn = (id: string, beats: TurnBeat[] = []) => !onTheLine.some((p) => p.id === id) && !maybeOnlyAVoice(plainMove, beats, id);
 
   const persistScene = async (raw: string, beats?: TurnBeat[]): Promise<number> => {
     const text = raw.trim();
     if (!text) return 0;
     const exact = matchingBeats(text, beats);
+    const seenBy = [...ctx.episode.castIds, ...joined(beats).map((c) => c.id)];
+    if (again) {
+      await newVersion(again, { text, beats: exact || undefined, seenBy }, ctx, opts.onNotice);
+      lastId = again.turn.id;
+      beatsCompleted += 1;
+      return 1;
+    }
     const turn: Turn = {
       id: uid(),
       episodeId: opts.episode.id,
@@ -1029,8 +1078,9 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       mode: null,
       text,
       ...(exact ? { beats: exact } : {}),
-      seenBy: [...ctx.episode.castIds, ...joined(beats).map((c) => c.id)],
+      seenBy,
       at,
+      ...(opts.worldMove ? { timePass: true as const } : {}),
       createdAt: Date.now()
     };
     await guardStorage(() => db.turns.add(turn));
@@ -1067,6 +1117,7 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       ...(checkOrder ? { checkDirective: checkOrder } : {}),
       ...(worldCue ? { worldMove: worldCue } : {}),
       ...(walked ? { walked } : {}),
+      ...(asked ? { asked } : {}),
       authorPlan
     });
     let local = '';
@@ -1221,7 +1272,8 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
       }
     }
   } catch (e) {
-    const keep = partialReplyAfterError({
+    // Half of a new version is no reason to lose the old one.
+    const keep = again ? null : partialReplyAfterError({
       error: e,
       safeText: safeText || acc,
       stillLeaks
@@ -1256,250 +1308,177 @@ async function writeTurnInner(opts: WriteOptions): Promise<string> {
   opts.onDelta('', meta);
   await db.worlds.update(opts.world.id, { updatedAt: Date.now() });
 
+  if (planned) opts.onPlan?.(planned);
+  // What a new version of a page causes is worked out where it is filed.
+  if (again) return lastId;
+
   // Keep whoever walked in in the room.
-  const arrived = joined(beats).filter((c) => walkedIn(c.id, beats));
-  const walkOns = [...walkOnsAway, ...madeUp.values()].filter((g) => beats?.some((b) => b.speakerId === g.id));
-  const walkOnsHere = walkOns.filter((g) => walkedIn(g.id, beats));
-  if (arrived.length > 0 || walkOns.length > 0) {
-    const scene: Partial<Episode> = { castIds: [...ctx.episode.castIds, ...arrived.map((c) => c.id)] };
-    if (walkOns.length > 0) {
-      scene.guests = [...new Set([...(ctx.episode.guests ?? []), ...walkOns])];
-      scene.activeGuestIds = [...activeGuests(ctx.episode), ...walkOnsHere].map((g) => g.id);
-    }
-    await guardStorage(() => db.episodes.update(ctx.episode.id, { ...scene, updatedAt: Date.now() }));
-    ctx.episode = { ...ctx.episode, ...scene };
+  const came = cameIn(ctx.episode, beats, ctx.characters, [...walkOnsAway, ...madeUp.values()], (id) => onTheLine.some((p) => p.id === id) || maybeOnlyAVoice(plainMove, beats ?? [], id));
+  if (came) {
+    await guardStorage(() => db.episodes.update(ctx.episode.id, { ...came.scene, updatedAt: Date.now() }));
+    ctx.episode = { ...ctx.episode, ...came.scene };
     // Background people come and go on the page; only someone the player brought up is worth a word.
     const passing = new Set([...background, ...madeUp.values()].map((g) => g.id));
-    const newHere = [...arrived, ...walkOnsHere.filter((g) => !passing.has(g.id))].map((p) => p.name.trim());
+    const newHere = came.here.filter((p) => !passing.has(p.id)).map((p) => p.name.trim());
     if (newHere.length > 0) opts.onNotice?.(hereNow(newHere));
   }
-  if (planned) opts.onPlan?.(planned);
 
   if (!opts.signal?.aborted) {
-    const saved = beatsCompleted;
-    const textStillFiled = async () => {
-      const ids = [...filedText.keys()];
-      if (ids.length === 0) return true;
-      const rows = await db.turns.bulkGet(ids);
-      return ids.every((id, index) => rows[index]?.text === filedText.get(id));
-    };
-    enqueuePostTurn(async () => {
-      const quiet = () => {};
-      try {
-        if (!(await textStillFiled())) return;
-        // Read the chapter as it stands now: earlier passes in the queue may have moved its
-        // marks, the room, and people since this reply began. An ended chapter is left alone.
-        let episode = await db.episodes.get(ctx.episode.id);
-        if (!episode || episode.status === 'ended') return;
-        let chapterDone = false;
-        // An author's direction lasts: filed before the keeper reads the scene, held until played out.
-        if (opts.mode === 'steer' && plainMove) {
-          const directions = withDirection(episode.directions, plainMove, uid, Date.now());
-          await guardStorage(() => db.episodes.update(episode!.id, { directions, updatedAt: Date.now() }));
-          episode = { ...episode, directions };
-        }
-        const fresh = await loadContext(opts.world, ctx.season, episode);
-        await Promise.all([
-          maybeRefreshRunningSummary(opts.world, fresh, opts.signal, quiet, opts.onNotice, {
-            proseModel: model,
-            textStillFiled
-          }),
-          maybeRefreshLiveMemory(
-            opts.world, fresh, saved, opts.signal, quiet, opts.onNotice,
-            textStillFiled, { direction: opts.mode === 'steer', onChapterDone: () => { chapterDone = true; } }
-          )
-        ]);
-        // The chapter closed on a scene's end: turn the page now, before the next reply.
-        // Only if this reply is still the chapter's last word: a newer move belongs to it.
-        const lastTurn = (await db.turns.where('episodeId').equals(fresh.episode.id).sortBy('createdAt')).at(-1);
-        if (chapterDone && lastTurn?.id === lastId && await textStillFiled()) {
-          await turnChapterOver(opts.world, fresh.season, fresh.episode.id, { automatic: true, onNotice: opts.onNotice });
-          return;
-        }
-        // After the live pass, so the draft reads the room as it now stands.
-        if (await textStillFiled()) await draftChapterCurrents(opts.world, fresh.season, fresh.episode.id, { signal: opts.signal });
-      } catch (e) {
-        if ((e as Error).name === 'AbortError' || e instanceof WriteAbortedError) return;
-        throw e;
-      }
-    });
+    enqueuePostTurn(() => afterReply({
+      world: opts.world, season: ctx.season, episodeId: ctx.episode.id, turnId: lastId, mode: opts.mode, move: plainMove,
+      filed: filedText, saved: beatsCompleted, signal: opts.signal, onNotice: opts.onNotice
+    }));
   }
   return lastId;
 }
 
-/**
- * Re-roll a single narrator or character beat in place — siblings stay.
- */
-export function regenerateBeat(opts: {
-  world: World;
-  season: Season;
-  episode: Episode;
-  turn: Turn;
-  length: TurnLength;
-  signal?: AbortSignal;
-  onDelta: (partial: string, meta: StreamMeta) => void;
-  onProgress?: (label: string) => void;
-}): Promise<void> {
-  beginAppWrite();
-  return regenerateBeatInner(opts).finally(endAppWrite);
+/** Who a reply brought into the room, and the chapter's row with them there. Null when nobody came. */
+function cameIn(
+  episode: Episode, beats: TurnBeat[] | undefined, characters: Character[], away: EpisodeGuest[],
+  /** They were heard, but may be on the phone. The pass after the reply says. */
+  onlyAVoice: (id: string) => boolean
+): { scene: Partial<Episode>; here: Array<Character | EpisodeGuest> } | null {
+  const arrived = arrivedSpeakers(beats, episode.castIds, characters).filter((c) => !onlyAVoice(c.id));
+  const walkOns = away.filter((g) => beats?.some((b) => b.speakerId === g.id));
+  if (arrived.length === 0 && walkOns.length === 0) return null;
+  const walkOnsHere = walkOns.filter((g) => !onlyAVoice(g.id));
+  const scene: Partial<Episode> = { castIds: [...episode.castIds, ...arrived.map((c) => c.id)] };
+  if (walkOns.length > 0) {
+    scene.guests = [...new Set([...(episode.guests ?? []), ...walkOns])];
+    scene.activeGuestIds = [...activeGuests(episode), ...walkOnsHere].map((g) => g.id);
+  }
+  return { scene, here: [...arrived, ...walkOnsHere] };
 }
 
-async function regenerateBeatInner(opts: {
+interface FiledReply {
   world: World;
   season: Season;
-  episode: Episode;
-  turn: Turn;
-  length: TurnLength;
+  episodeId: string;
+  turnId: string;
+  /** What it answers, and how that was meant. */
+  mode: ComposeMode;
+  move: string;
+  /** The lines of this write as they were filed: the passes stop once one says something else. */
+  filed: ReadonlyMap<string, string>;
+  saved: number;
   signal?: AbortSignal;
-  onDelta: (partial: string, meta: StreamMeta) => void;
-  onProgress?: (label: string) => void;
-}): Promise<void> {
-  if (opts.turn.role !== 'narrator' && opts.turn.role !== 'character') {
-    throw new AIError('Only narrator or character turns can be re-rolled.');
-  }
-  throwIfAborted(opts.signal, 0);
-  const { provider, model } = proseModelFor(opts.world);
-  const ctx = await loadContext(opts.world, opts.season, opts.episode);
-  const progress = opts.onProgress ?? (() => {});
-  const replaceAt = ctx.turns.findIndex((t) => t.id === opts.turn.id);
-  const historyCtx = {
-    ...ctx,
-    turns: replaceAt < 0 ? ctx.turns : ctx.turns.slice(0, replaceAt)
+  onNotice?: (message: string) => void;
+}
+
+/** What a reply changes beyond the page: the running summary, people and the place, the outline, the chapter's end. Runs in the queue. */
+async function afterReply(reply: FiledReply): Promise<void> {
+  const { world, mode, move, signal, onNotice } = reply;
+  const quiet = () => {};
+  const textStillFiled = async () => {
+    const ids = [...reply.filed.keys()];
+    const rows = await db.turns.bulkGet(ids);
+    return ids.every((id, index) => rows[index]?.text === reply.filed.get(id));
   };
-  const guest = opts.turn.guestId
-    ? (ctx.episode.guests ?? []).find((g) => g.id === opts.turn.guestId)
-    : undefined;
-  const speaking = opts.turn.characterId
-    ? ctx.characters.find((c) => c.id === opts.turn.characterId)
-    : undefined;
-  if (opts.turn.role === 'character' && !guest && (!speaking || speaking.isPlayer)) {
-    throw new AIError('Could not find the speaker for this turn.');
+  if (!(await textStillFiled())) return;
+  // Read the chapter as it stands now: earlier passes in the queue may have moved its
+  // marks, the room, and people since this reply began. An ended chapter is left alone.
+  let episode = await db.episodes.get(reply.episodeId);
+  if (!episode || episode.status === 'ended') return;
+  let chapterDone = false;
+  // An author's direction lasts: filed before the keeper reads the scene, held until played out.
+  if (mode === 'steer' && move) {
+    const directions = withDirection(episode.directions, move, uid, Date.now());
+    await guardStorage(() => db.episodes.update(episode!.id, { directions, updatedAt: Date.now() }));
+    episode = { ...episode, directions };
   }
+  const fresh = await loadContext(world, reply.season, episode);
+  await Promise.all([
+    maybeRefreshRunningSummary(world, fresh, signal, quiet, onNotice, {
+      proseModel: proseModelFor(world).model,
+      textStillFiled
+    }),
+    maybeRefreshLiveMemory(
+      world, fresh, reply.saved, signal, quiet, onNotice,
+      textStillFiled, { direction: mode === 'steer', onChapterDone: () => { chapterDone = true; } }
+    )
+  ]);
+  // The chapter closed on a scene's end: turn the page now, before the next reply.
+  // Only if this reply is still the chapter's last word: a newer move belongs to it.
+  const lastTurn = (await chapterLines(fresh.episode.id)).at(-1);
+  if (chapterDone && lastTurn?.id === reply.turnId && await textStillFiled()) {
+    await turnChapterOver(world, fresh.season, fresh.episode.id, { automatic: true, onNotice });
+    return;
+  }
+  // After the live pass, so the draft reads the room as it now stands.
+  if (await textStillFiled()) await draftChapterCurrents(world, fresh.season, fresh.episode.id, { signal });
+}
 
-  const characterReroll = opts.turn.role === 'character';
-  const name = guest?.name ?? speaking?.name ?? 'the narrator';
-  const inScene = ctx.characters.filter((c) => ctx.episode.castIds.includes(c.id) && !c.isPlayer);
-  const guestsHere = activeGuests(ctx.episode);
-  const tieRoom = withPlayer(inScene, ctx.characters);
-  const voices: SceneVoice[] = characterReroll
-    ? guest
-      ? [walkOnVoice(guest)]
-      : [sceneVoiceFromCharacter(speaking!, tieRoom, opts.turn.text, ctx.characters)]
-    : orderedRoomVoices(
-      inScene, guestsHere, [], tieRoom, opts.turn.text, ctx.characters,
-      notYetSeen(inScene, replaceAt < 0 ? ctx.turns : ctx.turns.slice(0, replaceAt), ctx.episode.id)
-    );
-  const sceneSpeakers: SceneSpeaker[] = characterReroll
-    ? voices.map((voice) => ({
-      id: voice.id,
-      name: voice.name,
-      kind: voice.kind,
-      aliases: voice.kind === 'cast'
-        ? ctx.characters.find((c) => c.id === voice.id)?.aliases
-        : undefined,
-      role: voice.role
-    }))
-    : [];
-  const present = [
-    ...inScene.map((c) => ({ name: c.name, role: c.role })),
-    ...guestsHere.map((g) => ({ name: g.name, role: g.role?.trim() || g.brief }))
-  ];
-  const meta: StreamMeta = characterReroll
-    ? guest
-      ? { role: 'character', guestId: guest.id }
-      : { role: 'character', characterId: speaking!.id }
-    : { role: 'narrator' };
-  progress(characterReroll ? `${name} re-rolling…` : 're-rolling the scene…');
-  opts.onDelta('', meta);
+// ---------- Writing a page again ----------
 
-  const roomSpeakers = roomSceneSpeakers(inScene, guestsHere);
-  const parseSpeakers = characterReroll ? sceneSpeakers : roomSpeakers;
-  const parseOpts = characterReroll
-    ? {}
-    : { offstage: roomSceneSpeakers(ctx.characters.filter((c) => !inScene.includes(c)), (ctx.episode.guests ?? []).filter((g) => !guestsHere.includes(g))) };
-  // Someone on the phone in it is still on the phone.
-  const elsewhere = characterReroll ? [] : notHere(ctx).filter((p) => spokeIn(opts.turn, p.id)).map((p) => voiceFromElsewhere(p, tieRoom, ctx.characters));
-  // The move this reply answers already rolled; a re-roll of the prose does not re-roll the dice.
-  const answered = answeredMove(ctx.turns, replaceAt);
-  const settled = activeMechanics(opts.world) && answered?.check ? checkDirective(answered.check) : '';
-  const priorBeats = validBeats(opts.turn);
-  const prior = (priorBeats ? beatsToTagged(priorBeats) : opts.turn.text).slice(0, 900);
-  let acc = '';
-  let replyBeats: TurnBeat[] | undefined;
-  const text = await withOverflowRetry(async (pack) => {
-    const maxTokens = proseCompletionTokens(model, sceneReplyTokens(opts.length));
-    const budget = proseCharBudget(model, maxTokens);
-    const tail = historyTailFor(model, 'narrator', pack.pack, contextWindowFor());
-    const built = buildSceneReply({
-      ctx: historyCtx,
-      mode: 'continue',
-      playerText: '',
-      length: opts.length,
-      speakers: voices,
-      elsewhere,
-      present,
-      pack: pack.pack,
-      historyTailChars: tail.charBudget,
-      historyTailMaxTurns: tail.maxTurns,
-      totalCap: budget,
-      rewrite: { speakerName: name, prior },
-      ...(settled ? { checkDirective: settled } : {})
-    });
-    acc = '';
-    const result = await streamChat({
-      provider,
-      model,
-      system: built.system,
-      messages: built.messages,
-      maxTokens,
-      signal: opts.signal,
-      job: 'prose',
-      onDelta: (delta) => {
-        acc += delta;
-        const live = parseBeats(acc, parseSpeakers, { ...parseOpts, partial: true });
-        if (live && !characterReroll) opts.onDelta(live.prose, { ...meta, beats: live.beats });
-        else opts.onDelta(live?.prose ?? acc, meta);
-      }
-    });
-    const raw = (result.text || acc).trim();
-    const parsed = parseBeats(raw, parseSpeakers, parseOpts);
-    replyBeats = parsed?.beats;
-    return parsed ? parsed.prose.trim() : raw;
-  });
+/**
+ * Write a page of the story again: the way the player asks, or some other way when they do not
+ * say. It is written from the story as it was before the old version, and only then is what the
+ * old one caused taken back. Stopped or failed, everything is as it was.
+ */
+export async function rewritePage(
+  opts: Pick<WriteOptions, 'world' | 'length' | 'signal' | 'wish' | 'onDelta' | 'onProgress' | 'onNotice' | 'onPlan' | 'writeToken'> & { again: PageAgain }
+): Promise<string> {
+  const { turn } = opts.again;
+  if (turn.role === 'user') throw new AIError('Only the story’s own passages can be written again.');
+  const episode = await db.episodes.get(turn.episodeId);
+  const season = episode && await db.seasons.get(episode.seasonId);
+  if (!episode || !season) throw new AIError('That passage is not in the story any more.');
+  const lines = await chapterLines(episode.id);
+  const line = answeredMove(lines, lines.findIndex((t) => t.id === turn.id));
+  return writeTurn({ ...opts, season, episode, ...asAnswerTo(line), ...(turn.timePass ? { worldMove: true } : {}) });
+}
 
-  let saved = text.trim();
-  if (characterReroll && voices[0]) {
-    const own = scenePiecesOf({ text: saved, beats: replyBeats }, sceneSpeakers).filter((piece) =>
-      piece.role === 'character' && piece.speakerId === voices[0].id
-    );
-    if (own.length > 0) saved = own.map((piece) => piece.text).join('\n\n');
+/** What a line asks of the page after it. Without one the story went on by itself. */
+export function asAnswerTo(line: Turn | undefined): Pick<WriteOptions, 'mode' | 'input' | 'asCharacterId' | 'toCharacterId' | 'toGuestId' | 'keepExistingUserTurn'> {
+  if (!line) return { mode: 'continue', input: '' };
+  return {
+    mode: line.mode && line.mode !== 'continue' ? line.mode : 'play',
+    input: line.text,
+    keepExistingUserTurn: true,
+    ...(line.asCharacterId ? { asCharacterId: line.asCharacterId } : {}),
+    ...(line.toCharacterId ? { toCharacterId: line.toCharacterId } : {}),
+    ...(line.toGuestId ? { toGuestId: line.toGuestId } : {})
+  };
+}
+
+/** What the writer is told of a page that is written again, or that should go a certain way. */
+async function askedOfPage({ again, wish }: WriteOptions, ctx: Pick<PromptContext, 'characters' | 'episode'>): Promise<PageAsked | null> {
+  const asked = wish?.trim() ? { wish: wish.trim() } : {};
+  if (!again) return wish?.trim() ? asked : null;
+  const { turn } = again;
+  const beats = validBeats(turn);
+  const player = ctx.characters.find((c) => c.isPlayer)?.name.trim() || 'The player';
+  const after = again.dropLater ? [] : (await chapterLines(turn.episodeId)).filter((t) => t.createdAt > turn.createdAt).slice(0, 2);
+  return {
+    ...asked,
+    ...(again.newLine ? {} : { prior: beats ? beatsToTagged(beats) : turn.text }),
+    ...(after.length > 0 ? { next: after.map((t) => (t.role === 'user' ? `${player}: ${t.text}` : t.text)).join('\n\n') } : {}),
+    // Before scenes were written whole, a line was one person's.
+    ...(turn.role === 'character' ? { only: resolveSpeakerName(turn, ctx.characters, ctx.episode.guests) } : {})
+  };
+}
+
+/** The new version is there: it takes the page's place, the old one is kept beside it, and what the old one caused goes. */
+async function newVersion(
+  { turn, dropLater }: PageAgain, page: Required<Pick<Turn, 'text' | 'seenBy'>> & Pick<Turn, 'beats'>,
+  ctx: Pick<PromptContext, 'characters' | 'episode'>, onNotice?: (message: string) => void
+): Promise<void> {
+  await waitForPostTurn();
+  if (dropLater) {
+    const later = (await chapterLines(turn.episodeId)).find((t) => t.createdAt > turn.createdAt);
+    if (later) await deletePassage(later, true);
   }
-  if (!saved) {
-    throw new AIError(
-      characterReroll ? 'Re-roll produced no dialogue. Try again.' : 'Re-roll produced no narration. Try again.'
-    );
-  }
-  // Same wall policy as a write: the leaking sentences go, the rest of the beat stays.
-  if (characterReroll) {
-    const wall = speaking?.mustNotKnow?.trim() ?? '';
-    if (wall && speakLeaksMustNotKnow(saved, wall)) {
-      saved = saved.split(/\n{2,}/).map((part) => redactWallLeak(part, wall)).filter(Boolean).join('\n\n');
-    }
-  } else if (sceneWallLeak(saved, roomSpeakers, ctx.characters, replyBeats)) {
-    const kept = redactSceneWallLeaks(saved, roomSpeakers, ctx.characters, replyBeats);
-    saved = kept.text;
-    replyBeats = kept.beats;
-  }
-  if (!saved) throw new KnowledgeWallError();
-  const savedBeats = !characterReroll && replyBeats && beatsToProse(replyBeats) === saved ? replyBeats : undefined;
-  // Dexie drops a key set to undefined, so stale beats from the old text go away.
-  const now = Date.now();
-  // Keep the old version so the reader can flip back to it.
-  const fresh = (await db.turns.get(opts.turn.id)) ?? opts.turn;
-  const versioned = addAltPatch(fresh, saved, savedBeats, now);
-  await guardStorage(() => db.turns.update(opts.turn.id, { ...versioned, updatedAt: now }));
-  await finalizeChapterMemory(opts.episode.id);
-  opts.onDelta('', meta);
+  const old = await db.turns.get(turn.id);
+  if (!old) throw new AIError('That passage is not in the story any more.');
+  // A line that was one person's is a page with that one line, so its old version still says whose it was.
+  const speakerId = old.characterId ?? old.guestId;
+  const asPage: Turn = old.role === 'character' && speakerId
+    ? { ...old, beats: [{ role: 'character', text: old.text, speakerId, kind: old.guestId ? 'guest' : 'cast', name: resolveSpeakerName(old, ctx.characters, ctx.episode.guests) }] }
+    : old;
+  await changePassage(old.id, {
+    ...addAltPatch(asPage, page.text, page.beats, Date.now()),
+    seenBy: page.seenBy, role: 'narrator', characterId: undefined, guestId: undefined
+  }, onNotice);
 }
 
 /**
@@ -2079,7 +2058,7 @@ async function maybeRefreshLiveMemory(
     if (liveCurrentList.length > 0 && result.currents?.length) {
       // Apply to the stored list: the author may have edited targets meanwhile.
       const stored = (await db.episodes.get(ctx.episode.id))?.plotTargets;
-      const moved = applyCurrentMoves(stored, liveCurrentList, result.currents, turn.direction ? Infinity : 1);
+      const moved = applyCurrentMoves(stored, liveCurrentList, result.currents, turn.direction ? Infinity : 1, latestTurn?.id);
       if (moved) epPatch.plotTargets = moved;
     }
     // A direction that has played out leaves "Directions in force". Applied to the stored list.
@@ -2563,7 +2542,7 @@ export async function fileSoftWrapContinuity(
       extract.threads.map((text) => ({
         id: uid(), worldId: world.id, seasonId: season.id, text,
         openedLabel: `opened S${season.number} · E${episode.number}`,
-        status: 'open' as const, knownBy, createdAt: now
+        status: 'open' as const, source: 'auto' as const, knownBy, createdAt: now
       }))
     );
   }
@@ -2608,6 +2587,11 @@ export interface SoftWrapCommit {
   seasonTold?: boolean;
 }
 
+const RECAP_RULES =
+  'Summarize a chapter of an interactive story for a previously-on card. ' +
+  `Write 80–160 words in past tense, and include how the chapter ended. ${DAY_BY_NAME} No dialogue quotes.`;
+const chapterLabel = (episode: Pick<Episode, 'number' | 'title'>) => `Chapter ${episode.number}${episode.title ? ` (${episode.title})` : ''}`;
+
 /**
  * Recap plus a thin continuity pass for End chapter.
  * Does not open the next episode — Story does, with the atmosphere note and pending targets.
@@ -2637,15 +2621,8 @@ export async function commitSoftEpisodeWrap(
         const { text } = await streamChat({
           provider,
           model,
-          system:
-            'Summarize a chapter of an interactive story for a previously-on card. ' +
-            `Write 80–160 words in past tense, and include how the chapter ended. ${DAY_BY_NAME} No dialogue quotes. No preamble.`,
-          messages: [{
-            role: 'user',
-            content:
-              `World: ${world.title}. Chapter ${episode.number}` +
-              `${episode.title ? ` (${episode.title})` : ''}. It ends on ${endsOn}.\n\n${context}${close}`
-          }],
+          system: `${RECAP_RULES} No preamble.`,
+          messages: [{ role: 'user', content: `World: ${world.title}. ${chapterLabel(episode)}. It ends on ${endsOn}.\n\n${context}${close}` }],
           maxTokens: 400
         });
         recap = text.trim();
@@ -2761,7 +2738,7 @@ export async function commitSoftEpisodeWrap(
     const learned = lore.length > 0 ? rowList<LoreFiling>(result.lore) : [];
     if (learned.length > 0) {
       const taken = [...characters, ...guests, ...locations].map((x) => x.name);
-      await changeLore(world.id, (list) => loreAfterChapter(list, learned, taken));
+      await changeLore(world.id, (list) => loreAfterChapter(list, learned, taken, uid, episode.id));
     }
     const settled = rowList<{ n?: unknown; still?: unknown }>(result.open)
       .filter((row) => /^\s*(?:no|false)\b/i.test(String(row.still ?? ''))).map((row) => Math.round(Number(row.n)));
@@ -2885,7 +2862,7 @@ export async function turnChapterOver(
   episodeId: string,
   opts: { automatic?: boolean; onNotice?: (message: string) => void; /** A plan to open on. */ nextDay?: number; nextClock?: number } = {}
 ): Promise<{ next: Episode; movedOn: string[]; seasonTold: boolean } | null> {
-  const run = (async () => {
+  const close = async () => {
     const current = await db.episodes.get(episodeId);
     if (!current || current.status === 'ended') return null;
     const hasTurns = (await db.turns.where('episodeId').equals(episodeId).count()) > 0;
@@ -2928,7 +2905,14 @@ export async function turnChapterOver(
         : `${closes}; the story goes on in chapter ${next.number}.`) + (seasonTold ? ` ${SEASON_TOLD_NOTE}` : ''));
     }
     return { next, movedOn, seasonTold };
-  })();
+  };
+  // A page that turned by itself can be turned back while the new one is empty (see openAgain).
+  const run = opts.automatic
+    ? whatChanged(world.id, [], close).then(async ({ result, diff }) => {
+      if (result) await keepClosing(world.id, episodeId, { diff: withoutChats(diff), nextId: result.next.id });
+      return result;
+    })
+    : close();
   turnoverInFlight = run;
   try {
     return await run;
@@ -3049,165 +3033,209 @@ async function outlineChapter(world: World, opened: Season, episodeId: string, o
   }
 }
 
-export type EpisodeMemorySnapshot = {
-  runningSummary: string | null;
-  runningSummaryAtChars: number;
-  liveStateAtChars: number;
-  liveCanonAtChars: number;
-  sceneLedger: string[];
-};
+// ---------- Changing what is written ----------
 
-/** Summary and live-memory watermarks, so a cancelled rewrite can put them back. */
-export async function snapshotEpisodeMemory(episodeId: string): Promise<EpisodeMemorySnapshot | null> {
-  const episode = await db.episodes.get(episodeId);
-  if (!episode) return null;
-  return {
-    runningSummary: episode.runningSummary ?? null,
-    runningSummaryAtChars: episode.runningSummaryAtChars ?? 0,
-    liveStateAtChars: episode.liveStateAtChars ?? 0,
-    liveCanonAtChars: episode.liveCanonAtChars ?? 0,
-    sceneLedger: [...(episode.sceneLedger ?? [])]
-  };
+const chapterLines = (episodeId: string): Promise<Turn[]> => db.turns.where('episodeId').equals(episodeId).sortBy('createdAt');
+
+/** A change to the story, and what putting it back takes. */
+export interface StoryUndo {
+  episodeId: string;
+  /** The lines it took out. */
+  removed: Turn[];
+  diff: StoryDiff;
+  /** The page it turned back, so that it can be turned back again after an undo. */
+  closing?: TurnCheckpoint;
+  /** The latest reply it changed: what that causes is worked out again. */
+  refile?: string;
+  /** It took the last lines back: whatever has been written since goes when it is undone. */
+  tail?: boolean;
 }
 
-/** Snapshot turns that would be removed by deleteTurnsFrom (inclusive). */
-export async function snapshotTurnsFrom(turnId: string, episodeId: string): Promise<Turn[]> {
-  const turns = await db.turns.where('episodeId').equals(episodeId).sortBy('createdAt');
-  const idx = turns.findIndex((t) => t.id === turnId);
-  if (idx < 0) return [];
-  return turns.slice(idx);
+type UndoNotes = Pick<StoryUndo, 'closing' | 'refile' | 'tail'>;
+
+/**
+ * A change to what is written. The lines it takes out are off the page at once: a pass still
+ * running for one of them stops by itself, and is waited for before what it did is taken back.
+ */
+async function undoable(chapter: Pick<Turn, 'worldId' | 'episodeId'>, removed: Turn[], change: (notes: UndoNotes) => Promise<void>): Promise<StoryUndo> {
+  if (removed.length > 0) await tombstoneAndDeleteTurns(removed);
+  await waitForPostTurn();
+  const notes: UndoNotes = {};
+  const { diff } = await whatChanged(chapter.worldId, [chapter.episodeId], () => change(notes));
+  diff.gone.push(...removed.map((row) => ({ table: 'turns' as const, row: { ...row } })));
+  return { episodeId: chapter.episodeId, removed, diff, ...notes };
 }
 
-/** Snapshot turns that would be removed by deleteTurnsAfter (exclusive of turnId). */
-export async function snapshotTurnsAfter(turnId: string, episodeId: string): Promise<Turn[]> {
-  const turns = await db.turns.where('episodeId').equals(episodeId).sortBy('createdAt');
-  const idx = turns.findIndex((t) => t.id === turnId);
-  if (idx < 0) return [];
-  return turns.slice(idx + 1);
+/** Put the story back as it was before a change. Lines written since a rewind go. */
+export async function undoStory(undo: StoryUndo): Promise<void> {
+  // A pass for a line written since must not land after the undo.
+  await waitForPostTurn();
+  const last = undo.tail ? undo.removed.at(-1) : undefined;
+  const since = last ? (await chapterLines(last.episodeId)).filter((t) => t.createdAt > last.createdAt) : [];
+  if (since.length > 0) await takeBack(since);
+  const refiled = undo.refile ? await db.turns.get(undo.refile) : undefined;
+  if (refiled) await rewindStory(refiled.worldId, refiled.episodeId, [refiled]);
+  await undoDiff(undo.diff);
+  if (undo.closing) await db.checkpoints.put(undo.closing);
+  if (undo.refile) fileAgain(undo.refile);
+}
+
+/** Nothing read of the chapter yet. */
+const NO_DIGESTS = { runningSummary: null, runningSummaryAtChars: 0, liveStateAtChars: 0, liveCanonAtChars: 0, sceneLedger: [] } satisfies Partial<Episode>;
+
+/** What the passes made of the old prose is dropped, so the next reply reads the lines as they are now. */
+async function clearDigests(episodeId: string): Promise<void> {
+  await db.episodes.update(episodeId, { ...NO_DIGESTS, updatedAt: Date.now() });
 }
 
 /**
- * After edit / rewrite / delete: drop digests that still describe the old prose
- * so the next Write reads only the finalized transcript.
+ * Whether a chapter can still be played: it is open, or its page turned by itself and nothing has
+ * been written since. Then the page is turned back, with everything the close did.
  */
-export async function finalizeChapterMemory(episodeId: string): Promise<void> {
-  await waitForPostTurn();
-  await db.episodes.update(episodeId, {
-    runningSummary: null,
-    runningSummaryAtChars: 0,
-    liveStateAtChars: 0,
-    liveCanonAtChars: 0,
-    sceneLedger: [],
-    updatedAt: Date.now()
-  });
-}
-
-/** Delete one turn only, in whichever chapter it is. Returns it, for Undo. */
-export async function deleteTurn(turnId: string): Promise<Turn | null> {
-  const hit = await db.turns.get(turnId);
-  if (!hit) return null;
-  await tombstoneAndDeleteTurns([hit]);
-  await finalizeChapterMemory(hit.episodeId);
-  return hit;
-}
-
-/** Put deleted turns back as they were (Undo of a delete). */
-export async function restoreTurns(turns: Turn[]): Promise<void> {
-  if (turns.length === 0) return;
-  await guardStorage(() => db.transaction('rw', db.turns, db.tombstones, async () => {
-    await db.tombstones.bulkDelete(turns.map((turn) => `turns:${turn.id}`));
-    // A fresh stamp, so sync takes the restored line over the delete.
-    const now = Date.now();
-    await db.turns.bulkPut(turns.map((turn) => ({ ...turn, updatedAt: now })));
-  }));
-  for (const episodeId of new Set(turns.map((turn) => turn.episodeId))) await finalizeChapterMemory(episodeId);
-}
-
-/** Delete a turn and everything after it (used by regenerate / retry). */
-export async function deleteTurnsFrom(turnId: string, episodeId: string): Promise<void> {
-  const turns = await snapshotTurnsFrom(turnId, episodeId);
-  if (turns.length === 0) return;
-  await tombstoneAndDeleteTurns(turns);
-  await forgetMemoriesSince(turns, episodeId);
-  await backToLastLine(episodeId);
-}
-
-/** Show another kept version of a rewritten reply. */
-export async function switchTurnAlt(turnId: string, episodeId: string, index: number): Promise<boolean> {
-  const turn = await db.turns.get(turnId);
-  if (!turn) return false;
-  const patch = switchAltPatch(turn, index);
-  if (!patch) return false;
-  await guardStorage(() => db.turns.update(turnId, { ...patch, updatedAt: Date.now() }));
-  await finalizeChapterMemory(episodeId);
+async function openAgain(episodeId: string, notes: UndoNotes): Promise<boolean> {
+  const chapter = await db.episodes.get(episodeId);
+  if (chapter?.status === 'active') return true;
+  const turned = chapter && await closingOf(episodeId);
+  if (!turned?.closing) return false;
+  const next = await db.episodes.get(turned.closing.nextId);
+  if (next?.status !== 'active' || (await db.turns.where('episodeId').equals(next.id).count()) > 0) return false;
+  await undoDiff(turned.closing.diff);
+  await db.checkpoints.delete(turned.id);
+  notes.closing = turned;
   return true;
 }
 
-/** Everything a rewind takes away, so Undo can put it back. */
-export interface RewindUndo {
-  episodeId: string;
-  removed: Turn[];
-  startedAt: number;
-  memory: EpisodeMemorySnapshot | null;
-  /**
-   * What the removed replies' after-passes changed (people, scene, places, filed facts and
-   * threads), restored from a checkpoint. Null when no checkpoint reaches back that far.
-   */
-  effects: RewindEffects | null;
-  /** Without a checkpoint: each person's memories and live state before forgetting by time. */
-  recall: Array<{ id: string; memories: NpcMemory[] | undefined; state: CharacterState }>;
-  /** How late it was, and what those days had brought. Null when that did not change. */
-  time?: TimeTaken | null;
+/**
+ * Take the last lines of a chapter back, with all they caused: things are as they were just before
+ * them. `toLine`: as the last line left them, so a walk or a time set by hand since it goes too.
+ */
+async function takeBack(removed: Turn[], toLine = false): Promise<void> {
+  const { worldId, episodeId } = removed[0];
+  const out = new Set(removed.map((t) => t.id));
+  const lines = (await chapterLines(episodeId)).filter((t) => !out.has(t.id));
+  const left = lines.at(-1);
+  await tombstoneAndDeleteTurns(removed);
+  const then = await rewindStory(worldId, episodeId, removed);
+  if (!then) {
+    await forgetMemoriesSince(removed, episodeId);
+    await linesChanged(episodeId, [...lines, ...removed]);
+  } else if (toLine && left) await undoWalkAfter(episodeId, left.id);
+  await dropPicturesOf(removed);
+  await backToLastLine(episodeId, toLine && left ? undefined : then?.time);
+}
+
+/** A picture the story made of a passage goes with it. One the player asked for stays. */
+async function dropPicturesOf(removed: Turn[]): Promise<void> {
+  const out = new Set(removed.map((t) => t.id));
+  const pictures = (await db.episodes.get(removed[0].episodeId))?.illustrations ?? [];
+  const left = pictures.filter((p) => !((p.auto || p.closeUp) && p.afterTurnId && out.has(p.afterTurnId)));
+  if (left.length < pictures.length) await db.episodes.update(removed[0].episodeId, { illustrations: left, updatedAt: Date.now() });
+}
+
+/** Lines in the middle of the story say something else now, or are gone: so is what only they told. */
+async function linesChanged(episodeId: string, was: Turn[]): Promise<void> {
+  const chapter = await db.episodes.get(episodeId);
+  if (!chapter) return;
+  await forgetUntold(chapter, was, await chapterLines(episodeId));
+  await clearDigests(episodeId);
+  if (chapter.status === 'ended') enqueuePostTurn(() => tellAgain(episodeId));
 }
 
 /** Drop everything after this turn, and what it caused. Returns what Undo needs, or null when nothing came after. */
-export async function rewindTo(turn: Turn): Promise<RewindUndo | null> {
-  // First, so every snapshot below includes what the last reply's passes filed.
-  await waitForPostTurn();
-  const [removed, memory] = await Promise.all([
-    snapshotTurnsAfter(turn.id, turn.episodeId),
-    snapshotEpisodeMemory(turn.episodeId)
-  ]);
-  if (removed.length === 0) return null;
-  const people = await db.characters.where('worldId').equals(turn.worldId).toArray();
-  const recall = people.map((p) => ({ id: p.id, memories: p.memories, state: p.state }));
-  const startedAt = Date.now();
-  const effects = await rewindStory(turn.worldId, turn.episodeId, removed);
-  // A walk is not a line, so one taken after this line is undone with what came of it.
-  if (effects) await undoWalkAfter(turn.episodeId, turn.id);
-  await tombstoneAndDeleteTurns(removed);
-  if (!effects) await forgetMemoriesSince(removed, turn.episodeId);
-  await finalizeChapterMemory(turn.episodeId);
-  const time = await backToLastLine(turn.episodeId);
-  return { episodeId: turn.episodeId, removed, startedAt, memory, effects, recall, time };
+export async function rewindTo(turn: Turn): Promise<StoryUndo | null> {
+  const later = (await chapterLines(turn.episodeId)).filter((t) => t.createdAt > turn.createdAt);
+  const undo = await undoable(turn, later, async (notes) => {
+    const live = await openAgain(turn.episodeId, notes);
+    if (live && later.length > 0) await takeBack(later, true);
+    notes.tail = true;
+  });
+  return later.length > 0 || undo.closing ? undo : null;
 }
 
-/** Put a rewind back. Lines written since the rewind are removed. */
-export async function undoRewind(undo: RewindUndo): Promise<void> {
-  // A pass for a line written since the rewind must not land after the undo.
-  await waitForPostTurn();
-  await rollbackTurnSnapshot(undo.episodeId, undo.removed, undo.startedAt, undo.memory);
-  if (undo.time) await putTimeBack(undo.time);
-  if (undo.effects) {
-    await undoRewindStory(undo.episodeId, undo.effects);
-    return;
-  }
-  const now = Date.now();
-  for (const row of undo.recall) {
-    await db.characters.update(row.id, { memories: row.memories, state: row.state, updatedAt: now }).catch(() => undefined);
-  }
+/** Take a passage out (`fromHere`: and the rest of its chapter) with whatever only it told. The last one goes as if it had never been written. */
+export async function deletePassage(turn: Turn, fromHere = false): Promise<StoryUndo> {
+  const was = await chapterLines(turn.episodeId);
+  const at = was.findIndex((t) => t.id === turn.id);
+  const removed = at < 0 ? [] : fromHere ? was.slice(at) : [was[at]];
+  return undoable(turn, removed, async (notes) => {
+    if (removed.length === 0) return;
+    if (at + removed.length === was.length && await openAgain(turn.episodeId, notes)) {
+      await takeBack(removed);
+      notes.tail = true;
+    } else {
+      await dropPicturesOf(removed);
+      await linesChanged(turn.episodeId, was);
+    }
+  });
+}
+
+/** A passage says something else now: it was edited, a line was cut from it, or another version of it is shown. */
+export async function changePassage(turnId: string, patch: Partial<Turn>, onNotice?: (message: string) => void): Promise<StoryUndo | null> {
+  const turn = await db.turns.get(turnId);
+  if (!turn) return null;
+  const was = await chapterLines(turn.episodeId);
+  await guardStorage(() => db.turns.update(turn.id, { ...patch, updatedAt: Date.now() }));
+  const now = await db.turns.get(turn.id);
+  if (!now || sameTelling(turn.text, now.text)) return null;
+  const undo = await undoable(turn, [], async (notes) => {
+    const last = (await chapterLines(turn.episodeId)).at(-1)?.id === turn.id;
+    if (turn.role !== 'user' && last && await openAgain(turn.episodeId, notes) && await storyBefore(turn.episodeId, turn)) notes.refile = turn.id;
+    else await linesChanged(turn.episodeId, was);
+  });
+  const change = rowChange('turns', turn, now);
+  if (change) undo.diff.changed.push(change);
+  if (undo.refile) fileAgain(undo.refile, onNotice);
+  return undo;
+}
+
+/** Show another kept version of a rewritten reply. */
+export async function switchTurnAlt(turnId: string, index: number): Promise<boolean> {
+  const turn = await db.turns.get(turnId);
+  const patch = turn && switchAltPatch(turn, index);
+  return !!patch && !!(await changePassage(turnId, patch));
+}
+
+/** The latest reply says something else now. What it caused is taken back, and worked out again from what it says. */
+function fileAgain(turnId: string, onNotice?: (message: string) => void): void {
+  enqueuePostTurn(async () => {
+    const turn = await db.turns.get(turnId);
+    const episode = turn && await db.episodes.get(turn.episodeId);
+    const world = turn && await db.worlds.get(turn.worldId);
+    const season = episode && await db.seasons.get(episode.seasonId);
+    if (!world || !season || episode?.status !== 'active') return;
+    const lines = await chapterLines(episode.id);
+    if (lines.at(-1)?.id !== turn.id) return;
+    const then = await rewindStory(world.id, episode.id, [turn]);
+    if (!then) return;
+    await backToLastLine(episode.id, then.time);
+    const line = lines.at(-2)?.role === 'user' ? lines.at(-2) : undefined;
+    const move = parseDeliveryTone(line?.text ?? '').body.trim();
+    const { beats } = turn;
+    if (beats) {
+      const ctx = await loadContext(world, season, (await db.episodes.get(episode.id))!);
+      const away = [...(ctx.episode.guests ?? []).filter((g) => !activeGuests(ctx.episode).includes(g)), ...notInChapter(ctx.walkOns, ctx.episode, ctx.characters)];
+      // Someone only this version brought in went when another took its place.
+      const known = new Set([...hereIds(ctx), ...away.map((g) => g.id)]);
+      const madeUp = new Map(beats.flatMap((b) => (b.kind === 'guest' && b.speakerId && b.name && !known.has(b.speakerId) ? [[b.speakerId, { id: b.speakerId, name: b.name, brief: '' }] as const] : [])));
+      const before = lines.filter((t) => t.role !== 'user' && t.id !== turn.id).at(-1);
+      const came = cameIn(ctx.episode, beats, ctx.characters, [...away, ...madeUp.values()], (id) => spokeIn(before, id) || maybeOnlyAVoice(move, beats, id));
+      if (came) await db.episodes.update(episode.id, { ...came.scene, updatedAt: Date.now() });
+      await db.turns.update(turn.id, { seenBy: [...ctx.episode.castIds, ...arrivedSpeakers(beats, ctx.episode.castIds, ctx.characters).map((c) => c.id)] });
+    } else {
+      // An edit does not say who speaks, so whoever was there still is; the pass sees who is not.
+      await db.episodes.update(episode.id, { ...pickFields(episode, SCENE_FIELDS), updatedAt: Date.now() });
+    }
+    await afterReply({ world, season, episodeId: episode.id, turnId: turn.id, mode: line?.mode ?? 'continue', move, filed: new Map([[turn.id, turn.text]]), saved: 1, onNotice });
+  });
 }
 
 /**
- * A rewind un-happens events, so nobody should still remember them.
+ * Without a checkpoint: a rewind un-happens events, so nobody should still remember them.
  * Drops memories filed in this chapter at or after the earliest removed turn.
  */
 async function forgetMemoriesSince(removed: Turn[], episodeId: string): Promise<void> {
   const since = Math.min(...removed.map((t) => t.createdAt));
-  const worldId = removed[0]?.worldId;
-  if (!worldId || !Number.isFinite(since)) return;
-  await waitForPostTurn();
-  const people = await db.characters.where('worldId').equals(worldId).toArray();
+  const people = await db.characters.where('worldId').equals(removed[0].worldId).toArray();
   const now = Date.now();
   for (const person of people) {
     const kept = forgetFiledSince(person.memories, episodeId, since);
@@ -3215,36 +3243,35 @@ async function forgetMemoriesSince(removed: Turn[], episodeId: string): Promise<
   }
 }
 
-/**
- * After a failed retry: remove turns written during the attempt and put the
- * snapshot, including the summary, back.
- */
-export async function rollbackTurnSnapshot(
-  episodeId: string,
-  snapshot: Turn[],
-  retryStartedAt: number,
-  memory?: EpisodeMemorySnapshot | null
-): Promise<void> {
-  const snapIds = new Set(snapshot.map((t) => t.id));
-  const current = await db.turns.where('episodeId').equals(episodeId).toArray();
-  const extras = current.filter((t) => !snapIds.has(t.id) && t.createdAt >= retryStartedAt);
-  if (extras.length > 0) await tombstoneAndDeleteTurns(extras);
-  await db.transaction('rw', [db.turns, db.tombstones, db.episodes], async () => {
-    if (snapshot.length > 0) {
-      await db.tombstones.bulkDelete(snapshot.map((turn) => `turns:${turn.id}`));
-      await db.turns.bulkPut(snapshot);
-    }
-    if (!memory) return;
-    await db.episodes.update(episodeId, {
-      runningSummary: memory.runningSummary,
-      runningSummaryAtChars: memory.runningSummaryAtChars,
-      liveStateAtChars: memory.liveStateAtChars,
-      liveCanonAtChars: memory.liveCanonAtChars,
-      sceneLedger: memory.sceneLedger,
-      updatedAt: Date.now()
-    });
-  });
+/** A chapter that has ended reads differently now: its recap and its line are told again. */
+async function tellAgain(episodeId: string): Promise<void> {
+  const episode = await db.episodes.get(episodeId);
+  const world = episode && await db.worlds.get(episode.worldId);
+  if (!world || episode?.status !== 'ended' || !episode.wrap) return;
+  const turns = await chapterLines(episodeId);
+  const people = await db.characters.where('worldId').equals(world.id).toArray();
+  const close = chapterCloseDigest(turns, people, episode.guests ?? []);
+  if (!close.trim()) {
+    await db.episodes.update(episodeId, { wrap: { ...episode.wrap, recap: '', line: undefined }, updatedAt: Date.now() });
+    return;
+  }
+  const told = await utilityJson<{ recap?: unknown; line?: unknown }>(
+    world,
+    `${RECAP_RULES} Then the same chapter in one sentence of at most 25 words, naming who did what and what it changed. ` +
+      'Call return_json with this shape: {"recap":"...","line":"..."}. Only what the chapter below shows.',
+    `World: ${world.title}. ${chapterLabel(episode)}. It ends on ${storyMoment(world, { day: episodeSceneDay(episode, worldCalendar(world)) })}.\n\n${close}`,
+    700, undefined, 45_000, 'wrap'
+  );
+  const said = (v: unknown, max: number) => (typeof v === 'string' ? v : '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const recap = said(told.recap, 1200);
+  // Changed again meanwhile: the task that change queued tells it.
+  const now = await db.episodes.get(episodeId);
+  if (!recap || !now?.wrap || !sameLines(turns, await chapterLines(episodeId))) return;
+  const line = said(told.line, 240);
+  await db.episodes.update(episodeId, { wrap: { ...now.wrap, recap, ...(line ? { line } : {}) }, updatedAt: Date.now() });
 }
+
+const sameLines = (a: Turn[], b: Turn[]) => a.length === b.length && a.every((t, i) => t.id === b[i].id && t.text === b[i].text);
 
 // ---------- Utility calls (JSON tasks on the utility model) ----------
 

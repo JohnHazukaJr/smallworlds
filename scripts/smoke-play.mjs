@@ -1058,6 +1058,31 @@ async function playing(size, ...with_) {
       expect(right === after.x > before.x, 'you went the other way');
     });
   }
+  if (size === 'desktop' || size === 'fold8-cover') await step('a page written again is read from its first line, as it comes', async () => {
+    const pick = async (item) => {
+      await page.getByRole('button', { name: 'Options for this line' }).click();
+      await page.getByRole('menuitem', { name: item }).click();
+    };
+    while (await next.count()) await next.click();
+    const old = await line.textContent();
+    await page.evaluate(() => Object.assign(window.writer, { gap: 20, hold: '@Cole', reply: '@Ada\n"Out. Both of you, out of my kitchen."\n@Cole\n"She means me as well."\n' }));
+    await pick('Rewrite this passage');
+    await page.locator('dialog.ui-dialog[open]').getByRole('textbox').fill('She throws them out.');
+    await page.locator('dialog.ui-dialog[open]').getByRole('button', { name: 'Rewrite', exact: true }).click();
+    await line.getByText(/out of my kitchen/).waitFor({ timeout: 8000 });
+    await page.evaluate(() => { window.writer.hold = ''; });
+    await next.click({ timeout: 8000 });
+    await line.getByText(/She means me as well/).waitFor({ timeout: 4000 });
+    await field.waitFor({ timeout: 12_000 });
+    await page.waitForTimeout(600);
+    expect(/She means me as well/.test(await line.textContent()), `after it was saved the page went to: ${await line.textContent()}`);
+    await shot('written-again');
+    await pick('Show version 1 of 2');
+    await page.waitForTimeout(400);
+    while (await next.count()) await next.click();
+    expect(await line.textContent() === old, `the version before reads: ${await line.textContent()}`);
+    await fits(page);
+  });
   await close();
 }
 
@@ -1299,7 +1324,7 @@ async function going(size, ...with_) {
     const rewind = async (undo) => read(async ({ id, undo }) => {
       const { db } = await import('/src/db.ts');
       const engine = await import('/src/ai/engine.ts');
-      if (undo) await engine.undoRewind(window.rewound);
+      if (undo) await engine.undoStory(window.rewound);
       else window.rewound = await engine.rewindTo(await db.turns.get(id));
     }, { id: lastLine, undo });
     await rewind(false);

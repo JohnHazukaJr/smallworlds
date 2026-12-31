@@ -6,11 +6,12 @@
 import { wasThere } from './ai/whoKnows';
 import { applyTrackedShifts, worldBondPace } from './bonds';
 import { evaluateCalendarEvents, planCalendarEventStatusUpdates } from './calendarEvents';
+import type { ChapterTime } from './checkpoints';
 import { db, guardStorage } from './db';
 import { FEED_ID, inviteDay, invitesMissed, threadWith, unansweredRun } from './messaging';
 import { addMemories } from './npcMemory';
 import { isLater, minutesOn, MORNING, episodeSceneDay, pastMidnight, storyNow } from './storyClock';
-import type { CalendarEvent, Episode, NpcMemory, StoryTime, TextInvite, TextMessage, Turn, World } from './types';
+import type { Episode, NpcMemory, StoryTime, TextInvite, TextMessage, Turn, World } from './types';
 import { calendarPatch, nextDateFrom, partsForDay, startDatePatch, storyStanceOf, weekdayForDay, worldCalendar } from './worldOps';
 
 const linesOf = (episodeId: string): Promise<Turn[]> => db.turns.where('episodeId').equals(episodeId).sortBy('createdAt');
@@ -276,67 +277,33 @@ async function stoodUp(world: World, episodeId: string, m: TextMessage, invite: 
 
 // ---------- taken back ----------
 
-/** What going back in time changed, as it was, to put it back. */
-export interface TimeTaken {
-  worldId: string;
-  episodeId: string;
-  chapter: Pick<Episode, 'storyDay' | 'storyDayEnd' | 'clock' | 'timeMoved'>;
-  currentDay: number;
-  events: Array<Pick<CalendarEvent, 'id' | 'status'>>;
-  invites: Array<{ id: string; invite: TextInvite }>;
-}
-
 /** Events ahead of a day again are ahead again, and so are plans that had been missed by then. */
-async function takeBack(worldId: string, day: number): Promise<Pick<TimeTaken, 'events' | 'invites'>> {
-  return guardStorage(() => db.transaction('rw', db.calendarEvents, db.messages, db.characters, async () => {
+async function takeBack(worldId: string, day: number): Promise<void> {
+  await guardStorage(() => db.transaction('rw', db.calendarEvents, db.messages, db.characters, async () => {
     const updatedAt = Date.now();
     const rows = await db.calendarEvents.where('worldId').equals(worldId).toArray();
-    const events: TimeTaken['events'] = [];
     for (const { id, status } of planCalendarEventStatusUpdates(rows, day, day, 'back')) {
-      events.push({ id, status: rows.find((e) => e.id === id)!.status });
       await db.calendarEvents.update(id, { status, updatedAt });
     }
-    const invites: TimeTaken['invites'] = [];
     for (const m of await db.messages.where('worldId').equals(worldId).toArray()) {
       if (!m.invite || m.invite.day < day || !['missed', 'passed'].includes(m.invite.status)) continue;
-      invites.push({ id: m.id, invite: m.invite });
       await db.messages.update(m.id, { invite: { ...m.invite, status: 'yes' } });
       const person = await db.characters.get(m.characterId);
       const memories = person?.memories?.filter((x) => x.id !== stoodUpId(m.id));
       if (memories && memories.length < person!.memories!.length) await db.characters.update(m.characterId, { memories, updatedAt });
     }
-    return { events, invites };
   }));
 }
 
-/** Lines were taken away: it is as late as the last one left says. Null when that is no change, or nobody knows. */
-export async function backToLastLine(episodeId: string): Promise<TimeTaken | null> {
+/** Lines were taken away: it is as late as the last one left says, or as late as it was then. */
+export async function backToLastLine(episodeId: string, then?: ChapterTime): Promise<void> {
   const [episode, lines] = await Promise.all([db.episodes.get(episodeId), linesOf(episodeId)]);
   const last = lines.at(-1);
   const world = episode && await db.worlds.get(episode.worldId);
-  if (!episode || !world || !last?.at) return null;
-  const { storyDay, storyDayEnd, clock, timeMoved } = episode;
-  const now = storyNow(episode, worldCalendar(world));
-  if (now.day === last.at.day && now.clock === last.at.clock) return null;
-  const moved = await moveTime(world.id, episodeId, () => ({
-    to: last.at!, ...(timeMoved?.afterTurnId === last.id ? { patch: { timeMoved: undefined } } : {})
-  }));
-  if (!moved) return null;
-  return {
-    worldId: world.id, episodeId, chapter: { storyDay, storyDayEnd, clock, timeMoved }, currentDay: worldCalendar(world).currentDay,
-    ...(moved.to.day < moved.from.day ? await takeBack(world.id, moved.to.day) : { events: [], invites: [] })
-  };
-}
-
-/** Undo of `backToLastLine`. */
-export async function putTimeBack(taken: TimeTaken): Promise<void> {
-  await guardStorage(() => db.transaction('rw', db.worlds, db.episodes, db.calendarEvents, db.messages, async () => {
-    const updatedAt = Date.now();
-    const world = await db.worlds.get(taken.worldId);
-    const { storyDay, storyDayEnd, clock, timeMoved } = taken.chapter;
-    await db.episodes.update(taken.episodeId, { storyDay, storyDayEnd, clock, timeMoved, updatedAt });
-    if (world) await db.worlds.update(world.id, { calendar: calendarPatch(world, { currentDay: taken.currentDay }), updatedAt });
-    for (const { id, status } of taken.events) await db.calendarEvents.update(id, { status, updatedAt });
-    for (const { id, invite } of taken.invites) await db.messages.update(id, { invite });
-  }));
+  if (!episode || !world) return;
+  const to = then ? storyNow({ ...episode, storyDay: then.storyDay, storyDayEnd: then.storyDayEnd, clock: then.clock }, worldCalendar(world)) : last?.at;
+  if (!to) return;
+  const patch = then ? { timeMoved: then.timeMoved } : episode.timeMoved?.afterTurnId === last?.id ? { timeMoved: undefined } : {};
+  const moved = await moveTime(world.id, episodeId, () => ({ to, patch }));
+  if (moved && moved.to.day < moved.from.day) await takeBack(world.id, moved.to.day);
 }

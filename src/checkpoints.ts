@@ -2,14 +2,15 @@
  * Rewind checkpoints. A reply's after-passes change more than the transcript: people's moods,
  * memories, scores and walls, the player's things, where the scene is, the chapter's currents,
  * auto-filed facts and threads, and the threads they closed or removed. Before those passes run, the state they may change is saved;
- * a rewind puts back the state from before the first removed reply, and its undo swaps back.
+ * a rewind puts back the state from before the first removed reply (storyDiff.ts undoes the rewind).
  */
 
 import { db, guardStorage, uid } from './db';
 import { titleAfterMove } from './places';
+import type { StoryDiff } from './storyDiff';
 import { tombstoneFor } from './worldRows';
-import { threadsToReopen, type ReopenedThread } from './threadPass';
-import type { Character, ContinuityFact, Episode, InventoryItem, OpenThread } from './types';
+import { threadsToReopen } from './threadPass';
+import type { Character, ContinuityFact, Episode, InventoryItem, Location, OpenThread } from './types';
 
 /** Older checkpoints are dropped: a rewind further back falls back to forgetting memories by time. */
 export const CHECKPOINTS_PER_EPISODE = 30;
@@ -17,12 +18,18 @@ export const CHECKPOINTS_PER_EPISODE = 30;
 const PERSON_FIELDS = ['state', 'memories', 'inventory', 'relationships', 'goals', 'mustNotKnow'] as const;
 /** Changed while the reply is written (arrivals, staging, walk-ons): saved when the write starts. */
 export const SCENE_FIELDS = ['castIds', 'guests', 'activeGuestIds'] as const;
+/** What the passes keep of the lines themselves: how far they have read, and what they made of it. */
+export const DIGEST_FIELDS = ['sceneLedger', 'runningSummary', 'runningSummaryAtChars', 'liveStateAtChars', 'liveCanonAtChars'] as const;
 /** Changed by the after-passes: saved when they are about to run. */
 const STORY_FIELDS = [
-  'location', 'locationId', 'sceneLedger', 'atmosphereNote', 'plotTargets', 'suggestions', 'currentsAt', 'directions', 'walkedFrom'
+  ...DIGEST_FIELDS,
+  'location', 'locationId', 'atmosphereNote', 'plotTargets', 'suggestions', 'currentsAt', 'directions', 'walkedFrom', 'phoneUse'
 ] as const;
+/** How late it was. Only a reply written again starts from it: after a rewind it is as late as the last line left says. */
+const TIME_FIELDS = ['storyDay', 'storyDayEnd', 'clock', 'timeMoved'] as const;
 
 type PersonField = typeof PERSON_FIELDS[number];
+export type ChapterTime = Pick<Episode, typeof TIME_FIELDS[number]>;
 type EpisodeField = typeof SCENE_FIELDS[number] | typeof STORY_FIELDS[number];
 
 export type PersonSnapshot = { id: string } & Partial<Pick<Character, PersonField>>;
@@ -43,17 +50,15 @@ export interface TurnCheckpoint extends StorySnapshot {
   episodeId: string;
   /** When the write began: every turn it wrote was created at or after this. */
   at: number;
+  /** Missing on older checkpoints. */
+  time?: ChapterTime;
+  /** Not a reply's: what closing the chapter did, and the chapter it opened. Kept while that one is empty. */
+  closing?: { diff: StoryDiff; nextId: string };
   createdAt: number;
 }
 
-/** What a rewind changed beyond the transcript, so its undo can put it back. */
-export interface RewindEffects {
-  after: StorySnapshot;
-  facts: ContinuityFact[];
-  threads: OpenThread[];
-  /** Threads the rewind opened again, as they were just before. */
-  reopened: ReopenedThread[];
-}
+const checkpointsOf = async (episodeId: string): Promise<TurnCheckpoint[]> =>
+  (await db.checkpoints.where('episodeId').equals(episodeId).toArray()).filter((row) => !row.closing);
 
 /** Copy the named fields. A missing field is kept as undefined, so restoring clears it. */
 export function pickFields<T extends object, K extends keyof T>(row: T, keys: readonly K[]): Pick<T, K> {
@@ -74,6 +79,18 @@ export function checkpointForRewind<T extends { at: number }>(checkpoints: T[], 
     if (c.at <= first && (!best || c.at > best.at)) best = c;
   }
   return best;
+}
+
+/**
+ * The same, from what is stored. Checkpoints stay on the device a reply was written on, so with a
+ * reply from another one in between, the latest here is from before that one, and no good.
+ */
+async function checkpointBefore(episodeId: string, lines: Array<{ createdAt: number }>): Promise<TurnCheckpoint | null> {
+  const found = checkpointForRewind(await checkpointsOf(episodeId), lines);
+  if (!found) return null;
+  const first = Math.min(...lines.map((t) => t.createdAt));
+  const between = await db.turns.where('episodeId').equals(episodeId).filter((t) => t.role !== 'user' && t.createdAt >= found.at && t.createdAt < first).count();
+  return between > 0 ? null : found;
 }
 
 /** Filed by an after-pass at or after the checkpoint: a rewind past it takes the row away. */
@@ -105,9 +122,11 @@ async function captureStory(worldId: string, episodeId: string): Promise<StorySn
 export async function saveCheckpoint(worldId: string, episodeId: string, at: number, scene: SceneSnapshot): Promise<void> {
   const snap = await captureStory(worldId, episodeId);
   if (!snap) return;
+  const chapter = await db.episodes.get(episodeId);
   const row: TurnCheckpoint = {
     ...snap,
     episode: { ...snap.episode, ...scene },
+    ...(chapter ? { time: pickFields(chapter, TIME_FIELDS) } : {}),
     id: uid(),
     worldId,
     episodeId,
@@ -116,7 +135,7 @@ export async function saveCheckpoint(worldId: string, episodeId: string, at: num
   };
   await guardStorage(() => db.transaction('rw', db.checkpoints, async () => {
     await db.checkpoints.add(row);
-    const all = await db.checkpoints.where('episodeId').equals(episodeId).toArray();
+    const all = await checkpointsOf(episodeId);
     const stale = all.sort((a, b) => b.at - a.at).slice(CHECKPOINTS_PER_EPISODE).map((c) => c.id);
     if (stale.length) await db.checkpoints.bulkDelete(stale);
   }));
@@ -149,15 +168,15 @@ async function restoreStory(episodeId: string, snap: StorySnapshot): Promise<voi
   }
 }
 
-const REWIND_TABLES = () => [db.characters, db.episodes, db.locations, db.continuity, db.threads, db.tombstones, db.checkpoints];
+const REWIND_TABLES = () => [db.characters, db.episodes, db.locations, db.continuity, db.threads, db.tombstones, db.checkpoints, db.turns];
 
 /**
- * Undo what the removed turns' after-passes did. Returns what undoing the rewind needs, or
- * null when no checkpoint reaches back that far (the caller then forgets memories by time).
+ * Undo what the removed turns' after-passes did. Returns the checkpoint it went back to, or
+ * null when none reaches back that far (the caller then forgets memories by time).
  */
-export async function rewindStory(worldId: string, episodeId: string, removed: Array<{ createdAt: number }>): Promise<RewindEffects | null> {
+export async function rewindStory(worldId: string, episodeId: string, removed: Array<{ createdAt: number }>): Promise<TurnCheckpoint | null> {
   return guardStorage(() => db.transaction('rw', REWIND_TABLES(), async () => {
-    const checkpoint = checkpointForRewind(await db.checkpoints.where('episodeId').equals(episodeId).toArray(), removed);
+    const checkpoint = await checkpointBefore(episodeId, removed);
     if (!checkpoint) return null;
     const after = await captureStory(worldId, episodeId);
     if (!after) return null;
@@ -178,15 +197,80 @@ export async function rewindStory(worldId: string, episodeId: string, removed: A
     await keepChatMemories(after, checkpoint.at, now);
     // Threads open then that a pass has since closed or removed as a repeat: open again.
     const saved = checkpoint.openThreads ?? [];
-    const stored = await db.threads.bulkGet(saved.map((t) => t.id));
-    const reopened = threadsToReopen(saved, new Map(stored.filter((t): t is OpenThread => !!t).map((t) => [t.id, t])));
-    if (reopened.length) {
-      const ids = new Set(reopened.map((r) => r.id));
-      await db.threads.bulkPut(saved.filter((t) => ids.has(t.id)).map((t) => ({ ...t, status: 'open' as const, updatedAt: now })));
-      await db.tombstones.bulkDelete([...ids].map((id) => `threads:${id}`));
+    const again = threadsToReopen(saved, await db.threads.bulkGet(saved.map((t) => t.id)));
+    if (again.length) {
+      await db.threads.bulkPut(again.map((t) => ({ ...t, status: 'open' as const, updatedAt: now })));
+      await db.tombstones.bulkDelete(again.map((t) => `threads:${t.id}`));
     }
-    return { after, facts, threads, reopened };
+    return checkpoint;
   }));
+}
+
+/** How things stood when a line was about to be written. */
+export function storyBefore(episodeId: string, turn: { createdAt: number }): Promise<TurnCheckpoint | null> {
+  return checkpointBefore(episodeId, [turn]);
+}
+
+/** Those rows as they were at a checkpoint. Nothing stored is changed. */
+export function asItWas<T extends {
+  episode: Episode; characters: Character[]; locations: Location[]; continuity: ContinuityFact[]; threads: OpenThread[];
+}>(rows: T, then: TurnCheckpoint): T {
+  const people = new Map(then.people.map((p) => [p.id, p]));
+  const places = new Map(then.places.map((p) => [p.id, p]));
+  return {
+    ...rows,
+    episode: {
+      ...rows.episode,
+      ...restorePatch<Episode, EpisodeField>(then.episode, [...SCENE_FIELDS, ...STORY_FIELDS]),
+      ...(then.time ? restorePatch<Episode, typeof TIME_FIELDS[number]>(then.time, TIME_FIELDS) : {})
+    },
+    characters: rows.characters.map((c) => {
+      const was = people.get(c.id);
+      return was ? { ...c, ...restorePatch<Character, PersonField>(was, PERSON_FIELDS) } : c;
+    }),
+    locations: rows.locations.map((l) => {
+      const was = places.get(l.id);
+      return was ? { ...l, currentState: was.currentState, ...(was.items ? { items: was.items } : {}) } : l;
+    }),
+    continuity: rows.continuity.filter((f) => !filedSince(f, then.at)),
+    threads: then.openThreads ?? rows.threads.filter((t) => !filedSince(t, then.at))
+  };
+}
+
+/**
+ * Lines a chapter's checkpoints were taken after have changed: a later rewind must not bring back
+ * what the passes made of the old ones.
+ */
+export async function forgetInCheckpoints(episodeId: string, gone: { memories: ReadonlySet<string>; threads: ReadonlySet<string> }): Promise<void> {
+  const rows = (await checkpointsOf(episodeId)).map((row) => {
+    const episode = { ...row.episode };
+    for (const key of DIGEST_FIELDS) delete episode[key];
+    return {
+      ...row, episode,
+      people: row.people.map((p) => (p.memories?.some((m) => gone.memories.has(m.id)) ? { ...p, memories: p.memories.filter((m) => !gone.memories.has(m.id)) } : p)),
+      ...(row.openThreads ? { openThreads: row.openThreads.filter((t) => !gone.threads.has(t.id)) } : {})
+    };
+  });
+  await guardStorage(() => db.checkpoints.bulkPut(rows));
+}
+
+/** Remember what turning a page did. It matters until something is written on the new one, so a world has one of these at most. */
+export async function keepClosing(worldId: string, episodeId: string, closing: NonNullable<TurnCheckpoint['closing']>): Promise<void> {
+  const now = Date.now();
+  await guardStorage(async () => {
+    await db.checkpoints.where('worldId').equals(worldId).filter((row) => !!row.closing).delete();
+    await db.checkpoints.add({ id: uid(), worldId, episodeId, people: [], episode: {}, places: [], closing, at: now, createdAt: now });
+  });
+}
+
+/** The page turned at the end of this chapter, while it can still be turned back. */
+export async function closingOf(episodeId: string): Promise<TurnCheckpoint | undefined> {
+  return (await db.checkpoints.where('episodeId').equals(episodeId).toArray()).find((row) => row.closing);
+}
+
+/** The chapter whose page turned to this one, while it can still be turned back. */
+export async function turnedFrom(worldId: string, episodeId: string): Promise<string | undefined> {
+  return (await db.checkpoints.where('worldId').equals(worldId).toArray()).find((row) => row.closing?.nextId === episodeId)?.episodeId;
 }
 
 /** Memories a chat left since the checkpoint: the chat still happened, so they stay. */
@@ -200,29 +284,4 @@ async function keepChatMemories(after: StorySnapshot, at: number, now: number): 
     const back = chat.filter((m) => !have.has(m.id));
     if (back.length) await db.characters.update(p.id, { memories: [...(row.memories ?? []), ...back], updatedAt: now });
   }
-}
-
-/** Put back what rewindStory took away. */
-export async function undoRewindStory(episodeId: string, effects: RewindEffects): Promise<void> {
-  await guardStorage(() => db.transaction('rw', REWIND_TABLES(), async () => {
-    await restoreStory(episodeId, effects.after);
-    if (effects.facts.length) await db.continuity.bulkPut(effects.facts);
-    if (effects.threads.length) await db.threads.bulkPut(effects.threads);
-    const keys = [
-      ...effects.facts.map((f) => `continuity:${f.id}`),
-      ...effects.threads.map((t) => `threads:${t.id}`)
-    ];
-    if (keys.length) await db.tombstones.bulkDelete(keys);
-    // Threads the rewind opened again go back to how they were: closed, or removed.
-    const now = Date.now();
-    for (const r of effects.reopened ?? []) {
-      if (r.was) {
-        await db.threads.put(r.was);
-        continue;
-      }
-      const row = await db.threads.get(r.id);
-      await db.threads.delete(r.id);
-      if (row) await db.tombstones.put(tombstoneFor('threads', row, row.worldId, now));
-    }
-  }));
 }

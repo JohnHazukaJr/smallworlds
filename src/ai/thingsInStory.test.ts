@@ -34,7 +34,7 @@ vi.mock('./utilityCall', async (original) => ({
 
 import { resetFakeDb, tables } from '../test/fakeDb';
 import { addThing, changeThing, thingsLine } from '../things';
-import { rewindTo, undoRewind, waitForPostTurn, writeTurn } from './engine';
+import { rewindTo, undoStory, waitForPostTurn, writeTurn } from './engine';
 import { draftThings } from './things';
 
 const world = {
@@ -88,7 +88,7 @@ describe('things in the story', () => {
     const turns = await tables.turns.where('episodeId').equals('e').sortBy('createdAt');
     const undo = await rewindTo(turns[0] as never);
     expect([await has('p'), await has('mara'), await lies('bar')]).toEqual(['brass key (opens the boathouse)', 'flask', '']);
-    await undoRewind(undo as never);
+    await undoStory(undo!);
     expect([await has('p'), await lies('bar')]).toEqual(['', 'wet letter (behind the till; addressed to nobody)']);
   });
 

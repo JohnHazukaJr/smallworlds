@@ -34,23 +34,11 @@ export function threadPassChanges(
   return { close: [...close], remove: [...remove] };
 }
 
-/** A thread a rewind set back, and how it was just before, so Undo can set it again. */
-export interface ReopenedThread {
-  id: string;
-  /** The row before the rewind reopened it; null when it had been removed. */
-  was: OpenThread | null;
-}
-
 /**
  * Threads open at the checkpoint that have since been closed or removed: a rewind past
- * that point opens them again. `current` holds the rows as stored now, by id.
+ * that point opens them again. `current` holds the rows as stored now.
  */
-export function threadsToReopen(saved: OpenThread[], current: Map<string, OpenThread>): ReopenedThread[] {
-  const out: ReopenedThread[] = [];
-  for (const t of saved) {
-    const now = current.get(t.id);
-    if (now?.status === 'open') continue;
-    out.push({ id: t.id, was: now ?? null });
-  }
-  return out;
+export function threadsToReopen(saved: OpenThread[], current: ReadonlyArray<OpenThread | undefined>): OpenThread[] {
+  const open = new Set(current.flatMap((t) => (t?.status === 'open' ? [t.id] : [])));
+  return saved.filter((t) => !open.has(t.id));
 }

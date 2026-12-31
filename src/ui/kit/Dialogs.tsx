@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { Button } from './Button';
-import { TextInput } from './Field';
+import { FormField, TextArea, TextInput } from './Field';
 import { CloseIcon } from './icons';
 import { cx } from './variants';
 
@@ -21,8 +21,17 @@ export interface ConfirmOptions {
 /** What the person picked in a dialog with two ways forward. */
 export type Choice = 'confirm' | 'alt' | null;
 
+/** Room for a few words in a dialog. */
+export interface NoteField {
+  label: string;
+  placeholder?: string;
+  help?: string;
+  /** What it holds when it opens. */
+  value?: string;
+}
+
 interface ConfirmState {
-  open: (ConfirmOptions & { altLabel?: string; resolve: (choice: Choice) => void }) | null;
+  open: (ConfirmOptions & { altLabel?: string; note?: NoteField; resolve: (choice: Choice, note: string) => void }) | null;
 }
 const useConfirmStore = create<ConfirmState>(() => ({ open: null }));
 
@@ -41,8 +50,16 @@ export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
 export function choiceDialog(options: ConfirmOptions & { altLabel?: string }): Promise<Choice> {
   return new Promise((resolve) => {
     // A dialog already open answers "no" before the next one takes its place.
-    useConfirmStore.getState().open?.resolve(null);
+    useConfirmStore.getState().open?.resolve(null, '');
     useConfirmStore.setState({ open: { ...options, resolve } });
+  });
+}
+
+/** Ask, with room for a few words. Resolves what they typed, which may be nothing, or null for Cancel. */
+export function noteDialog(options: ConfirmOptions & { note: NoteField }): Promise<string | null> {
+  return new Promise((resolve) => {
+    useConfirmStore.getState().open?.resolve(null, '');
+    useConfirmStore.setState({ open: { ...options, resolve: (choice, note) => resolve(choice === 'confirm' ? note.trim() : null) } });
   });
 }
 
@@ -55,12 +72,17 @@ export function ConfirmHost() {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (open && !el.open) { setTyped(''); el.showModal(); }
+    if (open && !el.open) {
+      setTyped(open.note?.value ?? '');
+      el.showModal();
+      // The first field gets the cursor. On a phone that brings up the keyboard, over the dialog's own buttons.
+      if (open.note && !window.matchMedia('(pointer: fine)').matches) el.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus();
+    }
     if (!open && el.open) el.close();
   }, [open]);
 
   const finish = (choice: Choice) => {
-    open?.resolve(choice);
+    open?.resolve(choice, typed);
     useConfirmStore.setState({ open: null });
   };
   const blocked = !!open?.requireText && typed.trim() !== open.requireText.trim();
@@ -85,6 +107,21 @@ export function ConfirmHost() {
               <span>Type <strong>{open.requireText}</strong> to confirm.</span>
               <TextInput value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus autoComplete="off" />
             </label>
+          )}
+          {open.note && (
+            <FormField label={open.note.label} help={open.note.help}>
+              {({ id, describedBy }) => (
+                <TextArea
+                  id={id} aria-describedby={describedBy} value={typed} placeholder={open.note!.placeholder}
+                  onChange={(e) => setTyped(e.target.value)} onFocus={(e) => e.target.select()} enterKeyHint="go"
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+                    e.preventDefault();
+                    finish('confirm');
+                  }}
+                />
+              )}
+            </FormField>
           )}
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="quiet" onClick={() => finish(null)} autoFocus={!open.requireText}>

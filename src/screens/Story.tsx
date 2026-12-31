@@ -3,13 +3,12 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useL
 import { flushSync } from 'react-dom';
 import {
   turnChapterOver, draftChapterCurrents, draftColdOpenNarration, SEASON_TOLD_NOTE,
-  deleteTurn, deleteTurnsFrom, restoreTurns, rewindTo, switchTurnAlt, undoRewind, type RewindUndo,
+  asAnswerTo, changePassage, deletePassage, rewindTo, rewritePage, switchTurnAlt, undoStory,
   endStoryWrite,
   canRewriteFromHere,
-  finalizeChapterMemory,
-  regenerateBeat, settlePostTurn,
+  settlePostTurn,
   tryBeginStoryWrite, waitForPostTurn, writeTurn,
-  WriteAbortedError, type StreamMeta
+  WriteAbortedError, type PageAgain, type StoryUndo, type StreamMeta, type WriteOptions
 } from '../ai/engine';
 import {
   parseDeliveryTone,
@@ -17,6 +16,7 @@ import {
   type DeliveryTone
 } from '../ai/deliveryTone';
 import { composeOutgoingLine } from '../ai/composeLine';
+import { turnedFrom } from '../checkpoints';
 import { currentsOn } from '../ai/currents';
 import { namesPhrase } from '../ai/offscreenLife';
 import {
@@ -64,7 +64,7 @@ import { hasWritingModel } from '../ai/models';
 import { makeCloseUp, wantsCloseUp } from '../store/closeUps';
 import { useSettings } from '../store/settings';
 import type {
-  ChapterIllustration, Character, CheckResult, ComposeMode, Episode, EpisodeGuest,
+  ChapterIllustration, Character, CheckResult, Episode, EpisodeGuest,
   Location, Turn, TurnLength,
   WorldLook, WorldOrnament
 } from '../types';
@@ -81,7 +81,7 @@ import { Face } from '../ui/Face';
 import { attributionRun, isDialogueBlock, lastSpokenBy } from '../ui/attribution';
 import { abortWriteNotice, NOTICE_ADD_MODEL, noticeNavAction } from '../ui/writeNotices';
 import { avatarStyle, speakerInk, MOODS, ACCENT_RGBA } from '../ui/theme';
-import { Button, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, choiceDialog, confirmDialog, IconButton, JournalIcon, LoadingView, Menu, PlaceIcon, cx, toast, type MenuItem } from '../ui/kit';
+import { Button, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, choiceDialog, confirmDialog, IconButton, JournalIcon, LoadingView, Menu, noteDialog, PlaceIcon, cx, toast, type MenuItem } from '../ui/kit';
 import { withoutLine } from '../turnLines';
 import { lookOf, Ornament, ThemeScope } from '../ui/worldLook';
 import {
@@ -1053,16 +1053,27 @@ export function Story() {
     },
     [bookKey]
   );
+  const pageRows = useRef(bookTurnsLive);
+  pageRows.current = bookTurnsLive;
   /** The season whose page also holds the ones before it. A new season opens on a clean page, like a new volume. */
   const [olderFor, setOlderFor] = useState<string | null>(null);
   const olderShown = !!season && olderFor === season.id;
+  /** The passage being written again. Until it is there, the lines it takes the place of are out of sight. */
+  const [rewriting, setRewriting] = useState<{ id: string; hides: ReadonlySet<string> } | null>(null);
   const bookEntries = useMemo(
-    () => (bookTurnsLive ?? []).filter((e) => olderShown || e.episode.seasonId === season?.id),
-    [bookTurnsLive, olderShown, season?.id]
+    () => (bookTurnsLive ?? []).filter((e) => (olderShown || e.episode.seasonId === season?.id) && !rewriting?.hides.has(e.turn.id)),
+    [bookTurnsLive, olderShown, season?.id, rewriting]
   );
   /** Nothing to read but the season's own opening. */
   const blankPage = bookEntries.length === 0;
   const turns = episode ? bookEntries.filter((e) => e.episode.id === episode.id).map((e) => e.turn) : [];
+  /** Nothing is written in this chapter yet. Its only page being written again does not count. */
+  const newPage = !!episode && !rewriting && turns.length === 0;
+  /** The chapter that has just closed by itself, while nothing is written on the new page: its last lines are still live. */
+  const lastChapterId = useLiveQuery(
+    async () => (episode && newPage ? await turnedFrom(episode.worldId, episode.id) : undefined),
+    [episode?.worldId, episode?.id, newPage]
+  );
   /** Play only shows you people you have met. */
   const met = useMemo(
     () => metPeople(playMode ? [...pastEpisodes, ...(seasonEpisodes ?? [])] : [], playMode ? (bookTurnsLive ?? []).map((e) => e.turn) : []),
@@ -1139,7 +1150,8 @@ export function Story() {
   const streamSink = useRef<StreamSink>(() => {});
   const onTailText = useCallback((hasText: boolean) => setTailHasText(hasText), []);
   const [progressLabel, setProgressLabel] = useState('');
-  const [pageReveal, setPageReveal] = useState(0);
+  /** Counts the pages that came in. `at` is the first line of one written again: a new page is simply the last. */
+  const [pageReveal, setPageReveal] = useState<{ count: number; at?: string }>({ count: 0 });
   const [error, setError] = useState<string | AppError>('');
   const [notice, setNotice] = useState('');
   const [placeMenuOpen, setPlaceMenuOpen] = useState(false);
@@ -1153,8 +1165,9 @@ export function Story() {
     });
   }, [episodeIdForMoves]);
   useEffect(() => { setSceneMove(null); setPlaceMenuOpen(false); }, [episodeIdForMoves]);
-  /** The last rewind, while Undo can still put it back. */
-  const [rewound, setRewound] = useState<RewindUndo | null>(null);
+  /** What was taken out of the story, while Undo can still put it back. The latest goes back first. */
+  const [undos, setUndos] = useState<Array<{ said: string; undo: StoryUndo }>>([]);
+  const offerUndo = (said: string, undo: StoryUndo) => setUndos((offers) => [...offers, { said, undo }]);
   const [journalOpen, setJournalOpen] = useState(false);
   const [sequelOpen, setSequelOpen] = useState(false);
   const messagesBeta = useSettings((s) => s.messagesBeta === true);
@@ -1201,7 +1214,11 @@ export function Story() {
   const wrapBusyRef = useRef(false);
   /** How many turns from the end are mounted — keeps long episodes responsive. */
   const [turnWindow, setTurnWindow] = useState(60);
-  useEffect(() => { setTurnWindow(60); setRewound(null); }, [episode?.id]);
+  useEffect(() => {
+    setTurnWindow(60);
+    // A rewind may have opened the chapter before again.
+    setUndos((offers) => (offers.at(-1)?.undo.episodeId === episode?.id ? offers : []));
+  }, [episode?.id]);
   useEffect(() => { setWriteAnyway(false); }, [episode?.id, world?.id]);
   useEffect(() => {
     if (!currentWorldId || world === undefined) return;
@@ -1491,75 +1508,83 @@ export function Story() {
     return pictureMoment(episodeId, size, castBefore);
   };
 
-  /** Shared streaming runner behind write / rewrite / retry. */
-  const runNarration = async (
-    mode: ComposeMode,
-    text: string,
-    lengthOverride?: TurnLength,
-    handsId?: string | null,
-    writeToken?: symbol,
-    keepExistingUserTurn?: boolean,
-    address?: LineAddress,
-    worldMove?: boolean
-  ): Promise<{ status: 'ok' | 'error' | 'aborted'; beatsCompleted: number; remaining: number }> => {
-    if (!world || !season || !episode) return { status: 'error', beatsCompleted: 0, remaining: 0 };
+  /** Runs anything that writes a page: it shows as it comes, Stop ends it, and the page says how it went. */
+  const runWriter = async (
+    write: (run: Pick<WriteOptions, 'signal' | 'onProgress' | 'onNotice' | 'onDelta' | 'onPlan'>) => Promise<unknown>,
+    { label = 'Writing…', stopped, at }: { label?: string; stopped?: string; at?: string } = {}
+  ): Promise<{ status: 'ok' | 'error' | 'aborted'; beatsCompleted: number; size: string | null }> => {
     if (playFolds) setComposerOpen(false);
     setError('');
     setNotice('');
     // Undo would remove whatever is written next, so the offer ends here.
-    setRewound(null);
+    setUndos([]);
     setStreaming(true);
     setTailHasText(false);
-    setProgressLabel('Writing…');
+    setProgressLabel(label);
     const controller = new AbortController();
     abortRef.current = controller;
-    // As it is now: after a walk the scene is not the one this page still shows.
-    const castBefore = (await db.episodes.get(episode.id).catch(() => undefined))?.castIds ?? episode.castIds;
     let size: string | null = null;
     try {
-      await writeTurn({
-        world, season, episode, mode, input: text, length: lengthOverride ?? length,
-        asCharacterId: handsId === undefined ? (asCharacterId ?? undefined) : (handsId ?? undefined),
-        ...(address?.toCharacterId ? { toCharacterId: address.toCharacterId } : {}),
-        ...(address?.toGuestId ? { toGuestId: address.toGuestId } : {}),
-        ...(address?.toPlayer ? { toPlayer: true } : {}),
-        ...(worldMove ? { worldMove: true } : {}),
+      await write({
         signal: controller.signal,
-        writeToken,
-        keepExistingUserTurn,
-        onProgress: (label) => setProgressLabel(label),
+        onProgress: (now) => setProgressLabel(now),
         onNotice: setNotice,
         onDelta: (p, meta) => {
           streamSink.current(p, meta);
         },
         onPlan: (plan) => { size = plan.size ?? null; }
       });
-      setTailHasText(false);
-      setPageReveal((n) => n + 1);
-      void pictureReply(episode.id, size, castBefore);
-      return { status: 'ok', beatsCompleted: 1, remaining: 0 };
+      setPageReveal((last) => ({ count: last.count + 1, at }));
+      return { status: 'ok', beatsCompleted: 1, size };
     } catch (e) {
-      setTailHasText(false);
       if (e instanceof WriteAbortedError || (e as Error).name === 'AbortError') {
         const n = e instanceof WriteAbortedError ? e.beatsCompleted : 0;
-        setNotice(abortWriteNotice(n));
-        return { status: 'aborted', beatsCompleted: n, remaining: 0 };
+        setNotice(stopped ?? abortWriteNotice(n));
+        return { status: 'aborted', beatsCompleted: n, size };
       }
       setError(classifyError(e));
-      return { status: 'error', beatsCompleted: 0, remaining: 0 };
+      return { status: 'error', beatsCompleted: 0, size };
     } finally {
+      setTailHasText(false);
       setStreaming(false);
       setProgressLabel('');
       abortRef.current = null;
     }
   };
 
+  /** The next page: an answer to a move, or the story going on by itself. */
+  const runNarration = async (
+    move: Pick<WriteOptions, 'mode' | 'input'> & Partial<Omit<WriteOptions, 'world' | 'season' | 'signal'>>
+  ): Promise<{ status: 'ok' | 'error' | 'aborted'; beatsCompleted: number }> => {
+    if (!world || !season || !episode) return { status: 'error', beatsCompleted: 0 };
+    // As it is now: after a walk the scene is not the one this page still shows.
+    const castBefore = (await db.episodes.get(episode.id).catch(() => undefined))?.castIds ?? episode.castIds;
+    const result = await runWriter((run) => writeTurn({ world, season, episode, length, ...move, ...run }));
+    if (result.status === 'ok') void pictureReply(move.episode?.id ?? episode.id, result.size, castBefore);
+    return result;
+  };
+
+  /** Anything else that changes what is written: one at a time, and never while a page is. */
+  const changeStory = async (change: () => Promise<void>) => {
+    const token = streaming ? null : tryBeginStoryWrite();
+    if (!token) { setNotice(WRITE_BUSY_NOTE); return; }
+    setError('');
+    setNotice('');
+    try {
+      await change();
+    } catch (e) {
+      setError(classifyError(e));
+    } finally {
+      endStoryWrite(token);
+    }
+  };
+
   const writeReady = useMemo(() => {
-    if (!storyRowsReady || turns.length > 0 || !world || !season || !episode) return null;
+    if (!storyRowsReady || !newPage || !world || !season || !episode) return null;
     return evaluateWorldWriteReady({
       world, season, episode, characters, locations, continuityCount: continuity.length
     });
-  }, [storyRowsReady, turns.length, world, season, episode, characters, locations, continuity.length]);
+  }, [storyRowsReady, newPage, world, season, episode, characters, locations, continuity.length]);
   const write = async () => {
     if (!world || !season || !episode || streaming) return;
     if (!hasAI) {
@@ -1591,16 +1616,10 @@ export function Story() {
     const text = input;
     setInput('');
     try {
-      const result = await runNarration(
-        outgoing.mode,
-        outgoing.text,
-        undefined,
-        outgoing.asCharacterId,
-        token,
-        undefined,
-        address
-      );
-      if (result.status !== 'ok' && result.beatsCompleted === 0 && result.remaining === 0) {
+      const result = await runNarration({
+        mode: outgoing.mode, input: outgoing.text, asCharacterId: outgoing.asCharacterId ?? undefined, ...address, writeToken: token
+      });
+      if (result.status !== 'ok' && result.beatsCompleted === 0) {
         setInput(text);
         setComposerOpen(true);
       }
@@ -1623,7 +1642,7 @@ export function Story() {
     const token = tryBeginStoryWrite();
     if (!token) { setNotice(WRITE_BUSY_NOTE); return; }
     try {
-      await runNarration('continue', '', undefined, null, token);
+      await runNarration({ mode: 'continue', input: '', writeToken: token });
     } finally {
       endStoryWrite(token);
     }
@@ -1644,7 +1663,7 @@ export function Story() {
       // The last reply's passes may still move people about.
       await settlePostTurn();
       meets = await walkTo(episode.id, placeId, withIds);
-      if (meets) setRewound(null);
+      if (meets) setUndos([]);
     } catch (e) {
       setError(classifyError(e));
     }
@@ -1653,7 +1672,7 @@ export function Story() {
       return !!meets;
     }
     // If this fails they are still there, and Continue writes the arrival.
-    void runNarration('continue', '', undefined, null, token).finally(() => endStoryWrite(token));
+    void runNarration({ mode: 'continue', input: '', writeToken: token }).finally(() => endStoryWrite(token));
     return true;
   };
 
@@ -1661,8 +1680,9 @@ export function Story() {
   const nextIdeas = episode?.suggestions && episode.suggestions.afterTurnId === lastTurnId
     ? episode.suggestions.items
     : [];
-  const canRewindHere = (turn: Turn) =>
-    !!episode && turn.episodeId === episode.id && turn.id !== lastTurnId;
+  /** Whether the story can still go on from this chapter's lines. */
+  const isLive = (turn: Turn) => turn.episodeId === episode?.id || turn.episodeId === lastChapterId;
+  const canRewindHere = (turn: Turn) => isLive(turn) && turn.id !== lastTurnId;
 
   /** The world takes a turn: someone here acts on what they want. */
   const passTime = async () => {
@@ -1674,70 +1694,44 @@ export function Story() {
     const token = tryBeginStoryWrite();
     if (!token) { setNotice(WRITE_BUSY_NOTE); return; }
     try {
-      await runNarration('continue', '', undefined, null, token, undefined, undefined, true);
+      await runNarration({ mode: 'continue', input: '', worldMove: true, writeToken: token });
     } finally {
       endStoryWrite(token);
     }
   };
 
   /** Drop everything after this line, with Undo. */
-  const rewindHere = async (turn: Turn) => {
-    if (!episode || streaming) return;
-    const token = tryBeginStoryWrite();
-    if (!token) { setNotice(WRITE_BUSY_NOTE); return; }
-    setError('');
-    setNotice('');
-    try {
-      const undo = await rewindTo(turn);
-      setRewound(undo);
-      if (editing && undo?.removed.some((t) => t.id === editing.id)) setEditing(null);
-    } catch (e) {
-      setError(classifyError(e));
-    } finally {
-      endStoryWrite(token);
-    }
-  };
+  const rewindHere = (turn: Turn) => changeStory(async () => {
+    const undo = await rewindTo(turn);
+    if (!undo) return;
+    const lines = undo.removed.length;
+    offerUndo(lines === 0 ? 'This chapter is open again.' : `Rewound ${lines} line${lines === 1 ? '' : 's'}.`, undo);
+    if (editing && undo.removed.some((t) => t.id === editing.id)) setEditing(null);
+  });
 
   const undoSequel = async () => {
     const undo = sequelUndo;
-    if (!undo || streaming) return;
-    const token = tryBeginStoryWrite();
-    if (!token) { setNotice(WRITE_BUSY_NOTE); return; }
-    setSequelUndo(null);
-    try {
-      await undoRedraft(undo);
-      toast('Back to before the sequel.');
-    } catch (e) {
-      setError(classifyError(e));
-    } finally {
-      endStoryWrite(token);
+    if (undo) {
+      await changeStory(async () => {
+        setSequelUndo(null);
+        await undoRedraft(undo);
+        toast('Back to before the sequel.');
+      });
     }
   };
 
-  const undoLastRewind = async () => {
-    const undo = rewound;
-    if (!undo || streaming) return;
-    const token = tryBeginStoryWrite();
-    if (!token) { setNotice(WRITE_BUSY_NOTE); return; }
-    setRewound(null);
-    try {
-      await undoRewind(undo);
-    } catch (e) {
-      setError(classifyError(e));
-    } finally {
-      endStoryWrite(token);
+  const undoLast = async () => {
+    const last = undos.at(-1);
+    if (last) {
+      await changeStory(async () => {
+        setUndos((offers) => offers.filter((offer) => offer !== last));
+        await undoStory(last.undo);
+      });
     }
   };
 
   /** Show another kept version of a rewritten reply. */
-  const flipAlt = async (turn: Turn, index: number) => {
-    if (streaming) return;
-    try {
-      await switchTurnAlt(turn.id, turn.episodeId, index);
-    } catch (e) {
-      setError(classifyError(e));
-    }
-  };
+  const flipAlt = (turn: Turn, index: number) => changeStory(async () => { await switchTurnAlt(turn.id, index); });
 
   const beginEdit = (turn: Turn) => {
     flushSync(() => {
@@ -1780,78 +1774,45 @@ export function Story() {
       redo = choice === 'confirm';
     }
     setEditBusy(true);
-    setError('');
     let saved = false;
-    try {
+    await changeStory(async () => {
       // Tagged beats described the old wording; the prose splitter reads the edit.
       // A move's settled roll was for the old wording too: a redo rolls again.
-      const now = Date.now();
-      const versioned = fromPlayer ? null : editAltPatch(current, text, now);
-      await db.turns.update(current.id, {
-        text, beats: undefined, ...(fromPlayer ? { check: undefined } : {}), ...(versioned ?? {}), updatedAt: now
-      });
-      await finalizeChapterMemory(current.episodeId);
+      const versioned = fromPlayer ? null : editAltPatch(current, text, Date.now());
+      await changePassage(current.id, { text, beats: undefined, ...(fromPlayer ? { check: undefined } : {}), ...(versioned ?? {}) }, setNotice);
       setEditing(null);
       saved = true;
-    } catch (e) {
-      setError(classifyError(e));
-    } finally {
-      setEditBusy(false);
-    }
-    if (saved && redo) await redoAfter({ ...current, text, check: undefined });
+    });
+    setEditBusy(false);
+    if (saved && redo) await redoAfter({ ...current, text, check: undefined }, '', true);
   };
 
-  /** Delete one passage (with Undo), or it and everything after it in its chapter. */
-  const deletePassage = async (turn: Turn, fromHere: boolean) => {
-    if (!episode || streaming) return;
+  /** Delete one passage, or it and everything after it in its chapter, with what they caused. Undo brings it all back. */
+  const removePassage = async (turn: Turn, fromHere: boolean) => {
     if (fromHere) {
       const ok = await confirmDialog({
         title: 'Delete from here?', body: 'This passage and everything after it in this chapter are deleted.', confirmLabel: 'Delete', tone: 'danger'
       });
       if (!ok) return;
     }
-    setError('');
-    setNotice('');
-    try {
-      if (fromHere) {
-        await deleteTurnsFrom(turn.id, turn.episodeId);
-        await finalizeChapterMemory(turn.episodeId);
-      } else {
-        const removed = await deleteTurn(turn.id);
-        if (removed) offerUndo('Deleted.', removed);
-      }
-      if (editing?.id === turn.id) setEditing(null);
-    } catch (e) {
-      setError(classifyError(e));
-    }
-  };
-
-  /** A short Undo that puts a deleted or shortened line back as it was. */
-  const offerUndo = (message: string, before: Turn) => {
-    toast(message, {
-      action: {
-        label: 'Undo',
-        onClick: () => { void restoreTurns([before]).catch((e) => setError(classifyError(e))); }
-      }
+    await changeStory(async () => {
+      const undo = await deletePassage(turn, fromHere);
+      if (undo.removed.length > 0) offerUndo(undo.removed.length > 1 ? `Deleted ${undo.removed.length} passages.` : 'Deleted.', undo);
+      if (editing && undo.removed.some((t) => t.id === editing.id)) setEditing(null);
     });
   };
 
   /** Take one shown line out of a passage; the rest of it stays. */
   const deleteLineOf = async (turn: Turn, line: string) => {
-    if (streaming) return;
     const shorter = withoutLine(turn, line);
     if (!shorter) {
       setNotice('That line can’t be taken out on its own. Delete this passage removes the whole reply.');
       return;
     }
-    setError('');
-    try {
-      await db.turns.update(turn.id, { text: shorter.text, beats: shorter.beats, updatedAt: Date.now() });
-      await finalizeChapterMemory(turn.episodeId);
-      offerUndo('Line deleted.', turn);
-    } catch (e) {
-      setError(classifyError(e));
-    }
+    await changeStory(async () => {
+      const undo = await changePassage(turn.id, { text: shorter.text, beats: shorter.beats });
+      if (undo) offerUndo('Line deleted.', undo);
+    });
   };
 
   const makePicture = async () => {
@@ -1929,90 +1890,93 @@ export function Story() {
     }
   };
 
-  /** Replace one narrator or character line. Later lines stay. */
-  const rewritePassage = async (turn: Turn) => {
-    if (!world || !season || !episode || streaming) return;
-    if (turn.role !== 'narrator' && turn.role !== 'character') return;
+  /** What was last asked for, so asking again for the same passage starts from it. */
+  const lastWish = useRef({ id: '', wish: '' });
+  /** How the page should go this time, in their words. Empty for some other way, null when they think better of it. */
+  const askHow = async (turn: Turn, title: string, body?: string): Promise<string | null> => {
+    if (!hasAI) {
+      setNotice(NOTICE_ADD_MODEL);
+      return null;
+    }
+    const wish = await noteDialog({
+      title, body, confirmLabel: 'Rewrite',
+      note: {
+        label: 'How should it go?', placeholder: 'She says no. Or: shorter, and funnier.',
+        help: 'Leave it empty for a different take.',
+        value: lastWish.current.id === turn.id ? lastWish.current.wish : ''
+      }
+    });
+    if (wish !== null) lastWish.current = { id: turn.id, wish };
+    return wish;
+  };
+
+  /** The page's own copy of the story is a moment behind what is stored. */
+  const untilShown = async (turnId: string) => {
+    const stored = (await db.turns.get(turnId))?.text;
+    for (let i = 0; i < 30 && !pageRows.current?.some(({ turn }) => turn.id === turnId && turn.text === stored); i++) {
+      await new Promise((done) => setTimeout(done, 16));
+    }
+  };
+
+  /** Write a page again. Until the new one is there, the old one is kept. */
+  const rewrite = async (again: PageAgain, wish: string) => {
+    if (!world || streaming) return;
     const token = tryBeginStoryWrite();
     if (!token) { setNotice(WRITE_BUSY_NOTE); return; }
-    setError('');
-    setNotice('');
-    setStreaming(true);
-    setTailHasText(false);
-    setProgressLabel('Rewriting…');
-    const controller = new AbortController();
-    abortRef.current = controller;
+    const chapterTurns = await db.turns.where('episodeId').equals(again.turn.episodeId).sortBy('createdAt');
+    const from = chapterTurns.slice(chapterTurns.findIndex((t) => t.id === again.turn.id));
+    // The last page shows as it is written, in the old one's place. One further up just changes.
+    const inTheMiddle = from.length > 1 && !again.dropLater;
+    setRewriting({ id: again.turn.id, hides: new Set(inTheMiddle ? [] : from.map((t) => t.id)) });
     try {
-      await regenerateBeat({
-        world, season, episode, turn, length,
-        signal: controller.signal,
-        onProgress: (label) => setProgressLabel(label),
-        onDelta: (partial, meta) => { streamSink.current(partial, meta); }
-      });
-      setTailHasText(false);
-      setPageReveal((n) => n + 1);
-    } catch (e) {
-      setTailHasText(false);
-      if (e instanceof WriteAbortedError || (e as Error).name === 'AbortError') {
-        setNotice('Rewrite stopped. The previous line is still there.');
-      } else {
-        setError(classifyError(e));
-      }
+      await runWriter(async (run) => {
+        await rewritePage({ world, length, wish, again, writeToken: token, ...run, ...(inTheMiddle ? { onDelta: () => undefined } : {}) });
+        // Or the old lines would be back for a moment.
+        await untilShown(again.turn.id);
+        setRewriting(null);
+      }, { label: 'Rewriting…', stopped: 'Rewrite stopped. The old version is still there.', at: `${again.turn.id}:0` });
     } finally {
-      setStreaming(false);
-      setProgressLabel('');
-      abortRef.current = null;
+      setRewriting(null);
       endStoryWrite(token);
     }
   };
 
-  /** Keep a You or Write-as line and write the reply after it again. */
-  const rewriteFromInjection = async (turn: Turn) => {
-    if (!world || !season || !episode || streaming) return;
-    if (!canRewriteFromHere(turn)) return;
-    if (!hasAI) {
-      setNotice(NOTICE_ADD_MODEL);
-      return;
-    }
-    const ok = await confirmDialog({ title: 'Rewrite what comes after?', body: 'Everything after this passage is written again. This passage stays.', confirmLabel: 'Rewrite' });
-    if (!ok) return;
-    await redoAfter(turn);
+  const rewritePassage = async (turn: Turn) => {
+    const wish = await askHow(turn, 'Rewrite this passage');
+    if (wish !== null) await rewrite({ turn }, wish);
   };
 
-  /** Drop what came after a line of yours and write the reply to it again; undone if nothing lands. */
-  const redoAfter = async (turn: Turn) => {
-    if (!world || !season || !episode || streaming) return;
-    if (!canRewriteFromHere(turn)) return;
+  /** Keep a You or Write-as line and write the story after it again. */
+  const rewriteFromLine = async (line: Turn) => {
+    const wish = await askHow(line, 'Rewrite what comes after?', 'Everything after this passage is written again. This passage stays.');
+    if (wish !== null) await redoAfter(line, wish);
+  };
+
+  const redoAfter = async (line: Turn, wish: string, newLine = false) => {
+    if (!world || !season || streaming) return;
     if (!hasAI) {
       setNotice(NOTICE_ADD_MODEL);
       return;
     }
+    const next = (await db.turns.where('episodeId').equals(line.episodeId).sortBy('createdAt')).find((t) => t.createdAt > line.createdAt);
+    if (next && next.role !== 'user') {
+      await rewrite({ turn: next, dropLater: true, ...(newLine ? { newLine } : {}) }, wish);
+      return;
+    }
+    // Nothing answers it any more: what came after goes, and it is answered anew.
     const token = tryBeginStoryWrite();
     if (!token) { setNotice(WRITE_BUSY_NOTE); return; }
-    // The same snapshot as Rewind, so a failed rewrite also gives back what
-    // people remembered of the lines it removed.
-    let undo: RewindUndo | null = null;
+    let undo: StoryUndo | null = null;
     try {
-      undo = await rewindTo(turn);
-      const result = await runNarration(
-        turn.mode && turn.mode !== 'continue' ? turn.mode : 'play',
-        turn.text,
-        undefined,
-        turn.asCharacterId ?? null,
-        token,
-        true,
-        {
-          ...(turn.toCharacterId ? { toCharacterId: turn.toCharacterId } : {}),
-          ...(turn.toGuestId ? { toGuestId: turn.toGuestId } : {})
-        }
-      );
+      undo = await rewindTo(line);
+      const chapter = await db.episodes.get(line.episodeId);
+      const result = await runNarration({ ...asAnswerTo(line), ...(chapter ? { episode: chapter } : {}), wish, writeToken: token });
       if (result.status !== 'ok' && result.beatsCompleted === 0 && undo) {
-        await undoRewind(undo);
-        setError('');
+        await undoStory(undo);
         setNotice('The rewrite did not land. The earlier lines are back.');
       }
     } catch (e) {
-      if (undo) await undoRewind(undo).catch(() => undefined);
+      if (undo) await undoStory(undo).catch(() => undefined);
       setError(classifyError(e));
     } finally {
       endStoryWrite(token);
@@ -2210,6 +2174,8 @@ export function Story() {
     ? guests
     : guests.filter((g) => episode.activeGuestIds!.includes(g.id));
   const writing = writingLineText(streaming, tailHasText, progressLabel);
+  /** A passage further up is being written again: it says so itself. */
+  const inPlace = rewriting?.hides.size === 0 ? rewriting.id : null;
   const speakingAs = direct
     ? 'Direct'
     : asCharacterId
@@ -2244,7 +2210,7 @@ export function Story() {
   const chapters = seasonEpisodes ?? [];
   const bookChapters = olderShown ? [...pastEpisodes, ...chapters] : chapters;
   const moreTurns = manuscript.length > turnWindow;
-  const earlierTurns = (bookTurnsLive ?? []).length - Math.min(manuscript.length, turnWindow);
+  const earlierTurns = (bookTurnsLive ?? []).length - (rewriting?.hides.size ?? 0) - Math.min(manuscript.length, turnWindow);
   const earlierLabel = moreTurns ? 'Show earlier turns' : 'Show earlier seasons';
   const showEarlier = () => {
     if (!moreTurns) setOlderFor(season.id);
@@ -2272,9 +2238,9 @@ export function Story() {
     return {
       onEdit: () => beginEdit(turn),
       onRewrite: rewritable ? () => { void rewritePassage(turn); } : undefined,
-      onRewriteFromHere: canRewriteFromHere(turn) ? () => { void rewriteFromInjection(turn); } : undefined,
-      onDeleteLine: () => { void deletePassage(turn, false); },
-      onDeleteFromHere: () => { void deletePassage(turn, true); },
+      onRewriteFromHere: canRewriteFromHere(turn) && isLive(turn) ? () => { void rewriteFromLine(turn); } : undefined,
+      onDeleteLine: () => { void removePassage(turn, false); },
+      onDeleteFromHere: () => { void removePassage(turn, true); },
       onAlt: rewritable ? (index: number) => { void flipAlt(turn, index); } : undefined,
       onRewindHere: canRewindHere(turn) ? () => { void rewindHere(turn); } : undefined,
       onPicture: turn.role !== 'user' ? () => { void pictureThis(turn); } : undefined
@@ -2284,7 +2250,9 @@ export function Story() {
   // The Stage and Play: built only when one of them is the layout, from what the page already holds.
   let stageView: ReactNode = null;
   if (figureMode) {
-    const chapterEntries = manuscript.filter((entry) => entry.episode.id === episode.id);
+    // A page that has just turned by itself is still being read, until something is written on the new one.
+    const lastChapter = newPage ? chapters.find((c) => c.id === lastChapterId && c.locationId === episode.locationId) : undefined;
+    const chapterEntries = manuscript.filter((entry) => entry.episode.id === (lastChapter ?? episode).id);
     const lineOf = (b: ProseBlock, key: string): StageLine => ({
       key,
       ...(b.speakerId ? { speakerId: b.speakerId } : {}),
@@ -2348,12 +2316,14 @@ export function Story() {
           onRewrite={then(tools.onRewrite)}
           onRewriteFromHere={then(tools.onRewriteFromHere)}
           onDeleteBlock={!many
-            ? () => { onPicked(); void deletePassage(turn, false); }
+            ? () => { onPicked(); void removePassage(turn, false); }
             : alone ? () => { onPicked(); void deleteLineOf(turn, line.text); } : undefined}
           onDeleteLine={many ? then(tools.onDeleteLine) : undefined}
           onDeleteFromHere={then(tools.onDeleteFromHere)}
           onRewindHere={then(tools.onRewindHere)}
           onPicture={then(tools.onPicture)}
+          alt={altPosition(turn)}
+          onAlt={tools.onAlt}
           compact
           menuSide={above ? 'above' : 'below'}
         />
@@ -2362,7 +2332,7 @@ export function Story() {
     // Somewhere new, with nothing written there yet: what the place is like. A new season: its premise.
     const outlook = freshWalk(episode, turns) && activeLocation
       ? firstSentence(activeLocation.summary || activeLocation.atmosphere, 220) ?? `You are at ${activeLocation.name.trim()}.`
-      : turns.length === 0 && episode.number === 1 ? season.premise.trim() : '';
+      : newPage && episode.number === 1 ? season.premise.trim() : '';
     const stage: StageProps = {
       toolsFor: stageTools,
       backdrop: backdrop.kind === 'image' ? backdrop.src : undefined,
@@ -2461,13 +2431,13 @@ export function Story() {
     bookPieces.push({
       key: 'head',
       node: (
-        <header style={{ marginBottom: turns.length === 0 ? 22 : 16 }}>
+        <header style={{ marginBottom: newPage ? 22 : 16 }}>
           <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
             {activeLocation && (
-              <div style={{ ...locationThumb(activeLocation, turns.length === 0 ? 52 : 32), marginTop: turns.length === 0 ? 12 : 2 }} />
+              <div style={{ ...locationThumb(activeLocation, newPage ? 52 : 32), marginTop: newPage ? 12 : 2 }} />
             )}
             <div style={{ minWidth: 0, flex: 1 }}>
-              {turns.length === 0 ? (
+              {newPage ? (
                 <>
                   <div className="serif" style={{ fontSize: 'var(--text-xs)', letterSpacing: '0.01em', color: 'var(--ink-muted)', fontWeight: 500 }}>
                     {seasonPrefix(episode)}Chapter {numberWord(episode.number)}
@@ -2486,12 +2456,12 @@ export function Story() {
             </div>
           </div>
           {(stageCast.length > 0 || stageGuests.length > 0) && (
-            <SceneCastStrip cast={stageCast} guests={stageGuests} empty={turns.length === 0} onOpen={goCast} />
+            <SceneCastStrip cast={stageCast} guests={stageGuests} empty={newPage} onOpen={goCast} />
           )}
         </header>
       )
     });
-    if (openingNote && turns.length === 0) {
+    if (openingNote && newPage) {
       const noteStyle: CSSProperties = {
         fontSize: fontPx, lineHeight: 1.82, margin: '0 0 18px', fontStyle: 'italic', color: 'var(--paper)'
       };
@@ -2502,7 +2472,7 @@ export function Story() {
         renderSlice: (slice) => <p className="serif" style={noteStyle}>{slice}</p>
       });
     }
-    if (turns.length === 0) {
+    if (newPage) {
       bookPieces.push({
         key: 'empty',
         node: (
@@ -2535,7 +2505,7 @@ export function Story() {
                     } finally {
                       setStreaming(false);
                       setProgressLabel('');
-                      if (opened) setPageReveal((n) => n + 1);
+                      if (opened) setPageReveal((last) => ({ count: last.count + 1 }));
                     }
                   })();
                 }}
@@ -2605,7 +2575,9 @@ export function Story() {
           )
         });
       });
-      if (activeChapterIds.has(turn.episodeId)) {
+      if (inPlace === turn.id) {
+        bookPieces.push({ key: 'rewriting', node: <WritingLine text="Rewriting…" fontPx={fontPx} /> });
+      } else if (activeChapterIds.has(turn.episodeId)) {
         const tools = toolHandlers(turn);
         bookPieces.push({
           key: `tools-${turn.id}`,
@@ -2627,7 +2599,7 @@ export function Story() {
         });
       }
     });
-    if (writing) {
+    if (writing && !inPlace) {
       bookPieces.push({
         key: 'writing',
         node: <WritingLine text={writing} fontPx={fontPx} />
@@ -2635,7 +2607,7 @@ export function Story() {
     }
   }
   const bookSignature = book
-    ? `${episode.id}\n${fontPx}\n${turnWindow}\n${writing ?? ''}\n${editing?.id ?? ''}\n${bookChapters.flatMap((chapter) => (chapter.illustrations ?? []).map((picture) => picture.id)).join(',')}\n${manuscript.map((entry) => `${entry.turn.id}:${entry.turn.text.length}`).join('|')}`
+    ? `${episode.id}\n${fontPx}\n${turnWindow}\n${writing ?? ''}\n${inPlace ?? ''}\n${editing?.id ?? ''}\n${bookChapters.flatMap((chapter) => (chapter.illustrations ?? []).map((picture) => picture.id)).join(',')}\n${manuscript.map((entry) => `${entry.turn.id}:${entry.turn.text.length}`).join('|')}`
     : '';
 
   const look = lookOf(world);
@@ -2749,7 +2721,8 @@ export function Story() {
           <BookStage
             episodeId={episode.id}
             blank={blankPage}
-            reveal={pageReveal}
+            reveal={pageReveal.count}
+            revealAt={pageReveal.at}
             streaming={streaming}
             fontPx={fontPx}
             signature={bookSignature}
@@ -2793,12 +2766,12 @@ export function Story() {
             }}
           >
             <PageStain mood={mood} />
-            <header style={{ marginBottom: turns.length === 0 ? 28 : 22 }}>
+            <header style={{ marginBottom: newPage ? 28 : 22 }}>
               <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
                 {activeLocation && (
                   <div style={{
-                    ...locationThumb(activeLocation, turns.length === 0 ? 52 : 32),
-                    marginTop: turns.length === 0 ? 18 : 2
+                    ...locationThumb(activeLocation, newPage ? 52 : 32),
+                    marginTop: newPage ? 18 : 2
                   }} />
                 )}
                 <div style={{ minWidth: 0, flex: 1 }}>
@@ -2808,7 +2781,7 @@ export function Story() {
                 title={episode.title.trim() || activeLocation?.name || episode.location || 'Untitled chapter'}
                 ornament={look.ornament}
                 date={<StoryDateButton date={sceneDate} opening onEdit={() => setDateOpen(true)} />}
-                large={turns.length === 0}
+                large={newPage}
               />
                 </div>
               </div>
@@ -2884,11 +2857,11 @@ export function Story() {
                 <SceneCastStrip
                   cast={stageCast}
                   guests={stageGuests}
-                  empty={turns.length === 0}
+                  empty={newPage}
                   onOpen={goCast}
                 />
               )}
-              {turns.length === 0 && (
+              {newPage && (
                 <div style={{
                   width: 72, height: 1, marginTop: 22,
                   background: 'var(--rule)'
@@ -2896,7 +2869,7 @@ export function Story() {
               )}
             </header>
 
-            {openingNote && turns.length === 0 && (
+            {openingNote && newPage && (
               <div style={{ marginBottom: 32 }}>
                 <div className="text-sm font-medium text-fg-muted mb-2">Previously</div>
                 <p className="serif" style={{
@@ -2908,7 +2881,7 @@ export function Story() {
               </div>
             )}
 
-            {turns.length === 0 && !streaming && (
+            {newPage && !streaming && (
               <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.7, display: 'flex', flexDirection: 'column', gap: 16, marginBottom: 8 }}>
                 {episode.number === 1 && season.premise ? (
                   <p className="serif" style={{
@@ -2964,7 +2937,7 @@ export function Story() {
                           } finally {
                             setStreaming(false);
                             setProgressLabel('');
-                            if (opened) setPageReveal((n) => n + 1);
+                            if (opened) setPageReveal((last) => ({ count: last.count + 1 }));
                           }
                         })();
                       }}
@@ -3035,6 +3008,7 @@ export function Story() {
                       opening={manuscript.length <= turnWindow && ti === 0}
                       {...(activeChapterIds.has(turn.episodeId) ? toolHandlers(turn) : {})}
                       editing={editing?.id === turn.id}
+                      rewriting={inPlace === turn.id}
                     />
                     {(picturePlacement.after.get(turn.id) ?? []).map(figure)}
                   </div>
@@ -3060,7 +3034,7 @@ export function Story() {
               dialogueStyle="prose"
               opening={turns.length === 0}
             />
-            {writing && <WritingLine text={writing} fontPx={fontPx} />}
+            {writing && !inPlace && <WritingLine text={writing} fontPx={fontPx} />}
 
           </div>
         </section>
@@ -3084,7 +3058,7 @@ export function Story() {
           onGo={(id) => void goToPlan(id)}
         />
       )}
-      {(error || notice || rewound || sequelUndo) && (
+      {(error || notice || undos.length > 0 || sequelUndo) && (
         <div className="story-note" style={{
           position: 'relative', zIndex: 3, flexShrink: 0,
           padding: narrow ? '10px 12px 0' : '12px 24px 0',
@@ -3100,16 +3074,16 @@ export function Story() {
               <IconButton label="Dismiss" size="sm" onClick={() => setSequelUndo(null)}>×</IconButton>
             </div>
           )}
-          {rewound && !streaming && (
+          {undos.length > 0 && !streaming && (
             <div className="glass-nudge" role="status" style={{
               border: `1px solid ${ACCENT_RGBA.a35}`,
               background: ACCENT_RGBA.a08, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap'
             }}>
               <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.55, color: 'var(--paper)', flex: 1, minWidth: 0 }}>
-                Rewound {rewound.removed.length} line{rewound.removed.length === 1 ? '' : 's'}.
+                {undos.at(-1)?.said}
               </div>
-              <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', minHeight: 28 }} onClick={() => void undoLastRewind()}>Undo</button>
-              <button className="btn-quiet" style={{ padding: '0 2px', fontSize: 'var(--text-sm)' }} aria-label="Dismiss" onClick={() => setRewound(null)}>×</button>
+              <button className="btn-quiet" style={{ fontSize: 'var(--text-xs)', minHeight: 28 }} onClick={() => void undoLast()}>Undo</button>
+              <button className="btn-quiet" style={{ padding: '0 2px', fontSize: 'var(--text-sm)' }} aria-label="Dismiss" onClick={() => setUndos([])}>×</button>
             </div>
           )}
           {notice && (
@@ -3537,7 +3511,7 @@ export function Story() {
         narrow={sheetBottom}
         world={world}
         season={season}
-        onApplied={(undo) => { setRewound(null); setSequelUndo(undo); }}
+        onApplied={(undo) => { setUndos([]); setSequelUndo(undo); }}
       />
 
       <JournalSheet
@@ -3668,6 +3642,9 @@ function TurnTools({
     ...(canEdit ? [{ label: editing ? 'Editing…' : 'Edit', disabled: streaming || editing, onSelect: onEdit }] : []),
     ...(onRewrite ? [{ label: 'Rewrite this passage', disabled: streaming, onSelect: onRewrite }] : []),
     ...(onRewriteFromHere ? [{ label: 'Rewrite from here', disabled: streaming, onSelect: onRewriteFromHere }] : []),
+    // With no row around the button, the versions are in the menu.
+    ...(compact && alt && onAlt ? [alt.index - 1, alt.index + 1].filter((i) => i >= 0 && i < alt.count)
+      .map((i) => ({ label: `Show version ${i + 1} of ${alt.count}`, disabled: streaming, onSelect: () => onAlt(i) })) : []),
     ...(onPicture ? [{ label: 'Picture this', onSelect: onPicture }] : []),
     ...(onRewindHere ? [{ label: 'Rewind to here', separated: true, disabled: streaming, onSelect: onRewindHere }] : []),
     ...(onDeleteBlock ? [{ label: 'Delete this line', danger: true, separated: !onRewindHere, disabled: streaming, onSelect: onDeleteBlock }] : []),
@@ -3695,7 +3672,7 @@ function TurnTools({
 
 function TurnRow({
   turn, blocks, accent, prose, fontPx, avatarPx, dialogueStyle, prevSpeaker, streaming, opening,
-  onRewrite, onRewriteFromHere, onEdit, onDeleteLine, onDeleteFromHere, editing, onAlt, onRewindHere, onPicture
+  onRewrite, onRewriteFromHere, onEdit, onDeleteLine, onDeleteFromHere, editing, rewriting, onAlt, onRewindHere, onPicture
 }: {
   turn: Turn;
   blocks: ProseBlock[];
@@ -3713,6 +3690,8 @@ function TurnRow({
   onDeleteLine?: () => void;
   onDeleteFromHere?: () => void;
   editing?: boolean;
+  /** Its new version is on the way, and the story after it stays. */
+  rewriting?: boolean;
   onAlt?: (index: number) => void;
   onRewindHere?: () => void;
   onPicture?: () => void;
@@ -3734,7 +3713,7 @@ function TurnRow({
           fromPlayer={turn.role === 'user'}
         />
       ))}
-      <TurnTools
+      {rewriting ? <WritingLine text="Rewriting…" fontPx={fontPx} /> : <TurnTools
         streaming={streaming}
         canEdit={!!onEdit}
         editing={!!editing}
@@ -3747,7 +3726,7 @@ function TurnRow({
         onAlt={onAlt}
         onRewindHere={onRewindHere}
         onPicture={onPicture}
-      />
+      />}
     </div>
   );
 }

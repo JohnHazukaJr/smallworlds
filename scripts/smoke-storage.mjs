@@ -188,13 +188,13 @@ try {
       await db.threads.add({ id: 'r-thread', worldId: w3.id, seasonId: season3.id, text: 'Who left it unlatched?', openedLabel: 'x', status: 'open', source: 'auto', createdAt: Date.now() });
       await db.continuity.add({ id: 'r-manual', worldId: w3.id, seasonId: season3.id, text: 'Written by hand.', source: 'manual', createdAt: Date.now() });
       const undo = await engine.rewindTo(kept);
-      ok(!!undo?.effects, 'rewind finds the checkpoint of the removed reply');
+      ok(undo?.removed.length === 2 && undo.diff.changed.length > 0, 'rewind finds the checkpoint of the removed reply');
       ok(!(await db.turns.get('r-reply')) && !(await db.turns.get('r-line')), 'rewind removes the later lines');
       ok((await db.characters.get(player.id)).state.emotion !== 'shaken', 'rewind puts back how people felt');
       ok(!(await db.episodes.get(ep3.id)).atmosphereNote, 'rewind clears what the removed reply said about the room');
       ok(!(await db.continuity.get('r-fact')) && !(await db.threads.get('r-thread')), 'rewind takes back facts and threads the reply filed');
       ok(!!(await db.continuity.get('r-manual')), 'a fact written by hand stays');
-      await engine.undoRewind(undo);
+      await engine.undoStory(undo);
       ok((await db.characters.get(player.id)).state.emotion === 'shaken', 'undo brings back how people felt');
       ok((await db.episodes.get(ep3.id)).atmosphereNote === 'wind through the door', 'undo brings back the room');
       ok(!!(await db.continuity.get('r-fact')) && !!(await db.threads.get('r-thread')), 'undo brings back the filed fact and thread');

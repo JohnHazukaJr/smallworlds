@@ -5,7 +5,7 @@ import { DEFAULT_AI, formatStoryDateLong, worldCalendar } from './worldOps';
 vi.mock('./db', async () => (await import('./test/fakeDb')).fakeDbModule());
 
 import { emptyCalendarEvent } from './calendarEvents';
-import { backToLastLine, daysWentBy, minutesPass, moveStart, putTimeBack, sentNow, setStoryTime, settleInvites, storyPasses, timeNow } from './storyTime';
+import { backToLastLine, daysWentBy, minutesPass, moveStart, sentNow, setStoryTime, settleInvites, storyPasses, timeNow } from './storyTime';
 import { resetFakeDb, tables } from './test/fakeDb';
 
 const at = (day: number, hour: number, minute = 0): StoryTime => ({ day, clock: hour * 60 + minute });
@@ -221,7 +221,7 @@ describe('plans made by text, as the days go by', () => {
 });
 
 describe('lines taken back', () => {
-  it('puts the clock where the last line left is, with what had come due or been missed, and undo returns it', async () => {
+  it('puts the clock where the last line left is, with what had come due or been missed', async () => {
     await tables.calendarEvents.add({ id: 'fair', worldId: 'w', seasonId: 's', title: 'Fair', storyDay: 13, status: 'scheduled' } as never);
     await say('m', { invite: { what: 'Drinks', where: '', when: 'tomorrow', day: 13, status: 'yes' } });
     await lines([at(12, 20)], [at(12, 20, 30)], [at(13, 19)], [at(14, 9)]);
@@ -231,23 +231,27 @@ describe('lines taken back', () => {
     expect([await event('fair'), (await text('m')).invite?.status]).toEqual(['due', 'missed']);
 
     await tables.turns.bulkDelete(['t3', 't4']);
-    const taken = await backToLastLine('e');
+    await backToLastLine('e');
     expect(await chapter()).toMatchObject({ storyDay: 12, storyDayEnd: null, clock: 20 * 60 + 30 });
     expect(await today()).toBe(12);
     expect([await event('fair'), (await text('m')).invite?.status]).toEqual(['scheduled', 'yes']);
     expect(((await tables.characters.get('lena')) as unknown as Character).memories).toEqual([]);
+  });
 
-    await putTimeBack(taken!);
-    expect(await chapter()).toMatchObject({ storyDay: 12, storyDayEnd: 14, clock: 9 * 60 });
-    expect(await today()).toBe(14);
-    expect([await event('fair'), (await text('m')).invite?.status]).toEqual(['due', 'missed']);
+  it('or as late as it was then, for a page written again', async () => {
+    await lines([at(12, 20)], [at(12, 20, 30)]);
+    await tables.episodes.update('e', { storyDayEnd: 14, clock: 9 * 60 });
+    const from = { day: 12, clock: 20 * 60 };
+    await backToLastLine('e', { storyDay: 12, storyDayEnd: 13, clock: 8 * 60, timeMoved: { afterTurnId: 't2', from } });
+    expect(await chapter()).toMatchObject({ storyDay: 12, storyDayEnd: 13, clock: 8 * 60, timeMoved: { afterTurnId: 't2', from } });
   });
 
   it('changes nothing when the last line is where the clock is, or has no time', async () => {
     await lines([at(12, 20)]);
     await tables.episodes.update('e', { clock: 20 * 60 });
-    expect(await backToLastLine('e')).toBeNull();
+    await backToLastLine('e');
     await tables.turns.update('t1', { at: undefined });
-    expect(await backToLastLine('e')).toBeNull();
+    await backToLastLine('e');
+    expect(await chapter()).toMatchObject({ storyDay: 12, storyDayEnd: null, clock: 20 * 60 });
   });
 });

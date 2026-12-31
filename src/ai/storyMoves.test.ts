@@ -28,7 +28,7 @@ vi.mock('./utilityCall', async (original) => ({
 
 import { setStoryTime } from '../storyTime';
 import { resetFakeDb, tables } from '../test/fakeDb';
-import { rewindTo, turnChapterOver, undoRewind, waitForPostTurn, writeTurn } from './engine';
+import { rewindTo, turnChapterOver, undoStory, waitForPostTurn, writeTurn } from './engine';
 
 const world = {
   id: 'w', title: 'Harbour', line: 'A harbour town.', bible: '', ai: { ...DEFAULT_AI, chapterCurrents: false, offscreenLife: false },
@@ -117,7 +117,7 @@ describe('the clock follows the story', () => {
     const undo = await rewindTo(first);
     expect(await chapter()).toMatchObject({ storyDay: 12, storyDayEnd: null, clock: 21 * 60 });
     expect(await today()).toBe(12);
-    await undoRewind(undo!);
+    await undoStory(undo!);
     expect(await chapter()).toMatchObject({ storyDayEnd: 13, clock: 8 * 60 });
     expect(await today()).toBe(13);
   });

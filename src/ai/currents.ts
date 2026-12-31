@@ -249,7 +249,9 @@ export function applyCurrentMoves(
   targets: PlotTarget[] | undefined,
   live: PlotTarget[],
   rows: CurrentMoveRow[] | undefined,
-  maxBent = Infinity
+  maxBent = Infinity,
+  /** The reply that moved them. */
+  turnId?: string
 ): PlotTarget[] | null {
   if (!rows?.length || live.length === 0) return null;
   const byId = new Map<string, PlotTarget>();
@@ -263,7 +265,8 @@ export function applyCurrentMoves(
     const next: PlotTarget = { ...target, ...(note ? { note } : {}) };
     if (move === 'resolved') next.status = 'hit';
     else if (move === 'faded') next.status = 'dropped';
-    else if (move === 'bent') {
+    if (next.status !== target.status && turnId) next.settledBy = turnId;
+    if (move === 'bent') {
       // The outline holds: a pass may reshape only so much of it (one beat, unless directed).
       const now = clip(str(row.now), 220);
       if (now.length >= 12 && bent < maxBent) {

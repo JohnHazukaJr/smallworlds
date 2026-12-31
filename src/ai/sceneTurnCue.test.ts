@@ -19,13 +19,39 @@ describe('sceneTurnCue by kind of turn', () => {
     expect(BRIEF).toContain('never say their line back to them');
   });
 
-  it('asks the author to plan first, but not for a rewrite or a Write-as line', () => {
+  it('asks the author to plan first, but not for a Write-as line', () => {
     const plan = /<plan>/;
     expect(sceneTurnCue({ ...base, mode: 'speak', playerText: 'Hi.', authorPlan: true })).toMatch(plan);
     expect(sceneTurnCue({ ...base, mode: 'steer', playerText: 'The guard bursts in.', authorPlan: true })).toMatch(plan);
     expect(sceneTurnCue({ ...base, mode: 'speak', playerText: 'Hi.' })).not.toMatch(plan);
     expect(sceneTurnCue({ ...base, mode: 'speak', playerText: 'Hi.', authorPlan: true, narrationOnly: true })).not.toMatch(plan);
-    expect(sceneTurnCue({ ...base, mode: 'speak', playerText: '', authorPlan: true, rewrite: { speakerName: 'Ada', prior: '"No."' } })).not.toMatch(plan);
+    expect(sceneTurnCue({ ...base, mode: 'speak', playerText: 'Hi.', authorPlan: true })).not.toContain('what is different');
+  });
+
+  it('a page written again goes another way, or the way the player asks', () => {
+    const again = (asked: Parameters<typeof sceneTurnCue>[0]['asked']) => sceneTurnCue({ ...base, mode: 'speak', playerText: 'Hi.', authorPlan: true, asked });
+    const other = again({ prior: '@Ada\n"No."' });
+    expect(other).toContain('This is most for Ada');
+    expect(other).toContain('wants a different one, not the same one reworded');
+    expect(other).toContain('The version thrown out:\n@Ada\n"No."');
+    expect(other).toContain('The plan says first what is different this time.');
+    expect(other).not.toContain('Keep the same events');
+
+    const wished = again({ prior: '"No."', wish: 'she says yes, and means it' });
+    expect(wished).toContain('it to go like this: she says yes, and means it');
+    expect(wished).toContain('nobody in the story knows it was asked for');
+    expect(wished).not.toContain('let it go another way');
+
+    // With nothing written yet, there is only the wish.
+    const first = again({ wish: 'keep it short' });
+    expect(first).toContain('The author wants it to go like this: keep it short');
+    expect(first).not.toMatch(/thrown out|what is different/);
+  });
+
+  it('one in the middle stops where the next can follow, and an old line stays one person\'s', () => {
+    const cue = sceneTurnCue({ ...base, mode: 'continue', playerText: '', asked: { prior: '"No."', next: 'Sam: Then I will ask Ben.', only: 'Ada' } });
+    expect(cue).toContain('Only Ada speaks or acts in it.');
+    expect(cue).toContain('What comes right after it stays as it is, so stop where this can follow:\nSam: Then I will ask Ben.');
   });
 
   it('an author direction is the plot: nobody "answers the player", and it may bring people in', () => {

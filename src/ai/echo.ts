@@ -7,7 +7,8 @@
 import { parseDeliveryTone } from './deliveryTone';
 import type { ComposeMode, TurnBeat } from '../types';
 
-const STOP = new Set(
+/** Words that say nothing about what a line is about. */
+export const STOP = new Set(
   ('the a an and or but of to in on at for with from by is are was were be been it its this that these those ' +
     'i you he she we they me him her us them my your his our their what who why how when where do does did not ' +
     'no yes just so if then there here have has had will would can could should ' +

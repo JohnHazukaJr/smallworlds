@@ -53,7 +53,7 @@ function baseKey(key: string): string {
  * Reduced motion cuts straight to the destination page.
  */
 export function BookStage({
-  episodeId, blank, reveal, streaming, fontPx, signature, pieces, tail, stain
+  episodeId, blank, reveal, revealAt, streaming, fontPx, signature, pieces, tail, stain
 }: {
   /** A wash laid over the sheet (pointer-transparent), e.g. the place's mood. */
   stain?: ReactNode;
@@ -62,6 +62,8 @@ export function BookStage({
   blank?: boolean;
   /** Bumps when a reply finishes cleanly. One forward turn if the reader is at the end. */
   reveal: number;
+  /** The piece that reply begins with, when it took an older one's place. */
+  revealAt?: string;
   /** True from the moment a reply starts until it settles. */
   streaming: boolean;
   fontPx: number;
@@ -261,7 +263,11 @@ export function BookStage({
       setPage(land);
       return;
     }
-    if (streamingStarted) armCount.current = before > 0 ? before : count;
+    if (streamingStarted) {
+      armCount.current = before > 0 ? before : count;
+      // Lines can go to make room for what is coming. Whoever was reading them is at the end now.
+      if (pageRef.current >= end) follow.current = true;
+    }
     streamingRef.current = streaming;
     if (streamingStarted && blank) {
       // The first words come after the opening, on its last page.
@@ -271,12 +277,15 @@ export function BookStage({
     }
 
     if (revealChanged) {
-      const dest = replyTurn({
-        followedEnd: follow.current,
-        pagesAtStart: armCount.current ?? count,
-        pagesNow: count,
-        end
-      });
+      const begins = revealAt ? pageHolding(pages, revealAt) : -1;
+      const dest = begins < 0
+        ? replyTurn({
+          followedEnd: follow.current,
+          pagesAtStart: armCount.current ?? count,
+          pagesNow: count,
+          end
+        })
+        : follow.current ? begins : null;
       armCount.current = null;
       if (dest != null) {
         const land = dest;
